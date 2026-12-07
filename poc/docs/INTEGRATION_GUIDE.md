@@ -1,5 +1,7 @@
 # Agent Office 연결 가이드
 
+기존 사내 Open WebUI 모델이 Workspace Python과 외부 OpenAPI·MCP 도구를 직접 호출하면 [회사 설치 절차](COMPANY_SETUP.md)를 따른다. 모델에 필터 하나를 연결해 같은 LOT에서 세 종류를 관찰할 수 있다.
+
 이상감지 분석의 기본 연동은 [Open WebUI 네이티브 설치 가이드](../../openwebui/README.md)를 따릅니다. Open WebUI에 커스텀 모델, Python 도구, 모델 전용 Filter를 등록하면 조회, 근거 검토, 최종 답변을 Agent Office 이벤트로 보냅니다.
 
 아래는 별도의 사내 **OpenAI 호환 에이전트 서버**(tool·MCP 포함)가 실행을 소유하는 경우에 사용하는 SDK 연동입니다. 리더의 최종 판정 예제는 11장에 있습니다.

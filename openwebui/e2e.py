@@ -16,9 +16,13 @@ from urllib.parse import urlsplit
 from uuid import uuid4
 
 if __package__:
-    from .provision import Api, DEFAULT_COLLECTOR, MODEL_ID, TOOL_ID, plugin_paths, require_managed, webui_settings
+    from .provision import (
+        Api, MODEL_ID, TOOL_ID, collector_url, plugin_paths, require_managed, setting, webui_settings,
+    )
 else:
-    from provision import Api, DEFAULT_COLLECTOR, MODEL_ID, TOOL_ID, plugin_paths, require_managed, webui_settings
+    from provision import (
+        Api, MODEL_ID, TOOL_ID, collector_url, plugin_paths, require_managed, setting, webui_settings,
+    )
 
 ANALYST_TOOLS = {
     "glossary_lookup": "glossary",
@@ -118,8 +122,8 @@ def temporary_collector(api, base_url):
         failures = []
         for path, original in reversed(restore):
             try:
-                api.json(path + "/update", original | {"COLLECTOR_URL": DEFAULT_COLLECTOR})
-                if api.json(path).get("COLLECTOR_URL") != DEFAULT_COLLECTOR:
+                api.json(path + "/update", original)
+                if (api.json(path) or {}).get("COLLECTOR_URL") != original.get("COLLECTOR_URL"):
                     failures.append(path)
             except RuntimeError:
                 failures.append(path)
@@ -273,7 +277,7 @@ def verify_events(events, run_id, chat_id, scenario, answer):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--collector-url", default=DEFAULT_COLLECTOR)
+    parser.add_argument("--collector-url", default=setting("AGENT_OFFICE_PUBLIC_URL") or collector_url())
     parser.add_argument("--temporary-collector", action="store_true",
                         help="Temporarily point the Agent Office Tool and Filter at --collector-url.")
     parser.add_argument("--scenario", action="append",

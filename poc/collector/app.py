@@ -1,5 +1,6 @@
 import asyncio
 import json
+import os
 import re
 from collections import deque
 from datetime import datetime
@@ -255,13 +256,18 @@ class CachedStaticFiles(StaticFiles):
 
 
 app = FastAPI(title="Agent Office Collector")
+origins = [origin.strip() for origin in os.getenv("CORS_ORIGINS", "").split(",") if origin.strip()]
 app.add_middleware(
     CORSMiddleware,
-    allow_origin_regex=r"http://(localhost|127\.0\.0\.1):\d+",
+    allow_origins=origins,
+    allow_origin_regex=None if origins else r"http://(localhost|127\.0\.0\.1):\d+",
     allow_methods=["GET", "POST"],
     allow_headers=["Content-Type", "Last-Event-ID"],
 )
-store = EventStore()
+replay_size = int(os.getenv("RING_SIZE", "512"))
+if replay_size < 1:
+    raise ValueError("RING_SIZE must be positive")
+store = EventStore(replay_size=replay_size)
 
 
 @app.get("/healthz")

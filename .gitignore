@@ -16,3 +16,6 @@ research/logs_*.log
 
 # Local secrets
 .env
+
+# Offline build inputs
+/offline/

@@ -7,6 +7,7 @@ Open WebUI에 연결된 사내 에이전트의 반도체 후공정 이상감지 
 | 경로 | 내용 |
 |---|---|
 | [`poc/`](poc/README.md) | 동작하는 PoC: FastAPI collector(SSE), Three.js + glTF 화면, emitter SDK, 시뮬레이터 |
+| [사내 Open WebUI 연결 키트](poc/docs/COMPANY_SETUP.md) | 기존 회사 모델에 Filter만 연결하는 절차, 폐쇄망 배포와 혼합 도구 검증 |
 | [`openwebui/`](openwebui/README.md) | Open WebUI 네이티브 이상감지 모델 설치와 실제 채팅 실행 |
 | [`poc/docs/INTEGRATION_GUIDE.md`](poc/docs/INTEGRATION_GUIDE.md) | 사내 에이전트 서버 SDK 연결 가이드 |
 | [`poc/THIRD_PARTY_ASSETS.md`](poc/THIRD_PARTY_ASSETS.md) | 3D 에셋 출처·라이선스 (모두 CC0) |

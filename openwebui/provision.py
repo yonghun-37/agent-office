@@ -2,15 +2,18 @@
 
 import argparse
 import json
-import os
 import re
 import sys
 from pathlib import Path
 from urllib.error import HTTPError, URLError
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 ROOT = Path(__file__).resolve().parents[1]
+if not __package__:
+    sys.path.insert(0, str(ROOT))
+from poc.collector.settings import setting
+
 HERE = Path(__file__).resolve().parent
 HIVE_URL = "https://api-sf1-cdn.deploy.com/api/v1"
 HIVE_MODEL = "deepseek-ai/deepseek-v4.1-flash-1017"
@@ -38,26 +41,29 @@ ANALYST_PROMPT = """당신은 가상 반도체 후공정 이상감지 분석가�
 
 
 
-def read_dotenv(path):
-    entries = {}
-    if path.is_file():
-        for line in path.read_text().splitlines():
-            match = re.fullmatch(r"(?:export\s+)?([A-Za-z_][\w]*)\s*=\s*(.*)", line.strip())
-            if match:
-                entries[match[1]] = match[2].strip().strip("\"'")
-    return entries
-
-
 def webui_settings():
-    entries = read_dotenv(ROOT / ".env")
-    return (
-        os.environ.get("OPENWEBUI_URL") or entries.get("OPENWEBUI_URL") or "http://127.0.0.1:3010",
-        os.environ.get("OPENWEBUI_API_KEY") or entries.get("OPENWEBUI_API_KEY") or "",
-    )
+    return setting("OPENWEBUI_URL", "http://127.0.0.1:3010"), setting("OPENWEBUI_API_KEY")
+
+
+def collector_url():
+    return setting("AGENT_OFFICE_COLLECTOR_URL") or f"http://127.0.0.1:{setting('PORT', '8790')}"
+
+
+def validate_url(value):
+    try:
+        url = urlsplit(value)
+        if url.scheme in {"http", "https"} and url.hostname and url.username is None and not (
+            url.query or url.fragment or any(char.isspace() for char in value)
+        ):
+            _ = url.port  # Validate port syntax and range.
+            return value.rstrip("/")
+    except ValueError:
+        pass
+    raise ValueError("수집기 주소는 계정·쿼리·프래그먼트 없는 HTTP(S) URL을 사용하세요.")
 
 
 def read_hive_key():
-    key = os.environ.get("DEPLOY_API_KEY")
+    key = setting("DEPLOY_API_KEY")
     path = Path.home() / ".env"
     if not key and path.is_file():
         for line in path.read_text().splitlines():
@@ -163,8 +169,8 @@ def require_managed(current, resource_id):
 
 
 def _save_plugin(api, root_path, resource_id, current, name, filename):
-    payload = {"id": resource_id, "name": name, "content": (HERE / filename).read_text(),
-               "meta": {"description": name, MARKER: True}}
+    meta = ((current or {}).get("meta") or {}) | {"description": name, MARKER: True}
+    payload = {"id": resource_id, "name": name, "content": (HERE / filename).read_text(), "meta": meta}
     if current is None:
         saved = api.json(root_path + "/create", payload)
     elif any(current.get(key) != payload[key] for key in ("name", "content")):
@@ -188,18 +194,77 @@ def update_valves(api, plugin_path, overrides):
     return before
 
 
-def provision(api, hive_key=None):
+def get_filter(api):
+    exists = any(row["id"] == FILTER_ID for row in api.json("/api/v1/functions/list"))
+    return api.json(plugin_paths()[1]) if exists else None
+
+
+def install_filter(api, current, collector, *, disable_global=False):
+    path = plugin_paths()[1]
+    _save_plugin(api, "/api/v1/functions", FILTER_ID, current, "Agent Office 이상감지 이벤트",
+                 "functions/agent_office_filter.py")
+    if api.json(path).get("is_global"):
+        if not disable_global:
+            raise RuntimeError("기존 필터의 전역 설정을 확인하세요.")
+        api.json(path + "/toggle/global", {})
+    update_valves(api, path, {"COLLECTOR_URL": collector})
+
+
+def provision_filter(api, model_id, collector):
+    path = "/api/v1/models/model?" + urlencode({"id": model_id})
+
+    def read_model():
+        model = api.json(path, missing_ok=True)
+        if not model or model.get("id") != model_id or model.get("write_access") is False:
+            raise RuntimeError("기존 Workspace 모델의 ID와 편집 권한을 확인하세요.")
+        ids = (model.get("meta") or {}).get("filterIds")
+        if ids is not None and not isinstance(ids, list):
+            raise RuntimeError("기존 모델의 filterIds 형식을 확인하세요.")
+        return model, ids or []
+
+    read_model()
+    current = get_filter(api)
+    if current:
+        require_managed(current, FILTER_ID)
+        if current.get("is_global"):
+            raise RuntimeError("기존 필터가 전역으로 활성화되어 있습니다. 모델별 적용 범위를 먼저 확인하세요.")
+    install_filter(api, current, collector)
+    # Re-read after installing to include any intervening Workspace edits.
+    model, ids = read_model()
+    if FILTER_ID not in ids:
+        meta = (model.get("meta") or {}) | {"filterIds": [*ids, FILTER_ID]}
+        saved = api.json("/api/v1/models/model/update", model | {"meta": meta})
+        if not saved or saved.get("id") != model_id or (saved.get("meta") or {}).get("filterIds") != meta["filterIds"]:
+            raise RuntimeError("모델의 필터 연결을 확인하지 못했습니다.")
+    if model.get("is_active", True):
+        # v0.13.4 chat reads the worker's model registry, rebuilt by GET /api/models.
+        available = api.json("/api/models").get("data", [])
+        active = next((row for row in available if row["id"] == model_id), {})
+        if FILTER_ID not in (active.get("info", {}).get("meta", {}).get("filterIds") or []):
+            raise RuntimeError("활성 모델 목록에서 필터 적용을 확인하지 못했습니다.")
+    print(f"모델 전용 필터 확인 · {model_id} / {FILTER_ID}")
+
+
+def export_filter(directory, collector):
+    directory.mkdir(parents=True, exist_ok=True)
+    (directory / "agent_office_filter.py").write_bytes((HERE / "functions/agent_office_filter.py").read_bytes())
+    valves = {"COLLECTOR_URL": collector, "ENABLE_OFFICE_EVENTS": True, "TOOL_KIND_MAP": "[]",
+              "RICH_TOOL_PATTERNS": "[]", "INCLUDE_SQL_TEXT": False, "INCLUDE_RESULT_PREVIEW": False}
+    (directory / "valves.json").write_text(json.dumps(valves, ensure_ascii=False, indent=2) + "\n")
+    print(f"필터 및 Valves 예시 저장 · {directory}")
+
+
+def provision(api, hive_key=None, collector=DEFAULT_COLLECTOR):
     if __package__:
         from .build_tool import is_current
     else:
         from build_tool import is_current
     if not is_current():
         raise RuntimeError("도구가 최신 상태가 아닙니다. python3 openwebui/build_tool.py를 실행하세요.")
-    tool_path, filter_path = plugin_paths()
+    tool_path, _ = plugin_paths()
     model_path = "/api/v1/models/model?" + urlencode({"id": MODEL_ID})
     tool = api.json(tool_path, missing_ok=True)
-    filter_exists = any(row["id"] == FILTER_ID for row in api.json("/api/v1/functions/list"))
-    filter_row = api.json(filter_path) if filter_exists else None
+    filter_row = get_filter(api)
     model = api.json(model_path, missing_ok=True)
     for current, resource_id in ((tool, TOOL_ID), (filter_row, FILTER_ID), (model, MODEL_ID)):
         if current is not None:
@@ -218,12 +283,8 @@ def provision(api, hive_key=None):
 
     _save_plugin(api, "/api/v1/tools", TOOL_ID, tool, "후공정 이상감지 Tools",
                  "tools/backend_anomaly_tools.py")
-    _save_plugin(api, "/api/v1/functions", FILTER_ID, filter_row, "Agent Office 이상감지 이벤트",
-                 "functions/agent_office_filter.py")
-    if api.json(filter_path).get("is_global"):
-        api.json(filter_path + "/toggle/global", {})
-    update_valves(api, tool_path, {"COLLECTOR_URL": DEFAULT_COLLECTOR})
-    update_valves(api, filter_path, {"COLLECTOR_URL": DEFAULT_COLLECTOR})
+    install_filter(api, filter_row, collector, disable_global=True)
+    update_valves(api, tool_path, {"COLLECTOR_URL": collector})
     print(f"도구 및 필터 활성화 · {TOOL_ID}, {FILTER_ID}")
 
     payload = {
@@ -252,13 +313,36 @@ def provision(api, hive_key=None):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--dry-run", action="store_true", help="Print the provisioning plan without reading keys.")
-    parser.add_argument("--existing-connection", action="store_true",
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--existing-connection", action="store_true",
                         help="Reuse the existing base model and only write Agent Office Tool, Filter and model.")
+    mode.add_argument("--filter-only", action="store_true", help="Attach only the Filter to an existing Workspace model.")
+    parser.add_argument("--model", help="Existing editable Workspace model ID for --filter-only.")
+    parser.add_argument("--collector-url", help="Collector base URL as reached by the Open WebUI backend.")
+    parser.add_argument("--export", type=Path, metavar="DIR", help="Write the standalone Filter and valve example offline.")
     args = parser.parse_args()
+    if args.export and (args.existing_connection or args.model):
+        parser.error("--export는 모델이나 연결 설정을 사용하지 않습니다.")
+    if not args.export and bool(args.model) != args.filter_only:
+        parser.error("--filter-only와 --model 기존_모델_ID를 함께 지정하세요.")
+    try:
+        collector = validate_url(args.collector_url or collector_url())
+    except ValueError as error:
+        parser.error(str(error))
+    if args.export:
+        if args.dry_run:
+            print(f"필터 및 Valves 예시 내보내기 · {args.export}")
+        else:
+            export_filter(args.export, collector)
+        return 0
     if args.dry_run:
+        if args.filter_only:
+            print(f"필터 설치 또는 갱신 · {FILTER_ID} / 수집기 {collector}")
+            print(f"기존 모델 필터 목록에 추가 · {args.model}")
+            return 0
         connection_action = "기존 연결 사용" if args.existing_connection else "연결 추가 또는 갱신"
         print(f"{connection_action} · {CONNECTION} / {HIVE_URL} / {HIVE_MODEL}")
-        print(f"도구·필터 등록 및 활성화 · {TOOL_ID}, {FILTER_ID} / 수집기 {DEFAULT_COLLECTOR}")
+        print(f"도구·필터 등록 및 활성화 · {TOOL_ID}, {FILTER_ID} / 수집기 {collector}")
         print(f"모델 등록 또는 갱신 · {MODEL_ID} / Native / 도구·필터 연결")
         return 0
     url, key = webui_settings()
@@ -266,7 +350,11 @@ def main():
         print("등록 대기 · 저장소 .env에 OPENWEBUI_API_KEY가 필요합니다.", file=sys.stderr)
         return 1
     try:
-        provision(Api(url, key), None if args.existing_connection else read_hive_key())
+        api = Api(url, key)
+        if args.filter_only:
+            provision_filter(api, args.model, collector)
+        else:
+            provision(api, None if args.existing_connection else read_hive_key(), collector)
     except RuntimeError as error:
         print(error, file=sys.stderr)
         return 1

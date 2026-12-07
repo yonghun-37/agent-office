@@ -18,6 +18,7 @@ if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from agent_office_world import PROCESSES, SCENARIOS, TOOL_KINDS, World, artifact_for, make_artifact, tool_latency
+from poc.collector.settings import setting
 
 _ANALYSIS_FIELDS = {"tool_kind", "artifact", "stage"}
 _LABELS = {
@@ -231,7 +232,8 @@ def simulate_analysis(url, number, _seed, speed, scenario="auto", day=None):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--url", default="http://127.0.0.1:8000/events")
+    collector = setting("AGENT_OFFICE_COLLECTOR_URL") or "http://127.0.0.1:8000"
+    parser.add_argument("--url", default=collector.rstrip("/") + "/events")
     parser.add_argument("--scenario", choices=("auto", *SCENARIOS, "line", "anomaly"), default="auto")
     parser.add_argument("--runs", type=int, choices=(1, 2, 3),
                         help="Concurrent runs (default: 1 for anomaly, 3 for line)")
