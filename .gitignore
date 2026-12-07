@@ -1,0 +1,15 @@
+# Python
+.venv/
+__pycache__/
+*.py[cod]
+
+# Node / build
+node_modules/
+poc/web/dist/
+poc/.tools/
+
+# Raw downloaded asset packs (rebuild via tools/assets; see poc/README.md)
+poc/assets-src/
+
+# Codex run logs
+research/logs_*.log

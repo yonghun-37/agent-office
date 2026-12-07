@@ -1,0 +1,88 @@
+{
+  "zones": {
+    "receiving": { "station": "receiving", "position": [-12.6, 0, -0.7], "label": "RECEIVING" },
+    "aoi": { "station": "aoi", "position": [-8.4, 0, -0.7], "label": "AOI" },
+    "equip": { "station": "equip", "position": [-4.2, 0, -0.7], "label": "EQUIP CELL" },
+    "wire_bond": { "station": "wire_bond", "position": [0, 0, -0.7], "label": "WIRE BOND" },
+    "mold": { "station": "mold", "position": [4.2, 0, -0.7], "label": "MOLD" },
+    "final_test": { "station": "final_test", "position": [8.4, 0, -0.7], "label": "FINAL TEST" },
+    "shipping": { "station": "shipping", "position": [12.6, 0, -0.7], "label": "SHIPPING" }
+  },
+  "layout": {
+    "workSpots": [[0, 2.7], [-1.48, 1.88], [1.42, 3.48], [-0.9, 4.35]],
+    "queueOrigin": [0.5, 4.3],
+    "queueStep": [0, 1.02],
+    "beaconPosition": [-1.39, 1.83, 0.96]
+  },
+  "stations": {
+    "receiving": {
+      "asset": "/assets/receiving.glb", "anim": {}, "color": "#3b8a83", "fallback": "rack",
+      "motion": {
+        "node": "FOUP handle", "type": "slide", "axis": "y", "amp": 0.16, "speed": 1.0
+      }
+    },
+    "aoi": {
+      "asset": "/assets/aoi.glb", "anim": {}, "color": "#5d88b3", "fallback": "scanner",
+      "motion": {
+        "type": "sweep", "axis": "x", "amp": 0.2, "speed": 1.35,
+        "primitive": {"position": [0.63, 0.735, 0], "size": [0.048, 0.025, 0.39], "color": "#3affcb"}
+      }
+    },
+    "equip": {
+      "asset": "/assets/equip.glb", "anim": {}, "color": "#4d789e", "fallback": "cabinets",
+      "motion": {
+        "node": "element-b", "type": "rotate", "axis": "y", "amp": 0.56, "speed": 0.85,
+        "primitive": {"position": [0.22, 1.24, 0.8], "size": [0.73, 0.12, 0.17]}
+      }
+    },
+    "wire_bond": {
+      "asset": "/assets/wire-bond.glb", "anim": {}, "color": "#9a7960", "fallback": "bonder",
+      "motion": {
+        "node": ["Bonding head", "Bonding tip"], "type": "step", "axis": "xy", "amp": 0.13, "speed": 1.6,
+        "primitive": {"position": [-0.36, 1.25, 0.84], "size": [0.27, 0.32, 0.23]}
+      }
+    },
+    "mold": {
+      "asset": "/assets/mold.glb", "anim": {}, "color": "#687eab", "fallback": "press",
+      "motion": {
+        "node": ["Upper mold", "arm"], "type": "slide", "axis": "y", "amp": -0.38, "speed": 1.1,
+        "primitive": {"position": [-0.58, 1.53, 0.86], "size": [0.65, 0.19, 0.22]}
+      }
+    },
+    "final_test": {
+      "asset": "/assets/final-test.glb", "anim": {}, "color": "#44898e", "fallback": "tester",
+      "motion": {
+        "node": "Test handler head", "type": "slide", "axis": "x", "amp": 0.36, "speed": 1.2,
+        "primitive": {"position": [-0.39, 1.25, 0.88], "size": [0.48, 0.17, 0.22]}
+      }
+    },
+    "shipping": {
+      "asset": "/assets/shipping.glb", "anim": {}, "color": "#3b8a83", "fallback": "crates",
+      "motion": {
+        "node": "box-long", "type": "slide", "axis": "x", "amp": -0.48, "speed": 1.0,
+        "primitive": {"position": [0.82, 0.63, 0.81], "size": [0.53, 0.24, 0.39]}
+      }
+    }
+  },
+  "characters": {
+    "default": { "asset": "/assets/operator.glb", "scale": 1.5, "labelHeight": 1.64, "anim": { "idle": "idle", "walk": "walk", "work": "work", "cheer": "cheer", "error": "error" } }
+  },
+  "tool_routing": {
+    "mcp:mes_query": "equip",
+    "mcp:*": "equip"
+  },
+  "step_routing": {
+    "turn": "receiving",
+    "retrieval": "aoi",
+    "tool": "equip",
+    "thinking": "wire_bond",
+    "answer": "mold",
+    "verify": "final_test",
+    "user_input": "receiving"
+  },
+  "environment": [
+    { "asset": "/assets/cleanroom-shell.glb", "position": [0.35, 0.004, 1.3] },
+    { "asset": "/assets/airlock.glb", "position": [-14.45, 0, -2.98], "fallback": "airlock" },
+    { "asset": "/assets/idle-bay.glb", "position": [14.45, 0, 4.10], "fallback": "idle-bay" }
+  ]
+}

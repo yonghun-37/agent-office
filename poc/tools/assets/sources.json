@@ -1,0 +1,67 @@
+{
+  "factory": {
+    "file": "factory.zip",
+    "sha256": "7e31fb2308e90304672bd15cd18fa9d9f02c03731a8cbc57a8e3e1c181dfb0a7",
+    "title": "Factory Kit 3.0",
+    "author": "Kenney",
+    "url": "https://kenney.nl/assets/factory-kit",
+    "download": "https://opengameart.org/sites/default/files/kenney_factory-kit_3.0.zip",
+    "directory": "Models/GLB format",
+    "license": "License.txt"
+  },
+  "modular": {
+    "file": "modular.zip",
+    "sha256": "f394f7fd9eaf29c9de7e090e55b69926f699841af33b0b116f5cc0088de8a4dc",
+    "title": "Modular Space Kit 1.0",
+    "author": "Kenney",
+    "url": "https://opengameart.org/content/modular-space-kit",
+    "download": "https://opengameart.org/sites/default/files/kenney_modular-space-kit_1.0.zip",
+    "directory": "Models/GLB format",
+    "license": "License.txt"
+  },
+  "station": {
+    "file": "station.zip",
+    "sha256": "215e79bd5415cff93665183390f0343ed9acf87780306331013b78520170c6d8",
+    "title": "Space Station Kit 1.0",
+    "author": "Kenney",
+    "url": "https://kenney-assets.itch.io/space-station-kit",
+    "download": "https://opengameart.org/sites/default/files/kenney_space-station-kit.zip",
+    "directory": "Models/GLB format",
+    "license": "License.txt"
+  },
+  "space": {
+    "file": "space.zip",
+    "sha256": "d5d7cdf2635ed5a43a9187deaf409b6f47484e402321128341d3c3698e9ef4d9",
+    "title": "Space Kit 2.0 · Monorail",
+    "author": "Kenney",
+    "url": "https://kenney.nl/assets/space-kit",
+    "directory": "Models/GLTF format",
+    "license": "License.txt"
+  },
+  "adventurers": {
+    "file": "adventurers.zip",
+    "sha256": "abe48f4763fba0896bab486ee9e6d08ca6b5b3884b9601f235c8847ae94dc479",
+    "title": "KayKit Adventurers 2.0 Free · Rogue_Hooded",
+    "author": "Kay Lousberg",
+    "url": "https://kaylousberg.itch.io/kaykit-adventurers",
+    "directory": "KayKit_Adventurers_2.0_FREE/Characters/gltf",
+    "license": "KayKit_Adventurers_2.0_FREE/License.txt"
+  },
+  "animations": {
+    "file": "animations.zip",
+    "sha256": "65882f31f905ad2e953819648a59287cdeab8f623908d5ef701971d3758be20f",
+    "title": "KayKit Character Animations 1.1 Free · Rig_Medium",
+    "author": "Kay Lousberg",
+    "url": "https://kaylousberg.itch.io/kaykit-character-animations",
+    "directory": "KayKit_Character_Animations_1.1/Animations/gltf/Rig_Medium",
+    "license": "KayKit_Character_Animations_1.1/License.txt"
+  },
+  "airlock": {
+    "file": "cleanroom-airlock-lod2.glb",
+    "sha256": "30bb8800d8c9c49741606152fa9caeae5273dd9a47700325d0ffbe927b0b29a8",
+    "title": "Cleanroom Airlock v1 · LOD2",
+    "author": "tevy",
+    "url": "https://tevy.dev/models/cleanroom-airlock",
+    "download": "https://tevy.dev/models/cleanroom-airlock/v1/lod2.glb"
+  }
+}

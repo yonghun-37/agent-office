@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="theme-color" content="#edf2f5">
+    <title>Agent Office | Back-end line</title>
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="shell topbar-content">
+        <div class="brand">
+          <span class="brand-icon" aria-hidden="true"><i></i><i></i><i></i></span>
+          Agent Office
+        </div>
+        <div id="connection" class="connection" data-state="connecting" role="status">
+          <i aria-hidden="true"></i><span>Connecting</span>
+        </div>
+      </div>
+    </header>
+
+    <main class="shell">
+      <header class="intro">
+        <div>
+          <h1>Back-end line</h1>
+          <p>Follow agent runs through packaging and final test.</p>
+        </div>
+        <p class="line-id"><span>LINE</span> B-01</p>
+      </header>
+
+      <div class="dashboard">
+        <section class="map panel" aria-labelledby="map-title">
+          <header class="panel-heading">
+            <h2 id="map-title">Cleanroom floor</h2>
+            <span id="station-count" class="micro"></span>
+          </header>
+          <div class="map-scroll" role="region" aria-label="Isometric map of the packaging and test line">
+            <div id="viewport">
+              <p id="map-message" role="status">Loading floor map…</p>
+            </div>
+          </div>
+          <footer class="legend" aria-label="Map legend and credits">
+            <span><i class="idle" aria-hidden="true"></i>Idle</span>
+            <span><i class="running" aria-hidden="true"></i>Running</span>
+            <span><i class="waiting" aria-hidden="true"></i>Waiting</span>
+            <span><i class="failed" aria-hidden="true"></i>Failed</span>
+            <a href="./asset-credits.html">Asset credits</a>
+          </footer>
+        </section>
+
+        <aside class="telemetry" aria-label="Line telemetry">
+          <section class="panel metrics" aria-label="Line metrics">
+            <div class="metric">
+              <div class="metric-name">Active lots</div>
+              <output id="active-count">0</output>
+            </div>
+            <div class="metric">
+              <div class="metric-name">Verify yield</div>
+              <output id="yield-count">0 <span>/ 0</span></output>
+              <span class="metric-unit">Passed / executed</span>
+            </div>
+          </section>
+
+          <section class="panel activity" aria-labelledby="activity-title">
+            <header class="panel-heading">
+              <h2 id="activity-title">Event log</h2>
+              <span class="micro">Latest first</span>
+            </header>
+            <ol id="events"></ol>
+            <p id="event-empty">Waiting for the first lot.</p>
+          </section>
+        </aside>
+      </div>
+
+      <section class="process" aria-label="Process sequence">
+        <h2>Process sequence</h2>
+        <ol id="process-stations"></ol>
+      </section>
+    </main>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

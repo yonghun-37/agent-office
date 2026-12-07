@@ -1,0 +1,7 @@
+{
+  "idle": ["General", "Idle_A"],
+  "walk": ["MovementBasic", "Walking_A"],
+  "work": ["Tools", "Working_A"],
+  "cheer": ["Simulation", "Cheering"],
+  "error": ["General", "Hit_A"]
+}

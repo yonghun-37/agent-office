@@ -1,0 +1,216 @@
+import { Vector3 } from 'three';
+import type { OrthographicCamera } from 'three';
+
+const stationFont = '700 11px system-ui, sans-serif';
+const lotFont = '700 10px ui-monospace, monospace';
+const stationHeight = 20;
+const lotHeight = 17;
+const gap = 3;
+const edge = 4;
+const leaderGap = 6;
+const shiftStep = 14;
+
+interface Rect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+export interface MapLabel {
+  text: string;
+  anchor: Vector3;
+  lift: number;
+  bodyRadius: number;
+  narrowOffset: number;
+  color: string;
+  depth: number;
+  x: number;
+  y: number;
+  rect: Rect;
+  body: Rect;
+  placed: boolean;
+}
+
+function sortLabels(labels: MapLabel[], key: 'depth' | 'y') {
+  for (let i = 1; i < labels.length; i++) {
+    const label = labels[i];
+    let j = i;
+    while (j > 0 && labels[j - 1][key] > label[key]) {
+      labels[j] = labels[j - 1];
+      j--;
+    }
+    labels[j] = label;
+  }
+}
+
+function intersects(x: number, y: number, width: number, height: number, other: Rect) {
+  return x < other.x + other.width + gap && x + width + gap > other.x &&
+    y < other.y + other.height + gap && y + height + gap > other.y;
+}
+
+export class MapLabels {
+  private canvas = document.createElement('canvas');
+  private ctx = this.canvas.getContext('2d')!;
+  private projected = new Vector3();
+  private stations: MapLabel[] = [];
+  private lots: MapLabel[] = [];
+  private placed: Rect[] = [];
+  private placedCount = 0;
+  private shifts = [0];
+  private width = 0;
+  private height = 0;
+  private narrow = false;
+
+  constructor(viewport: HTMLElement) {
+    this.canvas.className = 'map-labels';
+    this.canvas.setAttribute('aria-hidden', 'true');
+    viewport.append(this.canvas);
+    this.ctx.textBaseline = 'middle';
+  }
+
+  add(text: string, anchor: Vector3, lift = 0, bodyRadius = 0, narrowOffset = 0) {
+    const lot = bodyRadius > 0;
+    this.ctx.font = lot ? lotFont : stationFont;
+    const width = Math.min(153, Math.ceil(this.ctx.measureText(text).width) + (lot ? 12 : 14));
+    const label: MapLabel = {
+      text, anchor, lift, bodyRadius, narrowOffset, color: '#527384', depth: 0, x: 0, y: 0,
+      rect: { x: 0, y: 0, width, height: lot ? lotHeight : stationHeight },
+      body: { x: 0, y: 0, width: 0, height: 0 }, placed: false,
+    };
+    (lot ? this.lots : this.stations).push(label);
+    return label;
+  }
+
+  remove(label: MapLabel) {
+    const index = this.lots.indexOf(label);
+    if (index !== -1) this.lots.splice(index, 1);
+  }
+
+  resize(width: number, height: number, pixelRatio: number, narrow: boolean) {
+    this.width = width;
+    this.height = height;
+    this.narrow = narrow;
+    this.shifts.length = 1;
+    for (let offset = shiftStep; offset < width + shiftStep; offset += shiftStep) {
+      this.shifts.push(-offset, offset);
+    }
+    this.canvas.width = Math.round(width * pixelRatio);
+    this.canvas.height = Math.round(height * pixelRatio);
+    this.ctx.setTransform(pixelRatio, 0, 0, pixelRatio, 0, 0);
+    this.ctx.textAlign = 'center';
+    this.ctx.textBaseline = 'middle';
+  }
+
+  private project(label: MapLabel, camera: OrthographicCamera) {
+    const point = this.projected.copy(label.anchor);
+    point.y += label.lift;
+    point.project(camera);
+    label.x = (point.x + 1) * this.width / 2 + (this.narrow ? label.narrowOffset : 0);
+    label.y = (1 - point.y) * this.height / 2;
+    label.depth = point.z;
+    if (label.bodyRadius > 0) {
+      point.copy(label.anchor).project(camera);
+      const feet = (1 - point.y) * this.height / 2;
+      const radius = label.bodyRadius * this.width / (camera.right - camera.left);
+      label.body.x = label.x - radius;
+      label.body.y = label.y;
+      label.body.width = radius * 2;
+      label.body.height = feet - label.y;
+    }
+  }
+
+  private place(label: MapLabel, lot: boolean) {
+    const rect = label.rect;
+    const start = Math.min(
+      this.height - rect.height - edge,
+      Math.round(label.y - (lot ? rect.height + leaderGap : rect.height / 2)),
+    );
+    const maxX = this.width - rect.width - edge;
+    const preferredX = Math.max(edge, Math.min(maxX, Math.round(label.x - rect.width / 2)));
+    let best = Infinity;
+    for (let y = start; y >= edge && start - y <= best; y = Math.max(edge, y - 5)) {
+      for (let i = 0; i < this.shifts.length; i++) {
+        const shift = this.shifts[i];
+        if (Math.abs(shift) > shiftStep + best / 0.38) break;
+        const x = Math.max(edge, Math.min(maxX, preferredX + shift));
+        const lateral = Math.abs(x + rect.width / 2 - label.x);
+        const leaderX = Math.max(x + 5, Math.min(x + rect.width - 5, label.x));
+        const cost = lot
+          ? Math.hypot(leaderX - label.x, y + rect.height - label.y) + lateral * 0.38
+          : start - y + lateral * 0.48;
+        if (cost >= best || this.collides(x, y, rect.width, rect.height)) continue;
+        best = cost;
+        rect.x = x;
+        rect.y = y;
+      }
+      if (y === edge) break;
+    }
+    label.placed = best < Infinity;
+    if (label.placed) this.placed[this.placedCount++] = rect;
+  }
+
+  private collides(x: number, y: number, width: number, height: number) {
+    for (let i = 0; i < this.placedCount; i++) {
+      if (intersects(x, y, width, height, this.placed[i])) return true;
+    }
+    for (let i = 0; i < this.lots.length; i++) {
+      if (intersects(x, y, width, height, this.lots[i].body)) return true;
+    }
+    return false;
+  }
+
+  private drawChip(label: MapLabel, lot: boolean) {
+    if (!label.placed) return;
+    const { x, y, width, height } = label.rect;
+    const ctx = this.ctx;
+    ctx.beginPath();
+    ctx.roundRect(x + 0.5, y + 0.5, width - 1, height - 1, lot ? 4 : 3);
+    ctx.fillStyle = lot ? '#183743' : '#f8fcfd';
+    ctx.fill();
+    ctx.strokeStyle = lot ? label.color : '#9eb4c0';
+    ctx.stroke();
+    ctx.fillStyle = lot ? '#f4fffb' : '#203d53';
+    ctx.fillText(label.text, x + width / 2, y + height / 2 + 0.5, width - 10);
+  }
+
+  draw(camera: OrthographicCamera) {
+    const { ctx, stations, lots } = this;
+    ctx.clearRect(0, 0, this.width, this.height);
+    this.placedCount = 0;
+    for (let i = 0; i < lots.length; i++) this.project(lots[i], camera);
+    for (let i = 0; i < stations.length; i++) this.project(stations[i], camera);
+    sortLabels(stations, 'depth');
+    for (let i = 0; i < stations.length; i++) this.place(stations[i], false);
+    const stationCount = this.placedCount;
+    sortLabels(lots, 'depth');
+    let crowded = false;
+    for (let i = 0; i < lots.length; i++) {
+      this.place(lots[i], true);
+      crowded ||= !lots[i].placed;
+    }
+    if (crowded) {
+      // Give labels near the top edge first choice when space above them is limited.
+      this.placedCount = stationCount;
+      sortLabels(lots, 'y');
+      for (let i = 0; i < lots.length; i++) this.place(lots[i], true);
+    }
+
+    ctx.lineWidth = 1;
+    for (let i = 0; i < lots.length; i++) {
+      const lot = lots[i];
+      if (!lot.placed) continue;
+      const rect = lot.rect;
+      ctx.strokeStyle = '#315263';
+      ctx.beginPath();
+      ctx.moveTo(lot.x, lot.y);
+      ctx.lineTo(Math.max(rect.x + 5, Math.min(rect.x + rect.width - 5, lot.x)), rect.y + rect.height);
+      ctx.stroke();
+    }
+
+    ctx.font = stationFont;
+    for (let i = 0; i < stations.length; i++) this.drawChip(stations[i], false);
+    ctx.font = lotFont;
+    for (let i = 0; i < lots.length; i++) this.drawChip(lots[i], true);
+  }
+}

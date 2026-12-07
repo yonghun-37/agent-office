@@ -1,0 +1,192 @@
+import asyncio
+import json
+from collections import deque
+from datetime import datetime
+from pathlib import Path
+from typing import Annotated, Literal
+from uuid import uuid4
+
+from fastapi import FastAPI, Header, HTTPException
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import StreamingResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StringConstraints, field_validator
+
+Identifier = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=128)]
+TERMINAL = {"succeeded", "failed", "cancelled"}
+Label = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=160)]
+
+
+class Event(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    schema_version: Literal[1]
+    event_id: Identifier
+    session_id: Identifier
+    run_id: Identifier
+    step_id: Identifier
+    parent_step_id: Identifier | None = None
+    seq: Annotated[int, Field(ge=0)] | None = None
+    agent_id: Identifier
+    step_type: Literal["turn", "thinking", "retrieval", "tool", "answer", "verify", "user_input"]
+    status: Literal["started", "running", "waiting", "succeeded", "failed", "cancelled"]
+    tool_name: Identifier | None = None
+    tool_call_id: Identifier | None = None
+    label: Label | None = None
+    occurred_at: AwareDatetime
+
+    @field_validator("schema_version", mode="before")
+    @classmethod
+    def integer_version(cls, value):
+        if type(value) is not int:
+            raise ValueError("schema_version must be an integer")
+        return value
+
+    @field_validator("occurred_at", mode="before")
+    @classmethod
+    def parse_timestamp(cls, value):
+        if isinstance(value, datetime):
+            return value
+        if isinstance(value, str):
+            return datetime.fromisoformat(value)
+        raise ValueError("occurred_at must be an ISO 8601 timestamp")
+
+
+def frame(kind, payload, cursor=None):
+    event_id = f"id: {cursor}\n" if cursor is not None else ""
+    return f"{event_id}event: {kind}\ndata: {json.dumps(payload, separators=(',', ':'))}\n\n"
+
+
+class EventStore:
+    """All accesses run on one asyncio event loop, with no awaits during mutation."""
+
+    def __init__(self, replay_size=512):
+        self.epoch = uuid4().hex
+        self.index = 0
+        self.ring = deque(maxlen=replay_size)
+        self.by_event = {}
+        self.runs = {}
+        self.changed = asyncio.Event()
+
+    @property
+    def cursor(self):
+        return f"{self.epoch}:{self.index}"
+
+    def append(self, event: Event):
+        if event.event_id in self.by_event:
+            return self.by_event[event.event_id]
+
+        run = self.runs.setdefault(event.run_id, {
+            "run_id": event.run_id, "session_id": event.session_id, "agent_id": event.agent_id,
+            "seq": 0, "steps": {}, "open_tools": set(), "parallel_tools": False,
+        })
+        if (run["session_id"], run["agent_id"]) != (event.session_id, event.agent_id):
+            raise HTTPException(409, "run_id already belongs to another session or agent")
+
+        run["seq"] += 1
+        record = event.model_dump(mode="json")
+        record["seq"] = run["seq"]
+        run["steps"][event.step_id] = record
+        if event.step_type == "tool":
+            open_tools = run["open_tools"]
+            if event.status in TERMINAL:
+                open_tools.discard(event.step_id)
+            else:
+                open_tools.add(event.step_id)
+            run["parallel_tools"] = bool(open_tools) and (run["parallel_tools"] or len(open_tools) > 1)
+
+        self.by_event[event.event_id] = record
+        self.index += 1
+        self.ring.append((self.index, record))
+        self.changed.set()
+        self.changed = asyncio.Event()
+        return record
+
+    def snapshot(self):
+        return {
+            "runs": [
+                {
+                    "run_id": run["run_id"], "session_id": run["session_id"],
+                    "agent_id": run["agent_id"], "seq": run["seq"],
+                    "parallel_tools": run["parallel_tools"], "steps": list(run["steps"].values()),
+                }
+                for run in self.runs.values()
+            ],
+            "recent": [record for _, record in list(self.ring)[-16:]],
+        }
+
+    def can_replay(self, index):
+        oldest = self.ring[0][0] if self.ring else self.index + 1
+        return oldest - 1 <= index <= self.index
+
+    def read_cursor(self, last_id):
+        if last_id and last_id.startswith(f"{self.epoch}:"):
+            try:
+                index = int(last_id.split(":", 1)[1])
+            except ValueError:
+                return None
+            if self.can_replay(index):
+                return index
+        return None
+
+    async def stream(self, last_id):
+        index = self.read_cursor(last_id)
+        snapshot_index = self.index
+        # A reconnect receives current state immediately, then catch-up frames for its prior cursor.
+        yield frame("snapshot", self.snapshot(), self.cursor if index is None else None)
+        if index is None:
+            index = snapshot_index
+
+        while True:
+            if not self.can_replay(index):
+                index = self.index
+                yield frame("snapshot", self.snapshot(), self.cursor)
+                continue
+
+            if index < self.index:
+                pending = [(number, record) for number, record in self.ring if number > index]
+                for index, record in pending:
+                    yield frame(
+                        "delta", {"event": record, "replay": index <= snapshot_index},
+                        f"{self.epoch}:{index}",
+                    )
+                continue
+
+            try:
+                await asyncio.wait_for(self.changed.wait(), timeout=15)
+            except asyncio.TimeoutError:
+                yield ": keepalive\n\n"
+
+
+app = FastAPI(title="Agent Office Collector")
+app.add_middleware(
+    CORSMiddleware,
+    allow_origin_regex=r"http://(localhost|127\.0\.0\.1):\d+",
+    allow_methods=["GET", "POST"],
+    allow_headers=["Content-Type", "Last-Event-ID"],
+)
+store = EventStore()
+
+
+@app.get("/healthz")
+async def health():
+    return {"ok": True}
+
+
+@app.post("/events")
+async def post_event(event: Event):
+    return store.append(event)
+
+
+@app.get("/stream")
+async def stream(last_event_id: Annotated[str | None, Header()] = None):
+    return StreamingResponse(
+        store.stream(last_event_id),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
+
+
+dist = Path(__file__).resolve().parents[1] / "web" / "dist"
+if dist.is_dir():
+    app.mount("/", StaticFiles(directory=dist, html=True), name="web")
