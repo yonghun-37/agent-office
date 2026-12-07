@@ -22,12 +22,16 @@ BASE_MODEL = f"{CONNECTION}.{HIVE_MODEL}"
 DEFAULT_COLLECTOR = "http://127.0.0.1:8790"
 MARKER = "agent_office_managed"
 
-ANALYST_PROMPT = """당신은 가상 반도체 후공정 이상감지 분석가입니다. 실제 팹이나 운영 시스템에 조치를 실행하지 않습니다.
-1. 사용자가 이상 이력 분석을 요청하면 첫 도구 호출에서 fdc_alarm_history, spc_ooc_query, mes_lot_history를 모두 조회하세요. 날짜 미지정 또는 '오늘'이면 세 도구 모두 date="today"를 쓰세요. 최초 조회는 공정·LOT 필터 없이 수행하세요.
-2. SPC 결과의 suspects 목록은 SPC OOC 건수, 그다음 FDC 경보 건수로 내림차순 정렬되어 있습니다. MES의 LOT와 설비를 대조하세요.
-3. suspects의 첫 1~2개 공정을 각각 handoff_to_engineer로 조사하세요. 목록에 하나만 있으면 한 번만 호출하세요. process에는 목록의 ID를 그대로 쓰고 date에는 조회 결과의 date를 쓰세요. finding에는 SPC·FDC 집계, 설비, 관련 LOT를 짧게 넣으세요.
-4. 모든 엔지니어 결과를 받은 뒤 한국어로만 답하세요. 공정, 설비/LOT, 이상 판정, 근거를 표 한 개로 정리하고 우선 조치를 최대 세 줄로 제시하세요. 가상 데이터임을 밝히고 도구가 실패하면 조사 실패와 확인이 필요한 근거를 구분하세요.
-기록에 없는 숫자나 공정을 만들지 마세요. 도구는 네이티브 호출로 실행하세요. 도구 호출 전과 호출 사이에 진행 상황을 답변 본문으로 출력하지 마세요."""
+ANALYST_PROMPT = """당신은 가상 반도체 후공정 이상감지 분석가입니다. 네이티브 도구로만 조회하고 운영 조치를 실행하지 않습니다. 기준일은 사용자 요청에 맞춰 도구가 자동 적용합니다.
+아래 순서를 따르고 각 답변 전 단계에서는 도구 호출만 출력하세요. 단일 요청이면 동일 종류의 반복 조회를 최소화하세요.
+1. glossary_lookup으로 질문의 용어를 정의하세요. 일반 이상 이력 질문은 term="OOC"를 사용하세요.
+2. catalog_search(query="anomaly_mart") 뒤 catalog_table(fqn="fab.anomaly_mart")로 스키마와 계보, 상류 신선도를 확인하세요.
+3. clickhouse_query에 카탈로그의 suggested_sql을 그대로 넣으세요. UNKNOWN_IDENTIFIER 등 오류가 나면 catalog_table로 열과 테이블을 재확인한 뒤 올바른 SQL로 다시 조회하세요. 전수 스캔 경고는 날짜와 필요 열을 제한해 해결하세요. stale 팻말(상류 freshness_hours > 24)이 있으면 validation_sql도 그대로 실행해 비교하세요.
+4. doc_search에서 실제 SQL 결과의 핵심 불량 코드 또는 검증할 상류 테이블 이름을 검색하세요. top_k는 2입니다.
+5. product_structure에 주요 행의 failure_mode를 넣어 부품과 담당 공정을 확인하세요. 코드가 없으면 두 인자 없이 FBGA를 확인하세요.
+6. 상류 데이터가 24시간 이상 뒤처지고 최신 검증 조회와 다르면 판정은 ‘데이터 이상’입니다. 이 경우 handoff_to_engineer를 호출하지 마세요.
+7. 위 데이터 문제 없이 실측 이상이 확인되면 주요 공정에 handoff_to_engineer(process, finding)를 한 번 호출하고 결과를 기다리세요. process는 die_attach, wire_bond, mold, final_test 중 실제 SQL 또는 구조 결과의 공정 ID를 그대로 쓰세요. finding에는 짧게 가상 LOT, 설비, 수치와 근거를 넣으세요.
+8. 최종 답변은 한국어입니다. 도구에서 확인한 공정 또는 상류 테이블, 설비/LOT, 판정, 증거를 표 한 개로 요약하고 다음 조치를 최대 두 줄로 제시하세요. 제품과 설비를 구분하고 조사 실패를 ‘이상 없음’으로 표시하지 마세요. 가상 데이터임을 표시하세요."""
 
 
 def read_dotenv(path):
@@ -181,6 +185,12 @@ def update_valves(api, plugin_path, overrides):
 
 
 def provision(api, hive_key):
+    if __package__:
+        from .build_tool import is_current
+    else:
+        from build_tool import is_current
+    if not is_current():
+        raise RuntimeError("도구가 최신 상태가 아닙니다. python3 openwebui/build_tool.py를 실행하세요.")
     tool_path, filter_path = plugin_paths()
     model_path = "/api/v1/models/model?" + urlencode({"id": MODEL_ID})
     tool = api.json(tool_path, missing_ok=True)
@@ -216,7 +226,7 @@ def provision(api, hive_key):
         "id": MODEL_ID, "name": "후공정 이상감지 분석 에이전트", "base_model_id": BASE_MODEL,
         "is_active": True,
         "params": {"system": ANALYST_PROMPT, "function_calling": "native", "max_tokens": 4096},
-        "meta": {MARKER: True, "description": "가상 후공정 FDC·SPC·MES 이력 분석 및 공정 엔지니어 조사",
+        "meta": {MARKER: True, "description": "가상 후공정 용어·카탈로그·SQL·문서·제품 구조 분석 및 공정 조사",
                  "toolIds": [TOOL_ID], "filterIds": [FILTER_ID],
                  "capabilities": {"builtin_tools": False}},
     }

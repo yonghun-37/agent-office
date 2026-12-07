@@ -187,15 +187,6 @@ export class Asset {
     this.play(state);
   }
 
-  hasAnimation(state: string) {
-    const name = this.spec.anim?.[state];
-    return name !== undefined && this.clips.has(name);
-  }
-
-  isPlayingOnce(state: string) {
-    return this.state === state && this.action?.loop === THREE.LoopOnce && this.action.isRunning();
-  }
-
   private play(state: string) {
     this.action?.stop();
     const name = this.spec.anim?.[state];

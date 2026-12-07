@@ -1,6 +1,10 @@
-import type { AnalysisReport, Handoff, Lot, Manifest, Role, Routing, Snapshot, Status, StepEvent } from './types';
+import type { AnalysisReport, Handoff, Lot, Manifest, Role, Routing, Snapshot, Status, StepEvent, ToolKind } from './types';
 
 const terminal = new Set<Status>(['succeeded', 'failed', 'cancelled']);
+const toolStages: Record<ToolKind, number> = {
+  glossary: 1, catalog: 2, sql: 3, rag: 4, structure: 5, handoff: 7,
+};
+const legacyStage = { glossary: 1, catalog: 2, terminal: 3, library: 4, structure: 5 };
 
 interface Run {
   lastSeq: number;
@@ -12,21 +16,49 @@ interface Run {
   finding?: StepEvent;
 }
 
-function toolRouter(routing: Routing) {
-  const patterns = Object.entries(routing.tool_routing)
+export function stageOf(event: StepEvent, zone?: string): number | undefined {
+  if (event.stage != null) return event.stage;
+  if (event.tool_kind) return toolStages[event.tool_kind];
+  switch (event.step_type) {
+    case 'turn': return event.status === 'succeeded' ? 8 : !terminal.has(event.status) ? 1 : undefined;
+    case 'retrieval': return 4;
+    case 'thinking': return 6;
+    case 'handoff': return 7;
+    case 'report':
+    case 'answer': return 8;
+    case 'user_input': return 1;
+    case 'verify': return 6;
+    case 'tool': return zone && Object.hasOwn(legacyStage, zone)
+      ? legacyStage[zone as keyof typeof legacyStage] : undefined;
+  }
+}
+
+export function displayRun(runId: string, parent?: string | null, bay?: string) {
+  const root = parent ?? runId;
+  const short = /^LOT-[\w-]{5,}$/i.test(root) ? root.slice(0, 8) :
+    root.length > 13 ? `${root.slice(0, 8)}…${root.slice(-3)}` : root;
+  return parent && bay ? `${short} › ${bay}` : short;
+}
+
+function nameRouter(routes: Record<string, string>) {
+  const patterns = Object.entries(routes)
     .filter(([pattern]) => pattern.includes('*'))
     .map(([pattern, zone]) => {
       const escaped = pattern.split('*').map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
       return { pattern: new RegExp(`^${escaped.join('.*')}$`), zone };
     });
+  return (name: string) => Object.hasOwn(routes, name) ? routes[name] :
+    patterns.find(({ pattern }) => pattern.test(name))?.zone;
+}
+
+function toolRouter(routing: Routing) {
+  const override = nameRouter(routing.tool_routing);
+  const legacy = nameRouter(routing.legacy_tool_routing ?? {});
   return (event: StepEvent) => {
-    const name = event.tool_name;
-    if (event.step_type === 'tool' && name) {
-      if (Object.hasOwn(routing.tool_routing, name)) return routing.tool_routing[name];
-      const match = patterns.find(({ pattern }) => pattern.test(name));
-      if (match) return match.zone;
-    }
-    return routing.step_routing[event.step_type];
+    const name = ['tool', 'retrieval', 'handoff'].includes(event.step_type) ? event.tool_name : null;
+    return (name ? override(name) : undefined) ??
+      (event.tool_kind ? routing.tool_kind_routing?.[event.tool_kind] : undefined) ??
+      (name ? legacy(name) : undefined) ?? routing.step_routing[event.step_type];
   };
 }
 
@@ -41,6 +73,14 @@ function storeStep(run: Run, event: StepEvent) {
     run.finding = event;
   }
   const previous = run.steps.get(event.step_id);
+  if (previous) event = {
+    ...event,
+    tool_name: event.tool_name ?? previous.tool_name,
+    tool_kind: event.tool_kind ?? previous.tool_kind,
+    artifact: event.artifact ?? previous.artifact,
+    stage: event.stage ?? previous.stage,
+    label: event.label ?? previous.label,
+  };
   if (previous && event.step_type === 'handoff') {
     event = { ...event, target_zone: event.target_zone ?? previous.target_zone };
   }
@@ -111,8 +151,8 @@ export class OfficeState {
       const source = this.routing.roles?.engineer?.station ?? 'target_zone';
       return event[source] ?? run?.zone ?? 'receiving';
     }
-    if (role === 'analyst' && this.analystRoute) return this.analystRoute(event) ?? 'desk';
-    if (event.step_type === 'turn' && event.status === 'succeeded') return 'shipping';
+    if (role === 'analyst' && this.analystRoute) return this.analystRoute(event) ?? this.lineRoute(event) ?? 'desk';
+    if (!this.routing.tool_kind_routing && event.step_type === 'turn' && event.status === 'succeeded') return 'shipping';
     return this.lineRoute(event) ?? 'receiving';
   }
 
@@ -123,16 +163,21 @@ export class OfficeState {
       if (engineers && !this.validZone(run.zone)) continue;
       const { focus, closed } = projectRun(run);
       if (!focus) continue;
-      const batchAtEquipment = !closed && run.parallelTools && !run.role;
+      const batchAtEquipment = !closed && run.parallelTools && !run.role && !this.routing.tool_kind_routing;
+      const priorAction = !engineers && !closed && focus.step_type === 'thinking' && !focus.summary
+        ? [...run.steps.values()].findLast((step) => step.step_type !== 'thinking' && step.step_type !== 'turn')
+        : undefined;
+      const keepInside = priorAction && this.route(priorAction) === 'terminal';
       const lot: Lot = {
         runId,
         agentId: focus.agent_id,
-        zone: batchAtEquipment ? this.routing.step_routing.tool ?? 'equip' : this.route(focus),
+        zone: batchAtEquipment ? this.routing.step_routing.tool ?? 'equip' :
+          keepInside ? 'terminal' : this.route(focus),
         status: focus.status,
         active: !closed,
         complete: closed?.status === 'succeeded',
       };
-      if (run.role) Object.assign(lot, { role: run.role, focus });
+      Object.assign(lot, { role: run.role, focus });
       if (run.parentRunId) lot.parentRunId = run.parentRunId;
       lots.push(lot);
     }
@@ -149,6 +194,61 @@ export class OfficeState {
 
   finding(runId: string) {
     return this.runs.get(runId)?.finding;
+  }
+
+  evidence(runId: string) {
+    const steps = [...(this.runs.get(runId)?.steps.values() ?? [])];
+    return steps.filter((step) => step.artifact).sort((a, b) => b.seq - a.seq);
+  }
+
+  routeCard(runId?: string) {
+    const visits = Array<number>(8).fill(0);
+    const run = runId ? this.runs.get(runId) : undefined;
+    let previous: number | undefined;
+    let current: number | undefined;
+    if (run) {
+      const { focus, closed } = projectRun(run);
+      const steps = [...run.steps.values()];
+      const stages = steps.map((step) => step.step_type === 'turn' ? 1 : stageOf(step, this.route(step)));
+      const finalStage = closed?.step_type === 'turn' ? stageOf(closed) : undefined;
+      if (finalStage === 8) stages.push(finalStage);
+      for (const stage of stages) if (stage !== undefined && stage !== previous) {
+        visits[stage - 1]++;
+        previous = stage;
+      }
+      if (!closed && focus) current = stageOf(focus, this.route(focus));
+    }
+    return visits.map((count, index) => ({ stage: index + 1, visits: count, current: current === index + 1 }));
+  }
+
+  metrics(runId?: string) {
+    const result = { calls: 0, entries: 0, investigated: 0, confirmed: 0, dataIssue: 0 };
+    if (!runId) return result;
+    for (const [id, run] of this.runs) {
+      const parent = id === runId;
+      if (!parent && run.parentRunId !== runId) continue;
+      const calls = new Set<string>();
+      let inside = false;
+      for (const step of run.steps.values()) {
+        if (step.step_type === 'tool' || (step.step_type === 'handoff' && step.tool_name)) {
+          calls.add(step.tool_call_id ?? step.step_id);
+        }
+        if (parent && (step.step_type === 'tool' || step.step_type === 'retrieval' ||
+            step.step_type === 'handoff' || step.step_type === 'answer')) {
+          const sql = this.route(step) === 'terminal';
+          if (sql && !inside) result.entries++;
+          inside = sql;
+        }
+        if (parent && step.artifact?.kind === 'verdict' &&
+            step.artifact.title === '데이터 이상' && step.status === 'succeeded') result.dataIssue = 1;
+      }
+      result.calls += calls.size;
+    }
+    result.investigated = new Set(this.handoffs().filter((handoff) => handoff.runId === runId)
+      .map((handoff) => handoff.zone)).size;
+    result.confirmed = new Set(this.reports().filter((report) => report.runId === runId && report.confirmed)
+      .map((report) => report.zone)).size;
+    return result;
   }
 
   handoffs(): Handoff[] {

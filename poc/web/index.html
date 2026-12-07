@@ -1,92 +1,86 @@
 <!doctype html>
-<html lang="en">
+<html lang="ko">
   <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <meta name="theme-color" content="#edf2f5">
-    <title>Agent Office | 이상감지 이력 분석</title>
+    <meta name="theme-color" content="#102a32">
+    <title>Agent Office | 후공정 이상 분석</title>
   </head>
   <body>
     <header class="topbar">
       <div class="shell topbar-content">
-        <div class="brand">
-          <span class="brand-icon" aria-hidden="true"><i></i><i></i><i></i></span>
-          Agent Office
-        </div>
-        <div id="connection" class="connection" data-state="connecting" role="status">
-          <i aria-hidden="true"></i><span>Connecting</span>
-        </div>
+        <div class="brand"><i class="brand-icon" aria-hidden="true"></i><span>Agent Office</span></div>
+        <div id="connection" class="connection" data-state="connecting" role="status"><i></i><span>수집기 연결 중</span></div>
       </div>
     </header>
-
     <main class="shell">
       <header class="intro">
-        <div>
-          <h1 id="page-title">Back-end line</h1>
-          <p id="scenario-title">Follow agent runs through packaging and final test.</p>
-        </div>
-        <p class="line-id"><span>LINE</span> B-01</p>
+        <h1>후공정 이상 분석</h1>
+        <span class="lot-id" id="lot-id">LOT 대기</span>
       </header>
+      <section class="route" aria-labelledby="route-title">
+        <div class="route-head">
+          <h2 id="route-title">Route card</h2>
+          <p>LOT 조사 경로</p>
+        </div>
+        <ol id="route-stages"></ol>
+      </section>
 
       <div class="dashboard">
-        <section class="map panel" aria-labelledby="map-title">
-          <header class="panel-heading">
-            <h2 id="map-title">Cleanroom floor</h2>
-            <span id="station-count" class="micro"></span>
-          </header>
-          <div class="map-scroll" role="region" aria-label="Isometric map of the analysis room, packaging and test line">
-            <div id="viewport">
-              <p id="map-message" role="status">Loading floor map…</p>
+        <div class="floor-column">
+          <section class="map" aria-labelledby="map-title">
+            <header class="map-heading">
+              <h2 id="map-title">분석실 · 클린룸</h2>
+              <div class="room-key"><span>Analysis office</span><span>Cleanroom</span></div>
+            </header>
+            <div class="map-scroll" role="region" aria-label="분석실, 에어샤워와 클린룸 3D 지도" tabindex="0">
+              <div id="viewport">
+                <p id="map-message" role="status">현장 지도 불러오는 중…</p>
+              </div>
             </div>
-          </div>
-          <footer class="legend" aria-label="Map legend and credits">
-            <span><i class="idle" aria-hidden="true"></i>Idle</span>
-            <span><i class="running" aria-hidden="true"></i>Running</span>
-            <span><i class="waiting" aria-hidden="true"></i>Waiting</span>
-            <span><i class="failed" aria-hidden="true"></i>Failed</span>
-            <a href="./asset-credits.html">Asset credits</a>
-          </footer>
-        </section>
+            <footer class="map-footer">
+              <div class="key"><span>조사 중</span><span>경고</span><span>오류 / 혐의</span></div>
+              <a href="./asset-credits.html">3D 에셋 출처</a>
+            </footer>
+          </section>
 
-        <aside class="telemetry" aria-label="Line telemetry">
-          <section class="panel metrics" aria-label="Line metrics">
-            <div class="metric">
-              <div class="metric-name">Active lots</div>
-              <output id="active-count">0</output>
+          <section class="evidence" aria-labelledby="evidence-title" aria-live="polite">
+            <header class="panel-heading">
+              <h2 id="evidence-title">Evidence board</h2>
+              <span id="evidence-zone"></span>
+            </header>
+            <p id="retry-note" class="retry-note" hidden></p>
+            <div id="evidence-content"><p class="empty">LOT이 들어오면 최신 조사 근거를 표시합니다.</p></div>
+          </section>
+        </div>
+
+        <aside class="telemetry" aria-label="조사 진행 정보">
+          <section class="metrics" aria-labelledby="metrics-title">
+            <h2 id="metrics-title">조사 현황</h2>
+            <div class="metrics-major">
+              <div><span>조사 공정</span><output id="metric-investigated">0</output></div>
+              <div><span>이상 확인</span><output id="metric-confirmed">0</output></div>
+              <div><span>데이터 이상</span><output id="metric-dataIssue">0</output></div>
             </div>
-            <div class="metric">
-              <div class="metric-name">Verify yield</div>
-              <output id="yield-count">0 <span>/ 0</span></output>
-              <span class="metric-unit">Passed / executed</span>
+            <div class="metrics-minor">
+              <div><span>도구 호출</span><output id="metric-calls">0</output></div>
+              <div><span>클린룸 입실</span><output id="metric-entries">0</output></div>
             </div>
           </section>
 
-          <section class="panel reports" aria-labelledby="reports-title" lang="ko">
-            <header class="panel-heading">
-              <h2 id="reports-title">분석 리포트</h2>
-              <span class="micro" id="report-count"></span>
-            </header>
-            <ol id="reports" aria-live="polite"></ol>
-            <p id="report-empty">공정 조사 결과를 기다리는 중입니다.</p>
+          <section class="reports" aria-labelledby="reports-title">
+            <header class="panel-heading"><h2 id="reports-title">공정 리포트</h2><span id="report-count"></span></header>
+            <ol id="reports"></ol>
+            <p id="report-empty" class="empty">공정 조사 결과 대기</p>
           </section>
-
-          <section class="panel activity" aria-labelledby="activity-title">
-            <header class="panel-heading">
-              <h2 id="activity-title">Event log</h2>
-              <span class="micro">Latest first</span>
-            </header>
+          <section class="activity" aria-labelledby="activity-title">
+            <header class="panel-heading"><h2 id="activity-title">이벤트 로그</h2></header>
             <ol id="events"></ol>
-            <p id="event-empty">Waiting for the first lot.</p>
+            <p id="event-empty" class="empty">수집한 이벤트가 없습니다.</p>
           </section>
         </aside>
       </div>
-
-      <section class="process" aria-label="Process sequence">
-        <h2>Process sequence</h2>
-        <ol id="process-stations"></ol>
-      </section>
     </main>
-
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

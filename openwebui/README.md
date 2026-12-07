@@ -1,16 +1,16 @@
 # Open WebUI 후공정 이상감지 분석 에이전트
 
-Open WebUI v0.13.4의 커스텀 모델이 Hive의 DeepSeek를 호출합니다. 분석가가 FDC·SPC·MES 도구를 조회하고 조사 공정을 선정합니다. 인계마다 별도 모델 호출이 공정별 증거 도구를 선택하고 판정합니다. FDC, SPC, MES 및 공정 증거는 같은 날짜로 재현되는 가상 데이터입니다.
+Open WebUI v0.13.4의 커스텀 모델이 Hive의 DeepSeek를 호출합니다. 분석가는 용어와 데이터 카탈로그를 확인하고 ClickHouse를 조회합니다. 문서와 FBGA 구조를 대조해 실측 이상이 있는 공정에 조사를 인계합니다. 상류 정보가 지연되어 최신 실측과 집계가 다르면 데이터 이상으로 보고합니다.
 
 ```mermaid
 flowchart LR
     U["Open WebUI 채팅"] --> A["후공정 이상감지 분석 에이전트"]
     A <-->|"Chat Completions"| H["Hive · DeepSeek Flash"]
     A --> T["네이티브 Python 도구"]
-    T --> D["가상 FDC · SPC · MES"]
+    T --> D["가상 용어 · 카탈로그 · SQL · 문서 · BOM"]
     T --> E["배정 공정 엔지니어"]
     E <-->|"Chat Completions"| H
-    E --> S["설비 로그 · 레시피 변경 · SPC 추세"]
+    E --> D
     A --> F["모델 전용 Filter"]
     F -->|"POST /events"| C["Agent Office 수집기"]
     T -->|"POST /events"| C
@@ -19,14 +19,27 @@ flowchart LR
 
 | 파일 | 역할 |
 | --- | --- |
-| [tools/backend_anomaly_tools.py](tools/backend_anomaly_tools.py) | 공개 조회 3종, 공정 인계, 엔지니어의 세 가지 증거 도구 및 Hive 조사 루프 |
-| [functions/agent_office_filter.py](functions/agent_office_filter.py) | 턴 입구, 첫 추론 및 답변 청크, 턴 종료 계측 |
-| [provision.py](provision.py) | 고정 ID로 OpenAI 연결, 도구, 필터, Native 커스텀 모델 등록 |
-| [e2e.py](e2e.py) | 실제 채팅 생성, 모델 실행, 답변 출력, 같은 LOT의 SSE 단계 검증 |
-| [tests/test_integration.py](tests/test_integration.py) | 가상 데이터, LOT 식별자, 필터 단계, 연결 추가 검증 |
-| [../scripts/run-live.sh](../scripts/run-live.sh) | 지정된 로컬 포트에 수집기와 웹 빌드본 실행 |
+| [build_tool.py](build_tool.py), [도구 템플릿](tools/backend_anomaly_tools.template.py) | 공통 가상 데이터 모듈과 도구 로직으로 [단일 설치 파일](tools/backend_anomaly_tools.py) 생성 |
+| [functions/agent_office_filter.py](functions/agent_office_filter.py) | 요청의 기준일, 턴 시작과 종료, 답변 단계 및 데이터 이상 판정 계측 |
+| [provision.py](provision.py) | 전용 ID로 연결, 도구, 모델 전용 필터, Native 커스텀 모델 등록 |
+| [e2e.py](e2e.py) | 실제 채팅 실행, 답변 확인, 동일 LOT의 SSE 근거와 판정 검증 |
+| [tests/test_integration.py](tests/test_integration.py) | 생성물 일치 여부, 도구 이벤트, 엔지니어 유효성 검증, 연결 및 필터 확인 |
 
-가상 데이터의 기준일은 한국 시간입니다. 매일 실제 원인 역할을 하는 공정은 한 곳이며, 날짜에 따라 일시 센서 경보가 있는 공정도 나타납니다. 조사 대상은 매니페스트에 있는 `wire_bond`, `mold`, `final_test`입니다. 화면 리포트에는 모델 판정과 가상 설비·LOT 근거만 공개합니다. 상세 리포트는 채팅에 제공됩니다.
+## 도구와 시나리오
+
+| 도구 | 확인할 내용 | `tool_kind` |
+| --- | --- | --- |
+| `glossary_lookup(term)` | 업무 용어 정의, 표준 코드와 관련 열 | `glossary` |
+| `catalog_search(query)` | OpenMetadata 테이블 후보 | `catalog` |
+| `catalog_table(fqn)` | 스키마, 소유자, 계보, 적재 신선도, SQL 예시 | `catalog` |
+| `clickhouse_query(sql)` | 최대 20행의 가상 결과와 스캔량, 조회 시간 또는 오류 | `sql` |
+| `doc_search(query, top_k=5)` | 장비 매뉴얼, 4M 변경 기록, 과거 보고서와 SOP | `rag` |
+| `product_structure(failure_mode=None, component=None)` | FBGA BOM, 실패 모드와 담당 공정 연결 | `structure` |
+| `handoff_to_engineer(process, finding)` | 공정별 SQL·문서 조사와 검증된 리포트 | `handoff` |
+
+기준일은 사용자 메시지의 `YYYY-MM-DD` 또는 한국 시간의 오늘입니다. 같은 날이면 시뮬레이터 기본 모드와 같은 가상 사례를 사용합니다. 날짜별로 본드 리프트, EMC 보이드, 검사 소켓 마모, DAF 박리, FDC 상류 적재 지연이 순환합니다. 연관 공정 ID는 `wire_bond`, `mold`, `final_test`, `die_attach`입니다.
+
+엔지니어 SQL은 배정 공정의 테이블과 행만 조회하고, 문서는 해당 공정으로 제한합니다. Hive가 JSON 객체 응답 옵션을 거절하면 엄격한 JSON 파싱으로 전환합니다. 판정, 제목 또는 근거가 유효하지 않으면 최대 두 번 더 요청하고 SSE에 재시도 상태를 기록합니다. 검증에 실패하면 채팅에 조사 실패를 반환합니다. 엔지니어가 작성한 제목과 본문은 채팅에만 제공합니다. 화면 리포트에는 판정과 가상 설비·LOT·문서 식별자, 관리 상한과 초과 건수가 표시됩니다. 화면은 도구별 `tool_kind`, `artifact`, 선택적인 `stage`로 같은 흐름을 표시합니다. 실제 도구 이벤트 예제는 [연동 가이드](../poc/docs/INTEGRATION_GUIDE.md)를 참고합니다.
 
 ## 준비와 등록
 
@@ -36,6 +49,8 @@ flowchart LR
 4. 저장소 루트에서 아래 명령으로 등록합니다. 동일 명령을 재실행하면 이 연동의 고정 ID에 대해 설정을 적용합니다.
 
 ```bash
+python3 openwebui/build_tool.py
+python3 openwebui/build_tool.py --check
 python3 openwebui/provision.py --dry-run
 python3 openwebui/provision.py
 ```
@@ -44,7 +59,7 @@ python3 openwebui/provision.py
 
 ## 채팅에서 실행
 
-`poc` 의존성은 [PoC README](../poc/README.md#실행)를 따라 설치합니다. 웹을 빌드한 다음 운영 포트에서 수집기를 시작합니다. 해당 포트에 데모 수집기가 있으면 운영자가 교체할 때까지 데모를 유지합니다.
+`poc` 의존성은 [PoC README](../poc/README.md#실행)를 따라 설치합니다. 운영 수집기가 없는 별도 설치에서는 웹을 빌드한 후 다음 명령으로 시작할 수 있습니다.
 
 ```bash
 npm --prefix poc/web run build
@@ -62,21 +77,24 @@ scripts/run-live.sh 8790
 | `HIVE_BASE_URL` | 도구 | Hive Chat Completions 기본 주소 |
 | `HIVE_API_KEY` | 도구 | 관리자용 암호 입력 필드. 등록 시 런타임 키를 설정합니다. |
 | `ENGINEER_MODEL` | 도구 | `deepseek-ai/deepseek-v4.1-flash-1017` |
-| `TOOL_LATENCY_SCALE` | 도구 | `1.0`. 조회당 0.8~2.5초를 곱합니다. |
+| `TOOL_LATENCY_SCALE` | 도구 | `1.0`. 도구 종류별 지연과 SQL 스캔량에 따른 지연에 곱합니다. |
 
 ## 실환경 검증
 
-별도 터미널에서 아래 명령을 실행합니다. `--temporary-collector`는 등록된 두 구성 요소의 수집기 주소를 테스트 중에 바꾸고 종료 시 이전 Valves를 복원합니다.
+운영 수집기 8790과 데모 8791은 그대로 두고, 별도 수집기에서 검증합니다. 아래 첫 명령을 실행한 터미널은 테스트가 끝나면 Ctrl+C로 종료합니다.
 
 ```bash
-scripts/run-live.sh 8811
+poc/.venv/bin/python -m uvicorn collector.app:app --app-dir poc --host 127.0.0.1 --port 8821
 ```
 
 ```bash
-python3 openwebui/e2e.py --collector-url http://127.0.0.1:8811 --temporary-collector
+python3 openwebui/e2e.py --collector-url http://127.0.0.1:8821 --temporary-collector \
+  --scenario bond_lift --scenario stale_data
 ```
 
-테스트는 채팅을 생성하고 `chat_id`와 응답 `id`를 보내 Open WebUI가 등록된 도구를 실행하게 합니다. v0.13.4의 채팅 이벤트 경로에서는 채팅 API에 공개되는 답변 증분을 출력합니다. 서버에 응답 스트림 저장소가 없으면 API에는 저장된 최종 본문이 도착합니다. Office SSE는 턴 시작·종료, 이력 조회, 인계, 자식 조사와 리포트를 별도로 검증합니다. [채팅 API 소스](https://github.com/open-webui/open-webui/blob/v0.13.4/backend/open_webui/main.py#L1096) · [네이티브 실행 및 스트리밍 소스](https://github.com/open-webui/open-webui/blob/v0.13.4/backend/open_webui/utils/middleware.py#L4258-L4323)
+`--temporary-collector`는 관리 대상 도구와 필터의 Valves만 전환하고 종료 시 두 주소가 8790으로 복원됐는지 확인합니다. 테스트는 가상 요청마다 새 채팅을 만들고, 답변과 수집기 SSE를 함께 확인합니다. 본드 리프트에서는 용어부터 구조까지의 도구 순서, WIRE BOND 인계, 엔지니어 SQL·문서 근거와 리포트를 검증합니다. 데이터 이상에서는 원천 검증 SQL, 상류 적재 지연, 최종 판정과 인계 생략 여부를 검증합니다.
+
+기존 수집기 프로세스가 v1 추가 필드만 거절하면 도구와 필터는 같은 이벤트의 기존 필드를 다시 전송합니다. 전체 앱이 새 근거와 단계 값을 표시하려면 운영 수집기에서도 업데이트된 스키마가 실행되어야 합니다.
 
 ## 문제 해결
 

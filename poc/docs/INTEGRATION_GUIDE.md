@@ -106,17 +106,15 @@ def make_run_id(headers) -> str:
 
 | 서버의 실제 동작 | `step_type` | 화면 구역 | 보내는 방법 |
 |---|---|---|---|
-| 요청 수신 ~ 응답 완료 전체 | `turn` | RECEIVING → (완료 시) SHIPPING | 시작에 `started`, 끝에 `succeeded`/`failed`/`cancelled` |
-| 문서 검색·RAG·벡터 검색 | `retrieval` | AOI | `span` |
-| LLM 호출(다음 행동 결정) | `thinking` | WIRE BOND | `span` |
-| tool / MCP 호출 1건 | `tool` | EQUIP CELL (`tool_routing`으로 변경 가능) | `span`, `tool_call_id`에 OpenAI `tool_call.id` |
-| 최종 답변 생성(스트리밍) | `answer` | MOLD | 첫 토큰에 `started`, 끝에 `succeeded` |
-| 자체 검증·가드레일·평가 | `verify` | FINAL TEST (수율 집계에 사용) | `span`. 실패하면 `failed` |
-| 사용자 입력·승인 대기 | `user_input` | RECEIVING | `waiting` → 이후 종료 상태 |
+| 요청 수신 ~ 응답 완료 | `turn` | 근거 보드 | 시작에 `started`, 끝에 `succeeded`, `failed` 또는 `cancelled` |
+| 문서 검색·RAG·벡터 검색 | `retrieval` 또는 `tool` | 문서 라이브러리 | `tool_kind="rag"` |
+| 도구·MCP 호출 | `tool` | 도구 종류별 분석실 구역 또는 클린룸 단말 | `tool_kind`, `tool_call_id`에 OpenAI `tool_call.id` |
+| 혐의 판단 및 근거 정리 | `thinking` | 근거 보드 | `stage=6`과 공개 `summary` |
+| 엔지니어에게 조사 위임 | `handoff` | 근거 보드에서 담당 베이로 작업표 이동 | `tool_kind="handoff"`, `target_zone` |
+| 조사 결과·최종 답변 | `report` 또는 `answer` | 담당 베이 또는 근거 보드 | `stage=8`, 공개 `artifact` 또는 `summary` |
+| 사용자 입력·승인 대기 | `user_input` | 근거 보드 | `waiting` 이후 종료 상태 |
 
-- `status`에 쓸 수 있는 값: `started`, `running`, `waiting`, `succeeded`, `failed`, `cancelled`
-- 수율 = `verify` 중 `succeeded` 수 ÷ (`succeeded` + `failed`) 수
-- 실제로 하지 않는 단계는 보내지 않아도 됩니다. 처음에는 `turn`과 `tool`만 보내도 화면이 동작합니다.
+실행 상태에는 `started`, `running`, `waiting`, `succeeded`, `failed`, `cancelled`를 쓸 수 있습니다. 처음에는 `turn`과 `tool`을 보내면 됩니다. 도구별 필드와 완성된 예제는 11장을 참고하세요.
 
 ---
 
@@ -129,10 +127,11 @@ import asyncio, json, uuid
 from office import office
 
 MCP_TOOLS = {"mes_query", "spc_lookup"}          # MCP에서 온 도구 이름
+TOOL_KINDS = {"mes_query": "sql", "spc_lookup": "sql"}   # 서버의 도구 등록 정보
 MAX_ROUNDS = 8
 
 def office_tool_name(name: str) -> str:
-    # 화면 라우팅용 이름. manifest.json의 tool_routing 패턴("mcp:*")과 맞춥니다.
+    # 로그에서 실제 MCP 도구를 식별합니다.
     return f"mcp:{name}" if name in MCP_TOOLS else name
 
 async def run_agent(messages, run_id):
@@ -140,12 +139,12 @@ async def run_agent(messages, run_id):
     office.step(run_id, "turn", "started", step_id=turn_id, label="요청 접수")
     try:
         # (선택) RAG
-        with office.span(run_id, "retrieval", parent_step_id=turn_id, label="사내 문서 검색"):
+        with office.span(run_id, "retrieval", tool_kind="rag", parent_step_id=turn_id, label="사내 문서 검색"):
             context = await search_documents(messages)
 
         for round_no in range(MAX_ROUNDS):
             with office.span(run_id, "thinking", parent_step_id=turn_id,
-                             label=f"다음 행동 결정 ({round_no + 1})"):
+                             stage=1, label=f"다음 행동 결정 ({round_no + 1})"):
                 resp = await llm.chat.completions.create(
                     model=MODEL, messages=messages, tools=TOOLS)
             msg = resp.choices[0].message
@@ -156,12 +155,13 @@ async def run_agent(messages, run_id):
             async def run_one(tc):
                 with office.span(run_id, "tool",
                                  tool_name=office_tool_name(tc.function.name),
+                                 tool_kind=TOOL_KINDS.get(tc.function.name),
                                  tool_call_id=tc.id,
                                  parent_step_id=turn_id,
                                  label=f"{tc.function.name} 실행"):
                     return tc, await dispatch_tool(tc)      # 기존 tool/MCP 디스패처
 
-            # 병렬 호출: 화면에서는 모두 끝날 때까지 EQUIP CELL에 머뭅니다.
+            # 각 병렬 호출의 수명과 결과는 고유한 호출 ID로 연결합니다.
             for tc, result in await asyncio.gather(*(run_one(tc) for tc in msg.tool_calls)):
                 messages.append({"role": "tool", "tool_call_id": tc.id,
                                  "content": json.dumps(result, ensure_ascii=False)})
@@ -212,26 +212,22 @@ async def stream_answer(run_id, turn_id, llm_stream):
 
 ---
 
-## 6. tool·MCP 이름과 화면 구역
+## 6. 도구 종류와 화면 구역
 
-도구별로 서 있을 장비를 바꾸고 싶으면 **서버 코드는 그대로 두고** `web/public/manifest.json`의 `tool_routing`만 수정합니다.
+도구 등록부나 MCP 어댑터가 실제 도구의 역할을 알 때 `tool_kind`를 지정합니다. 이름이 바뀌거나 공급자가 교체돼도 같은 종류를 보내면 같은 구역이 반응합니다. 특정 도구의 목적지는 `web/public/manifest.json`의 `tool_routing`에서 지정할 수 있습니다.
 
 ```json
 "tool_routing": {
-  "mcp:mes_query": "equip",
-  "search_spec_db": "aoi",
-  "mcp:*": "equip"
+  "legacy_mes_lookup": "terminal",
+  "mcp:recipe_*": "library"
 }
 ```
 
-- 조회 순서: **정확히 일치하는 이름 → 선언 순서대로 `*` 패턴 → `step_routing.tool`**
-- 구역 ID: `receiving`, `aoi`, `equip`, `wire_bond`, `mold`, `final_test`, `shipping`
-
----
+분석가는 도구 이름의 정확한 일치, 선언 순서의 `*` 패턴, `tool_kind_routing`, `step_routing` 순으로 이동합니다. 분석실의 경로 ID는 `glossary`, `catalog`, `library`, `structure`, `board`이며 클린룸 단말은 `terminal`입니다. 엔지니어는 `target_zone`에 지정된 공정 베이에서 조회를 수행합니다.
 
 ## 7. 보안·운영 규칙
 
-1. 프롬프트, 문서 본문, tool 인자·결과, 예외 메시지는 전송 대상에서 제외합니다. `label`은 화면 표시용 제목(최대 160자)에 사용합니다. **`summary`는 오피스를 보는 모든 사람에게 표시됩니다.** 공개 가능한 짧은 일반 텍스트(최대 280자)만 사용하고, 고객명·실제 로트 식별자·사번·장비 로그 등 민감정보를 제거하세요.
+1. 프롬프트, 문서 본문, tool 인자·결과, 예외 메시지는 전송 대상에서 제외합니다. `label`은 화면 표시용 제목(최대 160자)에 사용합니다. **`summary`는 오피스를 보는 모든 사람에게 표시됩니다.** 공개 가능한 짧은 일반 텍스트(최대 280자)만 사용하고, 고객명·실제 로트 식별자·사번·장비 로그 등 민감정보를 제거하세요. `artifact`의 식별자·요약·SQL 예시도 같은 기준으로 작성하세요.
 2. 스키마에 없는 필드를 보내면 collector가 **422**로 거절합니다. emitter는 그 이벤트를 조용히 버리므로, 화면에 아무것도 안 나오면 8장의 curl 테스트로 확인하세요.
 3. `Emitter`는 **프로세스당 하나**만 만드세요. 요청마다 만들면 스레드가 계속 늘어납니다.
 4. gunicorn·uvicorn 워커가 여러 개여도 됩니다. 워커마다 Emitter가 하나씩 생기고, 같은 `run_id`는 한 워커 안에서만 처리되므로 문제없습니다.
@@ -250,13 +246,14 @@ curl -sS -X POST http://127.0.0.1:8000/events -H 'Content-Type: application/json
   "schema_version": 1, "event_id": "manual-1", "session_id": "test",
   "run_id": "LOT-TEST1", "step_id": "s1", "agent_id": "line-agent-1",
   "step_type": "tool", "status": "started", "tool_name": "mcp:mes_query",
+  "tool_kind": "sql", "stage": 3, "artifact": {"kind": "sql", "title": "로트 집계 조회"},
   "occurred_at": "2026-12-07T05:00:00Z" }'
 
 # 3) 스트림 관찰 (다른 터미널에서 Open WebUI로 질문을 보내 본다)
 curl -N http://127.0.0.1:8000/stream
 ```
 
-브라우저에서 `http://127.0.0.1:8000/`(빌드본) 또는 `http://127.0.0.1:5173/`(개발 서버)을 엽니다. 역할을 생략한 실행은 RECEIVING에서 SHIPPING까지, 아래 방식으로 연결한 이상감지 실행은 ANALYSIS ROOM에서 답변 전달까지 진행됩니다.
+브라우저에서 `http://127.0.0.1:8000/`(빌드본) 또는 `http://127.0.0.1:5173/`(개발 서버)을 엽니다. SQL 이벤트로 클린룸 출입과 조회 상태가 표시되는지 확인합니다. 역할이 없는 이전 형식 이벤트는 단계와 도구 이름의 매핑으로 표시합니다.
 
 ## 9. 문제 해결
 
@@ -264,8 +261,9 @@ curl -N http://127.0.0.1:8000/stream
 |---|---|
 | 화면에 아무것도 안 뜸 | 서버에서 collector 주소로 `curl /healthz`가 되는지. Docker라면 `127.0.0.1`이 아니라 `host.docker.internal` |
 | 일부 이벤트만 보임 | 수동 POST로 422(필드 오류)·409(`run_id`의 session/agent 불일치)가 나는지 확인 |
-| 로트가 SHIPPING으로 안 감 | `turn`의 종료(`succeeded`)를 **같은 `step_id`** 로 보냈는지 |
-| 캐릭터가 EQUIP CELL에서 안 떠남 | 병렬 tool 중 종료 이벤트가 빠진 호출이 있는지. 모든 tool span이 끝나야 이동합니다 |
+| 로트가 완료되지 않음 | `turn`의 종료 상태를 **같은 `step_id`** 로 보냈는지 |
+| 조회 후 분석가가 클린룸에 남음 | 다음 분석실 이벤트 또는 `turn` 종료가 왔는지, 동시 호출 중 열려 있는 SQL이 있는지 |
+| 근거 카드가 없음 | 새 스키마를 실행하는 수집기인지, `artifact`가 2,048바이트 이하이고 검증을 통과하는지 |
 | 로트 번호가 너무 김 | 3장의 `make_run_id`처럼 앞 8자리만 사용 |
 
 ## 10. 적용 체크리스트
@@ -276,102 +274,88 @@ curl -N http://127.0.0.1:8000/stream
 - [ ] `turn` 시작·종료 (스트리밍이면 제너레이터 `finally`에서 종료)
 - [ ] tool / MCP 디스패처를 `span(..., "tool", tool_call_id=tc.id)`로 감싸기
 - [ ] (선택) LLM 호출 `thinking`, RAG `retrieval`, 검증 `verify`, 답변 `answer`
-- [ ] `label`, `summary`와 화면에 표시되는 실행 식별자에 민감정보가 없는지 확인
+- [ ] `tool_kind`를 등록하고 `label`, `summary`, `artifact`와 표시용 식별자에서 민감정보를 제거
 - [ ] Open WebUI에서 질문해 보고 화면에서 흐름 확인
 
 ## 11. 이상감지 분석 시나리오 연결
 
-Open WebUI에서 “오늘 이상감지 이력 분석해줘”를 보내면 OpenAI 호환 서버가 분석가 실행을 시작합니다. 이력 도구의 실제 디스패치 지점에서 `role="analyst"`를 지정합니다. `mcp:fdc_alarm_history`와 `mcp:spc_ooc_query`는 데이터 월, `mcp:mes_lot_history`는 데스크로 연결됩니다. 아래 예제의 서버 함수는 기존 LLM 호출부와 도구 디스패처에 연결합니다.
+각 도구의 실제 실행 지점에서 분류, 시작, 종료를 계측합니다. 같은 호출의 시작과 종료에는 동일한 `step_id`와 `tool_call_id`를 사용합니다. 컬럼을 수정해 다시 호출하면 새 ID를 발급합니다. 실제 프롬프트, 문서 본문과 결과 행은 서버 내부에 보관하고 화면에는 공개 요약을 전송합니다.
 
-### 분석가 도구와 1차 소견
+| 분류 | 기본 단계 | 구역 | 공개 아티팩트 예 |
+|---|---:|---|---|
+| `glossary` | 1 질문 해석 | 용어 키오스크 | `{"kind":"glossary","title":"표준 용어","items":["본드 리프트 → BOND_LIFT"]}` |
+| `catalog` | 2 데이터 탐색 | 데이터 카탈로그 서가 | `{"kind":"catalog","title":"fab.fdc_alarm_daily","items":["← fab.fdc_trace_raw","→ fab.anomaly_mart"],"metrics":{"freshness_hours":53}}` |
+| `sql` | 3 조회 | 클린룸 데이터 단말 | `{"kind":"sql","title":"일별 OOC 집계","sql":"SELECT process, ooc_count FROM fab.anomaly_mart WHERE day = ?","metrics":{"rows":2,"rows_scanned":300,"ms":56}}` |
+| `rag` | 4 맥락 확인 | 문서 라이브러리 | `{"kind":"rag","title":"관련 변경 기록","items":["WB-03 캐필러리 교체 · 4M 변경 기록"],"metrics":{"score":0.89}}` |
+| `structure` | 5 구조 연결 | 구조 분석 테이블 | `{"kind":"structure","title":"FBGA 제품 구조","items":["Au/Cu 와이어 [wire]","담당 공정 WIRE BOND"]}` |
+| `handoff` | 7 공정 인계 | 근거 보드 → 담당 베이 | `{"kind":"handoff","title":"공정 조사 인계","items":["WIRE BOND"]}` |
 
-```python
-async def dispatch_history(run_id, turn_id, tc):
-    with office.span(run_id, "tool", role="analyst", parent_step_id=turn_id,
-                     tool_name=f"mcp:{tc.function.name}", tool_call_id=tc.id):
-        return await dispatch_tool(tc)
+`stage`가 없으면 화면이 표의 기본 단계를 적용합니다. 혐의 판단은 `thinking`에 6, 리포트와 답변은 `report` 또는 `answer`에 8을 사용합니다. 구조에서 담당 공정을 연결할 때는 이벤트의 `target_zone="wire_bond"`처럼 공정 ID를 보내고, `items[0]` 끝의 대괄호에 구성품 ID를 넣습니다. 지원하는 ID는 `substrate`, `daf`, `die`, `wire`, `emc`, `solder_ball`, `test_socket`입니다. 카탈로그 계보는 `←`와 `→` 방향이 붙은 FQN을 보내면 읽기 쉽습니다. `freshness_hours`가 24시간을 넘으면 화면에 지연 경고가 켜집니다.
 
-# 공개할 수 있는 1차 소견이 확정된 시점에 기록합니다.
-office.step(run_id, "thinking", "succeeded", role="analyst", parent_step_id=turn_id,
-            label="의심 공정 순위", summary="1. WIRE BOND 62%\n2. MOLD 21%")
-```
+아티팩트의 필수 필드는 문자열 `kind`와 `title`입니다. `items`는 최대 6개의 문자열입니다. `metrics`의 `rows`와 `rows_scanned`는 음수가 아닌 정수입니다. `ms`와 `freshness_hours`는 음수가 아닌 유한한 수, `score`는 유한한 수를 사용합니다. `sql`은 최대 300자, `error`는 최대 160자입니다. 전체 객체는 공백 없는 UTF-8 JSON 기준 2,048바이트 이하여야 합니다. SQL은 값과 주석을 제거한 조회 예시를 사용하고 오류는 공개 가능한 정규화 코드만 보냅니다.
 
-### 공정 조사 위임 도구
-
-분석가 LLM에 아래 함수를 OpenAI `tools` 항목으로 등록합니다. LLM이 `handoff_to_engineer(process, finding)`을 호출하면 서버가 공정 ID를 검증하고, 공정별 엔지니어 서브에이전트를 실행합니다. 여러 공정의 tool call은 병렬로 처리하고 결과를 각 `tool_call_id`로 모델에 반환합니다.
+### 실제 ClickHouse 연결 예
 
 ```python
-HANDOFF_TOOL = {
-    "type": "function",
-    "function": {
-        "name": "handoff_to_engineer",
-        "description": "이상 원인 가설을 공정 엔지니어에게 전달해 조사합니다.",
-        "parameters": {
-            "type": "object",
-            "properties": {
-                "process": {"type": "string", "enum": ["wire_bond", "mold", "final_test"]},
-                "finding": {"type": "string", "description": "공정별 초기 원인 가설"},
-            },
-            "required": ["process", "finding"],
-            "additionalProperties": False,
-        },
-    },
-}
-
-ENGINEER_TOOLS = {
-    "wire_bond": ("equipment_log", "recipe_diff", "spc_chart"),
-    "mold": ("equipment_log", "recipe_diff", "spc_chart"),
-    "final_test": ("equipment_log", "spc_chart"),
-}
-
-async def handoff_to_engineer(run_id, process, finding):
-    tool_names = ENGINEER_TOOLS[process]   # 허용된 공정만 실행
-    office.handoff(run_id, process)        # finding은 서버 내부 인자로 전달
-    engineer = office.child(run_id, process)
-    with engineer.span("turn", label="공정 조사") as child_turn:
-        async def dispatch_engineer_tool(tc):
-            name = tc.function.name
-            if name not in tool_names:
-                raise ValueError("Unsupported engineer tool")
-            with engineer.span("tool", tool_name=f"mcp:{name}", tool_call_id=tc.id,
-                               parent_step_id=child_turn):
-                return await dispatch_process_tool(process, tc)
-
-        result = await run_process_agent(process, finding, tool_names, dispatch_engineer_tool)
-        engineer.report(
-            make_public_summary(result),  # 비민감 내용만 추출해 280자 이내로 작성
-            confirmed=result.confirmed,
-            label="이상 확인" if result.confirmed else "이상 없음",
-            parent_step_id=child_turn,
-        )
+async def run_query(office, run_id, turn_id, call, sql):
+    fields = {
+        "role": "analyst",
+        "parent_step_id": turn_id,
+        "step_id": call.id,
+        "tool_call_id": call.id,
+        "tool_name": call.function.name,
+        "tool_kind": "sql",
+        "stage": 3,
+    }
+    office.step(run_id, "tool", "started", **fields, label="ClickHouse 조회")
+    try:
+        result = await clickhouse.query(sql)
+    except asyncio.CancelledError:
+        office.step(run_id, "tool", "cancelled", **fields)
+        raise
+    except Exception:
+        office.step(run_id, "tool", "failed", **fields, artifact={
+            "kind": "sql", "title": "조회 실패", "error": "QUERY_ERROR · 스키마를 확인하세요",
+        })
+        raise
+    else:
+        office.step(run_id, "tool", "succeeded", **fields, artifact={
+            "kind": "sql", "title": "일별 OOC 집계",
+            "sql": "SELECT process, ooc_count FROM fab.anomaly_mart WHERE day = ?",
+            "metrics": {"rows": result.row_count, "rows_scanned": result.rows_scanned, "ms": result.elapsed_ms},
+        })
         return result
 ```
 
-`office.handoff()`는 공정별 완료 이벤트를 큐에 넣습니다. 화면은 LOT 운반을 재생하고, 먼저 도착한 리포트는 화면의 인계가 끝난 뒤 표시합니다. 인계의 시작과 종료를 직접 기록하려면 같은 `step_id`로 `step(..., "handoff", ...)`을 호출하거나 `span(..., "handoff", role="analyst", target_zone=process)`를 사용합니다. `office.child()`는 새 실행 ID를 만들고 같은 큐를 사용합니다. 원하면 `run_id=`로 고유한 자식 ID를 지정할 수 있습니다. 자식의 단계에는 `role="engineer"`, `agent_id="eng-<process>"`, `parent_run_id`, `target_zone`이 자동으로 붙습니다. `confirmed=False`는 조사를 마쳤으나 이상이 확인되지 않은 경우에 사용합니다. 도구나 조사 실행이 실패하면 해당 `tool` 또는 `turn`의 실패를 보냅니다.
+카탈로그로 돌아가 열을 확인하면 조회 → 탐색 → 조회 순서가 작업표에 찍힙니다. 분석가의 연속 SQL은 한 번의 클린룸 입실로 집계됩니다. 도구 인자가 고정된 활동은 `span(..., tool_kind="catalog", stage=2, artifact=...)`로 시작·종료를 전송할 수 있습니다. 실행 후 통계와 근거를 알게 되는 도구는 예제처럼 종료 시점에 넣습니다.
 
-### 리포트 취합과 최종 응답
+### 공정 인계와 판정
 
-서버가 최종 응답에 반영할 공정 조사를 모두 기다립니다. 아래 `deliver_answer()`는 기존 OpenAI 호환 응답 전송부입니다. 스트리밍 응답에서는 5장의 `finally` 패턴에 `role="analyst"`를 추가하고 마지막 청크를 전송한 뒤 부모 실행을 종료합니다.
+공정 ID는 `die_attach`, `wire_bond`, `mold`, `final_test`입니다. 모델의 공정 인자를 검증하고 아래 예제의 SQL과 문서 검색은 서버에서 배정된 공정의 테이블·행과 문서로 제한합니다. 반려된 모델 출력 재시도는 자식 실행의 독립 단계로 기록합니다.
 
 ```python
-with office.span(run_id, "turn", role="analyst", label="이상감지 이력 분석") as turn_id:
-    # 기존 LLM 루프에서 이력 도구와 1차 소견을 처리한 후 위임 요청을 받습니다.
-    handoff_message = await get_handoff_message(messages, run_id, turn_id)
-    handoff_calls = handoff_message.tool_calls
-    messages.append(handoff_message)
-    results = await asyncio.gather(*(
-        handoff_to_engineer(run_id, **json.loads(tc.function.arguments))
-        for tc in handoff_calls
-    ), return_exceptions=True)
-    for tc, result in zip(handoff_calls, results):
-        messages.append({
-            "role": "tool", "tool_call_id": tc.id,
-            "content": format_engineer_tool_result(result),
-        })
-    with office.span(run_id, "answer", role="analyst", parent_step_id=turn_id,
-                     label="공정 리포트 취합"):
-        answer = await consolidate_reports(messages)
-        await deliver_answer(answer)
+office.handoff(run_id, "wire_bond", artifact={
+    "kind": "handoff", "title": "공정 조사 인계", "items": ["WIRE BOND"],
+})
+engineer = office.child(run_id, "wire_bond")
+with engineer.span("turn", label="WIRE BOND 조사") as child_turn:
+    with engineer.span("tool", tool_kind="sql", parent_step_id=child_turn):
+        evidence = await query_wire_bond_scope()
+    report = await validate_process_report(evidence)
+    engineer.report(
+        "변경 이후 SPC 관리 상한 초과 3건",
+        confirmed=report.confirmed,
+        label="이상 확인" if report.confirmed else "이상 없음",
+        parent_step_id=child_turn,
+    )
 ```
 
-`format_engineer_tool_result()`는 서버의 모델 입력용 포맷터입니다. 조사 오류가 있으면 모델에 해당 공정의 조사 실패를 알립니다. 화면에 공개할 요약은 `make_public_summary()`에서 별도로 작성합니다.
+자식에게는 `parent_run_id`, `role="engineer"`, `target_zone`이 붙습니다. 조사를 완료했으나 이상을 확인하지 못하면 `report`의 종료 상태를 `failed`로 보냅니다. 도구나 조사 실행 자체가 실패하면 해당 `tool`이나 자식 `turn`을 실패로 종료합니다.
+
+상류 적재 지연과 최신 실측으로 데이터 이상을 판정했다면 인계 없이 부모의 답변에 판정을 남깁니다. 보고가 끝나면 부모 `turn`을 종료합니다.
+
+```python
+office.step(run_id, "answer", "succeeded", role="analyst", parent_step_id=turn_id,
+            stage=8, artifact={"kind": "verdict", "title": "데이터 이상", "items": ["fab.fdc_trace_raw"]})
+office.step(run_id, "turn", "succeeded", role="analyst", step_id=turn_id, stage=8)
+```

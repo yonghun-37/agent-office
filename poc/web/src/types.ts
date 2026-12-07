@@ -3,6 +3,16 @@ export type StepType = 'turn' | 'thinking' | 'retrieval' | 'tool' | 'answer' | '
 export type Status = 'started' | 'running' | 'waiting' | 'succeeded' | 'failed' | 'cancelled';
 export type Role = 'analyst' | 'engineer';
 export type Position = [number, number, number];
+export type ToolKind = 'glossary' | 'catalog' | 'sql' | 'rag' | 'structure' | 'handoff';
+
+export interface Artifact {
+  kind: string;
+  title: string;
+  items?: string[] | null;
+  metrics?: Partial<Record<'rows' | 'rows_scanned' | 'ms' | 'score' | 'freshness_hours', number>> | null;
+  sql?: string | null;
+  error?: string | null;
+}
 
 export interface StepEvent {
   schema_version: 1;
@@ -17,6 +27,9 @@ export interface StepEvent {
   status: Status;
   tool_name: string | null;
   tool_call_id: string | null;
+  tool_kind?: ToolKind | null;
+  artifact?: Artifact | null;
+  stage?: number | null;
   label: string | null;
   parent_run_id?: string | null;
   target_zone?: string | null;
@@ -45,20 +58,6 @@ export interface AssetSpec {
   fallback?: string;
 }
 
-export interface MotionSpec {
-  node?: string | string[];
-  type: 'rotate' | 'slide' | 'step' | 'sweep';
-  axis?: 'x' | 'y' | 'z' | 'xy';
-  amp?: number;
-  speed?: number;
-  primitive?: { position?: [number, number, number]; size?: [number, number, number]; color?: string };
-}
-
-export interface StationSpec extends AssetSpec {
-  motion?: MotionSpec;
-  beaconPosition?: [number, number, number];
-}
-
 export interface CharacterSpec extends AssetSpec {
   scale?: number;
   labelHeight?: number;
@@ -67,41 +66,27 @@ export interface CharacterSpec extends AssetSpec {
 
 export interface Routing {
   tool_routing: Record<string, string>;
+  legacy_tool_routing?: Record<string, string>;
+  tool_kind_routing?: Partial<Record<ToolKind, string>>;
   step_routing: Partial<Record<StepType, string>>;
 }
 
 export interface Manifest extends Routing {
+  office: { zones: Record<string, { label: string; position: Position }> };
+  airlock: AssetSpec & { label: string; position: Position };
+  cleanroom: { terminal: { label: string; position: Position } };
   zones: Record<string, {
     station: string;
     position: [number, number, number];
     label: string;
-    workSpots?: [number, number][];
   }>;
-  stations: Record<string, StationSpec>;
+  stations: Record<string, AssetSpec>;
   characters: Record<string, CharacterSpec>;
-  layout?: {
-    workSpots?: [number, number][];
-    queueOrigin?: [number, number];
-    queueStep?: [number, number];
-    beaconPosition?: [number, number, number];
-  };
-  environment?: (AssetSpec & { position: [number, number, number] })[];
-  analysis_room?: {
-    position: Position;
-    entrance: Position;
-    spots: Record<string, Position>;
-    character?: CharacterSpec;
-  };
   roles?: {
     analyst?: Routing;
     engineer?: { station: 'target_zone' };
   };
   engineers?: Record<string, CharacterSpec & { idleSpot: Position; workSpot: Position }>;
-  oht?: { waypoints: [Position, Position, Position] };
-  handoff?: {
-    vehicleColor: string; travelerColor: string; railColor: string;
-    seconds: number; lowerSeconds: number;
-  };
 }
 
 export interface Lot {

@@ -1,6 +1,6 @@
 # Agent Office
 
-OpenAI 호환 서버에서 실행되는 에이전트의 단계 이벤트를 반도체 후공정 라인과 분석실로 시각화하는 로컬 PoC다. 식별자와 단계 상태 등 메타데이터를 담은 이벤트를 FastAPI로 보내면 브라우저에 SSE로 전달된다. 화면은 사용자 요청을 LOT으로 표시한다. 이상감지 분석에서는 분석가가 1차 소견을 작성하고, OHT가 공정 엔지니어에게 LOT을 전달한다. 장비와 작업자는 로컬 CC0 GLB를 사용한다.
+OpenAI 호환 서버와 Open WebUI에서 실행되는 에이전트의 후공정 이상감지 분석을 시각화하는 로컬 PoC다. FastAPI 수집기는 분석 이벤트를 받아 브라우저에 SSE로 전달한다. 분석가는 용어·메타데이터·문서·FBGA 구조를 분석실에서 확인한다. ClickHouse를 조회할 때는 가운을 착용하고 에어샤워를 거쳐 클린룸 단말로 이동한다. 조사 대상이 정해지면 작업표를 담당 공정의 상주 엔지니어에게 전달한다. 장비, 에어록과 작업자는 로컬 CC0 GLB를 사용한다.
 
 ## 실행
 
@@ -25,12 +25,24 @@ npm --prefix web run dev -- --host 127.0.0.1
 .venv/bin/python collector/simulator.py --seed 1
 ```
 
-브라우저에서 `http://127.0.0.1:5173/`을 열고 시뮬레이터를 시작한다. 기본 시나리오는 이력 조회, 공정별 조사, 답변 전달까지 약 45~70초가 걸린다. `--seed 1`은 WIRE BOND와 MOLD 인계 및 이상 없음 결과를 재현한다. 기존 공정 흐름과 검증 재작업은 `--scenario line --seed 1`로 실행한다. `--runs`는 동시 요청 수(1~3)이며 기본값은 분석 1건, 라인 3건이다. `--speed 3`은 이벤트 간 대기 시간을 줄인다.
+브라우저에서 `http://127.0.0.1:5173/`을 열고 시뮬레이터를 시작한다. 기본 `--scenario auto`는 한국 날짜로 시나리오를 고른다. `--date YYYY-MM-DD`로 재현 날짜를 지정하고, `--scenario`로 사례를 선택할 수 있다. 분석 1건은 기본 속도에서 약 60~90초가 걸린다. `--runs`는 동시 실행 수(1~3)이고 기본값은 분석 1건, 레거시 이벤트 데모 3건이다. `--speed 3`은 이벤트 사이의 대기를 3분의 1로 줄인다.
+
+| 시나리오 | 핵심 근거와 조사 결과 |
+| --- | --- |
+| `bond_lift` | 캐필러리 교체와 본드 리프트 증가를 WIRE BOND에 인계한다. MOLD 단발 경보는 정상으로 판정한다. SQL 컬럼 수정, 과다 스캔, 빈 결과를 재현한다. |
+| `mold_void` | 이송 압력 하향과 EMC 보이드율 증가를 MOLD에 인계한다. |
+| `test_socket` | 빈 급증과 소켓 마모를 FINAL TEST에 인계한다. 정상 소켓 재검으로 제품 양품을 확인한다. |
+| `daf_delam` | 경화 온도 저하와 DAF 박리를 DIE ATTACH에 인계한다. |
+| `stale_data` | 54시간 지연된 FDC 원천을 찾아 최신 SPC와 대조한다. 공정 인계 없이 데이터 이상을 보고한다. |
+| `line` | 기존 생산 이벤트와 검증 재시도를 보낸다. 화면의 분석실과 베이에서 이전 이벤트 형식을 확인할 수 있다. |
+
+[공통 가상 데이터 패키지](../agent_office_world/__init__.py)는 표준 라이브러리만 사용한다. 같은 날짜와 시나리오에서 용어·카탈로그·합성 SQL·문서·BOM과 공정 이력이 일치한다. SQL은 메모리 내 단일 테이블 SELECT를 지원하며 결과는 최대 20행이다. 계측에 표시하는 스캔 건수와 시간은 합성 값이다.
 
 ```bash
 curl -fsS http://127.0.0.1:8000/healthz
 curl -N --max-time 5 http://127.0.0.1:8000/stream
 .venv/bin/python -m unittest discover -s collector/tests
+(cd .. && poc/.venv/bin/python -m unittest discover -s tests)
 npm --prefix web test
 npm --prefix web run typecheck
 npm --prefix web run build
@@ -54,16 +66,19 @@ npm --prefix web run build
 | `step_type` | `turn`, `thinking`, `retrieval`, `tool`, `answer`, `verify`, `user_input`, `handoff`, `report` |
 | `parent_run_id` | 선택. 엔지니어 자식 실행이 연결되는 분석가의 `run_id`. 자식에 별도 `run_id`를 부여한다. |
 | `target_zone` | 선택. `handoff`의 도착 공정 또는 엔지니어 실행 담당 공정 ID. 예를 들어 `wire_bond`를 사용한다. |
-| `role` | 선택. `analyst`는 분석실, `engineer`는 담당 공정에 표시한다. 인계 또는 분석 소견을 보낸 실행은 생략 시 `analyst`를 적용한다. 역할과 새 단계가 없는 기존 실행은 라인 경로를 따른다. |
+| `role` | 선택. `analyst`는 분석실, `engineer`는 담당 공정에 표시한다. 인계 또는 분석 소견을 보낸 실행은 생략 시 `analyst`를 적용한다. 역할이 없는 기존 실행은 단계와 도구 이름에 따라 분석실 또는 베이에 표시한다. |
 | `summary` | 선택. 최대 280자의 비민감 일반 텍스트. 분석가의 `thinking`·`answer` 요약은 화이트보드에, 엔지니어의 `report` 요약은 지도와 HUD에 공개된다. |
 | `status` | `started`, `running`, `waiting`, `succeeded`, `failed`, `cancelled` |
 | `tool_name`, `tool_call_id` | 선택적인 도구 이름과 호출 식별자. 예를 들어 `mcp:mes_query`와 `call-42`를 사용한다. |
+| `tool_kind` | 선택. `glossary`, `catalog`, `sql`, `rag`, `structure`, `handoff`를 사용한다. |
+| `artifact` | 선택. 공백 없는 UTF-8 JSON 기준 최대 2,048바이트의 공개 근거 객체. `kind`와 `title`은 필수다. `items` 문자열 최대 6개, `metrics` 객체, `sql` 최대 300자, `error` 최대 160자를 추가할 수 있다. |
+| `stage` | 선택. 1 질문 해석, 2 데이터 탐색, 3 조회, 4 맥락 확인, 5 구조 연결, 6 혐의 판단, 7 공정 인계, 8 보고. 생략 시 화면이 도구 종류 또는 단계 유형으로 추론한다. |
 | `label` | 선택적인 표시용 짧은 제목. 최대 160자. |
 | `occurred_at` | 시간대가 포함된 ISO 8601 타임스탬프. 예를 들어 `2026-12-07T05:00:00Z`를 사용한다. |
 
-프롬프트, 문서, 도구 인자와 결과, 예외 메시지는 보내지 않는다. 정해진 필드 외의 키는 422로 거절한다. `event_id`가 이미 처리됐다면 기존 이벤트와 순번을 반환한다. `report`의 `succeeded`는 이상 확인, `failed`는 이상 미확인을 뜻한다. 조사 실행 자체의 오류는 도구 또는 자식 `turn`의 실패로 기록한다.
+공개 아티팩트에는 식별자와 요약만 담고 프롬프트, 문서 본문, 실제 도구 원본, 원본 예외는 제외한다. 정해진 필드 외의 키는 422로 거절한다. `event_id`가 이미 처리됐다면 기존 이벤트와 순번을 반환한다. `report`의 `succeeded`는 이상 확인, `failed`는 이상 미확인을 뜻한다. 조사 실행 자체의 오류는 도구 또는 자식 `turn`의 실패로 기록한다.
 
-`GET /stream`의 첫 `snapshot`에는 실행별 최신 단계 상태와 최근 이벤트가 포함된다. 이후 `delta`는 `{"event": {...}, "replay": false}` 형태로 도착한다. 재연결 시 브라우저가 `Last-Event-ID`를 보내면 현재 스냅샷 다음에 해당 커서 이후 델타를 `replay: true`로 받는다. 현재 상태를 투영할 때 재생 델타는 건너뛴다. 커서가 최근 512개 버퍼 밖에 있거나 수집기가 재시작됐으면 새 스냅샷부터 재개한다. 수율은 성공한 검증 단계 수를 성공 또는 실패로 끝난 검증 단계 수로 나눈 값이다.
+`GET /stream`의 첫 `snapshot`에는 실행별 최신 단계 상태와 최근 이벤트가 포함된다. 이후 `delta`는 `{"event": {...}, "replay": false}` 형태로 도착한다. 재연결 시 브라우저가 `Last-Event-ID`를 보내면 현재 스냅샷 다음에 해당 커서 이후 델타를 `replay: true`로 받는다. 현재 상태를 투영할 때 재생 델타는 건너뛴다. 커서가 최근 512개 버퍼 밖에 있거나 수집기가 재시작됐으면 새 스냅샷부터 재개한다.
 
 ## GLB 에셋 재생성
 
@@ -88,33 +103,11 @@ node tools/assets/build.mjs
 
 ### 매니페스트
 
-`web/public/manifest.json`에서 장비와 작업자 GLB를 교체할 수 있다. 각 장비는 부품을 합친 GLB 하나를 사용한다. 예를 들어 자체 장비와 상태별 클립을 연결하려면 `stations.equip` 항목을 아래 값으로 바꾼다.
+[매니페스트](web/public/manifest.json)의 `office.zones`에서 용어 키오스크, 카탈로그 서가, 문서 라이브러리, 구조 분석 테이블, 근거 보드의 이름과 위치를 지정한다. `airlock`과 `cleanroom.terminal`은 분석가 출입과 SQL 조회의 목적지다. `zones`의 네 공정 베이는 `stations`의 GLB와 `engineers`의 상주 엔지니어 위치를 참조한다. 위치는 `[x, y, z]`이고 모델 원점은 바닥 중앙이다. `characters.default`에서 작업자 모델과 애니메이션을 교체할 수 있다.
 
-```json
-{
-  "asset": "/assets/equipment.glb",
-  "fallback": "cabinets",
-  "anim": {
-    "idle": "Standby",
-    "started": "Startup",
-    "running": "Cycle",
-    "waiting": "Hold",
-    "failed": "Alarm",
-    "succeeded": "Done"
-  },
-  "color": "#4d789e"
-}
-```
+공정 엔지니어는 `target_zone`의 베이 안에서 작업한다. 분석가는 도구명 일치 또는 패턴, `tool_kind_routing`, `step_routing` 순으로 목적지를 정한다. SQL 호출이 연속되면 내부 단말에 머무르고, 다음 분석실 단계나 실행 종료 시 일반 복장으로 돌아온다. 운영체제의 동작 줄이기를 켜면 입자와 이동 동작을 줄이고 문과 복장 상태는 유지한다.
 
-`characters.default.anim`은 `idle`, `walk`, `work`, `cheer`, `error`를 GLB 클립 이름에 연결한다. 특정 에이전트는 `characters.<agent_id>`로 덮어쓸 수 있다. 출하와 실패 반응은 한 번 재생하고 대기로 돌아간다. `environment` 배열의 `position`으로 셸, 에어록, IDLE BAY 소품을 배치한다. 모델은 +Y 위, +Z 앞, 미터 단위와 바닥 중앙 원점으로 맞춘다. Meshopt 압축은 로컬 번들에서 해제한다. 파일이 없거나 읽을 수 없으면 매니페스트의 기본 도형 또는 기존 바닥을 표시하며 라벨과 lot 경로는 유지된다.
-
-작업자의 `scale` 기본값은 `1.5`다. `labelHeight`는 배율을 적용하기 전 모델 바닥에서 태그 연결점까지의 높이로 기본값은 `1.64`m다. 다른 모델로 바꿀 때 높이를 조정할 수 있다. 태그와 공정 이름은 투영한 화면 좌표에서 겹침을 피한다. 좁은 화면은 카메라 각도를 바꿔 전체 라인을 보여준다.
-
-공정 자리는 `layout.workSpots`에서 공통으로 지정하며, 해당 공정의 `zones.<zone>.workSpots`로 덮어쓸 수 있다. 각 자리는 공정 원점 기준의 `[x, z]` 오프셋이다. 둘 다 생략하거나 빈 배열이면 작업 자리 네 개를 사용한다. 초과 lot은 `layout.queueOrigin`인 `[0.5, 4.3]`에서 시작해 `layout.queueStep`인 `[0, 1.02]` 간격으로 서며, 빈자리에는 가장 오래 기다린 lot부터 들어간다.
-
-`stations.<id>.motion`으로 가동 중의 장비 동작을 지정한다. `node`에는 GLB 노드 이름 또는 이름 배열을 쓴다. `type`은 `rotate`, `slide`, `step`, `sweep`을 지원한다. `axis`는 `x`, `y`, `z`를 사용하며 `step`에서 `xy`로 두 축을 움직일 수 있다. `amp`는 라디안 또는 해당 노드의 로컬 이동 단위이고 `speed`는 초당 주기 수다. 기본값은 진폭 `0.25`, 속도 `1.5`, 회전은 Y축, 그 외는 X축이다. 노드를 찾지 못했거나 지정하지 않은 경우 `primitive.position`, `primitive.size`, `primitive.color`로 지정한 박스를 움직인다. 상태에 해당하는 GLB 클립이 있으면 그 클립을 재생한다. `motion`을 생략한 장비도 상태등을 표시하며 `layout.beaconPosition`과 장비별 `beaconPosition`으로 공정 원점 기준 위치를 조정할 수 있다. 동작 줄이기가 켜져 있으면 상태등은 상태별 색상으로 고정하고 장비와 작업자의 애니메이션을 멈춘다.
-
-`zones`는 공정의 장비 ID, `[x, y, z]` 위치, 화면 이름을 정의한다. `tool_routing`은 정확히 일치하는 이름, 선언 순서의 `*` 패턴, `step_routing.tool` 순으로 조회한다. 병렬 호출은 모두 끝날 때까지 장비 셀에 모인다. 역할을 생략한 실행의 성공한 `turn`은 SHIPPING을 거쳐 IDLE BAY에 정차한다. 명시적인 `analyst`는 `roles.analyst`의 도구 패턴과 단계 경로에 따라 `analysis_room.spots`로 이동한다. `engineers`는 각 공정의 에셋, 링 색상, 대기·작업 위치를 정한다. OHT의 경로는 `oht.waypoints`의 출발점, 코너, 라인 종점으로 구성되며 `handoff`에서 차량 색상과 운행 시간을 조정한다.
+화면 상단의 작업표는 재방문을 찍는다. HUD는 표시 중인 LOT의 조사 공정, 이상 확인 공정, 데이터 이상, 도구 호출, 클린룸 입실 횟수를 집계한다. 로그는 자식 LOT을 `LOT-38E4 › MOLD` 형식으로 축약하고 이벤트 원본은 전체 실행 ID를 보존한다.
 
 ## OpenAI 호환 서버에 연결
 
@@ -133,6 +126,8 @@ async def handle_turn(tool_call_id):
             run_id,
             "tool",
             tool_name="mcp:mes_query",
+            tool_kind="sql",
+            stage=3,
             tool_call_id=tool_call_id,
             parent_step_id=turn_id,
             label="Query lot history",

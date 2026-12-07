@@ -137,3 +137,32 @@ class CollectorTests(unittest.IsolatedAsyncioTestCase):
         self.store.append(event("done", step_id="wb", step_type="handoff", status="succeeded"))
         wb, mold = self.store.snapshot()["runs"][0]["steps"]
         self.assertEqual((wb["target_zone"], mold["target_zone"]), ("wire_bond", "mold"))
+
+    def test_optional_analysis_fields_persist_for_the_same_step(self):
+        self.store.append(event("turn-start", stage=1))
+        self.assertIsNone(self.store.append(event("turn-done", status="succeeded"))["stage"])
+        self.store.append(event("call", step_id="query", step_type="tool", tool_kind="sql", stage=3,
+                                artifact={"kind": "sql", "title": "조회", "metrics": {"rows": 0}}))
+        closed = self.store.append(event("done", step_id="query", step_type="tool", status="succeeded"))
+        self.assertEqual(closed["tool_kind"], "sql")
+        self.assertEqual(closed["stage"], 3)
+        self.assertEqual(closed["artifact"]["metrics"]["rows"], 0)
+
+    def test_analysis_fields_validate_nested_metadata_and_utf8_size(self):
+        self.assertEqual(event("event", stage=8, artifact={"kind": "verdict", "title": "데이터 이상"}).stage, 8)
+        self.assertEqual(event("long-title", artifact={
+            "kind": "rag", "title": "가" * 500, "metrics": {"score": -0.2},
+        }).artifact.metrics.score, -0.2)
+        bad = [
+            {"stage": 0}, {"stage": True}, {"stage": 9}, {"tool_kind": "raw"},
+            {"artifact": {"kind": "sql", "title": "조회", "raw": "sensitive"}},
+            {"artifact": {"kind": "sql", "title": "조회", "items": ["item"] * 7}},
+            {"artifact": {"kind": "sql", "title": "조회", "sql": "s" * 301}},
+            {"artifact": {"kind": "sql", "title": "조회", "error": "e" * 161}},
+            {"artifact": {"kind": "sql", "title": "조회", "metrics": {"rows": -1}}},
+            {"artifact": {"kind": "sql", "title": "조회", "metrics": {"score": float("inf")}}},
+            {"artifact": {"kind": "sql", "title": "가" * 160, "items": ["가" * 100] * 6}},
+        ]
+        for fields in bad:
+            with self.subTest(fields=list(fields)), self.assertRaises(ValidationError):
+                event("event", **fields)

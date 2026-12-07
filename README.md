@@ -1,8 +1,8 @@
 # Agent Office
 
-Open WebUI에 연결된 사내 에이전트(OpenAI 호환 서버 + tool/MCP)의 작업 과정을 **반도체 후공정 클린룸 라인**으로 시각화하는 프로젝트입니다. 요청 1건이 로트 1개가 되어 RECEIVING → AOI → EQUIP CELL → WIRE BOND → MOLD → FINAL TEST → SHIPPING을 거칩니다.
+Open WebUI에 연결된 사내 에이전트의 반도체 후공정 이상감지 분석을 시각화하는 프로젝트입니다. 분석가는 용어·카탈로그·문서·제품 구조를 분석실에서 검토합니다. ClickHouse 조회는 에어샤워를 거쳐 클린룸에서 진행하고, 공정 이상은 담당 엔지니어에게 인계합니다.
 
-![Agent Office](screenshots/polish.png)
+![Agent Office](screenshots/world-1-catalog.png)
 
 | 경로 | 내용 |
 |---|---|
@@ -20,5 +20,5 @@ cd poc
 uv venv --python 3.12 && uv pip install -r collector/requirements.txt
 npm --prefix web ci && npm --prefix web run build
 .venv/bin/python -m uvicorn collector.app:app --host 127.0.0.1 --port 8000   # http://127.0.0.1:8000/
-.venv/bin/python collector/simulator.py --runs 3 --seed 1                     # 다른 터미널
+.venv/bin/python collector/simulator.py --scenario bond_lift                     # 다른 터미널
 ```

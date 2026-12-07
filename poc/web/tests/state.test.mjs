@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
 
 import { OfficeState } from '../src/state.ts';
@@ -157,4 +158,100 @@ test('a handoff can finish with its original target omitted', () => {
   state.apply(analyst(3, 'wb', 'handoff', 'succeeded'));
   assert.deepEqual(state.handoffs().map(({ zone, stage }) => [zone, stage]),
     [['wire_bond', 'arrived'], ['mold', 'transfer']]);
+});
+
+const worldManifest = {
+  ...manifest,
+  step_routing: { turn: 'board', tool: 'glossary', retrieval: 'library', answer: 'board' },
+  tool_routing: { 'catalog_api:legacy_*': 'catalog', 'explicit:desk': 'board' },
+  legacy_tool_routing: { 'catalog_*': 'catalog' },
+  tool_kind_routing: {
+    glossary: 'glossary', catalog: 'catalog', sql: 'terminal',
+    rag: 'library', structure: 'structure', handoff: 'board',
+  },
+  zones: { wire_bond: {}, mold: {} },
+};
+
+test('routes arbitrary tool names via kind, supports overrides and keeps engineer tools at their bay', () => {
+  const state = new OfficeState(worldManifest);
+  assert.equal(state.route({ ...event(1, 'sql', 'tool', 'started', 'arbitrary'), tool_kind: 'sql' }), 'terminal');
+  assert.equal(state.route({ ...event(1, 'sql', 'tool', 'started', 'catalog_api'), tool_kind: 'sql' }), 'terminal');
+  assert.equal(state.route(event(1, 'schema', 'tool', 'started', 'catalog_api')), 'catalog');
+  assert.equal(state.route({ ...event(1, 'sql', 'tool', 'started', 'explicit:desk'), tool_kind: 'sql' }), 'board');
+  assert.equal(state.route(event(1, 'catalog', 'tool', 'started', 'catalog_api:legacy_schema')), 'catalog');
+  assert.equal(state.route(engineer(1, 'mold', 'tool', 'tool', 'started', { tool_kind: 'sql' })), 'mold');
+  assert.equal(state.route(event(1, 'misc', 'tool', 'started', 'constructor')), 'glossary');
+  state.apply({ ...event(1, 'catalog', 'tool', 'started'), tool_kind: 'catalog' });
+  state.apply({ ...event(2, 'sql', 'tool', 'started'), tool_kind: 'sql' });
+  assert.equal(state.lots()[0].zone, 'terminal');
+});
+
+test('infers route stamps, honors explicit stages, and counts distinct analyst airlock entries', () => {
+  const state = new OfficeState(worldManifest);
+  const steps = [
+    analyst(1, 'turn', 'turn', 'started'),
+    analyst(2, 'terms', 'tool', 'succeeded', { tool_kind: 'glossary' }),
+    analyst(3, 'search', 'tool', 'succeeded', { tool_kind: 'catalog' }),
+    analyst(4, 'schema', 'tool', 'succeeded', { tool_kind: 'catalog' }),
+    analyst(5, 'first', 'tool', 'failed', { tool_kind: 'sql' }),
+    analyst(6, 'recheck', 'tool', 'succeeded', { tool_kind: 'catalog' }),
+    analyst(7, 'retry', 'tool', 'succeeded', { tool_kind: 'sql' }),
+    analyst(8, 'next', 'tool', 'succeeded', { tool_kind: 'sql' }),
+    analyst(9, 'context', 'tool', 'started', { tool_kind: 'rag', stage: 5 }),
+  ];
+  for (const next of steps) state.apply(next);
+  assert.deepEqual(state.routeCard('r').map(({ stage, visits, current }) => [stage, visits, current]), [
+    [1, 1, false], [2, 2, false], [3, 2, false], [4, 0, false],
+    [5, 1, true], [6, 0, false], [7, 0, false], [8, 0, false],
+  ]);
+  assert.deepEqual(state.metrics('r'), { calls: 8, entries: 2, investigated: 0, confirmed: 0, dataIssue: 0 });
+  state.apply(analyst(10, 'context', 'tool', 'succeeded'));
+  assert.equal(state.lots()[0].zone, 'library');
+  state.apply(analyst(11, 'report', 'answer', 'succeeded', {
+    stage: 8, artifact: { kind: 'verdict', title: '데이터 이상' },
+  }));
+  state.apply(analyst(12, 'turn', 'turn', 'succeeded'));
+  assert.equal(state.metrics('r').dataIssue, 1);
+  assert.equal(state.routeCard('r').at(-1).visits, 1);
+  assert.equal(state.routeCard('r').at(-1).current, false);
+});
+
+test('snapshot reconstructs skipped stages and repeats before final turn', () => {
+  const state = new OfficeState(worldManifest);
+  state.reset({
+    runs: [{
+      run_id: 'r', parallel_tools: false, steps: [
+        analyst(7, 'turn', 'turn', 'succeeded'),
+        analyst(2, 'catalog-a', 'tool', 'succeeded', { tool_kind: 'catalog' }),
+        analyst(3, 'sql-a', 'tool', 'failed', { tool_kind: 'sql' }),
+        analyst(4, 'catalog-b', 'tool', 'succeeded', { tool_kind: 'catalog' }),
+        analyst(5, 'sql-b', 'tool', 'succeeded', { tool_kind: 'sql' }),
+        analyst(6, 'answer', 'answer', 'succeeded'),
+      ],
+    }], recent: [],
+  });
+  assert.deepEqual(state.routeCard('r').map(({ visits }) => visits), [1, 2, 2, 0, 0, 0, 0, 1]);
+  assert.equal(state.metrics('r').entries, 2);
+});
+
+test('the shipped floor maps old standalone tools and turns to existing areas', () => {
+  const floor = JSON.parse(readFileSync(new URL('../public/manifest.json', import.meta.url)));
+  const state = new OfficeState(floor);
+  assert.equal(state.route(event(1, 'legacy', 'tool', 'started', 'mcp:mes_query')), 'terminal');
+  assert.ok(Object.hasOwn(floor.office.zones, state.route(event(1, 'fallback', 'tool', 'started', 'custom'))));
+  assert.ok(Object.hasOwn(floor.office.zones, state.route(event(1, 'turn', 'turn', 'succeeded'))));
+});
+
+test('intermediate reasoning between consecutive queries leaves the analyst gowned', () => {
+  const state = new OfficeState(worldManifest);
+  state.apply(analyst(1, 'sql-a', 'tool', 'succeeded', { tool_kind: 'sql' }));
+  state.apply(analyst(2, 'reasoning', 'thinking', 'started', { stage: 6 }));
+  assert.equal(state.lots()[0].zone, 'terminal');
+  assert.equal(state.routeCard('r')[5].current, true);
+  state.apply(analyst(3, 'sql-b', 'tool', 'started', { tool_kind: 'sql' }));
+  assert.equal(state.metrics('r').entries, 1);
+  assert.equal(state.lots()[0].zone, 'terminal');
+  state.apply(analyst(4, 'sql-b', 'tool', 'succeeded'));
+  state.apply(analyst(5, 'docs', 'tool', 'started', { tool_kind: 'rag' }));
+  assert.equal(state.lots()[0].zone, 'library');
 });

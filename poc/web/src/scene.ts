@@ -1,74 +1,80 @@
 import * as THREE from 'three';
-import { AnomalyScene } from './anomaly-scene';
+import { Airlock, AnalystPassage, phaseLabel } from './airlock';
 import { MapLabels } from './labels';
 import type { MapLabel } from './labels';
-import { Asset, box, characterAsset, dark, stationPrimitive } from './models';
-import { WorkSpots, workSpotsFor } from './slots';
-import { StationMotion } from './station-motion';
-import type { AnalysisReport, Handoff, Lot, Manifest, Status, StepEvent } from './types';
+import { Asset, box, characterAsset, stationPrimitive } from './models';
+import { at, catalogShelf, consoleDesk, evidenceBoard, indicator, libraryShelf, line, moveLine, packageModel } from './office-props';
+import { displayRun } from './state';
+import type { AnalysisReport, Artifact, Handoff, Lot, Manifest, StepEvent } from './types';
 
-const aisle = 2.5;
-const walkingSpeed = 8;
-const defaultQueueOrigin: [number, number] = [0.5, 4.3];
-const defaultQueueStep: [number, number] = [0, 1.02];
-const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
-const colors = {
-  idle: '#819ba9', running: '#29b49c', waiting: '#e7ad35', failed: '#e16866',
+const motion = matchMedia('(prefers-reduced-motion: reduce)');
+const idleColor = '#749898';
+const processColor = '#2f9f8b';
+const warningColor = '#f0ad53';
+const errorColor = '#ce5c4a';
+const number = new Intl.NumberFormat('ko-KR');
+
+type Surface = { group: THREE.Group; label: MapLabel; name: string; ring: ReturnType<typeof indicator> };
+type Bay = Surface & {
+  equipment: Asset; engineer: ReturnType<typeof characterAsset>; point: THREE.Vector3;
+  idle: THREE.Vector3; work: THREE.Vector3; beacon: THREE.Mesh<THREE.SphereGeometry, THREE.MeshBasicMaterial>;
+  console: THREE.Vector3; scan: ReturnType<typeof line>; bubble: MapLabel; card: HTMLElement;
 };
-const beaconColors = {
-  idle: new THREE.Color(colors.idle), running: new THREE.Color(colors.running),
-  waiting: new THREE.Color(colors.waiting), failed: new THREE.Color(colors.failed),
-};
-const priority: Record<Status, number> = {
-  cancelled: 0, succeeded: 1, failed: 2, waiting: 3, started: 4, running: 4,
+type Transfer = {
+  path: THREE.CurvePath<THREE.Vector3>; shuttle: THREE.Group; guide: THREE.Group; tag: MapLabel;
+  start: number; duration: number; handoff: Handoff;
 };
 
-function statusTone(status?: Status) {
-  if (status === 'started' || status === 'running') return 'running';
-  if (status === 'waiting' || status === 'failed') return status;
-  return 'idle';
+function article(className: string) {
+  const result = document.createElement('article');
+  result.className = `floor-card ${className}`;
+  result.hidden = true;
+  return result;
 }
 
-interface Station {
-  id: string;
-  asset: Asset;
-  motion?: StationMotion;
-  light: THREE.MeshBasicMaterial;
-  position: THREE.Vector3;
-  spots: [number, number][];
-  flashUntil: number;
-  status?: Status;
+function text(root: HTMLElement, tag: string, value: string) {
+  const node = document.createElement(tag);
+  node.textContent = value;
+  root.append(node);
 }
 
-interface Operator {
-  root: THREE.Group;
-  asset: Asset;
-  ring: THREE.MeshBasicMaterial;
-  tag: MapLabel;
-  closed: boolean;
-  complete: boolean;
-  status: Status;
-  parked: boolean;
-  queued: boolean;
-  waypoints: [THREE.Vector3, THREE.Vector3, THREE.Vector3];
-  waypoint: number;
-  finishedSince?: number;
-  parkingSpot: number;
-  zone?: string;
-  analyst: boolean;
+function card(element: HTMLElement, header: string, title: string, detail?: string, tone = '') {
+  const signature = [header, title, detail, tone].join('\n');
+  element.hidden = false;
+  if (element.dataset.signature === signature) return;
+  element.dataset.signature = signature;
+  element.dataset.tone = tone;
+  element.replaceChildren();
+  text(element, 'small', header);
+  text(element, 'strong', title);
+  if (detail) text(element, 'p', detail);
 }
 
-function grid(scene: THREE.Scene, start: number, end: number) {
-  const lines: number[] = [];
-  for (let x = Math.ceil(start); x < end; x += 1) {
-    lines.push(x, 0.012, -3.8, x, 0.012, 6.4);
-  }
-  for (let z = -3; z <= 6; z += 1) {
-    lines.push(start, 0.012, z, end, 0.012, z);
-  }
-  const geometry = new THREE.BufferGeometry();
-  geometry.setAttribute('position', new THREE.Float32BufferAttribute(lines, 3));
-  scene.add(new THREE.LineSegments(geometry, new THREE.LineBasicMaterial({ color: '#c5d2dc' })));
+function artifactTone(artifact?: Artifact | null, failed = false) {
+  if (failed || artifact?.error) return 'error';
+  if ((artifact?.metrics?.freshness_hours ?? 0) > 24 || artifact?.title === '데이터 이상') return 'warning';
+  return '';
+}
+
+function scanGrid(parent: THREE.Object3D, position: THREE.Vector3, width: number, depth: number) {
+  const group = at(parent, [position.x, 0.095, position.z]);
+  const plane = new THREE.PlaneGeometry(width, depth);
+  const material = new THREE.MeshBasicMaterial({
+    color: '#54d5c8', transparent: true, opacity: 0.30, side: THREE.DoubleSide, depthWrite: false,
+  });
+  const field = new THREE.Mesh(plane, material);
+  field.rotation.x = -Math.PI / 2;
+  group.add(field);
+  const beam = new THREE.Mesh(new THREE.BoxGeometry(width, 0.05, 0.045),
+    new THREE.MeshBasicMaterial({ color: '#75f7e2' }));
+  group.add(beam);
+  return (active: boolean, time: number, failed: boolean, reduced: boolean) => {
+    group.visible = active;
+    if (!active) return;
+    beam.position.z = reduced ? 0 : (((time / 1100) % 1) - 0.5) * depth;
+    (beam.material as THREE.MeshBasicMaterial).color.set(failed ? '#ff8679' : '#75f7e2');
+    material.color.set(failed ? '#b43d36' : '#54d5c8');
+  };
 }
 
 export class Cleanroom {
@@ -76,374 +82,429 @@ export class Cleanroom {
   private camera = new THREE.OrthographicCamera();
   private renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
   private labels: MapLabels;
-  private labelsDirty = true;
-  private stations = new Map<string, Station>();
-  private stationList: Station[] = [];
-  private operators = new Map<string, Operator>();
-  private operatorList: Operator[] = [];
-  private ringGeometry = new THREE.RingGeometry(0.27, 0.34, 24);
-  private nextParkingSpot = 0;
-  private spots: WorkSpots;
-  private anomaly?: AnomalyScene;
-  private queueOrigin: [number, number];
-  private queueStep: [number, number];
-  private lots: Lot[] = [];
+  private office = new Map<string, Surface>();
+  private bays = new Map<string, Bay>();
+  private airlock: Airlock;
+  private passage: AnalystPassage;
+  private terminal: Surface;
+  private analystLabel: MapLabel;
+  private airlockCard: HTMLElement;
+  private activeCard: ReturnType<MapLabels['overlay']>;
+  private sqlCard: HTMLElement;
+  private scans: ReturnType<typeof scanGrid>;
+  private shelf: ReturnType<typeof catalogShelf>;
+  private library: ReturnType<typeof libraryShelf>;
+  private board: ReturnType<typeof evidenceBoard>;
+  private package: ReturnType<typeof packageModel>;
+  private beam: ReturnType<typeof line>;
+  private packageAnchor: THREE.Group;
+  private packageProgress = 0;
+  private progress = 0;
+  private selectedZone = 'board';
+  private activeRun?: string;
+  private requestedEntry = false;
+  private lot?: Lot;
+  private evidence?: StepEvent;
+  private finding?: StepEvent;
+  private pinned = 0;
+  private sql?: StepEvent;
+  private sqlUntil = 0;
+  private jobs = new Map<string, Lot>();
+  private reports = new Map<string, AnalysisReport>();
+  private transfers = new Map<string, Transfer>();
+  private seen = new Set<string>();
   private previous = performance.now();
-  private left: number;
-  private right: number;
 
-  constructor(
-    private viewport: HTMLElement, private manifest: Manifest, showReports: (reports: AnalysisReport[]) => void,
-  ) {
-    const zones = Object.entries(manifest.zones);
-    this.left = Math.min(...zones.map(([, zone]) => zone.position[0]));
-    this.right = Math.max(...zones.map(([, zone]) => zone.position[0]));
-    this.renderer.setPixelRatio(Math.min(devicePixelRatio, 1.65));
+  constructor(private viewport: HTMLElement, private manifest: Manifest) {
+    this.renderer.setPixelRatio(Math.min(devicePixelRatio, 1.6));
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.domElement.setAttribute('aria-hidden', 'true');
-    this.viewport.append(this.renderer.domElement);
+    viewport.append(this.renderer.domElement);
     this.labels = new MapLabels(viewport);
-    this.queueOrigin = manifest.layout?.queueOrigin ?? defaultQueueOrigin;
-    this.queueStep = manifest.layout?.queueStep ?? defaultQueueStep;
-
-    this.scene.add(new THREE.HemisphereLight('#f4fbff', '#8a9ba7', 2.0));
-    const key = new THREE.DirectionalLight('#fff5e5', 2.25);
-    key.position.set(-10, 18, 12);
-    this.scene.add(key);
+    this.scene.add(new THREE.HemisphereLight('#e9fffb', '#6e7a80', 2.05));
+    const sun = new THREE.DirectionalLight('#ffedce', 2.12);
+    sun.position.set(-14, 23, 12);
+    this.scene.add(sun);
 
     this.buildFloor();
-    for (const spec of manifest.environment ?? []) {
-      const fallback = spec.fallback ? stationPrimitive(spec.fallback, spec.color ?? dark) : new THREE.Group();
-      const asset = new Asset(spec, fallback);
-      asset.object.position.set(...spec.position);
-      this.scene.add(asset.object);
+    for (const [id, spec] of Object.entries(manifest.office.zones)) {
+      this.office.set(id, this.surface(spec.label, at(this.scene, spec.position), id === 'structure' ? 1.59 : 1.35));
     }
-    for (const [id, zone] of zones) this.buildStation(id, zone);
-    this.spots = new WorkSpots(new Map(zones.map(([id]) => [id, this.stations.get(id)!.spots.length])));
-    if (manifest.analysis_room) {
-      this.anomaly = new AnomalyScene(this.scene, this.labels, manifest, manifest.analysis_room, showReports);
-    }
-    new ResizeObserver(() => this.resize()).observe(this.viewport);
+    consoleDesk(this.office.get('glossary')!.group);
+    this.shelf = catalogShelf(this.office.get('catalog')!.group);
+    this.library = libraryShelf(this.office.get('library')!.group);
+    this.board = evidenceBoard(this.office.get('board')!.group);
+    this.packageAnchor = this.office.get('structure')!.group;
+    this.package = packageModel(this.packageAnchor);
+    const terminal = manifest.cleanroom.terminal;
+    this.terminal = this.surface(terminal.label, at(this.scene, terminal.position), 1.65);
+    consoleDesk(this.terminal.group, true);
+    this.scans = scanGrid(this.scene, this.terminal.group.position, 2.7, 1.26);
+    this.airlock = new Airlock(this.scene, manifest.airlock);
+    this.passage = new AnalystPassage(this.scene, manifest.characters.default, this.airlock, this.terminal.group.position);
+    this.analystLabel = this.labels.add('', this.passage.root.position, 1.95, 0.36);
+    this.analystLabel.visible = false;
+    this.passage.root.visible = false;
+    this.airlockCard = article('airlock-feedback');
+    this.labels.overlay(this.airlockCard, this.airlock.root.position.clone().add(new THREE.Vector3(0, 1.82, 1.20)));
+    this.labels.add(manifest.airlock.label, this.airlock.root.position.clone().add(new THREE.Vector3(0, 0.24, 1.59)));
+    this.activeCard = this.labels.overlay(article('office-feedback'), new THREE.Vector3());
+    this.sqlCard = article('sql-feedback');
+    this.labels.overlay(this.sqlCard, this.terminal.group.position.clone().add(new THREE.Vector3(-0.18, 2.32, -0.38)));
+    this.beam = line(this.scene, new THREE.Vector3(0, 1, 0), new THREE.Vector3(1, 1, 0), '#ff7561', 0.052);
+    this.beam.material.opacity = 0.82;
+
+    for (const [id, zone] of Object.entries(manifest.zones)) this.addBay(id, zone);
+    new ResizeObserver(() => this.resize()).observe(viewport);
     this.resize();
     this.renderer.setAnimationLoop((time) => this.animate(time));
   }
 
   private buildFloor() {
-    const start = this.left - 2.7;
-    const end = this.right + 3.4;
-    const span = end - start;
-    const center = (start + end) / 2;
-    box(this.scene, '#728ca0', [span + 0.55, 0.28, 10.7], [center, -0.42, 1.3]);
-    box(this.scene, '#e2e9ed', [span, 0.29, 10.2], [center, -0.145, 1.3]);
-    grid(this.scene, start, end);
+    const floor = this.scene;
+    box(floor, '#2d5157', [27.2, 0.36, 12.16], [0, -0.36, -0.25]);
+    box(floor, '#44696d', [27.5, 0.16, 12.52], [0, -0.62, -0.25]);
+    box(floor, '#9da08b', [12.1, 0.18, 11.8], [-7.47, -0.105, -0.25]);
+    box(floor, '#7eaaa9', [12.1, 0.18, 11.8], [7.47, -0.105, -0.25]);
+    box(floor, '#789591', [2.85, 0.17, 11.8], [0, -0.104, -0.25]);
+    box(floor, '#d0d2b6', [12.05, 0.06, 0.10], [-7.47, -0.002, 5.67]);
+    box(floor, '#8fddd0', [12.05, 0.06, 0.10], [7.47, -0.002, 5.67]);
+    const coordinates: number[] = [];
+    for (let x = -13; x <= 13; x++) coordinates.push(x, 0.008, -6.13, x, 0.008, 5.63);
+    for (let z = -6; z <= 5; z++) coordinates.push(-13.51, 0.008, z, 13.51, 0.008, z);
+    const geometry = new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(coordinates, 3));
+    floor.add(new THREE.LineSegments(geometry,
+      new THREE.LineBasicMaterial({ color: '#334b4d', transparent: true, opacity: 0.16 })));
 
-    for (const z of [1.78, 3.55]) {
-      box(this.scene, '#7795a8', [span - 0.8, 0.018, 0.034], [center, 0.022, z]);
+    for (const [x, color, width] of [[-7.46, '#9faca0', 12.11], [7.46, '#9ac2bf', 12.11]] as const) {
+      box(floor, color, [width, 0.75, 0.15], [x, 0.375, -6.16]);
+      box(floor, '#416369', [width, 0.07, 0.20], [x, 0.78, -6.16]);
     }
-    for (let x = start + 1; x < end - 0.5; x += 1.25) {
-      box(this.scene, '#7899ab', [0.38, 0.018, 0.035], [x, 0.025, aisle]);
+    // Cutaway partition and a blue-glass upper portion separate the two rooms.
+    for (const [z, depth] of [[-2.46, 7.28], [4.74, 1.74]]) {
+      box(floor, '#567579', [0.21, 0.32, depth], [0, 0.17, z]);
+      const glass = box(floor, '#75b1ae', [0.1, 1.18, depth], [0, 0.91, z]);
+      glass.material.transparent = true;
+      glass.material.opacity = 0.31;
+      glass.material.depthWrite = false;
+      box(floor, '#658f8f', [0.14, 0.05, depth], [0, 1.52, z]);
+      for (const side of [-1, 1]) box(floor, '#476b72', [0.14, 1.24, 0.09], [0, 0.92, z + side * depth / 2]);
     }
-    for (const z of [4.2, 6.1]) {
-      box(this.scene, '#75aaa9', [4.82, 0.025, 0.045], [this.right + 0.47, 0.025, z]);
+    // Short direction marks end at the airlock; the rest of the floor has no conveyor path.
+    for (const x of [-2.12, -2.60, -3.08, 1.84, 2.32]) {
+      for (const side of [-1, 1]) {
+        const mark = box(floor, x < 0 ? '#e3c57f' : '#b0e4d2',
+          [0.28, 0.019, 0.055], [x, 0.018, 2.70 + side * 0.095]);
+        mark.rotation.y = side * 0.58;
+      }
     }
-    for (const x of [this.right - 1.94, this.right + 2.88]) {
-      box(this.scene, '#75aaa9', [0.045, 0.025, 1.9], [x, 0.025, 5.15]);
-    }
-    this.labels.add('IDLE BAY', new THREE.Vector3(this.right + 0.45, 0.68, 5.83));
   }
 
-  private buildStation(id: string, zone: Manifest['zones'][string]) {
-    const [x, y, z] = zone.position;
-    const spec = this.manifest.stations[zone.station] ?? {};
-    const accent = spec.color ?? '#6b8ca3';
-    const base = new THREE.Group();
-    base.position.set(x, y, z);
-    this.scene.add(base);
-    box(base, '#a5b8c5', [3.1, 0.17, 2.35], [0, 0.085, 0]);
-    box(base, '#d3dfe6', [2.99, 0.04, 2.26], [0, 0.18, 0]);
-    box(base, accent, [2.99, 0.055, 0.068], [0, 0.151, 1.19]);
-    const fallback = stationPrimitive(spec.fallback ?? spec.asset?.split(':')[1] ?? zone.station, accent);
-    const asset = new Asset(spec, fallback, (model) => motion?.bind(model));
-    asset.object.position.y = 0.205;
-    base.add(asset.object);
-    const motion = spec.motion ? new StationMotion(asset.object, spec.motion) : undefined;
-
-    const light = new THREE.MeshBasicMaterial({ color: beaconColors.idle });
-    const beacon = new THREE.Group();
-    const beaconPosition = spec.beaconPosition ?? this.manifest.layout?.beaconPosition ?? [-1.39, 1.83, 0.96];
-    beacon.position.set(...beaconPosition);
-    const stem = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.042, 0.058, Math.max(0.1, beacon.position.y - 0.205), 8),
-      new THREE.MeshStandardMaterial({ color: dark, roughness: 0.8 }),
-    );
-    stem.position.y = (0.2 - beacon.position.y) / 2;
-    const lens = new THREE.Mesh(new THREE.CylinderGeometry(0.103, 0.103, 0.24, 12), light);
-    const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.106, 0.106, 0.046, 12), stem.material);
-    cap.position.y = 0.139;
-    beacon.add(stem, lens, cap);
-    base.add(beacon);
-    this.labels.add(zone.label, new THREE.Vector3(x, y + 2.9, z - 0.05), 0, 0, -28);
-    const station = {
-      id, asset, light, motion, flashUntil: 0, position: base.position,
-      spots: workSpotsFor(zone, this.manifest.layout?.workSpots),
+  private surface(label: string, group: THREE.Group, radius: number): Surface {
+    const ring = indicator(group, processColor, radius, 0.89);
+    ring.visible = false;
+    return {
+      group, ring, name: label,
+      label: this.labels.add(label, group.position.clone().add(new THREE.Vector3(0, 0.09, 1.07))),
     };
-    this.stations.set(id, station);
-    this.stationList.push(station);
+  }
+
+  private addBay(id: string, zone: Manifest['zones'][string]) {
+    const base = at(this.scene, zone.position);
+    const { group, label, ring, name } = this.surface(zone.label, base, 1.65);
+    label.anchor.set(zone.position[0] - 0.13, 0.17, zone.position[2] + 1.08);
+    box(base, '#527b81', [3.56, 0.15, 2.48], [0.10, 0.08, 0]);
+    box(base, '#aec8c4', [3.46, 0.05, 2.37], [0.10, 0.173, 0]);
+    box(base, '#e0e9d8', [3.22, 0.025, 0.041], [0.10, 0.215, 1.16]);
+    const spec = this.manifest.stations[zone.station] ?? {};
+    const fallback = stationPrimitive(spec.fallback ?? 'scanner', spec.color ?? '#7b9896');
+    const equipment = new Asset(spec, fallback);
+    equipment.object.scale.setScalar(0.86);
+    equipment.object.position.set(-0.39, 0.21, -0.15);
+    base.add(equipment.object);
+    ring.position.set(0, 0.217, 0);
+    const place = this.manifest.engineers?.[id];
+    const idle = new THREE.Vector3(...(place?.idleSpot ?? [1.32, 0, 0.8])).add(base.position);
+    const work = new THREE.Vector3(...(place?.workSpot ?? [0.95, 0, 1.06])).add(base.position);
+    idle.y += 0.22;
+    work.y += 0.22;
+    const engineer = characterAsset({ ...this.manifest.characters.default, scale: 1.02, ...place });
+    engineer.object.position.copy(idle);
+    engineer.object.rotation.y = -0.70;
+    this.scene.add(engineer.object);
+    const beacon = new THREE.Mesh(new THREE.SphereGeometry(0.105, 12, 8), new THREE.MeshBasicMaterial({ color: idleColor }));
+    beacon.position.set(-1.41, 0.54, 1);
+    base.add(beacon);
+    box(base, '#426569', [0.07, 0.32, 0.07], [-1.41, 0.37, 1]);
+    const console = base.position.clone().add(new THREE.Vector3(0.94, 1.21, -0.21));
+    box(base, '#39676c', [0.38, 0.88, 0.3], [0.97, 0.65, -0.20]);
+    box(base, '#163e4e', [0.47, 0.12, 0.49], [0.97, 1.12, -0.14]);
+    box(base, '#a3d9c8', [0.36, 0.021, 0.30], [0.97, 1.19, -0.14]);
+    const beamEnd = console.clone().add(new THREE.Vector3(0, 0.62, 0));
+    const scan = line(this.scene, console, beamEnd, '#76f3e3', 0.043);
+    const point = engineer.object.position;
+    const bubble = this.labels.add('!', point, 1.65, 0.20);
+    bubble.color = warningColor;
+    bubble.visible = false;
+    const panel = article('bay-feedback');
+    this.labels.overlay(panel, base.position.clone().add(new THREE.Vector3(0.30, 2.17, 0.0)), {
+      above: true, offsetX: id === 'mold' ? -43 : 0,
+    });
+    this.bays.set(id, { group, label, ring, name, equipment, console, scan, engineer, point,
+      idle, work, beacon, bubble, card: panel });
+  }
+
+  update(lot: Lot | undefined, evidence: StepEvent[], finding: StepEvent | undefined, engineers: Lot[],
+    handoffs: Handoff[], reports: AnalysisReport[], live?: StepEvent) {
+    const now = performance.now();
+    const changed = lot?.runId !== this.activeRun;
+    if (changed || !live) {
+      this.activeRun = lot?.runId;
+      this.requestedEntry = false;
+      this.sql = undefined;
+      this.sqlUntil = 0;
+      this.seen = new Set(live ? [] : handoffs.filter((item) => item.stage !== 'transfer').map((item) => item.id));
+      for (const id of this.transfers.keys()) this.removeTransfer(id);
+    }
+    this.lot = lot;
+    this.finding = finding;
+    this.pinned = evidence.find((item) => item.tool_kind === 'rag' && item.status === 'succeeded')
+      ?.artifact?.items?.length ?? 0;
+    this.evidence = evidence.find((item) => item.step_id === lot?.focus?.step_id) ??
+      (lot?.complete ? evidence.find((item) => item.artifact?.kind === 'verdict') : undefined) ??
+      lot?.focus;
+    const zone = lot?.zone === 'terminal' ? 'terminal' : this.office.has(lot?.zone ?? '') ? lot!.zone : 'board';
+    if (zone !== this.selectedZone) {
+      this.progress = 0;
+      if (live && zone === 'terminal' && lot?.active) {
+        this.requestedEntry = ['office', 'exit-approach', 'inner-out', 'outer-out'].includes(this.passage.phase);
+      }
+    }
+    this.selectedZone = zone;
+    if (lot?.active && zone === 'terminal') {
+      if (this.evidence?.step_type !== 'thinking') this.sql = this.evidence;
+      else this.sql ??= evidence.find((item) => item.tool_kind === 'sql');
+      this.sqlUntil = now + 1600;
+    }
+    this.passage.root.visible = this.analystLabel.visible = Boolean(lot);
+    const identity = lot && displayRun(lot.runId);
+    if (lot && this.analystLabel.text !== identity) {
+      this.labels.remove(this.analystLabel);
+      this.analystLabel = this.labels.add(identity!, this.passage.root.position, 1.95, 0.36);
+      this.analystLabel.color = processColor;
+    }
+    if (changed || !live) {
+      this.passage.place(this.officePoint(), !live && Boolean(lot?.active && zone === 'terminal'));
+    }
+    this.jobs = new Map(engineers.filter((job) => job.active).map((job) => [job.zone, job]));
+    this.reports = new Map([...reports].reverse().map((report) => [report.zone, report]));
+    for (const handoff of handoffs) {
+      if (this.seen.has(handoff.id) || handoff.stage === 'closed' || !this.bays.has(handoff.zone)) continue;
+      this.seen.add(handoff.id);
+      this.launch(handoff, now);
+    }
+  }
+
+  private officePoint() {
+    const target = this.office.get(this.selectedZone) ?? this.office.get('board')!;
+    return target.group.position.clone().add(new THREE.Vector3(0.42, 0, 1.33));
+  }
+
+  private launch(handoff: Handoff, now: number) {
+    const root = at(this.scene, [0, 0, 0]);
+    const guide = at(this.scene, [0, 0, 0]);
+    const bay = this.bays.get(handoff.zone)!;
+    const start = this.office.get('board')!.group.position.clone().add(new THREE.Vector3(0.15, 1.02, 1.0));
+    const deckCrossing = new THREE.Vector3(-0.08, 2.92, -0.50);
+    const arrival = bay.group.position.clone().add(new THREE.Vector3(1.29, 1.05, 0.85));
+    const path = new THREE.CurvePath<THREE.Vector3>();
+    path.add(new THREE.LineCurve3(start, deckCrossing));
+    const drop = arrival.clone().setY(2.90);
+    path.add(new THREE.LineCurve3(deckCrossing, drop));
+    path.add(new THREE.LineCurve3(drop, arrival));
+    for (const offset of [-0.12, 0.12]) {
+      const above = new THREE.Vector3(0, 0.31, offset);
+      line(guide, start.clone().add(above), deckCrossing.clone().add(above), '#527879', 0.036);
+      line(guide, deckCrossing.clone().add(above), drop.clone().add(above), '#527879', 0.036);
+    }
+    box(root, '#456c75', [0.70, 0.13, 0.47], [0, 0.24, 0]);
+    box(root, '#325360', [0.06, 0.18, 0.06], [0, 0.12, 0]);
+    box(root, '#f0b766', [0.62, 0.15, 0.45], [0, 0, 0]);
+    box(root, '#f8edc1', [0.42, 0.027, 0.28], [0, 0.085, 0]);
+    box(root, '#744e3b', [0.31, 0.015, 0.037], [0, 0.10, 0.02]);
+    const label = this.labels.add(`${displayRun(handoff.runId)} › ${bay.name}`, root.position, 0.45, 0.18);
+    label.color = warningColor;
+    this.transfers.set(handoff.id, { path, shuttle: root, guide, tag: label, start: now, duration: 2450, handoff });
+  }
+
+  private removeTransfer(id: string) {
+    const transfer = this.transfers.get(id);
+    if (!transfer) return;
+    for (const object of [transfer.shuttle, transfer.guide]) {
+      object.removeFromParent();
+      object.traverse((node) => {
+        if (node instanceof THREE.Mesh) {
+          node.geometry.dispose();
+          node.material.dispose();
+        }
+      });
+    }
+    this.labels.remove(transfer.tag);
+    this.transfers.delete(id);
   }
 
   private resize() {
     const { clientWidth: width, clientHeight: height } = this.viewport;
-    if (width === 0 || height === 0) return;
+    if (!width || !height) return;
     const aspect = width / height;
-    const center = (this.left + this.right) / 2;
-    const narrow = aspect < 1.25;
-    this.camera.position.set(center - (narrow ? 46 : 23), narrow ? 39 : 33, narrow ? 19 : 34);
-    this.camera.lookAt(center, narrow ? 1.2 : 0.85, narrow ? 1.35 : 1.15);
+    const mobile = aspect < 1.30;
+    this.camera.position.set(mobile ? 14 : 5.4, mobile ? 32 : 28, 31);
+    this.camera.lookAt(0, 0.55, -0.35);
     this.camera.updateMatrixWorld();
-    let halfHeight = Math.max(10.15, (this.right - this.left + 6) / (2 * aspect));
-    if (narrow) {
-      const corner = new THREE.Vector3();
-      halfHeight = 0;
-      for (const x of [this.left - 3, this.right + 3.7]) {
-        for (const y of [-0.56, 3.5]) {
-        for (const z of [-4.05, this.anomaly ? 7.65 : 6.65]) {
-            corner.set(x, y, z).applyMatrix4(this.camera.matrixWorldInverse);
-            halfHeight = Math.max(halfHeight, Math.abs(corner.y) + 0.33, (Math.abs(corner.x) + 0.55) / aspect);
-          }
-        }
-      }
-    }
-    this.camera.top = halfHeight;
-    this.camera.bottom = -halfHeight;
-    this.camera.left = -halfHeight * aspect;
-    this.camera.right = halfHeight * aspect;
+    const half = Math.max(7.75, (mobile ? 14.45 : 14.85) / aspect);
+    this.camera.left = -half * aspect;
+    this.camera.right = half * aspect;
+    this.camera.top = half;
+    this.camera.bottom = -half;
     this.camera.near = 0.1;
-    this.camera.far = 120;
+    this.camera.far = 100;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(width, height, false);
-    this.labels.resize(width, height, this.renderer.getPixelRatio(), narrow);
-    this.labelsDirty = true;
-  }
-
-  flash(zone: string) {
-    const station = this.stations.get(zone);
-    if (station) station.flashUntil = performance.now() + 1300;
-  }
-
-  setAnalysis(
-    analyst: Lot | undefined, finding: StepEvent | undefined, engineers: Lot[],
-    handoffs: Handoff[], reports: AnalysisReport[], live?: StepEvent,
-  ) {
-    if (!this.anomaly) return false;
-    this.anomaly.update(analyst, finding, engineers, handoffs, reports, live);
-    this.labelsDirty = true;
-    return true;
-  }
-
-  setLots(lots: Lot[]) {
-    this.lots = lots;
-    const live = new Map(lots.map((lot) => [lot.runId, lot]));
-    const roomSpec = (lot: Lot) => lot.role === 'analyst' && this.manifest.analysis_room?.spots[lot.zone]
-      ? this.manifest.analysis_room : undefined;
-    for (const [runId, operator] of this.operators) {
-      const lot = live.get(runId);
-      if (lot && operator.analyst === Boolean(roomSpec(lot))) continue;
-      operator.root.removeFromParent();
-      operator.ring.dispose();
-      this.labels.remove(operator.tag);
-      this.operatorList.splice(this.operatorList.indexOf(operator), 1);
-      this.operators.delete(runId);
-    }
-    if (this.operators.size === 0) this.nextParkingSpot = 0;
-
-    const assignments = this.spots.assign(lots.filter((lot) => {
-      const operator = this.operators.get(lot.runId);
-      return !roomSpec(lot) && (lot.active || !operator?.parked || operator.complete !== lot.complete);
-    }));
-    for (const station of this.stationList) station.status = undefined;
-    for (const lot of lots) {
-      const station = this.stations.get(lot.zone);
-      const room = roomSpec(lot);
-      const roomSpot = room?.spots[lot.zone];
-      if (!station && !roomSpot) continue;
-      const operator = this.operators.get(lot.runId) ?? this.addOperator(lot, room);
-      if (lot.active || operator.complete !== lot.complete) {
-        operator.finishedSince = undefined;
-        operator.parked = false;
-      }
-      operator.closed = !lot.active;
-      operator.complete = lot.complete;
-      operator.status = lot.status;
-      const tone = statusTone(lot.status);
-      if (room && roomSpot) {
-        const [x, y, z] = room.position;
-        const [dx, dy, dz] = roomSpot;
-        operator.ring.opacity = lot.active ? 0.95 : 0.55;
-        this.routeOperator(operator, x + dx, y + dy + 0.10, z + dz);
-        operator.zone = lot.zone;
-        continue;
-      }
-      if (!station) continue;
-      operator.tag.color = colors[tone];
-      operator.ring.color.copy(beaconColors[tone]);
-      operator.ring.opacity = tone === 'idle' ? 0.38 : 0.85;
-      if (operator.parked) continue;
-      const assignment = assignments.get(lot.runId)!;
-      const spot = station.spots[assignment];
-      const queueIndex = assignment - station.spots.length;
-      const dx = spot?.[0] ?? this.queueOrigin[0] + queueIndex * this.queueStep[0];
-      const dz = spot?.[1] ?? this.queueOrigin[1] + queueIndex * this.queueStep[1];
-      operator.queued = spot === undefined;
-      const stationStatus = lot.complete ? 'running' : lot.status;
-      if (spot && (!station.status || priority[stationStatus] > priority[station.status])) {
-        station.status = stationStatus;
-      }
-      const { x, y, z } = station.position;
-      this.routeOperator(operator, x + dx, y, z + dz, operator.zone !== lot.zone);
-      operator.zone = lot.zone;
-    }
-    this.labelsDirty = true;
-  }
-
-  private addOperator(lot: Lot, room?: Manifest['analysis_room']) {
-    const defaults = this.manifest.characters.default ?? {};
-    const spec = { ...defaults, ...room?.character, ...this.manifest.characters[lot.agentId] };
-    const scale = spec.scale ?? 1.5;
-    const labelHeight = spec.labelHeight ?? 1.64;
-    const root = new THREE.Group();
-    const asset = characterAsset(spec, Boolean(room));
-    root.add(asset.object);
-    const ring = new THREE.MeshBasicMaterial({
-      color: spec.tint ?? beaconColors.idle, transparent: true, opacity: 0.4, depthWrite: false,
-    });
-    const marker = new THREE.Mesh(this.ringGeometry, ring);
-    marker.rotation.x = -Math.PI / 2;
-    marker.position.y = 0.035;
-    marker.scale.setScalar(scale);
-    root.add(marker);
-    root.position.set(...(room?.entrance ?? [this.left, 0, aisle]));
-    this.scene.add(root);
-    const text = lot.runId.length > 16 ? `${lot.runId.slice(0, 8)}…${lot.runId.slice(-6)}` : lot.runId;
-    const tag = this.labels.add(text, root.position, labelHeight * scale, 0.40 * scale);
-    if (spec.tint) tag.color = spec.tint;
-    const operator: Operator = {
-      root, asset, tag, ring, closed: false, complete: false, status: lot.status, parked: false, queued: false,
-      waypoints: [new THREE.Vector3(), new THREE.Vector3(), root.position.clone()],
-      waypoint: 3, parkingSpot: room ? 0 : this.nextParkingSpot++, analyst: Boolean(room),
-    };
-    this.operators.set(lot.runId, operator);
-    this.operatorList.push(operator);
-    return operator;
-  }
-
-  private routeOperator(operator: Operator, x: number, y: number, z: number, viaAisle = false) {
-    const [exit, alongAisle, target] = operator.waypoints;
-    if (target.x === x && target.y === y && target.z === z) return;
-    target.set(x, y, z);
-    const from = operator.root.position;
-    if (reducedMotion.matches) {
-      from.copy(target);
-      operator.waypoint = 3;
-    } else if (viaAisle && Math.abs(from.x - x) > 1) {
-      exit.set(from.x, 0, aisle);
-      alongAisle.set(x, 0, aisle);
-      operator.waypoint = 0;
-    } else {
-      operator.waypoint = 2;
-    }
-  }
-
-  private tickStation(station: Station, time: number, dt: number, reduce: boolean) {
-    const flashing = station.flashUntil > time;
-    const engineer = this.anomaly?.stationStatus(station.id);
-    const status = engineer && (!station.status || priority[engineer] >= priority[station.status])
-      ? engineer : station.status;
-    const tone = flashing ? 'failed' : statusTone(status);
-    let intensity = 1;
-    if (!reduce) {
-      if (tone === 'running') intensity = 0.80 + 0.20 * Math.sin(time / 220);
-      if (tone === 'waiting') intensity = time % 980 < 620 ? 1 : 0.28;
-      if (tone === 'failed') intensity = time % 520 < 300 ? 1 : 0.22;
-    }
-    station.light.color.copy(beaconColors[tone]).multiplyScalar(intensity);
-
-    const state = reduce ? 'idle' : flashing ? 'failed' : status ?? 'idle';
-    station.asset.setState(state);
-    station.motion?.tick(dt, !reduce && tone === 'running' && !station.asset.hasAnimation(state));
-    station.asset.tick(reduce ? 0 : dt);
-  }
-
-  private tickOperator(operator: Operator, time: number, dt: number, reduce: boolean) {
-    const { root, asset } = operator;
-    if (reduce && operator.waypoint < 3) {
-      root.position.copy(operator.waypoints[2]);
-      operator.waypoint = 3;
-      this.labelsDirty = true;
-    }
-    const target = operator.waypoints[operator.waypoint];
-    if (target) {
-      const position = root.position;
-      const x = target.x - position.x;
-      const y = target.y - position.y;
-      const z = target.z - position.z;
-      const distance = Math.hypot(x, y, z);
-      const travel = dt * walkingSpeed;
-      if (distance <= travel) {
-        position.copy(target);
-        operator.waypoint++;
-      } else {
-        const fraction = travel / distance;
-        position.set(position.x + x * fraction, position.y + y * fraction, position.z + z * fraction);
-        asset.object.rotation.y = Math.atan2(x, z);
-      }
-      this.labelsDirty = true;
-    }
-    const moving = operator.waypoint < 3;
-    asset.object.position.y = moving && !asset.hasAnimation('walk')
-      ? Math.abs(Math.sin(time / 84)) * 0.095 : 0;
-    let state = 'idle';
-    if (!moving) asset.object.rotation.y = operator.analyst ? 2.55 : operator.parked ? -0.80 : -1.58;
-    if (!reduce) {
-      if (moving) state = 'walk';
-      else if (operator.complete && !operator.parked && !operator.queued && !operator.analyst) state = 'cheer';
-      else if (operator.status === 'failed') state = 'error';
-      else if (!operator.queued && statusTone(operator.status) === 'running') state = 'work';
-    }
-    asset.setState(state);
-    asset.tick(reduce ? 0 : dt);
+    this.labels.resize(width, height, this.renderer.getPixelRatio(), mobile);
   }
 
   private animate(time: number) {
-    const dt = Math.max(0, Math.min((time - this.previous) / 1000, 0.05));
+    const dt = Math.min(0.15, Math.max(0, (time - this.previous) / 1000));
     this.previous = time;
-    const reduce = reducedMotion.matches;
-    if (this.anomaly?.tick(time, dt, reduce)) this.labelsDirty = true;
-    let releasedSpot = false;
-    for (let i = 0; i < this.operatorList.length; i++) {
-      const operator = this.operatorList[i];
-      this.tickOperator(operator, time, dt, reduce);
-      if (!operator.analyst && operator.closed && !operator.parked && operator.waypoint === 3 &&
-          (!operator.complete || !operator.queued)) {
-        operator.finishedSince ??= time;
-        const reaction = operator.complete ? 'cheer' : 'error';
-        if (time - operator.finishedSince > 850 && !operator.asset.isPlayingOnce(reaction)) {
-          const column = operator.parkingSpot % 5;
-          const x = this.right - 1.4 + column * 0.84;
-          const z = 4.48 + column * 0.29 + (Math.floor(operator.parkingSpot / 5) % 2) * 0.67;
-          operator.parked = true;
-          this.routeOperator(operator, x, 0, z);
-          releasedSpot = true;
-        }
+    const reduced = motion.matches;
+    const selected = this.selectedZone;
+    const inside = Boolean(this.lot?.active && selected === 'terminal');
+    const running = this.lot?.status === 'started' || this.lot?.status === 'running';
+    const startingEntry = this.passage.phase === 'office' && this.requestedEntry;
+    this.passage.update(this.officePoint(), inside || startingEntry, !inside || !running, time, dt, reduced, running);
+    if (startingEntry) this.requestedEntry = false;
+    const phase = this.passage.phase;
+    if (this.viewport.dataset.passage !== phase) this.viewport.dataset.passage = phase;
+    if (phase !== 'office' && phase !== 'data') card(this.airlockCard,
+      'Air shower', phaseLabel[phase], phase === 'shower' ? '후드 · 마스크 착용' : undefined,
+      phase === 'shower' ? 'shower' : '');
+    else this.airlockCard.hidden = true;
+
+    const artifact = this.evidence?.artifact;
+    const office = this.office.get(selected);
+    const tone = artifactTone(artifact, this.evidence?.status === 'failed');
+    const easing = reduced ? 1 : dt * 7;
+    this.progress = THREE.MathUtils.lerp(this.progress, 1, easing);
+    for (const [id, surface] of this.office) {
+      surface.ring.visible = Boolean(this.lot && id === selected);
+      if (id === selected) surface.ring.material.color.set(tone === 'warning' ? warningColor : processColor);
+    }
+    this.shelf(selected === 'catalog', artifact ?? undefined, this.progress);
+    this.library(Math.min(3, this.pinned), selected === 'library' ? this.progress : 1);
+    this.board(this.finding?.summary || (selected === 'board' && artifact) ? 4 : 1);
+    const structure = Boolean(this.lot && selected === 'structure' && artifact && this.evidence?.status !== 'failed');
+    this.packageProgress = THREE.MathUtils.lerp(this.packageProgress, Number(structure), easing);
+    const target = this.evidence?.target_zone;
+    const source = this.package(this.packageProgress, structure ? artifact?.items ?? [] : [], structure ? target : undefined);
+    const receiver = target ? this.bays.get(target) : undefined;
+    this.beam.visible = Boolean(structure && receiver && this.packageProgress > 0.5);
+    if (this.beam.visible && receiver) moveLine(this.beam, source,
+      receiver.group.position.clone().add(new THREE.Vector3(-0.22, 1.18, 0)));
+    this.showOfficeCard(office, artifact, tone);
+    this.showSqlCard(inside, phase, time, reduced);
+
+    const arrivals = new Set<string>();
+    for (const [id, transfer] of this.transfers) {
+      const report = this.reports.get(transfer.handoff.zone);
+      const finished = report?.runId === transfer.handoff.runId;
+      if (finished) transfer.duration = Math.min(transfer.duration, 1200);
+      const p = reduced ? 1 : Math.min(1, (time - transfer.start) / transfer.duration);
+      transfer.path.getPoint(p, transfer.shuttle.position);
+      if (p >= 1) {
+        if (!finished) arrivals.add(transfer.handoff.zone);
+        if (time > transfer.start + transfer.duration + 1200) this.removeTransfer(id);
       }
     }
-    if (releasedSpot) this.setLots(this.lots);
-    for (let i = 0; i < this.stationList.length; i++) {
-      this.tickStation(this.stationList[i], time, dt, reduce);
-    }
+    for (const [id, bay] of this.bays) this.updateBay(id, bay, arrivals.has(id), dt, reduced, id === target && this.beam.visible);
     this.renderer.render(this.scene, this.camera);
-    if (this.labelsDirty) {
-      this.labels.draw(this.camera);
-      this.labelsDirty = false;
+    this.labels.draw(this.camera);
+  }
+
+  private showOfficeCard(surface: Surface | undefined, artifact: Artifact | null | undefined, tone: string) {
+    const event = this.evidence;
+    const cardElement = this.activeCard.element;
+    if (!surface || !event || !this.lot) {
+      cardElement.hidden = true;
+      return;
     }
+    const caption = this.selectedZone === 'board' ? (artifact ? artifact.title :
+      this.lot.complete ? '보고 완료' : (this.finding?.summary ?? event.label ?? '분석 중')) :
+      (artifact?.title ?? event.label ?? surface.name);
+    const related = artifact?.items?.filter((item) => /[←→]/.test(item)) ?? [];
+    const freshness = artifact?.metrics?.freshness_hours;
+    let detail: string | undefined;
+    if (this.selectedZone === 'catalog') detail = [
+      related.slice(0, 3).join('  '),
+      freshness != null ? (freshness > 24 ? `갱신 지연 ${freshness}h` : `최근 갱신 ${freshness}h`) : '',
+    ].filter(Boolean).join('\n');
+    else if (this.selectedZone === 'library') detail = artifact?.items?.slice(0, 2).join('\n');
+    else if (this.selectedZone === 'structure') detail = artifact?.items?.slice(0, 2).join(' · ');
+    else if (this.selectedZone === 'board') detail = artifact?.items?.[0];
+    else detail = artifact?.items?.slice(0, 2).join(' · ');
+    this.activeCard.offsetX = this.selectedZone === 'catalog' ? 154 : 0;
+    this.activeCard.anchor.copy(surface.group.position).add(new THREE.Vector3(
+      this.selectedZone === 'catalog' ? -0.23 : 0,
+      this.selectedZone === 'structure' ? 3.45 : this.selectedZone === 'catalog' ? 2.97 : 2.5,
+      this.selectedZone === 'structure' ? 0.06 : -0.13,
+    ));
+    card(cardElement, surface.name, caption, detail, tone);
+  }
+
+  private showSqlCard(inside: boolean, phase: string, time: number, reduced: boolean) {
+    const sql = this.sql;
+    const visible = Boolean(sql && ((inside && phase === 'data') || time < this.sqlUntil &&
+      ['data', 'exit-approach', 'inner-out', 'outer-out'].includes(phase)));
+    const failed = sql?.status === 'failed' || Boolean(sql?.artifact?.error);
+    this.terminal.ring.visible = phase === 'data';
+    this.scans(visible, time, failed, reduced);
+    this.sqlCard.hidden = !visible;
+    if (!visible || !sql) return;
+    const artifact = sql.artifact;
+    const metrics = artifact?.metrics;
+    const counts = [metrics?.rows, metrics?.rows_scanned, metrics?.ms];
+    const suffix = ['행', '스캔', 'ms'];
+    card(this.sqlCard, 'ClickHouse / SQL', failed ? '쿼리 오류' : artifact?.title ?? '조회 중',
+      artifact?.error ?? (counts.some((count) => count != null)
+        ? counts.flatMap((count, index) => count == null ? [] : `${number.format(count)} ${suffix[index]}`).join(' · ')
+        : '데이터 스캔 중'),
+      failed ? 'error' : '');
+  }
+
+  private updateBay(id: string, bay: Bay, arrival: boolean, dt: number, reduced: boolean, linked: boolean) {
+    const job = this.jobs.get(id);
+    const report = this.reports.get(id);
+    const foc = job?.focus;
+    const kind = foc?.tool_kind;
+    const busy = Boolean(job);
+    bay.bubble.visible = arrival;
+    bay.ring.visible = busy || linked || arrival || Boolean(report);
+    bay.ring.material.color.set(linked ? errorColor : arrival ? warningColor : processColor);
+    bay.beacon.material.color.set(linked ? errorColor : arrival ? warningColor : busy || report?.confirmed ? processColor : idleColor);
+    const destination = busy || arrival ? bay.work : bay.idle;
+    const moving = bay.point.distanceToSquared(destination) > 0.001;
+    bay.point.lerp(destination, reduced ? 1 : Math.min(1, dt * 8));
+    bay.engineer.setState(reduced ? 'idle' : moving ? 'walk' : busy ? 'work' : 'idle');
+    bay.engineer.tick(reduced ? 0 : dt);
+    bay.scan.visible = Boolean(busy && (kind === 'sql' || kind === 'rag'));
+    bay.scan.material.color.set(kind === 'rag' ? '#e9b063' : '#84e6db');
+    const artifact = foc?.artifact;
+    if (arrival) card(bay.card, bay.name, '공정 인계 도착');
+    else if (busy && foc) card(bay.card, displayRun(job!.runId, job!.parentRunId, bay.name),
+      artifact?.title ?? foc.label ?? '공정 조사 중',
+      kind === 'sql' ? '공정 SQL' : kind === 'rag' ? (artifact?.items?.[0] ?? '공정 문서 검색') : undefined,
+      artifactTone(artifact, foc.status === 'failed'));
+    else if (report) card(bay.card, displayRun(report.runId, report.runId, bay.name),
+      report.title, report.confirmed ? '이상 확인' : '이상 없음', report.confirmed ? 'confirmed' : '');
+    else bay.card.hidden = true;
   }
 }

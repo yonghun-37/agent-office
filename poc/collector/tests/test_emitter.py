@@ -60,6 +60,8 @@ class EmitterTests(unittest.TestCase):
         start, end, wb, mold, child, tool, report, finish, legacy = self.collect(exercise, 9)
         self.assertEqual(start["summary"], end["summary"])
         self.assertEqual(wb["step_type"], "handoff")
+        self.assertNotIn("tool_kind", wb)
+        self.assertNotIn("stage", report)
         self.assertEqual((wb["target_zone"], mold["target_zone"]), ("wire_bond", "mold"))
         self.assertNotEqual(wb["step_id"], mold["step_id"])
         for event in (child, tool, report, finish):
@@ -72,3 +74,15 @@ class EmitterTests(unittest.TestCase):
                          ("report", "failed", "정비 이후 편차 없음"))
         self.assertEqual(legacy["agent_id"], "agent")
         self.assertIsNone(legacy.get("role"))
+
+    def test_forwards_optional_artifact_and_keeps_oversized_event_envelope(self):
+        def exercise(emitter):
+            with emitter.span("lot", "tool", tool_kind="sql", stage=3,
+                              artifact={"kind": "sql", "title": "조회", "metrics": {"rows": 0}}):
+                pass
+            emitter.step("lot", "tool", "failed", artifact={"kind": "sql", "title": "가" * 1000})
+        start, end, oversized = self.collect(exercise, 3)
+        self.assertEqual(start["tool_kind"], "sql")
+        self.assertEqual(end["stage"], 3)
+        self.assertEqual(end["artifact"]["metrics"]["rows"], 0)
+        self.assertNotIn("artifact", oversized)

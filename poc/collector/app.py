@@ -10,12 +10,55 @@ from fastapi import FastAPI, Header, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StringConstraints, field_validator
+from pydantic import (
+    AwareDatetime, BaseModel, ConfigDict, Field, StringConstraints, field_validator, model_validator,
+)
 
 Identifier = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=128)]
 TERMINAL = {"succeeded", "failed", "cancelled"}
 Label = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=160)]
 Summary = Annotated[str, StringConstraints(max_length=280)]
+ToolKind = Literal["glossary", "catalog", "sql", "rag", "structure", "handoff"]
+NonNegativeInt = Annotated[int, Field(ge=0)]
+NonNegativeNumber = Annotated[float, Field(ge=0, allow_inf_nan=False)]
+ArtifactText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
+
+
+class ArtifactMetrics(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    rows: NonNegativeInt | None = None
+    rows_scanned: NonNegativeInt | None = None
+    ms: NonNegativeNumber | None = None
+    score: Annotated[float, Field(allow_inf_nan=False)] | None = None
+    freshness_hours: NonNegativeNumber | None = None
+
+
+class Artifact(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    kind: ArtifactText
+    title: ArtifactText
+    items: Annotated[list[str], Field(max_length=6)] | None = None
+    metrics: ArtifactMetrics | None = None
+    sql: Annotated[str, StringConstraints(max_length=300)] | None = None
+    error: Annotated[str, StringConstraints(max_length=160)] | None = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def limit_utf8_size(cls, value):
+        if isinstance(value, dict):
+            encoded = json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+            if len(encoded) > 2048:
+                raise ValueError("artifact exceeds 2048 UTF-8 bytes")
+        return value
+
+    @model_validator(mode="after")
+    def limit_serialized_size(self):
+        data = self.model_dump(mode="json", exclude_none=True)
+        if len(json.dumps(data, ensure_ascii=False, separators=(",", ":")).encode("utf-8")) > 2048:
+            raise ValueError("serialized artifact exceeds 2048 UTF-8 bytes")
+        return self
 
 
 class Event(BaseModel):
@@ -37,6 +80,9 @@ class Event(BaseModel):
     status: Literal["started", "running", "waiting", "succeeded", "failed", "cancelled"]
     tool_name: Identifier | None = None
     tool_call_id: Identifier | None = None
+    tool_kind: ToolKind | None = None
+    artifact: Artifact | None = None
+    stage: Annotated[int, Field(ge=1, le=8)] | None = None
     label: Label | None = None
     summary: Summary | None = None
     occurred_at: AwareDatetime
@@ -60,7 +106,7 @@ class Event(BaseModel):
 
 def frame(kind, payload, cursor=None):
     event_id = f"id: {cursor}\n" if cursor is not None else ""
-    return f"{event_id}event: {kind}\ndata: {json.dumps(payload, separators=(',', ':'))}\n\n"
+    return f"{event_id}event: {kind}\ndata: {json.dumps(payload, ensure_ascii=False, separators=(',', ':'))}\n\n"
 
 
 class EventStore:
@@ -93,6 +139,11 @@ class EventStore:
         run["seq"] += 1
         record = event.model_dump(mode="json")
         record["seq"] = run["seq"]
+        if event.artifact is not None:
+            record["artifact"] = event.artifact.model_dump(mode="json", exclude_none=True)
+        for key in ("tool_kind", "artifact", "stage"):
+            if record[key] is None and not (key == "stage" and event.step_type == "turn"):
+                record[key] = previous.get(key)
         has_finding = bool(event.summary) and event.step_type in {"thinking", "answer"}
         if event.role is None and "role" not in run and (has_finding or event.step_type == "handoff"):
             record["role"] = "analyst"
@@ -104,7 +155,7 @@ class EventStore:
             if event.target_zone is not None:
                 run["target_zone"] = event.target_zone
             record["target_zone"] = run.get("target_zone")
-        elif event.step_type == "handoff" and event.target_zone is None:
+        elif (event.step_type == "handoff" or record["tool_kind"] == "structure") and event.target_zone is None:
             record["target_zone"] = previous.get("target_zone")
 
         if record["role"] == "analyst" and has_finding:
