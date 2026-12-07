@@ -80,3 +80,60 @@ class CollectorTests(unittest.IsolatedAsyncioTestCase):
         for fields in ({"schema_version": True}, {"schema_version": 1.0}, {"occurred_at": 1234}):
             with self.subTest(fields=fields), self.assertRaises(ValidationError):
                 event("a", **fields)
+
+    async def test_child_run_has_independent_sequence_and_snapshot_metadata(self):
+        handoff = self.store.append(event(
+            "handoff", step_id="wb", step_type="handoff", role="analyst",
+            target_zone="wire_bond", summary="Inspect bond lift",
+        ))
+        child = self.store.append(event(
+            "child", "run-a-WB", agent_id="eng-wire_bond", parent_run_id="run-a",
+            role="engineer", target_zone="wire_bond",
+        ))
+        report = self.store.append(event(
+            "report", "run-a-WB", agent_id="eng-wire_bond", step_id="report",
+            step_type="report", status="succeeded", summary="본드 리프트 증가",
+        ))
+        self.assertEqual((handoff["seq"], child["seq"], report["seq"]), (1, 1, 2))
+        self.assertEqual(self.store.append(event("report")), report)
+        stream = self.store.stream(None)
+        parent, engineer = data(await anext(stream))["runs"]
+        await stream.aclose()
+        self.assertEqual(parent["steps"][0]["target_zone"], "wire_bond")
+        self.assertEqual(engineer["parent_run_id"], "run-a")
+        self.assertEqual(engineer["role"], "engineer")
+        self.assertEqual(engineer["target_zone"], "wire_bond")
+        self.assertEqual(engineer["steps"][-1]["summary"], "본드 리프트 증가")
+
+    def test_snapshot_keeps_latest_analyst_finding_after_step_updates(self):
+        for number, step_id, summary in (
+            (1, "finding-1", "1. WIRE BOND 62%"),
+            (2, "finding-2", "1. MOLD 51%"),
+            (3, "finding-1", None),
+        ):
+            self.store.append(event(
+                str(number), step_id=step_id, step_type="thinking", role="analyst", summary=summary,
+            ))
+        finding = self.store.snapshot()["runs"][0]["finding"]
+        self.assertEqual(finding["summary"], "1. MOLD 51%")
+
+    def test_validates_role_and_summary(self):
+        self.assertEqual(event("a", summary="가" * 280).summary, "가" * 280)
+        for fields in ({"summary": "가" * 281}, {"summary": 123}, {"role": "operator"}):
+            with self.subTest(fields=fields), self.assertRaises(ValidationError):
+                event("b", **fields)
+
+    def test_new_analyst_steps_can_omit_role_while_legacy_runs_remain_unmarked(self):
+        self.assertIsNone(self.store.append(event("legacy"))["role"])
+        finding = self.store.append(event(
+            "finding", "analysis", step_type="thinking", summary="1. MOLD 54%",
+        ))
+        self.assertEqual(finding["role"], "analyst")
+        self.assertEqual(self.store.snapshot()["runs"][1]["finding"], finding)
+
+    def test_handoff_completion_retains_each_steps_own_target(self):
+        for step, zone in (("wb", "wire_bond"), ("md", "mold")):
+            self.store.append(event(step, step_id=step, step_type="handoff", target_zone=zone))
+        self.store.append(event("done", step_id="wb", step_type="handoff", status="succeeded"))
+        wb, mold = self.store.snapshot()["runs"][0]["steps"]
+        self.assertEqual((wb["target_zone"], mold["target_zone"]), ("wire_bond", "mold"))

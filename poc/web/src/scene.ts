@@ -1,10 +1,11 @@
 import * as THREE from 'three';
+import { AnomalyScene } from './anomaly-scene';
 import { MapLabels } from './labels';
 import type { MapLabel } from './labels';
-import { Asset, box, capsule, dark, stationPrimitive } from './models';
+import { Asset, box, characterAsset, dark, stationPrimitive } from './models';
 import { WorkSpots, workSpotsFor } from './slots';
 import { StationMotion } from './station-motion';
-import type { Lot, Manifest, Status } from './types';
+import type { AnalysisReport, Handoff, Lot, Manifest, Status, StepEvent } from './types';
 
 const aisle = 2.5;
 const walkingSpeed = 8;
@@ -29,6 +30,7 @@ function statusTone(status?: Status) {
 }
 
 interface Station {
+  id: string;
   asset: Asset;
   motion?: StationMotion;
   light: THREE.MeshBasicMaterial;
@@ -53,6 +55,7 @@ interface Operator {
   finishedSince?: number;
   parkingSpot: number;
   zone?: string;
+  analyst: boolean;
 }
 
 function grid(scene: THREE.Scene, start: number, end: number) {
@@ -81,6 +84,7 @@ export class Cleanroom {
   private ringGeometry = new THREE.RingGeometry(0.27, 0.34, 24);
   private nextParkingSpot = 0;
   private spots: WorkSpots;
+  private anomaly?: AnomalyScene;
   private queueOrigin: [number, number];
   private queueStep: [number, number];
   private lots: Lot[] = [];
@@ -88,7 +92,9 @@ export class Cleanroom {
   private left: number;
   private right: number;
 
-  constructor(private viewport: HTMLElement, private manifest: Manifest) {
+  constructor(
+    private viewport: HTMLElement, private manifest: Manifest, showReports: (reports: AnalysisReport[]) => void,
+  ) {
     const zones = Object.entries(manifest.zones);
     this.left = Math.min(...zones.map(([, zone]) => zone.position[0]));
     this.right = Math.max(...zones.map(([, zone]) => zone.position[0]));
@@ -114,6 +120,9 @@ export class Cleanroom {
     }
     for (const [id, zone] of zones) this.buildStation(id, zone);
     this.spots = new WorkSpots(new Map(zones.map(([id]) => [id, this.stations.get(id)!.spots.length])));
+    if (manifest.analysis_room) {
+      this.anomaly = new AnomalyScene(this.scene, this.labels, manifest, manifest.analysis_room, showReports);
+    }
     new ResizeObserver(() => this.resize()).observe(this.viewport);
     this.resize();
     this.renderer.setAnimationLoop((time) => this.animate(time));
@@ -175,7 +184,7 @@ export class Cleanroom {
     base.add(beacon);
     this.labels.add(zone.label, new THREE.Vector3(x, y + 2.9, z - 0.05), 0, 0, -28);
     const station = {
-      asset, light, motion, flashUntil: 0, position: base.position,
+      id, asset, light, motion, flashUntil: 0, position: base.position,
       spots: workSpotsFor(zone, this.manifest.layout?.workSpots),
     };
     this.stations.set(id, station);
@@ -188,8 +197,8 @@ export class Cleanroom {
     const aspect = width / height;
     const center = (this.left + this.right) / 2;
     const narrow = aspect < 1.25;
-    this.camera.position.set(center - (narrow ? 46 : 30), narrow ? 39 : 31.6, narrow ? 19 : 30.9);
-    this.camera.lookAt(center, narrow ? 1.2 : 0.65, narrow ? 1.35 : 0.9);
+    this.camera.position.set(center - (narrow ? 46 : 23), narrow ? 39 : 33, narrow ? 19 : 34);
+    this.camera.lookAt(center, narrow ? 1.2 : 0.85, narrow ? 1.35 : 1.15);
     this.camera.updateMatrixWorld();
     let halfHeight = Math.max(10.15, (this.right - this.left + 6) / (2 * aspect));
     if (narrow) {
@@ -197,7 +206,7 @@ export class Cleanroom {
       halfHeight = 0;
       for (const x of [this.left - 3, this.right + 3.7]) {
         for (const y of [-0.56, 3.5]) {
-          for (const z of [-4.05, 6.65]) {
+        for (const z of [-4.05, this.anomaly ? 7.65 : 6.65]) {
             corner.set(x, y, z).applyMatrix4(this.camera.matrixWorldInverse);
             halfHeight = Math.max(halfHeight, Math.abs(corner.y) + 0.33, (Math.abs(corner.x) + 0.55) / aspect);
           }
@@ -221,11 +230,24 @@ export class Cleanroom {
     if (station) station.flashUntil = performance.now() + 1300;
   }
 
+  setAnalysis(
+    analyst: Lot | undefined, finding: StepEvent | undefined, engineers: Lot[],
+    handoffs: Handoff[], reports: AnalysisReport[], live?: StepEvent,
+  ) {
+    if (!this.anomaly) return false;
+    this.anomaly.update(analyst, finding, engineers, handoffs, reports, live);
+    this.labelsDirty = true;
+    return true;
+  }
+
   setLots(lots: Lot[]) {
     this.lots = lots;
-    const live = new Set(lots.map((lot) => lot.runId));
+    const live = new Map(lots.map((lot) => [lot.runId, lot]));
+    const roomSpec = (lot: Lot) => lot.role === 'analyst' && this.manifest.analysis_room?.spots[lot.zone]
+      ? this.manifest.analysis_room : undefined;
     for (const [runId, operator] of this.operators) {
-      if (live.has(runId)) continue;
+      const lot = live.get(runId);
+      if (lot && operator.analyst === Boolean(roomSpec(lot))) continue;
       operator.root.removeFromParent();
       operator.ring.dispose();
       this.labels.remove(operator.tag);
@@ -236,13 +258,15 @@ export class Cleanroom {
 
     const assignments = this.spots.assign(lots.filter((lot) => {
       const operator = this.operators.get(lot.runId);
-      return lot.active || !operator?.parked || operator.complete !== lot.complete;
+      return !roomSpec(lot) && (lot.active || !operator?.parked || operator.complete !== lot.complete);
     }));
     for (const station of this.stationList) station.status = undefined;
     for (const lot of lots) {
       const station = this.stations.get(lot.zone);
-      if (!station) continue;
-      const operator = this.operators.get(lot.runId) ?? this.addOperator(lot);
+      const room = roomSpec(lot);
+      const roomSpot = room?.spots[lot.zone];
+      if (!station && !roomSpot) continue;
+      const operator = this.operators.get(lot.runId) ?? this.addOperator(lot, room);
       if (lot.active || operator.complete !== lot.complete) {
         operator.finishedSince = undefined;
         operator.parked = false;
@@ -251,6 +275,15 @@ export class Cleanroom {
       operator.complete = lot.complete;
       operator.status = lot.status;
       const tone = statusTone(lot.status);
+      if (room && roomSpot) {
+        const [x, y, z] = room.position;
+        const [dx, dy, dz] = roomSpot;
+        operator.ring.opacity = lot.active ? 0.95 : 0.55;
+        this.routeOperator(operator, x + dx, y + dy + 0.10, z + dz);
+        operator.zone = lot.zone;
+        continue;
+      }
+      if (!station) continue;
       operator.tag.color = colors[tone];
       operator.ring.color.copy(beaconColors[tone]);
       operator.ring.opacity = tone === 'idle' ? 0.38 : 0.85;
@@ -272,31 +305,31 @@ export class Cleanroom {
     this.labelsDirty = true;
   }
 
-  private addOperator(lot: Lot) {
+  private addOperator(lot: Lot, room?: Manifest['analysis_room']) {
     const defaults = this.manifest.characters.default ?? {};
-    const spec = { ...defaults, ...this.manifest.characters[lot.agentId] };
+    const spec = { ...defaults, ...room?.character, ...this.manifest.characters[lot.agentId] };
     const scale = spec.scale ?? 1.5;
     const labelHeight = spec.labelHeight ?? 1.64;
     const root = new THREE.Group();
-    const asset = new Asset(spec, capsule());
-    asset.object.scale.setScalar(scale);
+    const asset = characterAsset(spec, Boolean(room));
     root.add(asset.object);
     const ring = new THREE.MeshBasicMaterial({
-      color: beaconColors.idle, transparent: true, opacity: 0.4, depthWrite: false,
+      color: spec.tint ?? beaconColors.idle, transparent: true, opacity: 0.4, depthWrite: false,
     });
     const marker = new THREE.Mesh(this.ringGeometry, ring);
     marker.rotation.x = -Math.PI / 2;
     marker.position.y = 0.035;
     marker.scale.setScalar(scale);
     root.add(marker);
-    root.position.set(this.left, 0, aisle);
+    root.position.set(...(room?.entrance ?? [this.left, 0, aisle]));
     this.scene.add(root);
     const text = lot.runId.length > 16 ? `${lot.runId.slice(0, 8)}…${lot.runId.slice(-6)}` : lot.runId;
     const tag = this.labels.add(text, root.position, labelHeight * scale, 0.40 * scale);
+    if (spec.tint) tag.color = spec.tint;
     const operator: Operator = {
       root, asset, tag, ring, closed: false, complete: false, status: lot.status, parked: false, queued: false,
       waypoints: [new THREE.Vector3(), new THREE.Vector3(), root.position.clone()],
-      waypoint: 3, parkingSpot: this.nextParkingSpot++,
+      waypoint: 3, parkingSpot: room ? 0 : this.nextParkingSpot++, analyst: Boolean(room),
     };
     this.operators.set(lot.runId, operator);
     this.operatorList.push(operator);
@@ -322,7 +355,10 @@ export class Cleanroom {
 
   private tickStation(station: Station, time: number, dt: number, reduce: boolean) {
     const flashing = station.flashUntil > time;
-    const tone = flashing ? 'failed' : statusTone(station.status);
+    const engineer = this.anomaly?.stationStatus(station.id);
+    const status = engineer && (!station.status || priority[engineer] >= priority[station.status])
+      ? engineer : station.status;
+    const tone = flashing ? 'failed' : statusTone(status);
     let intensity = 1;
     if (!reduce) {
       if (tone === 'running') intensity = 0.80 + 0.20 * Math.sin(time / 220);
@@ -331,7 +367,7 @@ export class Cleanroom {
     }
     station.light.color.copy(beaconColors[tone]).multiplyScalar(intensity);
 
-    const state = reduce ? 'idle' : flashing ? 'failed' : station.status ?? 'idle';
+    const state = reduce ? 'idle' : flashing ? 'failed' : status ?? 'idle';
     station.asset.setState(state);
     station.motion?.tick(dt, !reduce && tone === 'running' && !station.asset.hasAnimation(state));
     station.asset.tick(reduce ? 0 : dt);
@@ -366,10 +402,10 @@ export class Cleanroom {
     asset.object.position.y = moving && !asset.hasAnimation('walk')
       ? Math.abs(Math.sin(time / 84)) * 0.095 : 0;
     let state = 'idle';
-    if (!moving) asset.object.rotation.y = operator.parked ? -0.80 : -1.58;
+    if (!moving) asset.object.rotation.y = operator.analyst ? 2.55 : operator.parked ? -0.80 : -1.58;
     if (!reduce) {
       if (moving) state = 'walk';
-      else if (operator.complete && !operator.parked && !operator.queued) state = 'cheer';
+      else if (operator.complete && !operator.parked && !operator.queued && !operator.analyst) state = 'cheer';
       else if (operator.status === 'failed') state = 'error';
       else if (!operator.queued && statusTone(operator.status) === 'running') state = 'work';
     }
@@ -381,11 +417,13 @@ export class Cleanroom {
     const dt = Math.max(0, Math.min((time - this.previous) / 1000, 0.05));
     this.previous = time;
     const reduce = reducedMotion.matches;
+    if (this.anomaly?.tick(time, dt, reduce)) this.labelsDirty = true;
     let releasedSpot = false;
     for (let i = 0; i < this.operatorList.length; i++) {
       const operator = this.operatorList[i];
       this.tickOperator(operator, time, dt, reduce);
-      if (operator.closed && !operator.parked && operator.waypoint === 3 && (!operator.complete || !operator.queued)) {
+      if (!operator.analyst && operator.closed && !operator.parked && operator.waypoint === 3 &&
+          (!operator.complete || !operator.queued)) {
         operator.finishedSince ??= time;
         const reaction = operator.complete ? 'cheer' : 'error';
         if (time - operator.finishedSince > 850 && !operator.asset.isPlayingOnce(reaction)) {

@@ -17,6 +17,14 @@ interface Rect {
   height: number;
 }
 
+export interface MapOverlay {
+  element: HTMLElement;
+  anchor: Vector3;
+  rect: Rect;
+  offsetX: number;
+  above: boolean;
+}
+
 export interface MapLabel {
   text: string;
   anchor: Vector3;
@@ -30,6 +38,7 @@ export interface MapLabel {
   rect: Rect;
   body: Rect;
   placed: boolean;
+  visible: boolean;
 }
 
 function sortLabels(labels: MapLabel[], key: 'depth' | 'y') {
@@ -55,6 +64,8 @@ export class MapLabels {
   private projected = new Vector3();
   private stations: MapLabel[] = [];
   private lots: MapLabel[] = [];
+  private overlays: MapOverlay[] = [];
+  private overlayLayer = document.createElement('div');
   private placed: Rect[] = [];
   private placedCount = 0;
   private shifts = [0];
@@ -65,7 +76,8 @@ export class MapLabels {
   constructor(viewport: HTMLElement) {
     this.canvas.className = 'map-labels';
     this.canvas.setAttribute('aria-hidden', 'true');
-    viewport.append(this.canvas);
+    this.overlayLayer.className = 'map-labels';
+    viewport.append(this.canvas, this.overlayLayer);
     this.ctx.textBaseline = 'middle';
   }
 
@@ -77,6 +89,7 @@ export class MapLabels {
       text, anchor, lift, bodyRadius, narrowOffset, color: '#527384', depth: 0, x: 0, y: 0,
       rect: { x: 0, y: 0, width, height: lot ? lotHeight : stationHeight },
       body: { x: 0, y: 0, width: 0, height: 0 }, placed: false,
+      visible: true,
     };
     (lot ? this.lots : this.stations).push(label);
     return label;
@@ -85,6 +98,14 @@ export class MapLabels {
   remove(label: MapLabel) {
     const index = this.lots.indexOf(label);
     if (index !== -1) this.lots.splice(index, 1);
+  }
+
+  overlay(element: HTMLElement, anchor: Vector3, { offsetX = 0, above = false } = {}) {
+    const overlay = { element, anchor, offsetX, above, rect: { x: 0, y: 0, width: 0, height: 0 } };
+    element.style.visibility = 'hidden';
+    this.overlayLayer.append(element);
+    this.overlays.push(overlay);
+    return overlay;
   }
 
   resize(width: number, height: number, pixelRatio: number, narrow: boolean) {
@@ -155,9 +176,51 @@ export class MapLabels {
       if (intersects(x, y, width, height, this.placed[i])) return true;
     }
     for (let i = 0; i < this.lots.length; i++) {
-      if (intersects(x, y, width, height, this.lots[i].body)) return true;
+      if (this.lots[i].visible && intersects(x, y, width, height, this.lots[i].body)) return true;
     }
     return false;
+  }
+
+  private placeOverlay({ element, anchor, rect, offsetX, above }: MapOverlay, camera: OrthographicCamera) {
+    if (element.hidden) return;
+    const point = this.projected.copy(anchor).project(camera);
+    const anchorX = (point.x + 1) * this.width / 2;
+    const anchorY = (1 - point.y) * this.height / 2;
+    rect.width = element.offsetWidth;
+    rect.height = element.offsetHeight;
+    const maxX = this.width - rect.width - edge;
+    const idealY = Math.round(anchorY - rect.height - 8);
+    const maxY = Math.min(this.height - rect.height - edge, above ? Math.max(edge, idealY) : Infinity);
+    const idealX = Math.round(anchorX - rect.width / 2 + (this.narrow ? 0 : offsetX));
+    const x0 = Math.max(edge, Math.min(maxX, idealX));
+    const y0 = Math.max(edge, Math.min(maxY, idealY));
+    let best = Infinity;
+    for (let dy = 0; dy <= Math.max(y0 - edge, maxY - y0) && dy < best; dy += 5) {
+      const rows = dy === 0 ? [y0] : [Math.max(edge, y0 - dy), Math.min(maxY, y0 + dy)];
+      for (const y of rows) {
+        for (const shift of this.shifts) {
+          const cost = dy + Math.abs(shift) * 0.68;
+          if (cost >= best) break;
+          const x = x0 + shift;
+          if (x < edge || x > maxX || this.collides(x, y, rect.width, rect.height)) continue;
+          best = cost;
+          rect.x = x;
+          rect.y = y;
+          break;
+        }
+      }
+    }
+    element.style.visibility = best === Infinity ? 'hidden' : 'visible';
+    if (best === Infinity) return;
+    this.placed[this.placedCount++] = rect;
+    element.style.transform = `translate(${rect.x}px, ${rect.y}px)`;
+    const ctx = this.ctx;
+    ctx.beginPath();
+    ctx.strokeStyle = '#527384';
+    ctx.moveTo(anchorX, anchorY);
+    ctx.lineTo(Math.max(rect.x + 7, Math.min(rect.x + rect.width - 7, anchorX)),
+      anchorY < rect.y ? rect.y : rect.y + rect.height);
+    ctx.stroke();
   }
 
   private drawChip(label: MapLabel, lot: boolean) {
@@ -175,13 +238,20 @@ export class MapLabels {
   }
 
   draw(camera: OrthographicCamera) {
-    const { ctx, stations, lots } = this;
+    const { ctx, stations } = this;
+    const lots = this.lots.filter((label) => label.visible);
     ctx.clearRect(0, 0, this.width, this.height);
     this.placedCount = 0;
     for (let i = 0; i < lots.length; i++) this.project(lots[i], camera);
     for (let i = 0; i < stations.length; i++) this.project(stations[i], camera);
+    for (const overlay of this.overlays) {
+      if (overlay.above) this.placeOverlay(overlay, camera);
+    }
     sortLabels(stations, 'depth');
     for (let i = 0; i < stations.length; i++) this.place(stations[i], false);
+    for (const overlay of this.overlays) {
+      if (!overlay.above) this.placeOverlay(overlay, camera);
+    }
     const stationCount = this.placedCount;
     sortLabels(lots, 'depth');
     let crowded = false;

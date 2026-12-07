@@ -8,7 +8,7 @@ from sdk.emitter import Emitter
 
 
 class EmitterTests(unittest.TestCase):
-    def test_failed_span_posts_matching_steps_and_preserves_exception(self):
+    def collect(self, exercise, count):
         events = queue.Queue()
 
         class Receiver(BaseHTTPRequestHandler):
@@ -27,15 +27,48 @@ class EmitterTests(unittest.TestCase):
                 emitter = Emitter(
                     f"http://127.0.0.1:{server.server_port}/events", "session", "agent"
                 )
-                with self.assertRaisesRegex(ValueError, "^original error$"):
-                    with emitter.span("run", "tool", tool_name="mcp:mes_query"):
-                        raise ValueError("original error")
-                start, end = [events.get(timeout=2) for _ in range(2)]
+                exercise(emitter)
+                return [events.get(timeout=2) for _ in range(count)]
             finally:
                 server.shutdown()
                 worker.join()
 
+    def test_failed_span_posts_matching_steps_and_preserves_exception(self):
+        def exercise(emitter):
+            with self.assertRaisesRegex(ValueError, "^original error$"):
+                with emitter.span("run", "tool", tool_name="mcp:mes_query"):
+                    raise ValueError("original error")
+
+        start, end = self.collect(exercise, 2)
         self.assertEqual((start["status"], end["status"]), ("started", "failed"))
         self.assertEqual(start["step_id"], end["step_id"])
         self.assertNotEqual(start["event_id"], end["event_id"])
         self.assertNotIn("original error", json.dumps(end))
+
+    def test_parallel_handoffs_and_scoped_child_events_share_transport(self):
+        def exercise(emitter):
+            with emitter.span("lot", "thinking", role="analyst", summary="1. WIRE BOND"):
+                pass
+            emitter.handoff("lot", "wire_bond", summary="Inspect bond lift")
+            emitter.handoff("lot", "mold")
+            engineer = emitter.child("lot", "wire_bond", run_id="lot-WB")
+            with engineer.span("turn") as turn_id:
+                engineer.step("tool", "succeeded", tool_name="mcp:equipment_log", parent_step_id=turn_id)
+                engineer.report("정비 이후 편차 없음", confirmed=False, parent_step_id=turn_id)
+            emitter.step("legacy", "turn", "started")
+
+        start, end, wb, mold, child, tool, report, finish, legacy = self.collect(exercise, 9)
+        self.assertEqual(start["summary"], end["summary"])
+        self.assertEqual(wb["step_type"], "handoff")
+        self.assertEqual((wb["target_zone"], mold["target_zone"]), ("wire_bond", "mold"))
+        self.assertNotEqual(wb["step_id"], mold["step_id"])
+        for event in (child, tool, report, finish):
+            self.assertEqual(
+                tuple(event[key] for key in ("run_id", "agent_id", "parent_run_id", "role", "target_zone")),
+                ("lot-WB", "eng-wire_bond", "lot", "engineer", "wire_bond"),
+            )
+        self.assertEqual(report["parent_step_id"], child["step_id"])
+        self.assertEqual((report["step_type"], report["status"], report["summary"]),
+                         ("report", "failed", "정비 이후 편차 없음"))
+        self.assertEqual(legacy["agent_id"], "agent")
+        self.assertIsNone(legacy.get("role"))

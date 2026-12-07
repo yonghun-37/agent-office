@@ -54,3 +54,107 @@ test('snapshots and replay preserve yield and a shipped lot', () => {
   assert.equal(state.lots()[0].zone, 'shipping');
   assert.equal(state.lots()[0].complete, true);
 });
+
+const analysisManifest = {
+  ...manifest,
+  roles: {
+    analyst: {
+      step_routing: { turn: 'desk', tool: 'desk', thinking: 'whiteboard', handoff: 'whiteboard', answer: 'desk' },
+      tool_routing: { 'mcp:fdc_*': 'data_wall', 'mcp:mes_*': 'desk' },
+    },
+  },
+  zones: { wire_bond: {}, mold: {} },
+};
+
+function analyst(seq, step, type, status, details) {
+  return { ...event(seq, step, type, status), role: 'analyst', ...details };
+}
+
+function engineer(seq, zone, step, type, status, details) {
+  return {
+    ...event(seq, step, type, status), role: 'engineer', run_id: `r-${zone}`,
+    parent_run_id: 'r', target_zone: zone, agent_id: `eng-${zone}`, ...details,
+  };
+}
+
+test('routes explicit analysts by tool and parallel engineer calls to their own station', () => {
+  const state = new OfficeState(analysisManifest);
+  assert.equal(state.route(event(1, 'fdc', 'tool', 'started', 'mcp:fdc_alarm_history')), 'equip');
+  const fdc = analyst(1, 'fdc', 'tool', 'running', { tool_name: 'mcp:fdc_alarm_history' });
+  state.apply(fdc);
+  state.apply(analyst(2, 'mes', 'tool', 'waiting', { tool_name: 'mcp:mes_lot_history' }));
+  assert.equal(state.lots()[0].zone, 'data_wall');
+  state.apply(engineer(1, 'wire_bond', 'tool-a', 'tool', 'running', { tool_name: 'mcp:equipment_log' }));
+  state.apply(engineer(2, 'wire_bond', 'tool-b', 'tool', 'started', { tool_name: 'mcp:recipe_diff' }));
+  assert.equal(state.lots().length, 1);
+  assert.equal(state.engineers()[0].zone, 'wire_bond');
+  assert.equal(state.engineers()[0].active, true);
+});
+
+test('an omitted role defaults to analyst for a finding and preserves legacy routing otherwise', () => {
+  const state = new OfficeState(analysisManifest);
+  assert.equal(state.route(event(1, 'thought', 'thinking', 'succeeded')), 'receiving');
+  const finding = { ...event(1, 'rank', 'thinking', 'succeeded'), summary: '1. MOLD 54%' };
+  state.apply(finding);
+  assert.equal(state.lots()[0].zone, 'whiteboard');
+  assert.equal(state.finding('r').summary, '1. MOLD 54%');
+});
+
+test('tracks each handoff separately through child work, results and parent completion', () => {
+  const state = new OfficeState(analysisManifest);
+  state.apply(analyst(1, 'turn', 'turn', 'started'));
+  state.apply(analyst(2, 'finding', 'thinking', 'succeeded', { summary: '1. WIRE BOND 62%' }));
+  for (const [i, zone] of ['wire_bond', 'mold'].entries()) {
+    state.apply(analyst(i + 3, zone, 'handoff', 'started', { target_zone: zone }));
+  }
+  const stages = () => state.handoffs().map(({ zone, stage }) => [zone, stage]);
+  assert.deepEqual(stages(), [['wire_bond', 'transfer'], ['mold', 'transfer']]);
+  state.apply(engineer(1, 'wire_bond', 'turn', 'turn', 'started'));
+  assert.deepEqual(stages(), [['wire_bond', 'arrived'], ['mold', 'transfer']]);
+  state.apply(engineer(2, 'wire_bond', 'report', 'report', 'succeeded', {
+    summary: '본드 리프트 증가', occurred_at: '2025-01-01T00:00:01Z',
+  }));
+  state.apply(engineer(3, 'wire_bond', 'turn', 'turn', 'succeeded'));
+  assert.equal(state.engineers()[0].active, false);
+  assert.deepEqual(stages(), [['wire_bond', 'closed'], ['mold', 'transfer']]);
+  state.apply(engineer(1, 'mold', 'report', 'report', 'failed', {
+    summary: '편차 없음', occurred_at: '2025-01-01T00:00:02Z',
+  }));
+  state.apply(analyst(5, 'answer', 'answer', 'started'));
+  assert.equal(state.finding('r').summary, '1. WIRE BOND 62%');
+  state.apply(analyst(6, 'turn', 'turn', 'succeeded'));
+  assert.equal(state.lots()[0].zone, 'desk');
+  assert.equal(state.lots()[0].complete, true);
+  assert.deepEqual(stages(), [['wire_bond', 'closed'], ['mold', 'closed']]);
+  assert.deepEqual(state.reports().map(({ zone, confirmed }) => [zone, confirmed]),
+    [['mold', false], ['wire_bond', true]]);
+});
+
+test('snapshot restores findings and delivery state without reopening a received handoff', () => {
+  const state = new OfficeState(analysisManifest);
+  const finding = analyst(2, 'think', 'thinking', 'running', { summary: '1. MOLD 54%' });
+  state.reset({
+    runs: [
+      { run_id: 'r', parallel_tools: false, finding, steps: [
+        analyst(1, 'turn', 'turn', 'started'),
+        analyst(5, 'think', 'thinking', 'succeeded'),
+        analyst(3, 'mold', 'handoff', 'succeeded', { target_zone: 'mold' }),
+        analyst(4, 'wb', 'handoff', 'running', { target_zone: 'wire_bond' }),
+      ] },
+      { run_id: 'r-mold', parallel_tools: false, steps: [engineer(1, 'mold', 'turn', 'turn', 'started')] },
+    ],
+    recent: [],
+  });
+  assert.equal(state.finding('r').summary, '1. MOLD 54%');
+  assert.deepEqual(state.handoffs().map(({ stage }) => stage), ['arrived', 'transfer']);
+  assert.equal(state.apply(analyst(4, 'mold', 'handoff', 'started')), false);
+});
+
+test('a handoff can finish with its original target omitted', () => {
+  const state = new OfficeState(analysisManifest);
+  state.apply(analyst(1, 'wb', 'handoff', 'started', { target_zone: 'wire_bond' }));
+  state.apply(analyst(2, 'mold', 'handoff', 'started', { target_zone: 'mold' }));
+  state.apply(analyst(3, 'wb', 'handoff', 'succeeded'));
+  assert.deepEqual(state.handoffs().map(({ zone, stage }) => [zone, stage]),
+    [['wire_bond', 'arrived'], ['mold', 'transfer']]);
+});

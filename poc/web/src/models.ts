@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import type { GLTF } from 'three/addons/loaders/GLTFLoader.js';
-import type { AssetSpec } from './types';
+import type { AssetSpec, CharacterSpec } from './types';
 
 export const metal = '#dfe9ee';
 export const dark = '#354e63';
@@ -104,20 +104,34 @@ export function stationPrimitive(kind: string, accent: string) {
   return group;
 }
 
-export function capsule() {
+function capsule(hoodColor = '#f7f9f4') {
   const group = new THREE.Group();
   const suit = new THREE.Mesh(
     new THREE.CapsuleGeometry(0.24, 0.53, 5, 12), material('#f7f9f4'),
   );
   suit.position.y = 0.74;
   group.add(suit);
-  const hood = new THREE.Mesh(new THREE.SphereGeometry(0.235, 16, 12), material('#f7f9f4'));
+  const hood = new THREE.Mesh(new THREE.SphereGeometry(0.235, 16, 12), material(hoodColor));
   hood.position.y = 1.25;
   group.add(hood);
   box(group, glass, [0.28, 0.115, 0.08], [0, 1.27, 0.185]);
   box(group, '#78c7bf', [0.17, 0.022, 0.012], [-0.025, 1.29, 0.23]);
   for (const x of [-0.14, 0.14]) box(group, dark, [0.16, 0.15, 0.29], [x, 0.12, 0.045]);
   return group;
+}
+
+export function characterAsset(spec: CharacterSpec, tintHood = false) {
+  const tint = tintHood ? spec.tint : undefined;
+  const asset = new Asset(spec, capsule(tint), tint ? (model) => {
+    model.traverse((object) => {
+      if (!(object instanceof THREE.Mesh) || !object.name.endsWith('_Head') ||
+          !(object.material instanceof THREE.MeshStandardMaterial)) return;
+      object.material = object.material.clone();
+      object.material.color.set(tint);
+    });
+  } : undefined);
+  asset.object.scale.setScalar(spec.scale ?? 1.5);
+  return asset;
 }
 
 const models = new Map<string, Promise<GLTF>>();

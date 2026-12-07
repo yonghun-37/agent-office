@@ -1,6 +1,6 @@
 # Agent Office 연결 가이드
 
-사내 **OpenAI 호환 에이전트 서버**(tool·MCP 호출 포함)를 Agent Office 시각화에 연결하는 방법입니다. 서버 코드에서 바꿀 부분은 **단계 경계에서 이벤트를 보내는 몇 줄**뿐입니다. 응답 내용이나 동작은 바뀌지 않습니다.
+사내 **OpenAI 호환 에이전트 서버**(tool·MCP 호출 포함)를 Agent Office 시각화에 연결하는 방법입니다. 기존 실행을 표시하려면 서버의 단계 경계에서 이벤트를 보냅니다. 공정별 조사 위임을 사용하는 이상감지 시나리오는 11장의 도구와 서브에이전트 실행부를 연결합니다.
 
 ```
 [Open WebUI] ──chat/completions──▶ [사내 에이전트 서버] ──tool / MCP 호출
@@ -229,7 +229,7 @@ async def stream_answer(run_id, turn_id, llm_stream):
 
 ## 7. 보안·운영 규칙
 
-1. **내용은 보내지 않습니다.** 프롬프트, 문서 본문, tool 인자·결과, 예외 메시지는 금지입니다. `label`은 화면 표시용 짧은 제목(최대 160자)에만 쓰고, 고객명·로트 실데이터·사번 등을 넣지 마세요.
+1. 프롬프트, 문서 본문, tool 인자·결과, 예외 메시지는 전송 대상에서 제외합니다. `label`은 화면 표시용 제목(최대 160자)에 사용합니다. **`summary`는 오피스를 보는 모든 사람에게 표시됩니다.** 공개 가능한 짧은 일반 텍스트(최대 280자)만 사용하고, 고객명·실제 로트 식별자·사번·장비 로그 등 민감정보를 제거하세요.
 2. 스키마에 없는 필드를 보내면 collector가 **422**로 거절합니다. emitter는 그 이벤트를 조용히 버리므로, 화면에 아무것도 안 나오면 8장의 curl 테스트로 확인하세요.
 3. `Emitter`는 **프로세스당 하나**만 만드세요. 요청마다 만들면 스레드가 계속 늘어납니다.
 4. gunicorn·uvicorn 워커가 여러 개여도 됩니다. 워커마다 Emitter가 하나씩 생기고, 같은 `run_id`는 한 워커 안에서만 처리되므로 문제없습니다.
@@ -254,7 +254,7 @@ curl -sS -X POST http://127.0.0.1:8000/events -H 'Content-Type: application/json
 curl -N http://127.0.0.1:8000/stream
 ```
 
-브라우저에서 `http://127.0.0.1:8000/`(빌드본) 또는 `http://127.0.0.1:5173/`(개발 서버)을 열고 Open WebUI에서 질문하면, 로트가 RECEIVING에 들어와 공정을 거쳐 SHIPPING으로 나가는 흐름이 보여야 합니다.
+브라우저에서 `http://127.0.0.1:8000/`(빌드본) 또는 `http://127.0.0.1:5173/`(개발 서버)을 엽니다. 역할을 생략한 실행은 RECEIVING에서 SHIPPING까지, 아래 방식으로 연결한 이상감지 실행은 ANALYSIS ROOM에서 답변 전달까지 진행됩니다.
 
 ## 9. 문제 해결
 
@@ -274,5 +274,102 @@ curl -N http://127.0.0.1:8000/stream
 - [ ] `turn` 시작·종료 (스트리밍이면 제너레이터 `finally`에서 종료)
 - [ ] tool / MCP 디스패처를 `span(..., "tool", tool_call_id=tc.id)`로 감싸기
 - [ ] (선택) LLM 호출 `thinking`, RAG `retrieval`, 검증 `verify`, 답변 `answer`
-- [ ] `label`에 민감정보가 없는지 확인
+- [ ] `label`, `summary`와 화면에 표시되는 실행 식별자에 민감정보가 없는지 확인
 - [ ] Open WebUI에서 질문해 보고 화면에서 흐름 확인
+
+## 11. 이상감지 분석 시나리오 연결
+
+Open WebUI에서 “오늘 이상감지 이력 분석해줘”를 보내면 OpenAI 호환 서버가 분석가 실행을 시작합니다. 이력 도구의 실제 디스패치 지점에서 `role="analyst"`를 지정합니다. `mcp:fdc_alarm_history`와 `mcp:spc_ooc_query`는 데이터 월, `mcp:mes_lot_history`는 데스크로 연결됩니다. 아래 예제의 서버 함수는 기존 LLM 호출부와 도구 디스패처에 연결합니다.
+
+### 분석가 도구와 1차 소견
+
+```python
+async def dispatch_history(run_id, turn_id, tc):
+    with office.span(run_id, "tool", role="analyst", parent_step_id=turn_id,
+                     tool_name=f"mcp:{tc.function.name}", tool_call_id=tc.id):
+        return await dispatch_tool(tc)
+
+# 공개할 수 있는 1차 소견이 확정된 시점에 기록합니다.
+office.step(run_id, "thinking", "succeeded", role="analyst", parent_step_id=turn_id,
+            label="의심 공정 순위", summary="1. WIRE BOND 62%\n2. MOLD 21%")
+```
+
+### 공정 조사 위임 도구
+
+분석가 LLM에 아래 함수를 OpenAI `tools` 항목으로 등록합니다. LLM이 `handoff_to_engineer(process, finding)`을 호출하면 서버가 공정 ID를 검증하고, 공정별 엔지니어 서브에이전트를 실행합니다. 여러 공정의 tool call은 병렬로 처리하고 결과를 각 `tool_call_id`로 모델에 반환합니다.
+
+```python
+HANDOFF_TOOL = {
+    "type": "function",
+    "function": {
+        "name": "handoff_to_engineer",
+        "description": "이상 원인 가설을 공정 엔지니어에게 전달해 조사합니다.",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "process": {"type": "string", "enum": ["wire_bond", "mold", "final_test"]},
+                "finding": {"type": "string", "description": "공정별 초기 원인 가설"},
+            },
+            "required": ["process", "finding"],
+            "additionalProperties": False,
+        },
+    },
+}
+
+ENGINEER_TOOLS = {
+    "wire_bond": ("equipment_log", "recipe_diff", "spc_chart"),
+    "mold": ("equipment_log", "recipe_diff", "spc_chart"),
+    "final_test": ("equipment_log", "spc_chart"),
+}
+
+async def handoff_to_engineer(run_id, process, finding):
+    tool_names = ENGINEER_TOOLS[process]   # 허용된 공정만 실행
+    office.handoff(run_id, process)        # finding은 서버 내부 인자로 전달
+    engineer = office.child(run_id, process)
+    with engineer.span("turn", label="공정 조사") as child_turn:
+        async def dispatch_engineer_tool(tc):
+            name = tc.function.name
+            if name not in tool_names:
+                raise ValueError("Unsupported engineer tool")
+            with engineer.span("tool", tool_name=f"mcp:{name}", tool_call_id=tc.id,
+                               parent_step_id=child_turn):
+                return await dispatch_process_tool(process, tc)
+
+        result = await run_process_agent(process, finding, tool_names, dispatch_engineer_tool)
+        engineer.report(
+            make_public_summary(result),  # 비민감 내용만 추출해 280자 이내로 작성
+            confirmed=result.confirmed,
+            label="이상 확인" if result.confirmed else "이상 없음",
+            parent_step_id=child_turn,
+        )
+        return result
+```
+
+`office.handoff()`는 공정별 완료 이벤트를 큐에 넣습니다. 화면은 LOT 운반을 재생하고, 먼저 도착한 리포트는 화면의 인계가 끝난 뒤 표시합니다. 인계의 시작과 종료를 직접 기록하려면 같은 `step_id`로 `step(..., "handoff", ...)`을 호출하거나 `span(..., "handoff", role="analyst", target_zone=process)`를 사용합니다. `office.child()`는 새 실행 ID를 만들고 같은 큐를 사용합니다. 원하면 `run_id=`로 고유한 자식 ID를 지정할 수 있습니다. 자식의 단계에는 `role="engineer"`, `agent_id="eng-<process>"`, `parent_run_id`, `target_zone`이 자동으로 붙습니다. `confirmed=False`는 조사를 마쳤으나 이상이 확인되지 않은 경우에 사용합니다. 도구나 조사 실행이 실패하면 해당 `tool` 또는 `turn`의 실패를 보냅니다.
+
+### 리포트 취합과 최종 응답
+
+서버가 최종 응답에 반영할 공정 조사를 모두 기다립니다. 아래 `deliver_answer()`는 기존 OpenAI 호환 응답 전송부입니다. 스트리밍 응답에서는 5장의 `finally` 패턴에 `role="analyst"`를 추가하고 마지막 청크를 전송한 뒤 부모 실행을 종료합니다.
+
+```python
+with office.span(run_id, "turn", role="analyst", label="이상감지 이력 분석") as turn_id:
+    # 기존 LLM 루프에서 이력 도구와 1차 소견을 처리한 후 위임 요청을 받습니다.
+    handoff_message = await get_handoff_message(messages, run_id, turn_id)
+    handoff_calls = handoff_message.tool_calls
+    messages.append(handoff_message)
+    results = await asyncio.gather(*(
+        handoff_to_engineer(run_id, **json.loads(tc.function.arguments))
+        for tc in handoff_calls
+    ), return_exceptions=True)
+    for tc, result in zip(handoff_calls, results):
+        messages.append({
+            "role": "tool", "tool_call_id": tc.id,
+            "content": format_engineer_tool_result(result),
+        })
+    with office.span(run_id, "answer", role="analyst", parent_step_id=turn_id,
+                     label="공정 리포트 취합"):
+        answer = await consolidate_reports(messages)
+        await deliver_answer(answer)
+```
+
+`format_engineer_tool_result()`는 서버의 모델 입력용 포맷터입니다. 조사 오류가 있으면 모델에 해당 공정의 조사 실패를 알립니다. 화면에 공개할 요약은 `make_public_summary()`에서 별도로 작성합니다.

@@ -15,6 +15,7 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StringConstrai
 Identifier = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=128)]
 TERMINAL = {"succeeded", "failed", "cancelled"}
 Label = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=160)]
+Summary = Annotated[str, StringConstraints(max_length=280)]
 
 
 class Event(BaseModel):
@@ -26,13 +27,18 @@ class Event(BaseModel):
     run_id: Identifier
     step_id: Identifier
     parent_step_id: Identifier | None = None
+    parent_run_id: Identifier | None = None
+    target_zone: Identifier | None = None
+    role: Literal["analyst", "engineer"] | None = None
     seq: Annotated[int, Field(ge=0)] | None = None
     agent_id: Identifier
-    step_type: Literal["turn", "thinking", "retrieval", "tool", "answer", "verify", "user_input"]
+    step_type: Literal["turn", "thinking", "retrieval", "tool", "answer", "verify", "user_input",
+                       "handoff", "report"]
     status: Literal["started", "running", "waiting", "succeeded", "failed", "cancelled"]
     tool_name: Identifier | None = None
     tool_call_id: Identifier | None = None
     label: Label | None = None
+    summary: Summary | None = None
     occurred_at: AwareDatetime
 
     @field_validator("schema_version", mode="before")
@@ -83,9 +89,30 @@ class EventStore:
         if (run["session_id"], run["agent_id"]) != (event.session_id, event.agent_id):
             raise HTTPException(409, "run_id already belongs to another session or agent")
 
+        previous = run["steps"].get(event.step_id, {})
         run["seq"] += 1
         record = event.model_dump(mode="json")
         record["seq"] = run["seq"]
+        has_finding = bool(event.summary) and event.step_type in {"thinking", "answer"}
+        if event.role is None and "role" not in run and (has_finding or event.step_type == "handoff"):
+            record["role"] = "analyst"
+        for key in ("role", "parent_run_id"):
+            if record[key] is not None:
+                run[key] = record[key]
+            record[key] = run.get(key)
+        if record["role"] == "engineer":
+            if event.target_zone is not None:
+                run["target_zone"] = event.target_zone
+            record["target_zone"] = run.get("target_zone")
+        elif event.step_type == "handoff" and event.target_zone is None:
+            record["target_zone"] = previous.get("target_zone")
+
+        if record["role"] == "analyst" and has_finding:
+            run["finding"] = record
+        if event.step_type == "report":
+            for key in ("label", "summary"):
+                if record[key] is None:
+                    record[key] = previous.get(key)
         run["steps"][event.step_id] = record
         if event.step_type == "tool":
             open_tools = run["open_tools"]
@@ -109,6 +136,7 @@ class EventStore:
                     "run_id": run["run_id"], "session_id": run["session_id"],
                     "agent_id": run["agent_id"], "seq": run["seq"],
                     "parallel_tools": run["parallel_tools"], "steps": list(run["steps"].values()),
+                    **{key: run[key] for key in ("role", "parent_run_id", "target_zone", "finding") if key in run},
                 }
                 for run in self.runs.values()
             ],

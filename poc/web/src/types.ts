@@ -1,5 +1,8 @@
-export type StepType = 'turn' | 'thinking' | 'retrieval' | 'tool' | 'answer' | 'verify' | 'user_input';
+export type StepType = 'turn' | 'thinking' | 'retrieval' | 'tool' | 'answer' | 'verify' |
+  'user_input' | 'handoff' | 'report';
 export type Status = 'started' | 'running' | 'waiting' | 'succeeded' | 'failed' | 'cancelled';
+export type Role = 'analyst' | 'engineer';
+export type Position = [number, number, number];
 
 export interface StepEvent {
   schema_version: 1;
@@ -15,11 +18,18 @@ export interface StepEvent {
   tool_name: string | null;
   tool_call_id: string | null;
   label: string | null;
+  parent_run_id?: string | null;
+  target_zone?: string | null;
+  role?: Role | null;
+  summary?: string | null;
   occurred_at: string;
 }
 
 export interface Snapshot {
-  runs: { run_id: string; agent_id: string; parallel_tools: boolean; steps: StepEvent[] }[];
+  runs: {
+    run_id: string; agent_id: string; parallel_tools: boolean; steps: StepEvent[];
+    role?: Role; parent_run_id?: string; target_zone?: string; finding?: StepEvent;
+  }[];
   recent: StepEvent[];
 }
 
@@ -52,9 +62,15 @@ export interface StationSpec extends AssetSpec {
 export interface CharacterSpec extends AssetSpec {
   scale?: number;
   labelHeight?: number;
+  tint?: string;
 }
 
-export interface Manifest {
+export interface Routing {
+  tool_routing: Record<string, string>;
+  step_routing: Partial<Record<StepType, string>>;
+}
+
+export interface Manifest extends Routing {
   zones: Record<string, {
     station: string;
     position: [number, number, number];
@@ -70,8 +86,22 @@ export interface Manifest {
     beaconPosition?: [number, number, number];
   };
   environment?: (AssetSpec & { position: [number, number, number] })[];
-  tool_routing: Record<string, string>;
-  step_routing: Partial<Record<StepType, string>>;
+  analysis_room?: {
+    position: Position;
+    entrance: Position;
+    spots: Record<string, Position>;
+    character?: CharacterSpec;
+  };
+  roles?: {
+    analyst?: Routing;
+    engineer?: { station: 'target_zone' };
+  };
+  engineers?: Record<string, CharacterSpec & { idleSpot: Position; workSpot: Position }>;
+  oht?: { waypoints: [Position, Position, Position] };
+  handoff?: {
+    vehicleColor: string; travelerColor: string; railColor: string;
+    seconds: number; lowerSeconds: number;
+  };
 }
 
 export interface Lot {
@@ -81,4 +111,24 @@ export interface Lot {
   status: Status;
   active: boolean;
   complete: boolean;
+  role?: Role;
+  parentRunId?: string;
+  focus?: StepEvent;
+}
+
+export interface Handoff {
+  id: string;
+  runId: string;
+  zone: string;
+  stage: 'transfer' | 'arrived' | 'closed';
+}
+
+export interface AnalysisReport {
+  id: string;
+  runId: string;
+  zone: string;
+  title: string;
+  summary?: string;
+  confirmed: boolean;
+  time: number;
 }

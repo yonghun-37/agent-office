@@ -1,6 +1,6 @@
 # Agent Office
 
-OpenAI 호환 서버에서 실행되는 에이전트의 단계 이벤트를 반도체 후공정 라인으로 시각화하는 로컬 PoC다. 식별자와 단계 상태 등 메타데이터를 담은 이벤트를 FastAPI로 보내면 브라우저에 SSE로 전달된다. 화면은 실행 하나를 lot 하나로 표시하며 장비와 작업자는 로컬 CC0 GLB를 사용한다.
+OpenAI 호환 서버에서 실행되는 에이전트의 단계 이벤트를 반도체 후공정 라인과 분석실로 시각화하는 로컬 PoC다. 식별자와 단계 상태 등 메타데이터를 담은 이벤트를 FastAPI로 보내면 브라우저에 SSE로 전달된다. 화면은 사용자 요청을 LOT으로 표시한다. 이상감지 분석에서는 분석가가 1차 소견을 작성하고, OHT가 공정 엔지니어에게 LOT을 전달한다. 장비와 작업자는 로컬 CC0 GLB를 사용한다.
 
 ## 실행
 
@@ -22,10 +22,10 @@ npm --prefix web ci
 npm --prefix web run dev -- --host 127.0.0.1
 
 # 3. 시뮬레이터
-.venv/bin/python collector/simulator.py --runs 3 --seed 1
+.venv/bin/python collector/simulator.py --seed 1
 ```
 
-브라우저에서 `http://127.0.0.1:5173/`을 열고 시뮬레이터를 시작한다. `--runs`는 1~3을 받는다. `--seed 1`은 일부 lot을 검증 실패 후 재작업시키고, `--speed 3`은 진행 시간을 줄인다.
+브라우저에서 `http://127.0.0.1:5173/`을 열고 시뮬레이터를 시작한다. 기본 시나리오는 이력 조회, 공정별 조사, 답변 전달까지 약 45~70초가 걸린다. `--seed 1`은 WIRE BOND와 MOLD 인계 및 이상 없음 결과를 재현한다. 기존 공정 흐름과 검증 재작업은 `--scenario line --seed 1`로 실행한다. `--runs`는 동시 요청 수(1~3)이며 기본값은 분석 1건, 라인 3건이다. `--speed 3`은 이벤트 간 대기 시간을 줄인다.
 
 ```bash
 curl -fsS http://127.0.0.1:8000/healthz
@@ -51,13 +51,17 @@ npm --prefix web run build
 | `step_id`, `parent_step_id` | 단계 식별자와 선택적인 부모 단계 식별자. `parent_step_id`는 생략하거나 `null`을 보낼 수 있다. |
 | `seq` | 전송 시 생략 가능. 수집기가 `run_id`별로 1부터 부여하고 응답과 SSE에 포함한다. |
 | `agent_id` | 에이전트 식별자 |
-| `step_type` | `turn`, `thinking`, `retrieval`, `tool`, `answer`, `verify`, `user_input` |
+| `step_type` | `turn`, `thinking`, `retrieval`, `tool`, `answer`, `verify`, `user_input`, `handoff`, `report` |
+| `parent_run_id` | 선택. 엔지니어 자식 실행이 연결되는 분석가의 `run_id`. 자식에 별도 `run_id`를 부여한다. |
+| `target_zone` | 선택. `handoff`의 도착 공정 또는 엔지니어 실행 담당 공정 ID. 예를 들어 `wire_bond`를 사용한다. |
+| `role` | 선택. `analyst`는 분석실, `engineer`는 담당 공정에 표시한다. 인계 또는 분석 소견을 보낸 실행은 생략 시 `analyst`를 적용한다. 역할과 새 단계가 없는 기존 실행은 라인 경로를 따른다. |
+| `summary` | 선택. 최대 280자의 비민감 일반 텍스트. 분석가의 `thinking`·`answer` 요약은 화이트보드에, 엔지니어의 `report` 요약은 지도와 HUD에 공개된다. |
 | `status` | `started`, `running`, `waiting`, `succeeded`, `failed`, `cancelled` |
 | `tool_name`, `tool_call_id` | 선택적인 도구 이름과 호출 식별자. 예를 들어 `mcp:mes_query`와 `call-42`를 사용한다. |
 | `label` | 선택적인 표시용 짧은 제목. 최대 160자. |
 | `occurred_at` | 시간대가 포함된 ISO 8601 타임스탬프. 예를 들어 `2026-12-07T05:00:00Z`를 사용한다. |
 
-프롬프트, 문서, 도구 인자와 결과, 예외 메시지는 보내지 않는다. 정해진 필드 외의 키는 422로 거절한다. `event_id`가 이미 처리됐다면 기존 이벤트와 순번을 반환한다.
+프롬프트, 문서, 도구 인자와 결과, 예외 메시지는 보내지 않는다. 정해진 필드 외의 키는 422로 거절한다. `event_id`가 이미 처리됐다면 기존 이벤트와 순번을 반환한다. `report`의 `succeeded`는 이상 확인, `failed`는 이상 미확인을 뜻한다. 조사 실행 자체의 오류는 도구 또는 자식 `turn`의 실패로 기록한다.
 
 `GET /stream`의 첫 `snapshot`에는 실행별 최신 단계 상태와 최근 이벤트가 포함된다. 이후 `delta`는 `{"event": {...}, "replay": false}` 형태로 도착한다. 재연결 시 브라우저가 `Last-Event-ID`를 보내면 현재 스냅샷 다음에 해당 커서 이후 델타를 `replay: true`로 받는다. 현재 상태를 투영할 때 재생 델타는 건너뛴다. 커서가 최근 512개 버퍼 밖에 있거나 수집기가 재시작됐으면 새 스냅샷부터 재개한다. 수율은 성공한 검증 단계 수를 성공 또는 실패로 끝난 검증 단계 수로 나눈 값이다.
 
@@ -110,7 +114,7 @@ node tools/assets/build.mjs
 
 `stations.<id>.motion`으로 가동 중의 장비 동작을 지정한다. `node`에는 GLB 노드 이름 또는 이름 배열을 쓴다. `type`은 `rotate`, `slide`, `step`, `sweep`을 지원한다. `axis`는 `x`, `y`, `z`를 사용하며 `step`에서 `xy`로 두 축을 움직일 수 있다. `amp`는 라디안 또는 해당 노드의 로컬 이동 단위이고 `speed`는 초당 주기 수다. 기본값은 진폭 `0.25`, 속도 `1.5`, 회전은 Y축, 그 외는 X축이다. 노드를 찾지 못했거나 지정하지 않은 경우 `primitive.position`, `primitive.size`, `primitive.color`로 지정한 박스를 움직인다. 상태에 해당하는 GLB 클립이 있으면 그 클립을 재생한다. `motion`을 생략한 장비도 상태등을 표시하며 `layout.beaconPosition`과 장비별 `beaconPosition`으로 공정 원점 기준 위치를 조정할 수 있다. 동작 줄이기가 켜져 있으면 상태등은 상태별 색상으로 고정하고 장비와 작업자의 애니메이션을 멈춘다.
 
-`zones`는 공정의 장비 ID, `[x, y, z]` 위치, 화면 이름을 정의한다. `tool_routing`은 정확히 일치하는 이름, 선언 순서의 `*` 패턴, `step_routing.tool` 순으로 조회한다. 병렬 호출은 모두 끝날 때까지 장비 셀에 모인다. 성공한 `turn`의 lot은 SHIPPING을 거쳐 IDLE BAY에 정차한다.
+`zones`는 공정의 장비 ID, `[x, y, z]` 위치, 화면 이름을 정의한다. `tool_routing`은 정확히 일치하는 이름, 선언 순서의 `*` 패턴, `step_routing.tool` 순으로 조회한다. 병렬 호출은 모두 끝날 때까지 장비 셀에 모인다. 역할을 생략한 실행의 성공한 `turn`은 SHIPPING을 거쳐 IDLE BAY에 정차한다. 명시적인 `analyst`는 `roles.analyst`의 도구 패턴과 단계 경로에 따라 `analysis_room.spots`로 이동한다. `engineers`는 각 공정의 에셋, 링 색상, 대기·작업 위치를 정한다. OHT의 경로는 `oht.waypoints`의 출발점, 코너, 라인 종점으로 구성되며 `handoff`에서 차량 색상과 운행 시간을 조정한다.
 
 ## OpenAI 호환 서버에 연결
 
@@ -140,3 +144,5 @@ async def handle_turn(tool_call_id):
 ```
 
 `span`은 시작과 종료 상태를 보내고 원래 호출 예외를 그대로 전달한다. 직접 `step`을 호출할 때 `step_id`를 생략하면 실행·단계 유형·도구 호출 ID 또는 이름에서 같은 ID를 만든다. 동일한 유형의 여러 호출이나 재시도에는 명시적인 `step_id`, 고유 `tool_call_id` 또는 `span`을 사용한다. 큐가 가득 차거나 HTTP 전송에 실패하면 SDK는 이벤트를 버린다. 수집기 데이터와 중복 제거 기록은 프로세스 메모리에 있으며 종료하면 초기화된다.
+
+이상감지 분석에서 사용하는 `handoff()`, `child().step()/span()/report()`와 Open WebUI 연동 절차는 [이상감지 분석 시나리오 연결](docs/INTEGRATION_GUIDE.md#11-이상감지-분석-시나리오-연결)에 있다.

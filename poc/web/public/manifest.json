@@ -8,6 +8,47 @@
     "final_test": { "station": "final_test", "position": [8.4, 0, -0.7], "label": "FINAL TEST" },
     "shipping": { "station": "shipping", "position": [12.6, 0, -0.7], "label": "SHIPPING" }
   },
+  "analysis_room": {
+    "position": [-11.1, 0, 5.15],
+    "entrance": [-11.1, 0, 3.32],
+    "spots": {
+      "desk": [-0.04, 0, 0.63],
+      "data_wall": [2.04, 0, 0.06],
+      "whiteboard": [-1.95, 0, 0.65]
+    },
+    "character": { "tint": "#286cbe" }
+  },
+  "roles": {
+    "analyst": {
+      "tool_routing": {
+        "mcp:fdc_*": "data_wall",
+        "mcp:spc_ooc_*": "data_wall",
+        "mcp:mes_lot_*": "desk"
+      },
+      "step_routing": {
+        "turn": "desk", "tool": "desk", "retrieval": "data_wall",
+        "thinking": "whiteboard", "handoff": "whiteboard", "answer": "desk",
+        "verify": "desk", "user_input": "desk"
+      }
+    },
+    "engineer": { "station": "target_zone" }
+  },
+  "engineers": {
+    "receiving": { "asset": "/assets/operator.glb", "tint": "#318b78", "idleSpot": [0.98, 0, 2.20], "workSpot": [0.72, 0, 1.48] },
+    "aoi": { "asset": "/assets/operator.glb", "tint": "#5889a9", "idleSpot": [0.98, 0, 2.20], "workSpot": [0.72, 0, 1.48] },
+    "equip": { "asset": "/assets/operator.glb", "tint": "#49669a", "idleSpot": [0.98, 0, 2.20], "workSpot": [0.72, 0, 1.48] },
+    "wire_bond": { "asset": "/assets/operator.glb", "tint": "#b36b32", "idleSpot": [0.98, 0, 2.20], "workSpot": [0.72, 0, 1.48] },
+    "mold": { "asset": "/assets/operator.glb", "tint": "#7f5cb4", "idleSpot": [0.98, 0, 2.20], "workSpot": [0.72, 0, 1.48] },
+    "final_test": { "asset": "/assets/operator.glb", "tint": "#2a929a", "idleSpot": [0.98, 0, 2.20], "workSpot": [0.72, 0, 1.48] },
+    "shipping": { "asset": "/assets/operator.glb", "tint": "#318b78", "idleSpot": [0.98, 0, 2.20], "workSpot": [0.72, 0, 1.48] }
+  },
+  "oht": {
+    "waypoints": [[-13.72, 3.45, 4.60], [-13.72, 3.45, 1.26], [13.3, 3.45, 1.26]]
+  },
+  "handoff": {
+    "vehicleColor": "#235b83", "travelerColor": "#f1ad36", "railColor": "#547a91",
+    "seconds": 7, "lowerSeconds": 1.6
+  },
   "layout": {
     "workSpots": [[0, 2.7], [-1.48, 1.88], [1.42, 3.48], [-0.9, 4.35]],
     "queueOrigin": [0.5, 4.3],

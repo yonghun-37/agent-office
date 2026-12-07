@@ -22,8 +22,8 @@
     <main class="shell">
       <header class="intro">
         <div>
-          <h1>Back-end line</h1>
-          <p>Follow agent runs through packaging and final test.</p>
+          <h1 id="page-title">Back-end line</h1>
+          <p id="scenario-title">Follow agent runs through packaging and final test.</p>
         </div>
         <p class="line-id"><span>LINE</span> B-01</p>
       </header>
@@ -34,7 +34,7 @@
             <h2 id="map-title">Cleanroom floor</h2>
             <span id="station-count" class="micro"></span>
           </header>
-          <div class="map-scroll" role="region" aria-label="Isometric map of the packaging and test line">
+          <div class="map-scroll" role="region" aria-label="Isometric map of the analysis room, packaging and test line">
             <div id="viewport">
               <p id="map-message" role="status">Loading floor map…</p>
             </div>
@@ -59,6 +59,15 @@
               <output id="yield-count">0 <span>/ 0</span></output>
               <span class="metric-unit">Passed / executed</span>
             </div>
+          </section>
+
+          <section class="panel reports" aria-labelledby="reports-title" lang="ko">
+            <header class="panel-heading">
+              <h2 id="reports-title">분석 리포트</h2>
+              <span class="micro" id="report-count"></span>
+            </header>
+            <ol id="reports" aria-live="polite"></ol>
+            <p id="report-empty">공정 조사 결과를 기다리는 중입니다.</p>
           </section>
 
           <section class="panel activity" aria-labelledby="activity-title">

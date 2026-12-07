@@ -1,7 +1,7 @@
 import './style.css';
 import { Cleanroom } from './scene';
 import { OfficeState } from './state';
-import type { Delta, Manifest, Snapshot, Status } from './types';
+import type { AnalysisReport, Delta, Manifest, Snapshot, Status, StepEvent } from './types';
 
 function element<T extends HTMLElement = HTMLElement>(id: string) {
   return document.getElementById(id) as T;
@@ -15,20 +15,60 @@ const yieldCount = element('yield-count');
 const events = element('events');
 const eventEmpty = element('event-empty');
 const processStations = element('process-stations');
+const reportsList = element('reports');
+const reportEmpty = element('report-empty');
+const pageTitle = element('page-title');
+const scenarioTitle = element('scenario-title');
 const timeFormat = new Intl.DateTimeFormat('en-GB', { timeStyle: 'medium', hour12: false });
 const statusClass: Record<Status, string> = {
   started: 'running', running: 'running', waiting: 'waiting',
   succeeded: 'succeeded', failed: 'failed', cancelled: 'idle',
 };
+let lastReports = '';
 
 function setConnection(state: string, text: string) {
   connection.dataset.state = state;
   connection.querySelector('span')!.textContent = text;
 }
 
-function showState(state: OfficeState, room: Cleanroom | undefined, manifest: Manifest) {
+function showReports(reports: AnalysisReport[], manifest: Manifest) {
+  const signature = JSON.stringify(reports);
+  if (lastReports === signature) return;
+  lastReports = signature;
+  reportsList.replaceChildren(...reports.map((report) => {
+    const row = document.createElement('li');
+    row.dataset.confirmed = String(report.confirmed);
+    const meta = document.createElement('small');
+    meta.textContent = `${manifest.zones[report.zone]?.label ?? report.zone}  /  ${report.runId}`;
+    const title = document.createElement('strong');
+    title.textContent = report.title;
+    row.append(meta, title);
+    if (report.summary) {
+      const summary = document.createElement('p');
+      summary.textContent = report.summary;
+      row.append(summary);
+    }
+    return row;
+  }));
+  element('report-count').textContent = reports.length ? `${reports.length}건` : '';
+  reportEmpty.hidden = reports.length > 0;
+}
+
+function showState(state: OfficeState, room: Cleanroom | undefined, manifest: Manifest, live?: StepEvent) {
   const lots = state.lots();
-  room?.setLots(lots);
+  const analyst = lots.findLast((lot) => lot.role === 'analyst' && lot.active) ??
+    lots.findLast((lot) => lot.role === 'analyst');
+  const engineers = state.engineers();
+  const reports = state.reports();
+  room?.setLots(lots.filter((lot) => lot.role !== 'analyst' || lot === analyst));
+  const sceneReports = room?.setAnalysis(
+    analyst, analyst && state.finding(analyst.runId), engineers, state.handoffs(), reports, live,
+  );
+  pageTitle.lang = scenarioTitle.lang = analyst ? 'ko' : 'en';
+  pageTitle.textContent = analyst ? '이상감지 이력 분석' : 'Back-end line';
+  scenarioTitle.textContent = analyst ? 'Open WebUI 요청에 대한 공정별 조사 진행 상황' :
+    'Follow agent runs through packaging and final test.';
+  if (!sceneReports) showReports(reports, manifest);
   const active = lots.filter((lot) => lot.active);
   count.textContent = String(active.length);
   const verifyYield = state.yield();
@@ -36,9 +76,10 @@ function showState(state: OfficeState, room: Cleanroom | undefined, manifest: Ma
   total.textContent = `/ ${verifyYield.executed}`;
   yieldCount.replaceChildren(String(verifyYield.passed), ' ', total);
 
+  const activeStations = [...active, ...engineers.filter((lot) => lot.active)];
   for (const entry of processStations.children) {
     const station = entry as HTMLElement;
-    const statuses = active.filter((lot) => lot.zone === station.dataset.zone);
+    const statuses = activeStations.filter((lot) => lot.zone === station.dataset.zone);
     const focused = statuses.find((lot) => ['running', 'started'].includes(lot.status)) ??
       statuses.find((lot) => lot.status === 'waiting') ?? statuses[0];
     station.dataset.status = focused ? statusClass[focused.status] : 'idle';
@@ -46,7 +87,9 @@ function showState(state: OfficeState, room: Cleanroom | undefined, manifest: Ma
 
   events.replaceChildren(...[...state.recent].reverse().map((event) => {
     const row = document.createElement('li');
-    row.dataset.status = statusClass[event.status];
+    const isReport = event.step_type === 'report' && ['succeeded', 'failed'].includes(event.status);
+    row.dataset.status = isReport ? 'idle' : statusClass[event.status];
+    if (isReport) row.dataset.confirmed = String(event.status === 'succeeded');
     const time = document.createElement('time');
     time.dateTime = event.occurred_at;
     time.textContent = timeFormat.format(new Date(event.occurred_at));
@@ -56,12 +99,16 @@ function showState(state: OfficeState, room: Cleanroom | undefined, manifest: Ma
     lot.textContent = event.run_id;
     const status = document.createElement('span');
     status.className = 'event-status';
-    status.textContent = event.status;
+    status.textContent = isReport ? (event.status === 'succeeded' ? '이상 확인' : '이상 없음') : event.status;
     identity.append(lot, status);
     const details = document.createElement('p');
-    const zone = manifest.zones[state.route(event)]?.label ?? event.step_type;
+    const route = state.route(event);
+    const isAnalystTool = event.step_type === 'tool' && Object.hasOwn(manifest.analysis_room?.spots ?? {}, route);
+    const target = event.step_type === 'handoff' ? event.target_zone : route;
+    const zone = (target && manifest.zones[target]?.label) ??
+      (Object.hasOwn(manifest.analysis_room?.spots ?? {}, route) ? 'ANALYSIS ROOM' : event.step_type);
     const detail = event.tool_name ?? event.label;
-    details.textContent = detail ? `${zone} · ${detail}` : zone;
+    details.textContent = detail ? (isAnalystTool ? detail : `${zone} · ${detail}`) : zone;
     details.title = details.textContent;
     row.append(time, identity, details);
     return row;
@@ -88,7 +135,7 @@ async function start() {
 
   let room: Cleanroom | undefined;
   try {
-    room = new Cleanroom(viewport, manifest);
+    room = new Cleanroom(viewport, manifest, (reports) => showReports(reports, manifest));
     mapMessage.hidden = true;
   } catch (error) {
     mapMessage.textContent = '3D floor unavailable. The event log is still live.';
@@ -106,8 +153,8 @@ async function start() {
   stream.addEventListener('delta', (message: MessageEvent<string>) => {
     const { event, replay } = JSON.parse(message.data) as Delta;
     if (replay || !state.apply(event)) return;
-    if (event.status === 'failed') room?.flash(state.route(event));
-    showState(state, room, manifest);
+    if (event.status === 'failed' && event.step_type !== 'report') room?.flash(state.route(event));
+    showState(state, room, manifest, event);
   });
 }
 
