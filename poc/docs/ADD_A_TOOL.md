@@ -17,20 +17,22 @@
 `office.zones`에 다음 구역을 추가한다. 이 좌표는 모니터의 원점이다.
 
 ```json
-{"spc-area":{"label":"SPC 구역","position":[-2.02,0,-4.64]}}
+{"spc-area":{"label":"SPC 구역","position":[-2.9,0,-7]}}
 ```
 
 `office.layout.walls` 배열에 모니터를 붙일 칸막이를 추가한다.
 
 ```json
-{"id":"spc-partition","bounds":[-3.50,-4.94,-0.55,-4.80],"kind":"window"}
+{"id":"spc-partition","bounds":[-4.38,-7.30,-1.42,-7.16],"kind":"window"}
 ```
 
-`team.members` 배열에 팀원을 추가한다. 기본 캐릭터가 지정한 색으로 표시된다. 전용 모델이 준비되면 `characters`에 등록한 ID를 팀원의 `character`에 지정한다.
+`team.members` 배열에 팀원을 추가한다. 공정 데이터 분석가의 사무복은 `spc`, 방진복은 `spc-suit`를 사용한다. 팀원의 색은 목걸이줄과 방진복 패치에 적용된다.
 
 ```json
-{"id":"process-analyst","label":"공정 데이터 분석가","badge":"SPC","color":"#a45576","desk":[-2.80,0,4.69],"desk_prop":{"type":"workstation"}}
+{"id":"process-analyst","label":"공정 데이터 분석가","badge":"SPC","character":"spc","suit":"spc-suit","color":"#a45576","desk":[-3.8,0,8.25],"desk_prop":{"type":"workstation"}}
 ```
+
+예비 배역은 `spc`(공정 데이터), `equipment`(설비), `qa`(품질), `junior`(신입), `senior`(시니어), `infra`(보안·인프라)다. 각 배역에 `-suit`를 붙이면 같은 사람의 방진복을 선택한다. `generic` 공통 멤버는 `recolor`의 `primary`, `secondary`, `accent`로 배색할 수 있다. [의상 및 배색 설정](ASSETS.md#캐릭터-의상과-공용-동작)
 
 `office.layout.deskYaw`에 데스크 방향을 추가한다.
 
@@ -43,10 +45,10 @@
 ```json
 {
   "nodes": {
-    "analyst-aisle": [-4.12,0,3.49],
-    "home-process-analyst": [-2.80,0,3.49],
-    "spc-aisle": [-4.12,0,-3.13],
-    "zone-spc": [-2.02,0,-3.13]
+    "analyst-aisle": [-5.85,0,7.29],
+    "home-process-analyst": [-3.8,0,7.29],
+    "spc-aisle": [-5.85,0,-5.45],
+    "zone-spc": [-2.9,0,-5.45]
   },
   "edges": [
     ["entry-junction","analyst-aisle"],
@@ -56,8 +58,8 @@
   ],
   "facing": {"home-process-analyst":0,"zone-spc":3.141593},
   "obstacles": [
-    {"id":"spc-partition","bounds":[-3.50,-4.94,-0.55,-4.80]},
-    {"id":"desk-process-analyst","bounds":[-4.05,4.12,-1.55,5.26]}
+    {"id":"spc-partition","bounds":[-4.38,-7.30,-1.42,-7.16]},
+    {"id":"desk-process-analyst","bounds":[-5.05,7.685,-2.55,8.815]}
   ]
 }
 ```
@@ -94,4 +96,4 @@ poc/.venv/bin/python poc/collector/simulator.py --scenario bond_lift --date 2026
 
 시뮬레이터는 필터 Valve를 거치지 않고 같은 호출 이름으로 이벤트를 보낸다. 시뮬레이터 실행 전에 `http://127.0.0.1:8940/`을 연다. LOT 첫 도구가 약 8초 동안 실행 상태로 유지된다. 팀 대화의 SPC 작업 메시지를 선택하면 카메라가 담당자를 따라간다. 이름이 같은 실행·완료 이벤트를 원본 이벤트에서도 확인할 수 있다. 다른 미등록 도구도 확인하려면 `--extra-tool`을 반복한다.
 
-[시뮬레이터의 SPC 모니터와 작업 대화](../../screenshots/add-a-tool-spc.png) · [좌표와 에셋 편집](ASSETS.md)
+[이전 평면에서의 SPC 모니터와 작업 대화](../../screenshots/add-a-tool-spc.png) · [좌표와 에셋 편집](ASSETS.md)

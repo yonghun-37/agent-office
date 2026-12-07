@@ -91,3 +91,24 @@ test('parent completion releases unfinished visual work without inventing a tool
   state.apply(event(3, 'turn', null, 'succeeded', { step_type: 'turn' }));
   assert.deepEqual(state.assignments('r').map(({ status }) => status), ['cancelled']);
 });
+
+test('a quick tool result waits for the performer to reach the workstation before reporting', () => {
+  const state = new OfficeState(manifest);
+  const queue = new AssignmentQueue();
+  state.apply(event(1, 'schema', 'catalog', 'succeeded'));
+  queue.sync(state.assignments('r'), 0, false);
+  assert.equal(queue.frames(5000, false, () => false)[0].phase, 'work');
+  assert.equal(queue.frames(8000, false, task => task.id === 'schema')[0].phase, 'report');
+  assert.equal(queue.frames(10000, false).length, 0);
+});
+
+test('review drains only the current station visit after a burst of completed tools', () => {
+  const state = new OfficeState(manifest);
+  const queue = new AssignmentQueue();
+  for (let i = 1; i <= 3; i++) state.apply(event(i, String(i), 'glossary', 'succeeded'));
+  queue.sync(state.assignments('r'), 0, false);
+  queue.keepCurrent();
+  assert.equal(queue.frames(2500, false, () => false)[0].queued, 0);
+  assert.equal(queue.frames(5000, false)[0].phase, 'report');
+  assert.deepEqual(queue.frames(8000, false), []);
+});

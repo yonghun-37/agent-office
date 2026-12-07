@@ -3,8 +3,9 @@
 | 경로 | 편집 대상 |
 | --- | --- |
 | `poc/assets/sources/<pack>/` | 실제 빌드에 쓰는 원본 GLB, 참조 PNG와 팩별 원본 라이선스 |
+| `research/characters/authored/export2/meshopt/` | 자체 제작 의상 24벌, 공용 동작 GLB, 휴대 소품 5개 |
 | `poc/tools/assets/sources.json` | 출처 URL, 배포 파일과 사용 파일별 SHA-256 |
-| `poc/tools/assets/recipes.mjs` | 부품 조합, 위치, 치수와 색상. 작업자 클립 매핑은 같은 폴더의 `animations.json` |
+| `poc/tools/assets/recipes.mjs` | 부품 조합, 위치, 치수와 색상 |
 | `poc/web/public/assets/` | 웹에 배포되는 GLB와 회사에서 추가하는 GLB |
 | `poc/web/public/manifest.json` | 방, 벽, 가구, 데스크, 스테이션, 통로와 팹 설비 |
 | `poc/web/public/manifest.schema.json` | 편집기 자동 완성 및 웹 로드 시 검증에 쓰는 JSON Schema |
@@ -19,9 +20,10 @@
 npm --prefix poc/tools/assets ci
 npm --prefix poc/tools/assets run build
 npm --prefix poc/tools/assets run build -- office-chair airlock
+npm --prefix poc/tools/assets run build -- characters
 ```
 
-원본을 복구할 때만 `npm --prefix poc/tools/assets run fetch-sources -- airlock`을 쓴다. 팩 이름을 생략하면 모든 팩을 조회한다. 스크립트는 `poc/assets-src/`에 있는 체크섬 일치 아카이브를 재사용하고, 직접 다운로드 주소가 있으면 해당 URL에서 가져온다. KayKit 두 팩은 `sources.json`의 제작자 페이지에서 해당 버전의 Free ZIP을 받아 `adventurers.zip`, `animations.zip` 이름으로 이 폴더에 저장한다. 복구는 누락된 파일에 적용된다.
+원본을 복구할 때만 `npm --prefix poc/tools/assets run fetch-sources -- airlock`을 쓴다. 팩 이름을 생략하면 모든 팩을 조회한다. 스크립트는 `poc/assets-src/`에 있는 체크섬 일치 아카이브를 재사용하고, 직접 다운로드 주소가 있으면 해당 URL에서 가져온다. 복구는 누락된 파일에 적용된다.
 
 조합이나 색상을 바꾸려면 레시피를 수정하고 다시 빌드한다. 웹에서 별도 모델을 쓰려면 Blender에서 미터 단위, Y축 위, 바닥 중앙 원점의 GLB로 내보내 `poc/web/public/assets/`에 고유 파일명으로 추가한다. 가구 또는 스테이션에는 다음과 같이 지정한다.
 
@@ -30,6 +32,18 @@ npm --prefix poc/tools/assets run build -- office-chair airlock
 ```
 
 의자 모델은 `office.layout.chairAsset`, 에어샤워는 `airlock.asset`에서 경로를 바꾼다. 에어샤워의 문 애니메이션을 위해 `door_front`, `door_back` 노드 이름을 유지한다. 새 외부 모델을 더할 때는 함께 배포할 권한을 확인하고 원본, 라이선스, 출처와 변경 내역을 기록한다. 빌드 대상 파일명을 덮어쓰면 다음 빌드가 다시 생성하므로 직접 편집한 GLB는 별도 경로로 저장한다.
+
+## 캐릭터 의상과 공용 동작
+
+`characters` 빌드는 Git의 `research/characters/authored/export2/meshopt/`에서 SHA-256을 확인한 뒤 `web/public/assets/characters/`에 파일을 그대로 복사한다. 24벌의 GLB에는 의상과 골격만 들어 있고 `animations.glb`에 34개 동작과 반복 여부가 들어 있다. GLB를 수정한 뒤에는 제작 스크립트의 검증을 실행하고 `sources.json`의 해당 체크섬을 갱신한다. [제작·검증 절차와 동작표](../../research/characters/authored/NOTES.md)
+
+`team.members[].character`와 `suit`는 `characters`에 등록한 사무복·방진복 ID다. 공통 설정은 `characters.default`에서 상속한다. 배역을 생략한 멤버는 기본 모델과 공통 방진복을 사용한다. 이전 설정의 `/assets/operator.glb`는 배포 manifest의 `characters`와 팀원별 의상 ID로 교체한다. 기본 배율은 1.35이며 `animationBank`는 공유 GLB 경로다. 팀원의 `color`는 양복의 목걸이줄·방진복 패치에 적용한다. `generic`과 `generic-suit`에는 `recolor`로 상의·하의·강조색을 개별 지정할 수 있다.
+
+```json
+{"character":"generic","suit":"generic-suit","recolor":{"primary":"#7EAA9E","secondary":"#4A6374","accent":"#E0A379"}}
+```
+
+동작과 스킨 원본은 URL별로 공유하고, 믹서·재생 시각과 재색상 재질은 인물별로 둔다. 의상을 교체할 때 현재 클립과 시각을 복원한다. 휴대 소품은 손잡이를 기준으로 잔을 `hand_R_prop`, 태블릿을 `hand_L_prop`에 붙인다. 노트북과 FOUP은 양손의 중점을 따르고 이름표의 월드 좌표는 `head_top`에서 구한다.
 
 ## 기본 소품 카탈로그
 
@@ -47,7 +61,7 @@ npm --prefix poc/tools/assets run build -- office-chair airlock
 | `cleanroom.oht_prop` | `oht` | 차체 `scale`, 레일과 차체 `colors`, 차체 표시등 `accent`, 운반 라벨 접두사 `label`. 레일 경로는 `oht_path`에서 편집한다. |
 | 기존 자리를 쓰는 스테이션 | `existing` | 스테이션 `label`과 `spot`으로 표시와 이동을 지정한다. |
 
-소파가 붙은 러그와 회의실 의자도 확인한다. 가구를 움직인 뒤에는 해당 `navigation.obstacles`와 출입 웨이포인트를 함께 옮긴다. 팹 조회 장비를 옮긴 경우 작업자 `spot`과 OHT의 마지막 경유점을 새 장비와 맞춘다.
+소파가 붙은 러그와 회의실 의자도 확인한다. 가구를 움직인 뒤에는 해당 `navigation.obstacles`와 출입 웨이포인트를 함께 옮긴다. 팹 조회 장비를 옮기면 작업자 `spot`, `cleanroom.operator_path`의 끝점과 OHT의 마지막 경유점을 새 장비와 맞춘다. 작업자 통로의 첫 지점은 내문 앞, 두 번째 지점은 스토커 앞의 FOUP 인수 위치다. 퇴실 때는 통로를 거꾸로 따라간다.
 
 ## 좌표 확인
 

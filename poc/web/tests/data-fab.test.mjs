@@ -50,7 +50,26 @@ test('the office holds the five data-team seats with room between desks', () => 
   }
   const [northBench, southBench] = ['steward', 'research'].map(id =>
     office.navigation.obstacles.find(obstacle => obstacle.id === 'desk-' + id).bounds);
-  assert.ok(southBench[1] - northBench[3] >= 1.5, 'central cross aisle fits passing staff');
+  const eastBench = office.navigation.obstacles.find(obstacle => obstacle.id === 'desk-query').bounds;
+  // Authored walking skins span up to 1.318 m across swinging arms at scale 1.35.
+  const passingWidth = 2.5 * 1.32;
+  assert.ok(southBench[1] - northBench[3] >= passingWidth, 'front and rear desks leave a passing aisle');
+  assert.ok(eastBench[0] - northBench[2] >= passingWidth, 'the parallel desks leave a passing aisle');
+  const westChair = office.navigation.obstacles.find(item => item.id === 'home-steward-chair-back').bounds;
+  const loungeWall = office.layout.walls.find(item => item.id === 'lounge-east-north').bounds;
+  assert.ok(westChair[0] - loungeWall[2] >= passingWidth, 'the west through aisle clears chair backs');
+  const jambs = ['meeting-east-north', 'meeting-east-south'].map(id =>
+    office.layout.walls.find(wall => wall.id === id).bounds);
+  assert.ok(jambs[1][1] - jambs[0][3] - .10 >= passingWidth, 'the meeting doorway clears passing staff');
+  for (const member of team.members) {
+    const key = 'home-' + member.id;
+    const [x,, z] = office.navigation.nodes[key];
+    const yaw = office.navigation.facing[key];
+    const [dx,, dz] = member.desk;
+    // Seat faces the keyboard, which is 0.38 m inside the desk centre toward its user.
+    assert.ok(Math.abs((dx - x) * Math.sin(yaw) + (dz - z) * Math.cos(yaw) - .38 - .58) < .002);
+    assert.ok(Math.abs((dx - x) * Math.cos(yaw) - (dz - z) * Math.sin(yaw)) < .002);
+  }
   for (const { id } of team.members) {
     for (const seat of ['home-' + id, 'meeting-' + id]) {
       assert.equal(office.navigation.edges.filter(edge => edge.includes(seat)).length, 1,

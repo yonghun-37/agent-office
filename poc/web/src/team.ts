@@ -124,7 +124,11 @@ export class AssignmentQueue {
     }
   }
 
-  frames(now: number, reduced: boolean): AssignmentFrame[] {
+  keepCurrent() {
+    for (const queue of this.queues.values()) queue.splice(1);
+  }
+
+  frames(now: number, reduced: boolean, performed = (_task: Assignment) => true): AssignmentFrame[] {
     const frames: AssignmentFrame[] = [];
     for (const queue of this.queues.values()) {
       while (queue.length) {
@@ -134,7 +138,7 @@ export class AssignmentQueue {
         const queued = queue.length - 1;
         const compressed = cue.compressed;
         const finished = isFinished(cue.task);
-        if (finished && (reduced || elapsed >= (compressed ? 380 : 1850))) cue.report ??= now;
+        if (finished && (reduced || performed(cue.task) && elapsed >= (compressed ? 380 : 1850))) cue.report ??= now;
         // An earlier open call can share a member with later calls. Keep the
         // pending cards in the board and render the next cue once this one ends.
         if (cue.report != null && now - cue.report >= (compressed ? 400 : 1750)) {

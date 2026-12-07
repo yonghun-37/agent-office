@@ -61,6 +61,7 @@ export interface AssetSpec {
 }
 
 export interface CharacterSpec extends AssetSpec {
+  animationBank?: string;
   scale?: number;
   labelHeight?: number;
   tint?: string;
@@ -81,6 +82,8 @@ export interface TeamMember {
   desk: Position;
   desk_prop?: PropSpec;
   character?: string;
+  suit?: string;
+  recolor?: Partial<Record<'primary' | 'secondary' | 'accent', string>>;
   tool_kinds?: string[];
   tool_name_patterns?: string[];
 }

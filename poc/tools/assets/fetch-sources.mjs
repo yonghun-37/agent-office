@@ -34,6 +34,14 @@ async function getOriginal(file, expected, download, page) {
 }
 
 async function restore(name, source) {
+  if (source.repositoryDirectory) {
+    const path = fileURLToPath(new URL('../../../' + source.repositoryDirectory + '/', import.meta.url));
+    for (const [file, hash] of Object.entries(source.files)) {
+      checkSourceHash(await readFile(join(path, file)), hash, file);
+    }
+    console.log(name + ': verified original files from Git');
+    return;
+  }
   const original = await getOriginal(source.file, source.sha256, source.download, source.url);
   const files = new Map();
   if (source.directory) {

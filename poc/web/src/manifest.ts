@@ -96,8 +96,11 @@ export function validateManifest(value: unknown, schema: AnySchema): Manifest {
   }
   members.forEach((member, i) => {
     node('home-' + member.id, '/team/members/' + i);
-    if (member.character) check(Object.hasOwn(characters, member.character), '/team/members/' + i + '/character',
-      `캐릭터 '${member.character}'가 없습니다.`);
+    for (const field of ['character', 'suit'] as const) {
+      const variant = member[field];
+      if (variant) check(Object.hasOwn(characters, variant), '/team/members/' + i + '/' + field,
+        `캐릭터 '${variant}'가 없습니다.`);
+    }
   });
   furniture.forEach((item, i) => prop(item.prop, '/office/layout/furniture/' + i + '/prop'));
   for (const [id, zone] of Object.entries(office.zones)) prop(zone.prop, '/office/zones/' + id + '/prop');

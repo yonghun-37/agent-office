@@ -2,7 +2,7 @@ import { type Box3, OrthographicCamera, Vector2, Vector3 } from 'three';
 import { clampCamera, fitCamera, type CameraPose } from './camera-math';
 
 const initial: CameraPose = { zoom: 1, x: 0, y: 0 };
-const sight = new Vector3(0.45, 1.18, 1.28).normalize();
+const sight = new Vector3(0.16, 0.94, 1.28).normalize();
 const right = new Vector3(0, 1, 0).cross(sight).normalize();
 const up = sight.clone().cross(right);
 

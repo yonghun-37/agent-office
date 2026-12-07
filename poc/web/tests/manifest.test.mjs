@@ -84,3 +84,29 @@ test('an explicit station can request cleanroom access for a name-only event', (
   const work = conversation([retrieval], state.team, []).messages.find(message => message.kind === 'work');
   assert.equal(work.memberId, 'research');
 });
+
+test('all default and spare characters have office and suit skins and a shared bank', () => {
+  const ids = ['leader', 'steward', 'query', 'research', 'structure'];
+  assert.deepEqual(manifest.team.members.map(member => [member.character, member.suit]),
+    ids.map(id => [id, id + '-suit']));
+  for (const id of [...ids, 'spc', 'equipment', 'qa', 'junior', 'senior', 'infra', 'generic']) {
+    for (const key of [id, id + '-suit']) {
+      const path = manifest.characters[key].asset;
+      const file = readFileSync(new URL('../public' + path, import.meta.url));
+      const gltf = JSON.parse(file.subarray(20, 20 + file.readUInt32LE(12)));
+      assert.ok(gltf.skins.length);
+      assert.equal(gltf.animations, undefined);
+      assert.ok(gltf.nodes.some(node => node.name === 'head_top'));
+    }
+  }
+  assert.equal(manifest.characters.default.animationBank, '/assets/characters/animations.glb');
+});
+
+test('invalid suit references and recolor keys report the offending member', () => {
+  const config = structuredClone(manifest);
+  config.team.members[0].suit = 'missing';
+  assert.throws(() => validateManifest(config, schema), /team\/members\/0\/suit.*missing/);
+  config.team.members[0].suit = 'generic-suit';
+  config.team.members[0].recolor = { primary: '#FFFFFF', accent: 'red' };
+  assert.throws(() => validateManifest(config, schema), /team\/members\/0\/recolor\/accent/);
+});

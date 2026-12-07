@@ -10,6 +10,11 @@ const edge = 4;
 const leaderGap = 6;
 const shiftStep = 14;
 
+const shortNames: Readonly<Record<string, string>> = {
+  '데이터 스토커': '스토커', '용어 키오스크': '용어', '데이터 카탈로그': '카탈로그',
+  '문서 라이브러리': '자료실', '구조 분석 테이블': '구조 분석', '근거 보드': '근거',
+};
+
 interface Rect {
   x: number;
   y: number;
@@ -27,6 +32,11 @@ export interface MapOverlay {
 
 export interface MapLabel {
   text: string;
+  shortText?: string;
+  display: string;
+  status?: 'working' | 'waiting' | 'error';
+  withGlyph: boolean;
+  feet?: Vector3;
   anchor: Vector3;
   lift: number;
   bodyRadius: number;
@@ -80,14 +90,13 @@ export class MapLabels {
     viewport.append(this.canvas, this.overlayLayer);
     this.ctx.textBaseline = 'middle';
     void document.fonts.ready.then(() => {
-      for (const label of [...this.stations, ...this.lots]) this.rename(label, label.text);
+      for (const label of [...this.stations, ...this.lots]) label.display = '';
     });
   }
 
   rename(label: MapLabel, value: string) {
     label.text = value;
-    this.ctx.font = label.bodyRadius ? lotFont : stationFont;
-    label.rect.width = Math.min(190, Math.ceil(this.ctx.measureText(value).width) + 12);
+    label.shortText = shortNames[value];
   }
 
   add(text: string, anchor: Vector3, lift = 0, bodyRadius = 0, narrowOffset = 0) {
@@ -95,7 +104,7 @@ export class MapLabels {
     this.ctx.font = lot ? lotFont : stationFont;
     const width = Math.min(196, Math.ceil(this.ctx.measureText(text).width) + (lot ? 12 : 14));
     const label: MapLabel = {
-      text, anchor, lift, bodyRadius, narrowOffset, color: '#527384', depth: 0, x: 0, y: 0,
+      text, shortText: shortNames[text], display: text, withGlyph: false, anchor, lift, bodyRadius, narrowOffset, color: '#527384', depth: 0, x: 0, y: 0,
       rect: { x: 0, y: 0, width, height: lot ? lotHeight : stationHeight },
       body: { x: 0, y: 0, width: 0, height: 0 }, placed: false,
       visible: true,
@@ -133,6 +142,14 @@ export class MapLabels {
   }
 
   private project(label: MapLabel, camera: OrthographicCamera) {
+    const pixelsPerUnit = this.width / (camera.right - camera.left);
+    const display = (pixelsPerUnit < 24 ? label.shortText : undefined) ?? label.text;
+    if (label.display !== display || label.withGlyph !== Boolean(label.status)) {
+      label.display = display;
+      label.withGlyph = Boolean(label.status);
+      this.ctx.font = label.bodyRadius ? lotFont : stationFont;
+      label.rect.width = Math.min(190, Math.ceil(this.ctx.measureText(display).width) + (label.withGlyph ? 23 : 12));
+    }
     const point = this.projected.copy(label.anchor);
     point.y += label.lift;
     point.project(camera);
@@ -140,12 +157,13 @@ export class MapLabels {
     label.y = (1 - point.y) * this.height / 2;
     label.depth = point.z;
     if (label.bodyRadius > 0) {
-      point.copy(label.anchor).project(camera);
+      point.copy(label.feet ?? label.anchor).project(camera);
+      const footX = (point.x + 1) * this.width / 2;
       const feet = (1 - point.y) * this.height / 2;
-      const radius = label.bodyRadius * this.width / (camera.right - camera.left);
-      label.body.x = label.x - radius;
+      const radius = label.bodyRadius * pixelsPerUnit;
+      label.body.x = Math.min(label.x, footX) - radius;
       label.body.y = label.y;
-      label.body.width = radius * 2;
+      label.body.width = Math.abs(footX - label.x) + radius * 2;
       label.body.height = feet - label.y;
     }
   }
@@ -189,7 +207,7 @@ export class MapLabels {
       if (intersects(x, y, width, height, this.placed[i])) return true;
     }
     for (let i = 0; i < this.lots.length; i++) {
-      if (this.lots[i].visible && intersects(x, y, width, height, this.lots[i].body)) return true;
+      if ((this.lots[i].visible || this.lots[i].feet) && intersects(x, y, width, height, this.lots[i].body)) return true;
     }
     return false;
   }
@@ -254,8 +272,25 @@ export class MapLabels {
       ctx.fillStyle = label.color;
       ctx.fillRect(x + 2, y + 3, 2, height - 6);
     }
+    if (label.status) {
+      const cx = x + 10, cy = y + height / 2;
+      ctx.fillStyle = label.status === 'error' ? '#ff9e86' : label.status === 'waiting' ? '#ffce76' : '#8de2c2';
+      if (label.status === 'waiting') {
+        ctx.fillRect(cx - 3, cy - 3, 2, 6);
+        ctx.fillRect(cx + 1, cy - 3, 2, 6);
+      } else if (label.status === 'working') {
+        ctx.beginPath();
+        ctx.moveTo(cx - 2, cy - 3.5);
+        ctx.lineTo(cx + 3.5, cy);
+        ctx.lineTo(cx - 2, cy + 3.5);
+        ctx.fill();
+      } else {
+        ctx.fillRect(cx - 1, cy - 4, 2, 5);
+        ctx.fillRect(cx - 1, cy + 2, 2, 2);
+      }
+    }
     ctx.fillStyle = lot ? '#ffffff' : '#303b3f';
-    ctx.fillText(label.text, x + width / 2, y + height / 2 + 0.5, width - 10);
+    ctx.fillText(label.display, x + (width + (label.status ? 11 : 0)) / 2, y + height / 2 + 0.5, width - 10);
   }
 
   draw(camera: OrthographicCamera) {
@@ -264,7 +299,7 @@ export class MapLabels {
     const lots = this.lots.filter((label) => label.visible);
     ctx.clearRect(0, 0, this.width, this.height);
     this.placedCount = 0;
-    for (let i = 0; i < lots.length; i++) this.project(lots[i], camera);
+    for (const label of this.lots) if (label.visible || label.feet) this.project(label, camera);
     for (let i = 0; i < stations.length; i++) this.project(stations[i], camera);
     for (const overlay of this.overlays) {
       if (overlay.above) this.placeOverlay(overlay, camera);

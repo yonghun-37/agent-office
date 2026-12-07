@@ -1,6 +1,8 @@
 # Third-party assets
 
-모든 GLB는 미터 단위와 바닥 중앙 원점을 사용합니다. 배포본은 Meshopt로 압축했습니다.
+외부 에셋의 출처와 변경 내역은 아래 표에서 확인할 수 있습니다. 배포 GLB는 Meshopt 압축을 사용합니다.
+
+assets/characters/의 사무복·방진복 24벌, animations.glb 공용 동작 34개, props/ 소품 5개는 Agent Office가 직접 제작했습니다. Agent Office original, our own work.
 
 | File | Original title | Author | URL | Exact license | Modifications | Date |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -20,6 +22,4 @@
 | assets/idle-bay.glb | Space Station Kit 1.0 | Kenney | [https://kenney-assets.itch.io/space-station-kit](https://kenney-assets.itch.io/space-station-kit) | [CC0 1.0 Universal](https://creativecommons.org/publicdomain/zero/1.0/) | 재색상화, 대기 콘솔·의자·보관함 배치 | 2026-12-07 |
 | assets/cleanroom-shell.glb | Modular Space Kit 1.0 | Kenney | [https://opengameart.org/content/modular-space-kit](https://opengameart.org/content/modular-space-kit) | [CC0 1.0 Universal](https://creativecommons.org/publicdomain/zero/1.0/) | 재색상화, 타일·후면 벽·모노레일 반복 배치, OHT 호이스트 추가 | 2026-12-07 |
 | assets/cleanroom-shell.glb | Space Kit 2.0 · Monorail | Kenney | [https://kenney.nl/assets/space-kit](https://kenney.nl/assets/space-kit) | [CC0 1.0 Universal](https://creativecommons.org/publicdomain/zero/1.0/) | 재색상화, 타일·후면 벽·모노레일 반복 배치, OHT 호이스트 추가 | 2026-12-07 |
-| assets/operator.glb | KayKit Adventurers 2.0 Free · Rogue_Hooded | Kay Lousberg | [https://kaylousberg.itch.io/kaykit-adventurers](https://kaylousberg.itch.io/kaykit-adventurers) | [CC0 1.0 Universal](https://creativecommons.org/publicdomain/zero/1.0/) | 오프화이트 아틀라스, 망토 제거, 1.55 m로 조정 | 2026-12-07 |
-| assets/operator.glb | KayKit Character Animations 1.1 Free · Rig_Medium | Kay Lousberg | [https://kaylousberg.itch.io/kaykit-character-animations](https://kaylousberg.itch.io/kaykit-character-animations) | [CC0 1.0 Universal](https://creativecommons.org/publicdomain/zero/1.0/) | Rig_Medium 클립 5개를 본 이름으로 연결하고 상태명으로 변경, 실패는 Hit_A | 2026-12-07 |
 | assets/airlock.glb | Cleanroom Airlock v1 · LOD2 | tevy | [https://tevy.dev/models/cleanroom-airlock](https://tevy.dev/models/cleanroom-airlock) | [CC0 1.0 Universal](https://creativecommons.org/publicdomain/zero/1.0/) | LOD2, KTX2 → PNG, 0.67배 축소, 문 노드 유지 | 2026-12-07 |

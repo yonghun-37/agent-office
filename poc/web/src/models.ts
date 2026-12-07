@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import type { GLTF } from 'three/addons/loaders/GLTFLoader.js';
-import type { AssetSpec, CharacterSpec } from './types';
+import type { AssetSpec, CharacterSpec, TeamMember } from './types';
 
 const dark = '#354e63';
 const glass = '#22475c';
@@ -34,23 +34,6 @@ function capsule(hoodColor = '#f7f9f4') {
   return group;
 }
 
-export function teamCharacter(spec: CharacterSpec, color: string) {
-  const asset = new Asset(spec, capsule(color), (model) => {
-    model.traverse((object) => {
-      if (!(object instanceof THREE.Mesh) || !(object.material instanceof THREE.MeshStandardMaterial)) return;
-      const part = object.name.toLowerCase();
-      if (part.includes('mask')) object.visible = false;
-      else {
-        object.material = object.material.clone();
-        object.material.color.set(part.includes('head') ? '#d5a589' :
-          part.includes('boot') ? '#334a58' : color);
-      }
-    });
-  });
-  asset.object.scale.setScalar(spec.scale ?? 1.42);
-  return asset;
-}
-
 const models = new Map<string, Promise<GLTF>>();
 let gltfTools: ReturnType<typeof loadGltfTools> | undefined;
 
@@ -63,66 +46,273 @@ async function loadGltfTools() {
   return { loader: new GLTFLoader().setMeshoptDecoder(MeshoptDecoder), clone };
 }
 
+function loadModel(path: string) {
+  let pending = models.get(path);
+  if (!pending) {
+    gltfTools ??= loadGltfTools();
+    pending = gltfTools.then(({ loader }) => loader.loadAsync(path));
+    models.set(path, pending);
+    pending.catch(() => models.delete(path));
+  }
+  return pending;
+}
+
 export class Asset {
   readonly object = new THREE.Group();
+
+  constructor(spec: AssetSpec, fallback: THREE.Object3D, onLoad?: (model: THREE.Object3D) => void) {
+    this.object.add(fallback);
+    if (!spec.asset || !/\.glb(?:[?#].*)?$/i.test(spec.asset)) return;
+    void loadModel(spec.asset).then(async gltf => {
+      const { clone } = await gltfTools!;
+      const model = clone(gltf.scene);
+      onLoad?.(model);
+      this.object.remove(fallback).add(model);
+    }).catch(() => { /* Retain the primitive when the model cannot be read. */ });
+  }
+}
+
+interface Motion {
+  clip: THREE.AnimationClip;
+  loop: boolean;
+}
+type Motions = Map<string, Motion>;
+const libraries = new WeakMap<GLTF, Motions>();
+
+function animationLibrary(gltf: GLTF): Motions {
+  const cached = libraries.get(gltf);
+  if (cached) return cached;
+  const library: Motions = new Map();
+  gltf.animations.forEach((clip, i) => {
+    const metadata = gltf.parser.json.animations[i].extras;
+    library.set(clip.name, { clip, loop: metadata?.loop ?? true });
+  });
+  // Shared authored rigs separate lower-body channels cleanly at the hips.
+  // Resample playback times to keep both halves on one seamless loop.
+  function compose(name: string, lower: string, upper: string, clock: string) {
+    const legs = library.get(lower), gesture = library.get(upper), timing = library.get(clock);
+    if (!legs || !gesture || !timing) return;
+    const lowerTrack = (track: THREE.KeyframeTrack) => /^(Hips|Thigh|Shin|Foot)/.test(track.name);
+    const tracks = [
+      ...legs.clip.tracks.filter(lowerTrack).map(t => t.clone().scale(timing.clip.duration / legs.clip.duration)),
+      ...gesture.clip.tracks.filter(t => !lowerTrack(t)).map(t => t.clone().scale(timing.clip.duration / gesture.clip.duration)),
+    ];
+    if (upper === 'wait_tap_foot') {
+      // The authored seated legs are static. Apply each tapping joint's rotation
+      // relative to its first standing frame on top of its seated rotation.
+      for (let i = 0; i < tracks.length; i++) {
+        const seat = tracks[i];
+        const tap = gesture.clip.tracks.find(t => t.name === seat.name);
+        if (!lowerTrack(seat) || !(tap instanceof THREE.QuaternionKeyframeTrack)) continue;
+        const key = tap.clone();
+        const offset = new THREE.Quaternion().fromArray(seat.values).multiply(
+          new THREE.Quaternion().fromArray(tap.values).invert());
+        const value = new THREE.Quaternion();
+        for (let index = 0; index < key.values.length; index += 4) {
+          value.fromArray(tap.values, index).premultiply(offset).normalize().toArray(key.values, index);
+        }
+        tracks[i] = key;
+      }
+    }
+    library.set(name, { clip: new THREE.AnimationClip(name, timing.clip.duration, tracks), loop: timing.loop });
+  }
+  compose('carry_walk', 'walk_fast', 'carry_box', 'walk_fast');
+  for (const name of ['talk', 'talk_listen', 'nod_yes', 'shake_no', 'error_shock', 'facepalm', 'sad', 'wait_tap_foot']) {
+    compose('seated:' + name, 'sit_idle', name, name);
+  }
+  libraries.set(gltf, library);
+  return library;
+}
+
+export type CharacterProp = 'coffee-cup' | 'tablet' | 'laptop' | 'foup';
+interface Outfit {
+  model: THREE.Object3D;
+  clips: Motions;
+  spec: CharacterSpec;
+  head?: THREE.Object3D;
+  right?: THREE.Object3D;
+  left?: THREE.Object3D;
+}
+
+export class TeamCharacter {
+  readonly object = new THREE.Group();
+  readonly ready: Promise<void>;
+  private outfits = new Map<boolean, Outfit>();
+  private props = new Map<CharacterProp, THREE.Object3D>();
+  private prop: CharacterProp | null = null;
+  private propDirectory: string;
+  private suited = false;
+  private skin: THREE.Object3D;
+  private current?: Outfit;
   private mixer?: THREE.AnimationMixer;
   private action?: THREE.AnimationAction;
-  private clips = new Map<string, THREE.AnimationClip>();
-  private state = '';
+  private fading = new Set<THREE.AnimationAction>();
+  private request = 'idle';
+  private rate = 1;
+  private otherHand = new THREE.Vector3();
 
-  constructor(
-    private spec: AssetSpec,
-    fallback: THREE.Object3D,
-    onLoad?: (model: THREE.Object3D) => void,
-  ) {
-    this.object.add(fallback);
-    const path = spec.asset;
-    if (!path || !/\.glb(?:[?#].*)?$/i.test(path)) return;
-
-    gltfTools ??= loadGltfTools();
-    void gltfTools.then(async ({ loader, clone }) => {
-      const pending = models.get(path) ?? loader.loadAsync(path);
-      models.set(path, pending);
-      const gltf = await pending;
+  constructor(characters: Record<string, CharacterSpec>, member: TeamMember) {
+    const defaults = characters.default;
+    const office = { ...defaults, ...characters[member.character ?? 'default'] };
+    const suitId = member.suit ?? ((member.character ?? 'generic') + '-suit');
+    const suit = { ...defaults, ...(characters[suitId] ?? characters['generic-suit'] ?? office) };
+    this.object.scale.setScalar(office.scale ?? 1.35);
+    this.skin = capsule(member.color);
+    this.object.add(this.skin);
+    const bankPath = office.animationBank ?? '/assets/characters/animations.glb';
+    this.propDirectory = bankPath.slice(0, bankPath.lastIndexOf('/') + 1) + 'props/';
+    const colors: Record<string, string | undefined> = {
+      Accent: member.recolor?.accent ?? member.color,
+      Primary: member.recolor?.primary, Secondary: member.recolor?.secondary,
+    };
+    const load = async (spec: CharacterSpec, suited: boolean) => {
+      if (!spec.asset) return;
+      const [gltf, bank] = await Promise.all([loadModel(spec.asset), spec.animationBank && loadModel(spec.animationBank)]);
+      const { clone } = await gltfTools!;
       const model = clone(gltf.scene);
-      this.object.remove(fallback);
-      this.object.add(model);
-      this.mixer = new THREE.AnimationMixer(model);
-      this.clips = new Map(gltf.animations.map((clip) => [clip.name, clip]));
-      onLoad?.(model);
-      const initial = this.state;
-      this.state = '';
-      this.setState(initial);
-    }).catch(() => {
-      // Keep the primitive if the file is absent or unreadable.
-    });
+      const materials = new Map<THREE.Material, THREE.Material>();
+      function recolor(material: THREE.Material) {
+        const color = colors[material.name];
+        if (!color || !(material instanceof THREE.MeshStandardMaterial)) return material;
+        const cached = materials.get(material);
+        if (cached) return cached;
+        const result = material.clone();
+        result.color.set(color);
+        materials.set(material, result);
+        return result;
+      }
+      model.traverse(part => {
+        if (part instanceof THREE.Mesh) {
+          part.material = Array.isArray(part.material) ? part.material.map(recolor) : recolor(part.material);
+        }
+      });
+      this.outfits.set(suited, { spec, model, clips: animationLibrary(bank || gltf),
+        head: model.getObjectByName('head_top'), right: model.getObjectByName('hand_R_prop'),
+        left: model.getObjectByName('hand_L_prop') });
+      if (this.suited === suited) this.showOutfit();
+    };
+    this.ready = Promise.all([load(office, false), load(suit, true)]).then(() => {});
+    void this.ready.catch(error => console.warn('캐릭터 GLB 로드 실패', member.id, error));
   }
 
-  setState(state: string) {
-    if (this.state === state) return;
-    this.state = state;
-    this.play(state);
+  setSuit(suited: boolean) {
+    if (this.suited === suited) return;
+    this.suited = suited;
+    this.showOutfit();
   }
 
-  private play(state: string) {
-    this.action?.stop();
-    const name = this.spec.anim?.[state] ?? (state === 'seated' || state === 'stand' ? this.spec.anim?.idle : undefined);
-    const clip = name ? this.clips.get(name) : undefined;
-    this.action = clip && this.mixer ? this.mixer.clipAction(clip) : undefined;
-    if (this.action) {
-      const once = ['failed', 'succeeded', 'cancelled', 'cheer', 'error', 'stand'].includes(state);
-      this.action.setLoop(once ? THREE.LoopOnce : THREE.LoopRepeat, once ? 1 : Infinity);
-      this.action.clampWhenFinished = once;
-      this.action.setEffectiveTimeScale(state === 'stand' ? 1.35 : 1);
-      this.action.reset().play();
+  private showOutfit() {
+    const outfit = this.outfits.get(this.suited);
+    if (!outfit || this.current === outfit) return;
+    const name = this.action?.getClip().name ?? this.request;
+    const time = this.action?.time ?? 0;
+    if (this.current) this.mixer?.uncacheRoot(this.current.model);
+    this.object.remove(this.skin).add(outfit.model);
+    this.skin = outfit.model;
+    this.object.scale.setScalar(outfit.spec.scale ?? 1.35);
+    this.object.userData.suit = this.suited;
+    this.current = outfit;
+    this.mixer = new THREE.AnimationMixer(outfit.model);
+    this.action = undefined;
+    this.fading.clear();
+    this.play(name, time);
+    this.mixer.update(0);
+    this.mountProp();
+  }
+
+  setState(name: string, rate = 1) {
+    this.rate = rate;
+    if (this.request === name) {
+      this.action?.setEffectiveTimeScale(rate);
+      return;
     }
+    this.request = name;
+    this.play(name);
+  }
+
+  private play(name: string, time = 0) {
+    if (!this.current || !this.mixer) return;
+    const motion = this.current.clips.get(this.current.spec.anim?.[name] ?? name);
+    if (!motion) return;
+    const previous = this.action;
+    const action = this.mixer.clipAction(motion.clip);
+    action.reset().setEffectiveWeight(1).setEffectiveTimeScale(this.rate);
+    action.setLoop(motion.loop ? THREE.LoopRepeat : THREE.LoopOnce, motion.loop ? Infinity : 1);
+    action.clampWhenFinished = !motion.loop;
+    action.time = time;
+    action.play();
+    this.fading.delete(action);
+    if (previous && previous !== action) {
+      previous.crossFadeTo(action, .24, false);
+      this.fading.add(previous);
+    }
+    this.action = action;
+    this.object.userData.clip = motion.clip.name;
+  }
+
+  headPosition(target: THREE.Vector3) {
+    return this.current?.head?.getWorldPosition(target) ??
+      this.object.localToWorld(target.set(0, this.current?.spec.labelHeight ?? 2.04, 0));
+  }
+
+  async setProp(prop: CharacterProp | null) {
+    if (prop === this.prop) return;
+    this.prop = prop;
+    this.mountProp();
+    if (!prop || this.props.has(prop)) return;
+    try {
+      const gltf = await loadModel(this.propDirectory + prop + '.glb');
+      if (!this.props.has(prop)) {
+        const object = gltf.scene.clone(true);
+        object.name = 'held-' + prop;
+        this.props.set(prop, object);
+      }
+      if (this.prop === prop) this.mountProp();
+    } catch (error) {
+      console.warn('캐릭터 소품 GLB 로드 실패', prop, error);
+    }
+  }
+
+  private mountProp() {
+    for (const p of this.props.values()) p.removeFromParent();
+    this.object.userData.prop = null;
+    const p = this.prop && this.props.get(this.prop);
+    if (!p || !this.current) return;
+    const parent = this.prop === 'foup' || this.prop === 'laptop' ? this.current.model :
+      this.prop === 'tablet' ? this.current.left : this.current.right;
+    if (!parent) return;
+    parent.add(p);
+    this.object.userData.prop = this.prop;
+    this.placeProp();
+  }
+
+  private placeProp() {
+    if (this.prop !== 'foup' && this.prop !== 'laptop') return;
+    const p = this.props.get(this.prop);
+    if (!p || !this.current?.left || !this.current.right) return;
+    this.current.right.getWorldPosition(p.position);
+    this.current.left.getWorldPosition(this.otherHand);
+    this.current.model.worldToLocal(p.position.lerp(this.otherHand, .5));
+    if (this.prop === 'laptop') p.position.y -= .035;
   }
 
   tick(dt: number) {
     this.mixer?.update(dt);
-    if ((this.state === 'cheer' || this.state === 'error') && this.action?.loop === THREE.LoopOnce &&
-        !this.action.isRunning()) {
-      this.play('idle');
+    for (const outgoing of this.fading) {
+      if (!outgoing.enabled) {
+        outgoing.stop();
+        this.fading.delete(outgoing);
+      }
     }
+    if (this.action?.clampWhenFinished && this.action.paused) {
+      const name = this.action.getClip().name;
+      const seated = name.startsWith('seated:') || name === 'sit_down' || name === 'mouse_click';
+      this.play(seated ? 'sit_idle' : 'idle');
+    }
+    this.placeProp();
   }
+}
+
+export function teamCharacter(characters: Record<string, CharacterSpec>, member: TeamMember) {
+  return new TeamCharacter(characters, member);
 }

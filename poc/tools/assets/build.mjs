@@ -13,7 +13,6 @@ import { MeshoptDecoder, MeshoptEncoder } from 'meshoptimizer';
 import sharp from 'sharp';
 import { BoxGeometry, Color, CylinderGeometry, Euler, PlaneGeometry, Quaternion } from 'three';
 import sources from './sources.json' with { type: 'json' };
-import animationMap from './animations.json' with { type: 'json' };
 import { palette, recipes } from './recipes.mjs';
 import { writeCredits } from './credits.mjs';
 import { checkSourceHash, sourceRoot } from './source-paths.mjs';
@@ -32,7 +31,7 @@ const io = new NodeIO().registerExtensions(ALL_EXTENSIONS).registerDependencies(
 
 async function readSources() {
   for (const [name, source] of Object.entries(sources)) {
-    const directory = join(sourceRoot, name);
+    const directory = source.repositoryDirectory ? join(root, '..', source.repositoryDirectory) : join(sourceRoot, name);
     for (const [file, sha256] of Object.entries(source.files)) {
       const path = join(directory, file);
       const bytes = await readFile(path).catch(error => {
@@ -41,7 +40,7 @@ async function readSources() {
       });
       checkSourceHash(bytes, sha256, path);
     }
-    input.set(name, source.directory ? directory : join(directory, source.file));
+    input.set(name, source.directory || source.repositoryDirectory ? directory : join(directory, source.file));
   }
 }
 
@@ -72,15 +71,6 @@ function equipmentColor(r, g, b) {
   if (r > b * 1.28 && r > g * 1.15) return mix([58, 89, 110], [115, 151, 167], light / 228);
   if (light < 102) return mix([26, 56, 69], [76, 105, 123], light / 102);
   return mix([151, 176, 188], [246, 247, 241], (light - 102) / 107);
-}
-
-function suitColor(r, g, b) {
-  const light = (r + g + b) / 3;
-  if (light < 56) return mix([17, 36, 46], [40, 73, 83], light / 56);
-  if (r > g * 1.18 && g > b * 1.12 && light > 157) {
-    return mix([51, 83, 94], [105, 151, 154], (light - 157) / 80);
-  }
-  return mix([172, 192, 196], [251, 250, 240], (light - 50) / 95);
 }
 
 const floorColor = (r, g, b) => mix([114, 141, 156], [188, 208, 214], (r + g + b) / 590);
@@ -206,46 +196,6 @@ async function compose(name, recipe) {
   return doc;
 }
 
-async function operator() {
-  const doc = await io.read(join(input.get('adventurers'), 'Rogue_Hooded.glb'));
-  const scene = doc.getRoot().listScenes()[0];
-  const nodes = new Map(doc.getRoot().listNodes().map(node => [node.getName(), node]));
-  nodes.get('RogueHooded_Cape').dispose();
-  const texture = doc.getRoot().listTextures()[0];
-  texture.setImage(await recolorAtlas(texture, suitColor)).setName('palette-suit');
-  doc.getRoot().listMaterials()[0].setRoughnessFactor(0.85);
-  const rig = scene.listChildren()[0];
-  const bounds = getBounds(scene);
-  scene.removeChild(rig);
-  place(doc, scene, [rig], 'Cleanroom operator', bounds, [0, 0, 0], 1.55 / (bounds.max[1] - bounds.min[1]));
-
-  const animations = new Map();
-  for (const [state, [group, clipName]] of Object.entries(animationMap)) {
-    if (!animations.has(group)) {
-      animations.set(group, await io.read(join(input.get('animations'), `Rig_Medium_${group}.glb`)));
-    }
-    const library = animations.get(group);
-    const source = library.getRoot().listAnimations().find(clip => clip.getName() === clipName);
-    if (!source) throw new Error(`Missing Rig_Medium_${group} clip ${clipName}`);
-    const accessors = source.listSamplers().flatMap(sampler => [sampler.getInput(), sampler.getOutput()]);
-    const copy = copyToDocument(doc, library, accessors);
-    const clip = doc.createAnimation(state);
-    for (const sourceChannel of source.listChannels()) {
-      const joint = sourceChannel.getTargetNode().getName();
-      if (!nodes.has(joint)) throw new Error(`Incompatible Rig_Medium joint: ${joint}`);
-      const sourceSampler = sourceChannel.getSampler();
-      const sampler = doc.createAnimationSampler()
-        .setInterpolation(sourceSampler.getInterpolation())
-        .setInput(copy.get(sourceSampler.getInput()))
-        .setOutput(copy.get(sourceSampler.getOutput()));
-      const channel = doc.createAnimationChannel().setTargetPath(sourceChannel.getTargetPath())
-        .setTargetNode(nodes.get(joint)).setSampler(sampler);
-      clip.addSampler(sampler).addChannel(channel);
-    }
-  }
-  return doc;
-}
-
 async function airlock() {
   const doc = await io.read(input.get('airlock'));
   const require = createRequire(import.meta.url);
@@ -295,7 +245,7 @@ async function outputGlb(work, name, doc) {
     }
   }
   await doc.transform(
-    prune({ keepLeaves: name === 'operator' }),
+    prune(),
     dedup(),
     textureCompress({ encoder: sharp, resize: [1024, 1024] }),
     meshopt({ encoder: MeshoptEncoder, level: 'high', quantizePosition: 15 }),
@@ -307,15 +257,25 @@ async function outputGlb(work, name, doc) {
 const work = await mkdtemp(join(tmpdir(), 'agent-office-assets-'));
 try {
   await readSources();
-  const available = [...Object.keys(recipes), 'operator', 'airlock'];
+  const available = [...Object.keys(recipes), 'characters', 'airlock'];
   const names = process.argv.length > 2 ? process.argv.slice(2) : available;
   for (const name of names) {
     if (!available.includes(name)) throw new Error(`Unknown asset: ${name}`);
-    const doc = name === 'operator' ? await operator() : name === 'airlock' ? await airlock() : await compose(name, recipes[name]);
+    if (name === 'characters') continue;
+    const doc = name === 'airlock' ? await airlock() : await compose(name, recipes[name]);
     await outputGlb(work, name, doc);
   }
   await mkdir(output, { recursive: true });
   for (const name of names) {
+    if (name === 'characters') {
+      for (const file of Object.keys(sources.authored.files)) {
+        const target = join(output, 'characters', file);
+        await mkdir(dirname(target), { recursive: true });
+        await writeFile(target, await readFile(join(input.get('authored'), file)));
+      }
+      console.log('characters: copied validated Meshopt skins, animation bank and props');
+      continue;
+    }
     const data = await readFile(join(work, `${name}.glb`));
     await writeFile(join(output, `${name}.glb`), data);
     console.log(`${name}.glb ${data.length.toLocaleString('en-US')} B`);

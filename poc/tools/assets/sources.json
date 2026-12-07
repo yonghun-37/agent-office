@@ -78,35 +78,6 @@
       "License.txt": "bd4e050e69d41351282c4d53f943cd4d80a80b968593e60653ba5292637941b7"
     }
   },
-  "adventurers": {
-    "file": "adventurers.zip",
-    "sha256": "abe48f4763fba0896bab486ee9e6d08ca6b5b3884b9601f235c8847ae94dc479",
-    "title": "KayKit Adventurers 2.0 Free · Rogue_Hooded",
-    "author": "Kay Lousberg",
-    "url": "https://kaylousberg.itch.io/kaykit-adventurers",
-    "directory": "KayKit_Adventurers_2.0_FREE/Characters/gltf",
-    "license": "KayKit_Adventurers_2.0_FREE/License.txt",
-    "files": {
-      "Rogue_Hooded.glb": "e8f3233c6db190506fbef3ad855683e6cb8bd7350de637d923e14a08aef088dc",
-      "License.txt": "d4adc31660d1db22eb60eba648e01db41577548f6fa1a3576cb4a6283dae0a58"
-    }
-  },
-  "animations": {
-    "file": "animations.zip",
-    "sha256": "65882f31f905ad2e953819648a59287cdeab8f623908d5ef701971d3758be20f",
-    "title": "KayKit Character Animations 1.1 Free · Rig_Medium",
-    "author": "Kay Lousberg",
-    "url": "https://kaylousberg.itch.io/kaykit-character-animations",
-    "directory": "KayKit_Character_Animations_1.1/Animations/gltf/Rig_Medium",
-    "license": "KayKit_Character_Animations_1.1/License.txt",
-    "files": {
-      "Rig_Medium_General.glb": "5f725c0f745f36078c7238968cd5c04843cbc6260689eb6e7f5e2bbd7ffdd7ad",
-      "Rig_Medium_MovementBasic.glb": "11422afd50abf7e8c92ea107e2e0bc94abd38023d6d15f55ad580347efbfa29e",
-      "Rig_Medium_Simulation.glb": "ab6ffeed40c8281dd0ce0506534eadf7385151f1c266643a10fa2a0f0a7ba3b1",
-      "Rig_Medium_Tools.glb": "e3b62dc122c5073373376a846e354137add2088ddcce8731c389fc5c20734aad",
-      "License.txt": "373b159044d1a886ed15f57ca5a7673ba14e2623c460283452705f2056912ed9"
-    }
-  },
   "airlock": {
     "file": "cleanroom-airlock-lod2.glb",
     "sha256": "30bb8800d8c9c49741606152fa9caeae5273dd9a47700325d0ffbe927b0b29a8",
@@ -120,5 +91,43 @@
       "License.txt": "a2010f343487d3f7618affe54f789f5487602331c0a8d03f49e9a7c547cf0499"
     },
     "license": "cleanroom-airlock-CC0.txt"
+  },
+  "authored": {
+    "title": "후공정 분석팀 캐릭터·공유 동작·소품",
+    "author": "Agent Office",
+    "credit": "Agent Office original, our own work",
+    "repositoryDirectory": "research/characters/authored/export2/meshopt",
+    "files": {
+      "animations.glb": "10fb8c386f799faae8ecc4297e2e0e4ea0f56f3827a2c35627d081e79025921f",
+      "equipment-suit.glb": "22979d1f250db23009505e655c9e1e1b9b4547ca0be27d1a7cd02a37a984fb43",
+      "equipment.glb": "96d5c6ea9fb004a712ec66fed7b45e0447655867ed776dd8c1cdb97f0670a530",
+      "generic-suit.glb": "d9fbba9eb9128bbbcd534ac62c8a87fec8e15cd3e350ee54018e3709da256faa",
+      "generic.glb": "2497c95f9336394384b6fb6af90b634600ffb630663614658a273e21d650d2dc",
+      "infra-suit.glb": "e0e389d911bdde5f27e46e1b3bd95787a1f3b04bc674025928734d0fcbad0bf2",
+      "infra.glb": "90dcc6bba29f74b0fcac081f077b03e899150d1666acc4de348285b1d38fa43d",
+      "junior-suit.glb": "87b693a3378a824b50973d544c8a4cd03506b3e56a9d86e55904b7bc15a85f3d",
+      "junior.glb": "79eda8ee99319d6c3b673fe3324c9c4c3760072e819cec6b1615de2983e13dc6",
+      "leader-suit.glb": "5f74a37badf458bf8100e1027c492c7a8742d96a4df41b73174a9a12f4496a45",
+      "leader.glb": "d76d70839541409b8193037c3a992b60470e47dafde519ab51bbfc7734ebbeb2",
+      "props/clipboard.glb": "2077da715a416a0a768b26844c1ef583e8587892a66d9f27f3fc321ca8ba85ba",
+      "props/coffee-cup.glb": "3e80f550e3efb7c634053b321349787784a0ad2aa39baec117c953d6fe4a1bd5",
+      "props/foup.glb": "8f8b828959893a624da2d31de585b58d7c30b50ae031258b0a36042498930a02",
+      "props/laptop.glb": "1f2b0a986a74749d43433b88c4d71a6c22d141f694cab3745073fc8993b9f59b",
+      "props/tablet.glb": "e46b0a4f8c05b039937fcfbe4ee545d6a41d9b0a80c43a64024fd97b2c17bb64",
+      "qa-suit.glb": "53930b26fa7eeadbf46699a0934fb08723f93d91506c70b80166ab12cd573659",
+      "qa.glb": "f36ed38dbcfff819db4860418a337c35c17efdfd00ed272bf2a4b636ff56574c",
+      "query-suit.glb": "b0b3f050ba704bc9c94d25d52489155586a595b7ea0cc8804cbb19c6d29fa1fc",
+      "query.glb": "20365eaacf970d2b6499f53d9c494ee1bc85398ab6f829c989fa723bd5605dd6",
+      "research-suit.glb": "e29060cb8e433fca765a34e1d9da2946d3ba1bc22bf5ed2f7a355305d28398b0",
+      "research.glb": "308315d49b1ae914f1bd65ecfe62731d2f4b2e3e8ac18708fb168cf7b6fe2db9",
+      "senior-suit.glb": "c369bee346cb236d9f6eaf140b64ecfe1ee0899cb4fcb3aeb82b91892fa4e481",
+      "senior.glb": "1a18aef045044ad28a1942f373d7d658c2facc09831dfbcaf5e8c00e8e818eb9",
+      "spc-suit.glb": "21a9e863cdb6a57d88bd9284d0663d247aa07ca6219c826bbad82a690c962557",
+      "spc.glb": "aec36018c85ec1ca9eb872d9058c25ef7f747b84fcc075adafea6d3e87f45d1a",
+      "steward-suit.glb": "6de170ef98a9a6fa2bc81ef205d414d9b7ad707726aa93a179aca3f0dfa81e5b",
+      "steward.glb": "1a4e6e5977e01dad1fdc1c9914d441a3eac2a5876cee24b3dfbce275feef92c1",
+      "structure-suit.glb": "803f61d4fb510e347ec0ae794e469d065b2dd39337e99b30d0cc898974af17bf",
+      "structure.glb": "7a18035abe90fddd388a82d6f0c2cb92cba87217eeede3f5a4ae2d7353b5641e"
+    }
   }
 }

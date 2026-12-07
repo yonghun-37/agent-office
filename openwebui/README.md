@@ -40,7 +40,7 @@ flowchart LR
 
 ## 준비와 등록
 
-기존 Workspace 모델에 필터만 장착하거나 관리 화면에 반입할 파일을 내보내는 방법은 [사내 배포 안내](../poc/docs/COMPANY_DEPLOYMENT.md)에 있다.
+기존 회사 Workspace 모델에 필터를 장착하려면 [회사 Open WebUI 연동 가이드](../poc/docs/COMPANY_GUIDE.md)를 따른다. 아래 명령은 저장소의 Hive 데모 모델을 설치한다.
 
 1. Open WebUI 관리자로 로그인합니다. API 키 기능을 활성화한 인스턴스에서 **설정 → 계정**의 API 키 영역을 열고 관리용 키를 생성하거나 기존 키를 복사합니다. 버튼이 보이지 않으면 **관리 패널 → 설정 → 인증**의 API 키 기능과 권한을 확인합니다. 엔드포인트 제한을 사용하는 경우 등록에 사용되는 관리 API와 채팅 API를 관리자가 허용해야 합니다.
 2. 저장소 루트의 gitignored `.env`에 `OPENWEBUI_API_KEY`를 넣습니다. 다른 인스턴스를 사용할 때는 `OPENWEBUI_URL`도 설정합니다. 기본 주소는 `http://127.0.0.1:3010`입니다.

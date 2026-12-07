@@ -1,6 +1,6 @@
 # Agent Office 연결 가이드
 
-기존 사내 Open WebUI 모델이 Workspace Python과 외부 OpenAPI·MCP 도구를 직접 호출하면 [회사 설치 절차](COMPANY_SETUP.md)를 따른다. 모델에 필터 하나를 연결해 같은 LOT에서 세 종류를 관찰할 수 있다.
+기존 사내 Open WebUI 모델이 Workspace Python과 외부 OpenAPI·MCP 도구를 직접 호출하면 [회사 Open WebUI 연동 가이드](COMPANY_GUIDE.md)를 따른다. 모델에 필터 하나를 연결해 같은 LOT에서 세 종류를 관찰할 수 있다.
 
 이상감지 분석의 기본 연동은 [Open WebUI 네이티브 설치 가이드](../../openwebui/README.md)를 따릅니다. Open WebUI에 커스텀 모델, Python 도구, 모델 전용 Filter를 등록하면 조회, 근거 검토, 최종 답변을 Agent Office 이벤트로 보냅니다.
 
@@ -215,39 +215,14 @@ async def stream_answer(run_id, turn_id, llm_stream):
 
 ## 6. 도구 종류와 화면 구역
 
-도구 등록부나 MCP 어댑터가 실제 도구의 역할을 알 때 `tool_kind`를 지정합니다. 이름이 바뀌거나 공급자가 교체돼도 같은 종류를 보내면 같은 구역이 반응합니다. 특정 도구의 목적지는 `web/public/manifest.json`의 `tool_routing`에서 지정할 수 있습니다.
-
-```json
-"tool_routing": {
-  "legacy_mes_lookup": "terminal",
-  "mcp:recipe_*": "library"
-}
-```
-
-화면에서 `team.members[]`의 `tool_name_patterns[]`(정확한 이름 우선, `*` 패턴 지원)과 `tool_kinds[]`로 담당자를 찾습니다. 일치하는 담당자가 없으면 `id: "leader"`가 관제 데스크에서 처리합니다. 예를 들어 아래 항목을 [매니페스트](../web/public/manifest.json)의 `team.members[]`에 둘 수 있습니다.
-
-```json
-{
-  "id": "query",
-  "label": "쿼리 엔지니어",
-  "badge": "SQL",
-  "color": "#43c7ee",
-  "desk": [-9.08, 0, 0.54],
-  "tool_kinds": ["sql"],
-  "tool_name_patterns": ["legacy_mes_lookup", "mcp:mes_*"]
-}
-```
-
-`id`는 고유 값, `label`은 표시 이름, `badge`는 역할의 짧은 표기, `color`는 강조색, `desk`는 `[x, y, z]` 좌표입니다. 명시적인 SQL은 항상 데이터 팹의 조회 장비로 갑니다. 그 외 작업 구역은 이름 라우팅(`tool_routing`), 종류(`tool_kind_routing`), 이전 도구명(`legacy_tool_routing`), 단계(`step_routing`) 순으로 결정합니다. 분석실의 경로 ID는 `glossary`, `catalog`, `library`, `structure`, `board`이며 데이터 팹 조회 장비는 `terminal`입니다.
-
-리더 모델이 도구를 실행합니다. 화면에서는 호출의 시작과 결과를 팀 대화의 배정·착수·결과 메시지로 표현합니다. 쿼리 엔지니어는 SQL 실행 시 가운을 입고 데이터 팹으로 이동합니다. 담당자를 추가할 때는 매니페스트의 데스크 좌표와 방향, 업무·회의·라운지 목적지, 해당 통로와 장애물도 함께 설정합니다. [평면도와 이동 경로](specs/office-interior-chat/record.md)
+도구 등록부나 MCP 어댑터가 실제 도구의 역할을 알 때 `tool_kind`를 지정합니다. 기본 매핑은 [분류별 구역 표](#11-이상감지-분석-시나리오-연결)를 참고합니다. SDK로 직접 발행할 때도 전용 스테이션의 이름 규칙에는 이벤트에 보낸 `tool_name`을 사용합니다. 화면은 스테이션에 등록된 담당자의 배정·착수·결과를 표시합니다. [도구 스테이션과 담당자 추가](ADD_A_TOOL.md)
 
 ## 7. 보안·운영 규칙
 
 1. 프롬프트, 문서 본문, tool 인자·결과, 예외 메시지는 전송 대상에서 제외합니다. `label`은 화면 표시용 제목(최대 160자)에 사용합니다. **`summary`는 오피스를 보는 모든 사람에게 표시됩니다.** 공개 가능한 짧은 일반 텍스트(최대 280자)만 사용하고, 고객명·실제 로트 식별자·사번·장비 로그 등 민감정보를 제거하세요. `artifact`의 식별자·요약·SQL 예시도 같은 기준으로 작성하세요.
 2. 스키마에 없는 필드를 보내면 collector가 **422**로 거절합니다. emitter는 그 이벤트를 조용히 버리므로, 화면에 아무것도 안 나오면 8장의 curl 테스트로 확인하세요.
 3. `Emitter`는 **프로세스당 하나**만 만드세요. 요청마다 만들면 스레드가 계속 늘어납니다.
-4. gunicorn·uvicorn 워커가 여러 개여도 됩니다. 워커마다 Emitter가 하나씩 생기고, 같은 `run_id`는 한 워커 안에서만 처리되므로 문제없습니다.
+4. 사내 에이전트 서버에 워커가 여러 개라면 워커별로 Emitter를 하나씩 생성합니다. 수집기는 메모리 상태와 SSE를 공유하도록 단일 프로세스로 실행합니다.
 5. collector는 상태를 메모리에만 보관합니다. 재시작하면 화면이 초기화됩니다(PoC 한계).
 
 ---
@@ -276,7 +251,7 @@ curl -N http://127.0.0.1:8000/stream
 
 | 증상 | 확인할 것 |
 |---|---|
-| 화면에 아무것도 안 뜸 | 서버에서 collector 주소로 `curl /healthz`가 되는지. Docker라면 `127.0.0.1`이 아니라 `host.docker.internal` |
+| 화면에 아무것도 안 뜸 | 에이전트 실행 환경에서 실제 수집기 주소의 `/healthz`에 연결되는지 확인합니다. 컨테이너 간 연결은 [회사 가이드의 네트워크 설명](COMPANY_GUIDE.md#배포)을 참고합니다. |
 | 일부 이벤트만 보임 | 수동 POST로 422(필드 오류)·409(`run_id`의 session/agent 불일치)가 나는지 확인 |
 | 로트가 완료되지 않음 | `turn`의 종료 상태를 **같은 `step_id`** 로 보냈는지 |
 | 조회 후 담당자가 데이터 팹에 남음 | 다음 분석실 이벤트 또는 `turn` 종료가 왔는지, 동시 호출 중 열려 있는 SQL이 있는지 |

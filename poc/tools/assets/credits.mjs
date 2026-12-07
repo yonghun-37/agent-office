@@ -28,14 +28,14 @@ export async function writeCredits(root, sources, recipes) {
       row(name, pack, changes[name]);
     }
   }
-  row('operator', 'adventurers', '오프화이트 아틀라스, 망토 제거, 1.55 m로 조정');
-  row('operator', 'animations', 'Rig_Medium 클립 5개를 본 이름으로 연결하고 상태명으로 변경, 실패는 Hit_A');
   row('airlock', 'airlock', 'LOD2, KTX2 → PNG, 0.67배 축소, 문 노드 유지');
 
-  const intro = '모든 GLB는 미터 단위와 바닥 중앙 원점을 사용합니다. 배포본은 Meshopt로 압축했습니다.';
+  const original = sources.authored;
+  const intro = '외부 에셋의 출처와 변경 내역은 아래 표에서 확인할 수 있습니다. 배포 GLB는 Meshopt 압축을 사용합니다.';
+  const characterCredit = `assets/characters/의 사무복·방진복 24벌, animations.glb 공용 동작 34개, props/ 소품 5개는 Agent Office가 직접 제작했습니다. ${original.credit}.`;
   const md = cell => Array.isArray(cell) ? `[${cell[0]}](${cell[1]})` : cell;
   const markdown = [
-    '# Third-party assets', '', intro, '',
+    '# Third-party assets', '', intro, '', characterCredit, '',
     `| ${columns.join(' | ')} |`,
     `| ${columns.map(() => '---').join(' | ')} |`,
     ...rows.map(cells => `| ${cells.map(md).join(' | ')} |`), '',
@@ -60,6 +60,7 @@ export async function writeCredits(root, sources, recipes) {
   <a href="./">Agent Office</a>
   <h1>Asset credits</h1>
   <p>${intro}</p>
+  <p>${characterCredit}</p>
   <div class="table"><table>
     <thead><tr>${columns.map(cell => `<th scope="col">${cell}</th>`).join('')}</tr></thead>
     <tbody>

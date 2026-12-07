@@ -176,6 +176,10 @@ export class DataFab {
     enclosure(tool, ink, 1.37, 1.48, 0.14, 0.19, 1.45, 0.73);
     box(tool, '#aabac0', [1.62, 0.19, 1.23], [0, 0.80, 1.18]);
     box(tool, ink, [1.41, 0.07, 1.07], [0, 0.92, 1.20]);
+    // Separate operator input from the FOUP load port.
+    enclosure(tool, '#b6c6c9', 1.46, .10, .75, -1.44, .805, 1.78);
+    box(tool, ink, [.58, .036, .24], [-1.44, .873, 1.87]);
+    box(tool, ink, [.11, .045, .16], [-1.02, .878, 1.87]);
     this.standby = params?.label ?? '조회 대기';
     this.screen = sign(tool, 1.72, 0.55, -1.44, 2.61, 0.74, '#253943', '#dcfff0', this.standby);
     const postX = 0.98;

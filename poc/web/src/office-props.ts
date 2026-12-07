@@ -85,10 +85,12 @@ export function desk(parent: THREE.Group, width = 2.4, accent = metal) {
 
 export function consoleDesk(parent: THREE.Group, params?: PropParams) {
   box(parent, '#53665e', [1.16, 0.10, 0.86], [0, 0.07, 0]);
-  box(parent, '#937b61', [0.76, 0.98, 0.58], [0, 0.59, -0.06]);
-  box(parent, '#507c70', [0.80, 0.74, 0.08], [0, 0.67, 0.26]);
-  box(parent, '#d6bd92', [1.54, 0.10, 0.88], [0, 1.12, 0]);
-  const panel = at(parent, [0, 1.47, -0.12]);
+  box(parent, '#937b61', [0.76, 0.72, 0.58], [0, 0.46, -0.06]);
+  box(parent, '#507c70', [0.80, 0.55, 0.08], [0, 0.48, 0.26]);
+  box(parent, '#d6bd92', [1.54, 0.10, 0.88], [0, .805, 0]);
+  box(parent, ink, [.40, .035, .23], [0, .873, .38]);
+  box(parent, ink, [.11, .045, .15], [.31, .878, .40]);
+  const panel = at(parent, [0, 1.24, -0.12]);
   panel.rotation.x = -0.18;
   box(panel, ink, [1.35, 0.79, 0.11], [0, 0, 0]);
   box(panel, '#254b52', [1.24, 0.69, 0.023], [0, 0, 0.066]);

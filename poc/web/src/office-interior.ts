@@ -3,7 +3,7 @@ import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.j
 import { Asset, box } from './models';
 import { at, configureProp, desk, propPalette } from './office-props';
 import { sign } from './fab';
-import { propScale } from './props/catalog';
+import { hasStationSeat, propScale } from './props/catalog';
 import type { PropParams, PropSpec } from './props/catalog';
 import type { Bounds, OfficeLayout } from './office-layout';
 import type { Manifest, Position, TeamMember } from './types';
@@ -110,7 +110,10 @@ function floorTexture(finish: string) {
 }
 
 function floor(scene: THREE.Scene, layout: OfficeLayout) {
-  const base = box(scene, '#abb6af', [22.15, .19, 19.30], [-11.08, -.10, .40]);
+  const bounds = Object.values(layout.rooms).map(room => room.bounds);
+  const left = Math.min(...bounds.map(b => b[0])) - .12, right = 0;
+  const top = Math.min(...bounds.map(b => b[1])) - .11, bottom = Math.max(...bounds.map(b => b[3])) + .12;
+  const base = box(scene, '#abb6af', [right - left, .19, bottom - top], [(left + right) / 2, -.10, (top + bottom) / 2]);
   base.receiveShadow = true;
   for (const [id, room] of Object.entries(layout.rooms)) {
     const [x, z, right, bottom] = room.bounds;
@@ -151,10 +154,10 @@ function loungeRug(scene: THREE.Scene, sofaPosition: Position) {
   }
   const map = new THREE.CanvasTexture(canvas);
   map.colorSpace = THREE.SRGBColorSpace;
-  const rug = new THREE.Mesh(new THREE.PlaneGeometry(3.87, 5.72),
+  const rug = new THREE.Mesh(new THREE.PlaneGeometry(5.50, 8.30),
     new THREE.MeshStandardMaterial({ map, roughness: 1 }));
   rug.rotation.x = -Math.PI / 2;
-  rug.position.set(sofaPosition[0] + 1.49, .035, sofaPosition[2]);
+  rug.position.set(sofaPosition[0] + 2.17, .035, sofaPosition[2]);
   rug.receiveShadow = true;
   scene.add(rug);
 }
@@ -259,12 +262,12 @@ function workstation(b: FurnitureBatch, member: TeamMember, leader: boolean) {
     b.piece('round', ink, [.19, .065, .84], [xx, .052, 0]);
   }
   b.piece('round', '#644e41', [w, .11, d], [0, .73, 0]);
-  b.piece('round', leader ? '#ae8157' : '#c49e74', [w, .08, d], [0, .795, 0]);
+  b.piece('round', leader ? '#ae8157' : '#c49e74', [w, .08, d], [0, .815, 0]);
   b.piece('round', member.color, [.68, .20, .05], [-w * .29, .85, d / 2 - .025]);
   b.piece('box', member.color, [w * .82, .28, .055], [0, .84, -d / 2 + .01]);
-  screenStand(b, leader ? -.17 : -.16, .84, -.19, leader ? 1.33 : .99, member.color);
-  b.piece('round', '#52666b', [.55, .035, .21], [-.15, .859, .25]);
-  b.piece('round', '#35464b', [.10, .05, .15], [.28, .869, .24]);
+  screenStand(b, leader ? -.17 : -.16, .86, -.19, leader ? 1.33 : .99, member.color);
+  b.piece('round', '#52666b', [.55, .035, .21], [0, .873, .38]);
+  b.piece('round', '#35464b', [.10, .05, .15], [.41, .88, .38]);
   const lx = w / 2 - .25;
   b.piece('drum', brass, [.27, .045, .27], [lx, .86, -.2]);
   b.piece('drum', ink, [.036, .37, .036], [lx, 1.055, -.2]);
@@ -342,15 +345,39 @@ function reception(b: FurnitureBatch) {
   plant(b, 1.12, 1.19, 0, .40);
 }
 
-function chair(scene: THREE.Scene, asset: string, pose: Position, yaw: number) {
+type Seat = { pose: Position; yaw: number };
+
+/** Use the GLB's measured seat plane for every reading, typing and meeting chair. */
+function chairs(scene: THREE.Scene, asset: string, seats: Seat[]) {
+  const batch = new THREE.Group();
+  scene.add(batch);
+  const transform = new THREE.Object3D();
+  const placements = seats.map(({ pose, yaw }) => {
+    // Source seat centre is at +.116 Z. Its scaled centre belongs .08 in front of the hips.
+    transform.position.set(pose[0] - .107 * Math.sin(yaw), 0, pose[2] - .107 * Math.cos(yaw));
+    transform.rotation.set(0, yaw, 0);
+    transform.scale.set(1.89, .877, 1.61);
+    transform.updateMatrix();
+    return transform.matrix.clone();
+  });
+  function instance(model: THREE.Object3D) {
+    for (const old of batch.children) if (old instanceof THREE.InstancedMesh) old.dispose();
+    batch.clear();
+    model.updateWorldMatrix(true, true);
+    model.traverse(part => {
+      if (!(part instanceof THREE.Mesh)) return;
+      const mesh = new THREE.InstancedMesh(part.geometry, part.material, seats.length);
+      placements.forEach((matrix, i) => mesh.setMatrixAt(i, matrix.clone().multiply(part.matrixWorld)));
+      mesh.castShadow = mesh.receiveShadow = true;
+      batch.add(mesh);
+    });
+  }
   const fallback = new THREE.Group();
-  box(fallback, ink, [.12, .42, .12], [0, .23, 0]);
-  box(fallback, teal, [.64, .12, .54], [0, .46, 0]);
-  box(fallback, teal, [.64, .43, .10], [0, .66, -.23]);
-  const seat = new Asset({ asset }, fallback);
-  seat.object.rotation.y = yaw;
-  seat.object.position.set(pose[0] - .19 * Math.sin(yaw), 0, pose[2] - .19 * Math.cos(yaw));
-  scene.add(seat.object);
+  box(fallback, ink, [.105, .34, .105], [0, .17, .04]);
+  box(fallback, teal, [.465, .08, .31], [0, .348, .116]);
+  box(fallback, teal, [.465, .43, .07], [0, .57, -.08]);
+  instance(fallback);
+  new Asset({ asset }, fallback, instance);
 }
 
 function meetingScreen(scene: THREE.Object3D, b: FurnitureBatch, position: Position, yaw: number, params?: PropParams) {
@@ -448,9 +475,9 @@ export function buildFurnitureProp(root: THREE.Group, spec: PropSpec, label: str
 }
 
 function floorSign(scene: THREE.Scene, label: string, x: number, z: number, width: number, color: string) {
-  const root = at(scene, [x, .081, z]);
-  root.rotation.x = -Math.PI / 2 + .40;
-  sign(root, width, .66, 0, 0, 0, color, '#fbf5df', label);
+  const root = at(scene, [x, .18, z]);
+  root.rotation.x = -Math.PI / 2 + .66;
+  sign(root, width, .90, 0, 0, 0, color, '#fbf5df', label);
 }
 
 export function buildOfficeInterior(scene: THREE.Scene, manifest: Manifest) {
@@ -466,8 +493,8 @@ export function buildOfficeInterior(scene: THREE.Scene, manifest: Manifest) {
     const wall = layout.walls.find(wall => wall.id === id)!;
     return wall.bounds[i === 0 ? 3 : 1] - opening[2];
   });
-  for (const z of jambs) b.piece('box', '#547773', [.16, 2.06, .10], [0, 1.03, z]);
-  b.piece('box', '#506965', [.16, .12, jambs[1] - jambs[0]], [0, 2.07, (jambs[0] + jambs[1]) / 2]);
+  for (const z of jambs) b.piece('box', '#547773', [.16, 2.99, .10], [0, 1.495, z]);
+  b.piece('box', '#506965', [.16, .12, jambs[1] - jambs[0]], [0, 3.0, (jambs[0] + jambs[1]) / 2]);
   b.piece('round', '#d1b078', [.21, .34, .08], [0, 1.01, jambs[1]]);
   let setVerdict: (message: string, tone?: string) => void = () => {};
   for (const item of layout.furniture) {
@@ -475,6 +502,7 @@ export function buildOfficeInterior(scene: THREE.Scene, manifest: Manifest) {
     if (item.prop.type === 'sofa') loungeRug(scene, item.position);
     if (update) setVerdict = update;
   }
+  const seats: Seat[] = [];
   for (const member of manifest.team?.members ?? []) {
     const yaw = layout.deskYaw[member.id] ?? 0;
     const params = member.desk_prop?.params;
@@ -490,12 +518,36 @@ export function buildOfficeInterior(scene: THREE.Scene, manifest: Manifest) {
     box(base, accent, [plateW, .29, .06], [0, .86, plateZ]);
     sign(base, plateW - .04, .26, 0, .87, plateZ + .036, '', '#fff9e8', params?.label ?? member.badge);
     configureProp(base, { colors: params?.colors });
-    for (const prefix of ['home-', 'meeting-']) {
-      const key = prefix + member.id;
-      const pose = navigation.nodes[key];
-      if (pose) chair(scene, layout.chairAsset, pose, navigation.facing[key] ?? Math.PI);
+    const key = 'home-' + member.id;
+    seats.push({ pose: navigation.nodes[key], yaw: navigation.facing[key] ?? Math.PI });
+  }
+  // Keep the presenter and reporters' standing positions clear on both sides of the table.
+  const table = layout.furniture.find(item => item.prop.type === 'meetingTable');
+  if (table) {
+    const [x, , z] = table.position;
+    const scale = propScale(table.prop.params?.scale);
+    const sin = Math.sin(table.yaw), cos = Math.cos(table.yaw);
+    for (const side of [-1, 1]) {
+      const along = side * .64 * scale[0], depth = -1.56 * scale[2] - .58;
+      seats.push({ pose: [x + along * cos + depth * sin, 0, z - along * sin + depth * cos], yaw: table.yaw });
     }
   }
+  for (const station of manifest.stations) {
+    const type = station.prop.type;
+    if (!hasStationSeat(type)) continue;
+    const node = station.spot;
+    const yaw = typeof node === 'string' ? navigation.facing[node] ?? Math.PI : Math.PI + (station.yaw ?? 0);
+    const pose = typeof node === 'string' ? navigation.nodes[node] : node;
+    seats.push({ pose, yaw });
+    if (type === 'catalogShelf' || type === 'libraryShelf') {
+      b.place(pose, yaw);
+      b.piece('round', timber, [1.44, .08, .52], [0, .815, .68]);
+      for (const x of [-.62, .62]) b.piece('box', trim, [.065, .78, .26], [x, .39, .72]);
+      b.place([pose[0] + .83 * Math.sin(yaw), 0, pose[2] + .83 * Math.cos(yaw)], yaw + Math.PI);
+      screenStand(b, 0, .855, 0, .84, '#82b5a8');
+    }
+  }
+  chairs(scene, layout.chairAsset, seats);
   // Room nameplates occupy the open front edge of their finish.
   for (const [id, color, w] of [['lounge', '#385f58', 3.45], ['work', '#3f5958', 4.2], ['reception', '#536770', 2.68]] as const) {
     const room = layout.rooms[id];

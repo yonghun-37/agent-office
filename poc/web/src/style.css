@@ -71,8 +71,8 @@ summary::-webkit-details-marker { display: none; }
 .connection[data-state=live] i { background: var(--run); box-shadow: 0 0 0 3px #2f9e5f1c; }
 .connection[data-state=retry] i { background: var(--alarm); }
 .dashboard {
-  display: grid; grid-template-columns: minmax(0, 1fr) clamp(366px, 29vw, 472px); gap: clamp(12px, 1.15vw, 22px);
-  max-width: 2400px; padding: 22px clamp(16px, 2.3vw, 44px) 12px; margin: 0 auto; align-items: start;
+  display: grid; grid-template-columns: minmax(0, 1fr) clamp(350px, 25.5vw, 420px); gap: clamp(12px, 1.15vw, 22px);
+  max-width: 2400px; padding: 22px clamp(16px, 1.45vw, 32px) 12px; margin: 0 auto; align-items: start;
 }
 .floor-column { min-width: 0; }
 .map {

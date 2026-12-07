@@ -4,6 +4,10 @@ export type PropType = 'workstation' | 'sofa' | 'tea' | 'coffeeTable' | 'meeting
   'plant' | 'reception' | 'kiosk' | 'catalogShelf' | 'libraryShelf' | 'evidenceBoard' |
   'structureTable' | 'wallMonitor' | 'desk' | 'glb' | 'stocker' | 'queryTool' | 'oht' | 'existing';
 
+export function hasStationSeat(type: PropType | undefined) {
+  return type === 'queryTool' || type === 'kiosk' || type === 'catalogShelf' || type === 'libraryShelf' || type === 'desk';
+}
+
 export interface PropParams {
   /** Multiplier in local X/Y/Z, or one multiplier for all three axes. */
   scale?: number | Position;

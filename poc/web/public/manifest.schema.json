@@ -217,6 +217,7 @@
         "type": "object",
         "properties": {
           "asset": {"type": "string", "minLength": 1},
+          "animationBank": {"type": "string", "minLength": 1},
           "anim": {
             "type": "object",
             "propertyNames": {"minLength": 1},
@@ -305,7 +306,13 @@
                 "required": ["type"],
                 "additionalProperties": false
               },
-              "character": {"type": "string", "pattern": "^[a-z][a-z0-9-]*$"}
+              "character": {"type": "string", "pattern": "^[a-z][a-z0-9-]*$"},
+              "suit": {"type": "string", "pattern": "^[a-z][a-z0-9-]*$"},
+              "recolor": {
+                "type": "object",
+                "propertyNames": {"enum": ["primary", "secondary", "accent"]},
+                "additionalProperties": {"type": "string", "pattern": "^#[a-fA-F0-9]{6}$"}
+              }
             },
             "required": ["id", "label", "color", "badge", "desk"],
             "additionalProperties": false

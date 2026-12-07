@@ -1,0 +1,3 @@
+[회사 Open WebUI 연동 가이드](/home/yonghun/project/agent-office/poc/docs/COMPANY_GUIDE.md)를 작성했습니다. 사전 확인 시트부터 폐쇄망 배포, 모델별 필터 설치, Python·MCP·OpenAPI 도구 매핑, 선택 계측, 5분 점검, 보안·운영·롤백까지 한 문서에 담았습니다. README에 진입점을 추가하고 기존 설치·배포 문서는 해당 절로 연결했습니다.
+
+필터 `--dry-run`·`--export`, Valve 6개 기본값, Compose 설정, 합성 이벤트 수집과 SSE를 확인했습니다. 테스트 44건이 통과했습니다. 소켓 제한으로 emitter HTTP 테스트 3건은 실행을 완료하지 못했습니다. 회사 실인스턴스와 Docker 이미지 실행, Nginx·SSO 적용은 미확인입니다.
