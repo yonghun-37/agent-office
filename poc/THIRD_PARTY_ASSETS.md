@@ -4,6 +4,7 @@
 
 | File | Original title | Author | URL | Exact license | Modifications | Date |
 | --- | --- | --- | --- | --- | --- | --- |
+| assets/office-chair.glb | Space Station Kit 1.0 | Kenney | [https://kenney-assets.itch.io/space-station-kit](https://kenney-assets.itch.io/space-station-kit) | [CC0 1.0 Universal](https://creativecommons.org/publicdomain/zero/1.0/) | 팔걸이 의자를 0.85 m 높이로 조정하고 사무실 팔레트로 재색상화 | 2026-12-07 |
 | assets/receiving.glb | Space Station Kit 1.0 | Kenney | [https://kenney-assets.itch.io/space-station-kit](https://kenney-assets.itch.io/space-station-kit) | [CC0 1.0 Universal](https://creativecommons.org/publicdomain/zero/1.0/) | 재색상화, 선반·컨베이어·콘솔 조합, FOUP 기본 도형 추가 | 2026-12-07 |
 | assets/receiving.glb | Factory Kit 3.0 | Kenney | [https://kenney.nl/assets/factory-kit](https://kenney.nl/assets/factory-kit) | [CC0 1.0 Universal](https://creativecommons.org/publicdomain/zero/1.0/) | 재색상화, 선반·컨베이어·콘솔 조합, FOUP 기본 도형 추가 | 2026-12-07 |
 | assets/aoi.glb | Factory Kit 3.0 | Kenney | [https://kenney.nl/assets/factory-kit](https://kenney.nl/assets/factory-kit) | [CC0 1.0 Universal](https://creativecommons.org/publicdomain/zero/1.0/) | 재색상화, 스캔 터널·컨베이어 조합, 카메라와 웨이퍼 스테이지 추가 | 2026-12-07 |

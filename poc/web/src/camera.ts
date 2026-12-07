@@ -1,8 +1,8 @@
-import { Box3, OrthographicCamera, Vector2, Vector3 } from 'three';
+import { type Box3, OrthographicCamera, Vector2, Vector3 } from 'three';
 import { clampCamera, fitCamera, type CameraPose } from './camera-math';
 
 const initial: CameraPose = { zoom: 1, x: 0, y: 0 };
-const sight = new Vector3(0.29, 0.97, 1.16).normalize();
+const sight = new Vector3(0.45, 1.18, 1.28).normalize();
 const right = new Vector3(0, 1, 0).cross(sight).normalize();
 const up = sight.clone().cross(right);
 
@@ -57,11 +57,25 @@ export class FloorCamera {
     });
   }
 
-  resize(width: number, height: number, bounds: Box3) {
-    bounds.getCenter(this.origin);
-    const half = bounds.getSize(new Vector3()).multiplyScalar(0.5);
-    const extent = (axis: Vector3) => Math.abs(axis.x) * half.x + Math.abs(axis.y) * half.y + Math.abs(axis.z) * half.z;
-    this.frame = fitCamera(width / height, extent(right), extent(up));
+  resize(width: number, height: number, bounds: readonly Box3[]) {
+    const center = new Vector3();
+    const half = new Vector3();
+    const projected = (axis: Vector3) => {
+      let min = Infinity;
+      let max = -Infinity;
+      for (const box of bounds) {
+        const middle = box.getCenter(center).dot(axis);
+        box.getSize(half).multiplyScalar(0.5);
+        const extent = Math.abs(axis.x) * half.x + Math.abs(axis.y) * half.y + Math.abs(axis.z) * half.z;
+        min = Math.min(min, middle - extent);
+        max = Math.max(max, middle + extent);
+      }
+      return { center: (min + max) / 2, half: (max - min) / 2 };
+    };
+    const horizontal = projected(right);
+    const vertical = projected(up);
+    this.origin.copy(right).multiplyScalar(horizontal.center).addScaledVector(up, vertical.center);
+    this.frame = fitCamera(width / height, horizontal.half, vertical.half);
     this.apply(this.pose);
   }
 

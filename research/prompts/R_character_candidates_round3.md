@@ -1,0 +1,23 @@
+Round 3 of character research for Agent Office. Work in /home/yonghun/project/agent-office. Read research/characters/REPORT.md and research/characters/round2/REPORT.md, look at research/characters/round2/overview.png and lineups.png, research/characters/contact-sheet-closeup.png (rounds 1-2), and screenshots/team-only-2-verdict.png (the product scene).
+
+## Feedback
+The product owner rejected ALL round 1-2 candidates ("너무 맘에 안 들어요"). Read that as: the candidates look cheap, toy-like, game-ish (fantasy/chibi/voxel/anime/procedural blobs) or awkward; none looks like an attractive, modern, professional office/engineering team. Round 3 must raise VISUAL QUALITY and APPEAL first. Do not re-propose round 1-2 candidates (unless dramatically improved, e.g. a much better outfit/material pass).
+
+Target look: polished stylized-realistic or clean "modern isometric illustration" people (think high-quality low-poly/stylized office workers seen in product marketing isometric scenes, Synty POLYGON Office/City quality, Pixar-lite proportions with ~6-7 heads tall, smart-casual office clothes: shirt, knit, blazer, lanyard/ID badge; plus a believable cleanroom bunny suit version), pleasant faces, good materials (soft colors, no harsh primaries), readable at the zoomed-out isometric camera.
+
+## Environment rules
+- No changes to product code (poc/, openwebui/) or servers 8790/8791 (another job is editing poc/ right now). Temp static server 8900+; kill only your PIDs.
+- Work under research/characters/round3/ (raw downloads in src/, gitignored; scratch in research/characters/.tools).
+
+## Where to look (verify licences on actual pages; mark 미검증)
+1. Sketchfab downloadable CC-BY / CC0 rigged stylized humans: search terms like office worker, business man/woman, engineer, scientist, lab technician, cleanroom suit, stylized character rigged, low poly people, casual character. Pick the best-looking 6-10 with good topology and rig (prefer with animations). Note CC-BY attribution requirements. (Sketchfab Standard/Editorial: exclude.)
+2. Free but high quality packs: Kenney Animated Characters (with alternate skins), Quaternius newest packs (2025-2026), "Low Poly People"/"Stylized Characters" CC0 on itch.io, Poly Pizza best rated humans, OpenGameArt high-rated, Smithsonian? (no), Mixamo characters (licence: check Adobe terms for redistributing character meshes in a web app — report precisely; usable in internal tool?), Microsoft Rocketbox Avatars (MIT licence! 115 rigged humans incl. business/professional/medical — check exact licence and GLB conversion, poly count, size; this is a strong lead), Mesh2Motion, Avaturn/other avatar creators (licence), MakeHuman (CC0 export) + office clothes.
+3. AI-generated custom characters: evaluate generating our own team (leader + 4 data-team members, smart-casual Korean office engineers + cleanroom suit variants) with open-source image-to-3D (Hunyuan3D 2.x, TRELLIS, etc.) or services (Meshy, Tripo, Rodin) + auto-rigging (Mixamo auto-rigger / Meshy rig / Tripo rig / AccuRIG) — licence of outputs, cost, quality, feasibility on this machine (check GPU: nvidia-smi). If feasible within reason, produce 1-2 actual sample characters to show quality; otherwise show official sample outputs (links) and a concrete pipeline.
+4. Paid, high-quality reference (do not buy): Synty POLYGON Office/City/Hospital (lab), other marketplaces — price, licence terms for internal web tool (shipping GLB in bundle), official preview links. Include them in the visual comparison using official preview images (downloaded only for the internal report; cite source) so the owner can judge whether paying is worth it.
+
+## Render & present (quality of presentation matters)
+- For each downloadable candidate: close-up hero render (3/4 view, soft studio lighting matching the product's light theme, clean background, nice framing) + idle and walk frame + in-scene scale at the current default zoom on a light office floor + team lineup of 5 with role color accents applied subtly (badge/lanyard/top accent, not full repaint) + cleanroom-suit variant (proper, or best available).
+- Contact sheets: research/characters/round3/overview.png (each tile: big hero render, number, name, licence in Korean plain text, no ALL-CAPS English poster chrome), lineups.png, and per-candidate detail sheets renders/<id>-sheet.png. Paid references as a separate sheet paid-references.png.
+
+## Report
+research/characters/round3/REPORT.md in Korean: candidate table (번호, 이름, 출처 URL, 라이선스 정확히, 형식/폴리곤/용량, 리깅/클립, 사무복·방진복, 외형 품질 평가, 통합 난이도), top 3 with honest reasoning focused on look, and next steps. Final message: short Korean summary with image paths.

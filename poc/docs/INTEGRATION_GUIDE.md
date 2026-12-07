@@ -110,7 +110,7 @@ def make_run_id(headers) -> str:
 | 문서 검색·RAG·벡터 검색 | `retrieval` 또는 `tool` | 문서 라이브러리 | `tool_kind="rag"` |
 | 도구·MCP 호출 | `tool` | 담당자 배정과 작업 구역 또는 데이터 팹 조회 장비 | `tool_kind`, `tool_call_id`에 OpenAI `tool_call.id` |
 | 혐의 판단 및 근거 정리 | `thinking` | 근거 보드 | `stage=6`과 공개 `summary` |
-| 최종 판정과 답변 | `thinking`, `answer` | 리더와 LOT 트래블러 | `stage=6`과 `stage=7`, 답변에 공개 판정과 요약 |
+| 최종 판정과 답변 | `thinking`, `answer` | 회의실 화면과 리더의 판정 카드 | `stage=6`과 `stage=7`, 답변에 공개 판정과 요약 |
 | 사용자 입력·승인 대기 | `user_input` | 근거 보드 | `waiting` 이후 종료 상태 |
 
 실행 상태에는 `started`, `running`, `waiting`, `succeeded`, `failed`, `cancelled`를 쓸 수 있습니다. 처음에는 `turn`과 `tool`을 보내면 됩니다. 도구별 필드와 완성된 예제는 11장을 참고하세요.
@@ -230,15 +230,15 @@ async def stream_answer(run_id, turn_id, llm_stream):
   "label": "쿼리 엔지니어",
   "badge": "SQL",
   "color": "#43c7ee",
-  "desk": [-12, 0, 4.1],
+  "desk": [-9.08, 0, 0.54],
   "tool_kinds": ["sql"],
   "tool_name_patterns": ["legacy_mes_lookup", "mcp:mes_*"]
 }
 ```
 
-`id`는 고유 값, `label`은 표시 이름, `badge`는 작업표의 짧은 표기, `color`는 강조색, `desk`는 `[x, y, z]` 좌표입니다. 명시적인 SQL은 항상 데이터 팹의 조회 장비로 갑니다. 그 외 작업 구역은 이름 라우팅(`tool_routing`), 종류(`tool_kind_routing`), 이전 도구명(`legacy_tool_routing`), 단계(`step_routing`) 순으로 결정합니다. 분석실의 경로 ID는 `glossary`, `catalog`, `library`, `structure`, `board`이며 데이터 팹 조회 장비는 `terminal`입니다.
+`id`는 고유 값, `label`은 표시 이름, `badge`는 역할의 짧은 표기, `color`는 강조색, `desk`는 `[x, y, z]` 좌표입니다. 명시적인 SQL은 항상 데이터 팹의 조회 장비로 갑니다. 그 외 작업 구역은 이름 라우팅(`tool_routing`), 종류(`tool_kind_routing`), 이전 도구명(`legacy_tool_routing`), 단계(`step_routing`) 순으로 결정합니다. 분석실의 경로 ID는 `glossary`, `catalog`, `library`, `structure`, `board`이며 데이터 팹 조회 장비는 `terminal`입니다.
 
-리더 모델이 도구를 실행합니다. 화면에서는 호출의 시작과 결과를 배정 카드, 데이터 팀의 작업과 보고로 표현합니다. 쿼리 엔지니어는 SQL 실행 시 가운을 입고 데이터 팹으로 이동합니다. 팀 설정은 매니페스트에 있습니다.
+리더 모델이 도구를 실행합니다. 화면에서는 호출의 시작과 결과를 팀 대화의 배정·착수·결과 메시지로 표현합니다. 쿼리 엔지니어는 SQL 실행 시 가운을 입고 데이터 팹으로 이동합니다. 담당자를 추가할 때는 매니페스트의 데스크 좌표와 방향, 업무·회의·라운지 목적지, 해당 통로와 장애물도 함께 설정합니다. [평면도와 이동 경로](specs/office-interior-chat/record.md)
 
 ## 7. 보안·운영 규칙
 
@@ -308,7 +308,7 @@ curl -N http://127.0.0.1:8000/stream
 
 아티팩트의 필수 필드는 문자열 `kind`와 `title`입니다. `items`는 최대 6개의 문자열입니다. `metrics`의 `rows`와 `rows_scanned`는 음수가 아닌 정수입니다. `ms`와 `freshness_hours`는 음수가 아닌 유한한 수, `score`는 유한한 수를 사용합니다. `sql`은 최대 300자, `error`는 최대 160자입니다. 전체 객체는 공백 없는 UTF-8 JSON 기준 2,048바이트 이하여야 합니다. SQL은 값과 주석을 제거한 조회 예시를 사용하고 오류는 공개 가능한 정규화 코드만 보냅니다.
 
-작업 전표와 상단 질문에는 부모 `turn`을 시작할 때 보낸 공개 `label`을 사용합니다. 최초 연결이 조사 종료 후이고 스냅샷의 최근 이벤트에서도 시작 제목이 사라졌다면 원래 질문을 복원할 수 없습니다. `answer`의 공개 `artifact.kind="verdict"`와 판정 제목으로 최종 도장을 표시합니다.
+팀 대화의 첫 메시지와 상단 질문에는 부모 `turn`을 시작할 때 보낸 공개 `label`을 사용합니다. 현재 기본 Open WebUI 필터는 원문 대신 공개 업무 제목을 전달합니다. 최초 연결이 조사 종료 후이고 스냅샷의 최근 이벤트에서도 시작 제목이 사라졌다면 원래 질문을 복원할 수 없습니다. `answer`의 공개 `artifact.kind="verdict"`와 판정 제목으로 회의실 화면과 판정 카드를 표시합니다. 재시도임을 전달하려면 재시작한 단계나 재조회임을 밝힌 공개 제목을 사용합니다.
 
 스토커 슬롯에는 `agent_office_world` 카탈로그의 테이블명이 지정되어 있습니다. 조회 시작 이벤트에 공개 SQL을 포함하면 OHT가 처음부터 해당 테이블의 FOUP를 운반합니다. SQL에서 확인할 수 없으면 아티팩트 제목에서 테이블명을 찾고, 둘 다 없으면 공용 캐리어를 사용합니다. 카탈로그의 테이블 제목과 `metrics.freshness_hours`를 함께 보내면 24시간을 넘긴 테이블의 보류 표시도 재현됩니다. 조회 종료 시 `metrics.rows`, `metrics.ms`를 보내면 장비에 결과가 표시됩니다.
 
@@ -345,7 +345,7 @@ async def run_query(office, run_id, turn_id, call, sql):
         return result
 ```
 
-카탈로그로 돌아가 열을 확인하면 조회 → 탐색 → 조회 순서가 작업표에 찍힙니다. 서로 이어지는 SQL 호출은 담당자의 연속된 데이터 팹 입실로 집계합니다. 도구 인자가 고정된 활동은 `span(..., tool_kind="catalog", stage=2, artifact=...)`로 시작·종료를 전송할 수 있습니다. 실행 후 통계와 근거를 알게 되는 도구는 예제처럼 종료 시점에 넣습니다.
+카탈로그로 돌아가 열을 확인하면 담당자들의 대화와 진행 막대에 조회 → 탐색 → 조회 순서로 표시됩니다. 서로 이어지는 SQL 호출은 담당자의 연속된 데이터 팹 입실로 집계합니다. 도구 인자가 고정된 활동은 `span(..., tool_kind="catalog", stage=2, artifact=...)`로 시작·종료를 전송할 수 있습니다. 실행 후 통계와 근거를 알게 되는 도구는 예제처럼 종료 시점에 넣습니다.
 
 ### 리더 판정과 보고
 
@@ -363,4 +363,4 @@ office.step(run_id, "answer", "succeeded", **answer_fields,
 office.step(run_id, "turn", "succeeded", role="analyst", step_id=turn_id, stage=7)
 ```
 
-레거시 `handoff`, `report`, `role="engineer"` 또는 `parent_run_id`가 붙은 실행은 v1 호환성을 위해 수집합니다. 웹에서는 이벤트 로그와 공개 근거 목록에만 반영합니다. 기존 답변의 단계 8은 보고 단계 7로 표시합니다.
+레거시 `handoff`, `report`, `role="engineer"` 또는 `parent_run_id`가 붙은 실행은 v1 호환성을 위해 수집합니다. 웹에서는 원본 이벤트를 열어 확인할 수 있습니다. 기존 답변의 단계 8은 보고 단계 7로 표시합니다.

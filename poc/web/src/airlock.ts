@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { Asset, box, material } from './models';
 import { at, indicator } from './office-props';
-import type { CharacterSpec, Manifest } from './types';
+import type { CharacterSpec, Manifest, Position } from './types';
 
 export type PassagePhase = 'office' | 'approach' | 'outer-in' | 'shower' | 'inner-in' | 'data' |
   'exit-approach' | 'inner-out' | 'outer-out';
@@ -125,23 +125,25 @@ export class AnalystPassage {
   readonly root: THREE.Group;
   private target: THREE.Vector3;
   private terminal: THREE.Vector3;
+  private aisle: THREE.Vector3[];
+  private route?: THREE.CurvePath<THREE.Vector3>;
   private from: THREE.Vector3;
   private to: THREE.Vector3;
   private elapsed = 0;
-  private approach?: THREE.CurvePath<THREE.Vector3>;
   private gown = false;
   private color = '#48817d';
   private profile?: THREE.Object3D;
   private avatar: Asset;
   private ring: ReturnType<typeof indicator>;
 
-  constructor(parent: THREE.Scene, spec: CharacterSpec, private airlock: Airlock, terminal: THREE.Vector3) {
+  constructor(parent: THREE.Scene, spec: CharacterSpec, private airlock: Airlock, path: Position[]) {
     this.root = at(parent, [-3.0, 0, -1.9]);
     this.root.userData.mobilePart = true;
     this.target = this.root.position.clone();
     this.from = this.root.position.clone();
     this.to = this.root.position.clone();
-    this.terminal = terminal.clone().add(new THREE.Vector3(-2.18, 0, 1.83));
+    this.aisle = path.map(point => new THREE.Vector3(...point));
+    this.terminal = this.aisle.at(-1)!;
     const fallback = new THREE.Group();
     const torso = new THREE.Mesh(new THREE.CapsuleGeometry(0.24, 0.55, 5, 12), material('#477176'));
     torso.name = 'Body';
@@ -201,7 +203,6 @@ export class AnalystPassage {
     if (inside && this.phase === 'office') this.begin('approach');
     if (!inside && this.phase === 'data') this.begin('exit-approach');
     if (!inside && ['approach', 'outer-in', 'shower'].includes(this.phase)) this.begin('outer-out');
-    if (!inside && this.phase === 'inner-in') this.begin('inner-out');
 
     const length = duration[this.phase];
     const passageDuration = length === undefined ? 1 :
@@ -211,9 +212,8 @@ export class AnalystPassage {
     if (length !== undefined) {
       moving = this.phase !== 'shower';
       const fraction = reduced ? 1 : THREE.MathUtils.smoothstep(progress, 0, 1);
-      if (this.phase === 'approach' && this.approach) {
-        this.walkToward(this.approach.getPoint(fraction), this.root.position, 1);
-      } else if (moving) this.walkToward(this.to, this.from, fraction);
+      if (this.route) this.walkToward(this.route.getPoint(fraction), this.root.position, 1);
+      else if (moving) this.walkToward(this.to, this.from, fraction);
     } else {
       const destination = this.phase === 'data' ? this.terminal : this.target;
       moving = this.root.position.distanceTo(destination) > 0.055;
@@ -237,27 +237,28 @@ export class AnalystPassage {
     this.elapsed = 0;
     this.from.copy(this.root.position);
     const center = this.airlock.root.position;
+    this.route = undefined;
     this.to.copy(center);
     switch (phase) {
-      case 'approach': {
-        this.to.x -= 1.8;
-        this.approach = new THREE.CurvePath<THREE.Vector3>();
-        const corridor = this.from.z > 3 ? center.z + 2.65 : center.z - 1.82;
-        const turn = new THREE.Vector3(this.from.x, 0, corridor);
-        const entrance = new THREE.Vector3(this.to.x, 0, corridor);
-        const path = [this.from.clone(), turn, entrance, this.to.clone()];
-        for (let i = 1; i < path.length; i++) this.approach.add(new THREE.LineCurve3(path[i - 1], path[i]));
+      case 'approach': this.to.x -= 1.8; break;
+      case 'outer-out': this.to.copy(this.target); break;
+      case 'inner-in':
+      case 'exit-approach': {
+        const points = phase === 'inner-in' ? this.aisle : this.aisle.slice(0, -1).reverse();
+        this.route = new THREE.CurvePath<THREE.Vector3>();
+        let previous = this.from;
+        for (const point of points) {
+          this.route.add(new THREE.LineCurve3(previous, point));
+          previous = point;
+        }
         break;
       }
-      case 'outer-out': this.to.x -= 1.8; break;
-      case 'exit-approach': this.to.x += 1.8; break;
-      case 'inner-in': this.to.copy(this.terminal); break;
     }
   }
 
   private walkToward(target: THREE.Vector3, origin: THREE.Vector3, progress: number) {
     const model = this.avatar.object;
-    if (this.root.position.distanceToSquared(target) > 0.002) {
+    if (this.root.position.distanceToSquared(target) > 1e-8) {
       model.rotation.y = Math.atan2(target.x - this.root.position.x, target.z - this.root.position.z);
     }
     this.root.position.lerpVectors(origin, target, progress);

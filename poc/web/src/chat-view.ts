@@ -1,0 +1,243 @@
+import { artifactMetrics } from './chat';
+import type { ChatMessage, Typing } from './chat';
+import type { StepEvent, TeamMember } from './types';
+
+export function element<T extends HTMLElement = HTMLElement>(id: string) {
+  return document.getElementById(id) as T;
+}
+export function node<T extends keyof HTMLElementTagNameMap>(tag: T, text?: string, className?: string) {
+  const result = document.createElement(tag);
+  if (text !== undefined) result.textContent = text;
+  if (className) result.className = className;
+  return result;
+}
+export const timeFormat = new Intl.DateTimeFormat('ko-KR', { hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' });
+const chatTime = new Intl.DateTimeFormat('ko-KR', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+const actionNames: Record<ChatMessage['kind'], string> = {
+  context: '질문 기록', question: '질문', assignment: '업무 요청', work: '진행', reply: '결과 공유', error: '실패',
+  cancelled: '취소', waiting: '대기', reasoning: '검토', report: '보고', verdict: '최종 판정',
+};
+
+function artifactDetail(event: StepEvent) {
+  const box = node('div', undefined, 'artifact-body');
+  const artifact = event.artifact!;
+  if (event.summary && event.summary !== artifact.title) box.append(node('p', event.summary));
+  if (artifact.error) box.append(node('p', artifact.error, 'error-text'));
+  if (artifact.items?.length) {
+    const list = node('ul');
+    list.append(...artifact.items.map(item => node('li', item)));
+    box.append(list);
+  }
+  const metrics = artifactMetrics(artifact);
+  if (metrics.length) box.append(node('p', metrics.join(' · '), 'artifact-metrics'));
+  if (artifact.sql) box.append(node('code', artifact.sql));
+  return box;
+}
+
+function evidenceRow(event: StepEvent, inVerdict: boolean) {
+  const details = node('details', undefined, 'attachment');
+  const summary = node('summary');
+  const artifact = event.artifact!;
+  summary.append(node('span', event.status === 'failed' ? '오류 기록' : inVerdict ? '근거' : '자료', 'attachment-type'),
+    node('strong', artifact.title));
+  details.append(summary, artifactDetail(event));
+  return details;
+}
+
+function stamp(event: StepEvent) {
+  const date = new Date(event.occurred_at);
+  const time = node('time', chatTime.format(date));
+  time.dateTime = event.occurred_at;
+  time.title = date.toLocaleString('ko-KR');
+  return time;
+}
+
+export class ChatView {
+  private rows = new Map<string, {row: HTMLElement; signature: string}>();
+  private members: Map<string, TeamMember>;
+  private list = element('messages');
+  private scroll = element('chat-scroll');
+  private newButton = element<HTMLButtonElement>('new-messages');
+  private unread = 0;
+  private pinned = true;
+  private selected?: HTMLElement;
+  private activate?: (message: ChatMessage) => void;
+
+  constructor(members: TeamMember[], activate?: (message: ChatMessage) => void) {
+    this.members = new Map(members.map(m => [m.id, m]));
+    this.activate = activate;
+    let width = this.scroll.clientWidth;
+    let height = this.scroll.clientHeight;
+    this.scroll.addEventListener('scroll', () => {
+      // A layout change can dispatch a native scroll before ResizeObserver runs.
+      // Preserve the reader's previous position preference through that event.
+      if (this.scroll.clientWidth !== width || this.scroll.clientHeight !== height) return;
+      this.pinned = this.atBottom();
+      if (this.pinned) this.clearUnread();
+    });
+    new ResizeObserver(() => {
+      width = this.scroll.clientWidth;
+      height = this.scroll.clientHeight;
+      if (this.pinned) this.toBottom();
+    }).observe(this.scroll);
+    this.newButton.addEventListener('click', () => {
+      this.toBottom();
+      this.scroll.focus({ preventScroll: true });
+    });
+    const panel = element('messenger');
+    const toggle = element<HTMLButtonElement>('sheet-toggle');
+    const expand = (open: boolean) => {
+      const wasBottom = this.atBottom();
+      panel.classList.toggle('expanded', open);
+      toggle.setAttribute('aria-expanded', String(open));
+      toggle.setAttribute('aria-label', open ? '팀 대화 접기' : '팀 대화 펼치기');
+      if (wasBottom) this.toBottom();
+    };
+    toggle.addEventListener('click', () => expand(!panel.classList.contains('expanded')));
+    panel.addEventListener('keydown', event => {
+      if (event.key === 'Escape' && panel.classList.contains('expanded')) {
+        expand(false);
+        toggle.focus();
+      }
+    });
+  }
+  private atBottom() {
+    return this.scroll.scrollHeight - this.scroll.scrollTop - this.scroll.clientHeight <= 28;
+  }
+  private clearUnread() { this.unread = 0; this.newButton.hidden = true; }
+  private toBottom() { this.pinned = true; this.scroll.scrollTop = this.scroll.scrollHeight; this.clearUnread(); }
+
+  private jump(id: string) {
+    const source = this.rows.get(id)?.row;
+    source?.scrollIntoView({ block: 'nearest' });
+    const bubble = source?.querySelector<HTMLElement>('.bubble');
+    if (bubble instanceof HTMLButtonElement) bubble.click();
+    bubble?.focus({ preventScroll: true });
+  }
+
+  private createRow(msg: ChatMessage, reference?: ChatMessage, question?: ChatMessage, threadLabel?: string) {
+    const row = node('article', undefined, 'message');
+    row.dataset.kind = msg.kind;
+    if (msg.kind === 'verdict') row.dataset.verdict = msg.text === '이상 확인' ? 'alarm' :
+      msg.text === '데이터 이상' ? 'hold' : msg.text === '이상 없음' ? 'clear' : 'other';
+    row.dataset.member = msg.memberId;
+    row.dataset.run = msg.event.run_id;
+    row.dataset.event = msg.event.event_id;
+    const member = this.members.get(msg.memberId);
+    row.style.setProperty('--member', member?.color ?? '#596a80');
+    const meta = node('header', undefined, 'message-meta');
+    meta.append(node('strong', msg.speaker));
+    if (msg.kind === 'question' || msg.kind === 'context') {
+      const run = node('span', msg.event.run_id, 'run-tag');
+      run.title = msg.event.run_id;
+      meta.append(run);
+    } else if (question) {
+      const thread = node('button', threadLabel, 'thread-link');
+      thread.title = question.text + ' · ' + msg.event.run_id;
+      thread.setAttribute('aria-label', '질문으로 이동. ' + thread.title);
+      thread.addEventListener('click', () => this.jump(question.id));
+      meta.append(thread);
+    }
+    meta.append(stamp(msg.event));
+    const wrap = node('div', undefined, 'message-content');
+    const bubble = node(this.activate ? 'button' : 'div', undefined, 'bubble');
+    if (bubble instanceof HTMLButtonElement) {
+      bubble.type = 'button';
+      bubble.title = '지도에서 ' + (member?.label ?? '리더') + ' 따라가기';
+      bubble.setAttribute('aria-label', [msg.speaker, msg.text, bubble.title].join('. '));
+      bubble.addEventListener('click', () => {
+        this.selected?.classList.remove('selected');
+        row.classList.add('selected');
+        this.selected = row;
+        this.activate?.(msg);
+      });
+    } else bubble.tabIndex = -1;
+    const text = node('span', msg.text, 'message-text');
+    if (msg.kind === 'verdict' || msg.kind === 'error' || msg.kind === 'cancelled') bubble.append(node('small', actionNames[msg.kind], 'outcome'));
+    bubble.append(text);
+    if (msg.reason) {
+      const reason = node('span', msg.reason, 'verdict-reason');
+      reason.title = msg.reason;
+      bubble.append(reason);
+    }
+    wrap.append(meta);
+    if (reference && (msg.kind === 'reply' || msg.kind === 'error')) {
+      const link = node('button', '↳ 요청', 'reply-link');
+      link.title = reference.text;
+      link.type = 'button';
+      link.setAttribute('aria-label', '업무 요청으로 이동. ' + reference.text);
+      link.addEventListener('click', () => this.jump(reference.id));
+      meta.append(link);
+    }
+    wrap.append(bubble);
+    if (msg.evidence) {
+      const drawer = node('details', undefined, 'verdict-evidence');
+      drawer.append(node('summary', (msg.reason ? '판정 사유와 근거 ' : '조사 근거 ') + msg.evidence.length + '건'));
+      if (msg.reason) drawer.append(node('p', msg.reason, 'full-reason'));
+      for (const e of msg.evidence) drawer.append(evidenceRow(e, true));
+      if (!msg.evidence.length) drawer.append(node('p', '수신한 근거 자료가 없습니다.', 'no-evidence'));
+      wrap.append(drawer);
+    } else if (msg.event.artifact && ['reply', 'error', 'report', 'reasoning'].includes(msg.kind) &&
+      (msg.event.artifact.sql || msg.event.artifact.items?.length || msg.event.artifact.metrics || msg.event.artifact.error)) {
+      wrap.append(evidenceRow(msg.event, false));
+    }
+    if (member) {
+      const badge = node('span', member.label.slice(0, 1), 'member-badge');
+      badge.setAttribute('aria-hidden', 'true');
+      row.append(badge);
+    }
+    row.append(wrap);
+    return row;
+  }
+
+  render(messages: ChatMessage[], typing: Typing[], live: boolean) {
+    const keepBottom = this.atBottom() || !this.rows.size;
+    const lookup = new Map(messages.map(m => [m.id, m]));
+    const multiple = new Set(messages.map(m => m.event.run_id)).size > 1;
+    this.list.classList.toggle('multiple-runs', multiple);
+    const questionNames = new Map<string, number>();
+    const shortQuestion = (q: ChatMessage) => q.kind === 'context' ? '질문 원문 미수신' :
+      q.text.length > 13 ? q.text.slice(0, 13) + '…' : q.text;
+    for (const q of messages) if (q.kind === 'question' || q.kind === 'context') {
+      const title = shortQuestion(q);
+      questionNames.set(title, (questionNames.get(title) ?? 0) + 1);
+    }
+    let added = 0;
+    for (const [id, {row}] of this.rows) if (!lookup.has(id)) {
+      this.rows.delete(id);
+      row.remove();
+    }
+    for (const [i, msg] of messages.entries()) {
+      const reference = msg.replyTo ? lookup.get(msg.replyTo) : undefined;
+      const question = msg.questionId ? lookup.get(msg.questionId) : undefined;
+      let threadLabel = question && shortQuestion(question);
+      if (threadLabel && (questionNames.get(threadLabel) ?? 0) > 1) {
+        threadLabel = msg.event.run_id + ' · ' + threadLabel;
+      }
+      const signature = JSON.stringify([msg.questionId, threadLabel, msg.text, msg.reason, msg.evidence?.map(e => e.event_id), reference?.id, msg.memberId]);
+      let item = this.rows.get(msg.id);
+      if (!item || item.signature !== signature) {
+        const row = this.createRow(msg, reference, question, threadLabel);
+        if (item) item.row.replaceWith(row);
+        else {
+          added++;
+          if (live && msg.kind === 'verdict') row.classList.add('verdict-arrived');
+        }
+        item = { row, signature };
+        this.rows.set(msg.id, item);
+      }
+      if (this.list.children[i] !== item.row) this.list.insertBefore(item.row, this.list.children[i] ?? null);
+    }
+    element('chat-empty').hidden = messages.length > 0;
+    const actors = [...new Set(typing.map(row => row.speaker))];
+    const status = actors.length ? actors.join(', ') + ' 입력 중' : messages.length ? '새 메시지 대기 중' : '질문을 기다리는 중';
+    if (element('typing').textContent !== status) element('typing').textContent = status;
+    element('chat-status').classList.toggle('typing', !!actors.length);
+    if (keepBottom) this.toBottom();
+    else if (live && added) {
+      this.unread += added;
+      this.newButton.textContent = '새 메시지 ' + this.unread + '개 ↓';
+      this.newButton.hidden = false;
+    }
+  }
+}

@@ -54,22 +54,28 @@ export function sign(parent: THREE.Object3D, width: number, height: number,
   return (value: string) => { if (current !== value) draw(value); };
 }
 
-function carrier(parent: THREE.Object3D, table: string, x: number, y: number, z: number) {
-  const pod = at(parent, [x, y, z]);
-  pod.userData.mobilePart = true;
-  enclosure(pod, '#526c7f', 1.04, 0.82, 0.89, 0, 0.49, 0);
-  enclosure(pod, '#91b4c6', 1.10, 0.82, 0.25, 0, 0.49, 0.36);
-  box(pod, ink, [1.16, 0.105, 1.02], [0, 0.055, 0]);
-  box(pod, '#dae4e6', [0.47, 0.10, 0.38], [0, 0.96, 0]);
+// Each FOUP moves as a unit, so its fixed ribs and handles share one draw call.
+function carrierBody() {
+  const body = new THREE.Group();
+  enclosure(body, '#526c7f', 1.04, 0.82, 0.89, 0, 0.49, 0);
+  enclosure(body, '#91b4c6', 1.10, 0.82, 0.25, 0, 0.49, 0.36);
+  const details = new THREE.InstancedMesh(new THREE.BoxGeometry(),
+    new THREE.MeshStandardMaterial({ roughness: 0.75 }), 13);
+  let index = 0;
+  function piece(color: string, w: number, h: number, d: number, x: number, y: number, z: number) {
+    details.setMatrixAt(index, new THREE.Matrix4().makeScale(w, h, d).setPosition(x, y, z));
+    details.setColorAt(index++, new THREE.Color(color));
+  }
+  piece(ink, 1.16, 0.105, 1.02, 0, 0.055, 0);
+  piece('#dae4e6', 0.47, 0.10, 0.38, 0, 0.96, 0);
   for (const side of [-1, 1]) {
-    box(pod, '#486571', [0.050, 0.54, 0.51], [side * 0.54, 0.48, 0]);
-    for (const yy of [0.31, 0.45, 0.59]) box(pod, '#aac4ce', [0.09, 0.046, 0.51], [side * 0.55, yy, 0]);
+    piece('#486571', 0.050, 0.54, 0.51, side * 0.54, 0.48, 0);
+    for (const y of [0.31, 0.45, 0.59]) piece('#aac4ce', 0.09, 0.046, 0.51, side * 0.55, y, 0);
   }
-  for (const yy of [0.32, 0.45, 0.58]) {
-    box(pod, '#6b8592', [0.8, 0.036, 0.034], [0, yy, 0.503]);
-  }
-  sign(pod, 1.01, 0.20, 0, 0.78, 0.51, '#253943', '#ffffff', table);
-  return pod;
+  for (const y of [0.32, 0.45, 0.58]) piece('#6b8592', 0.8, 0.036, 0.034, 0, y, 0.503);
+  body.add(details);
+  body.userData.mobilePart = true;
+  return body;
 }
 
 export class DataFab {
@@ -108,9 +114,13 @@ export class DataFab {
     box(shelf, '#bbc9cd', [span, 2.86, 0.09], [center, 1.6, -0.78]);
     labels.add(stocker.label, shelf.position.clone().add(new THREE.Vector3(0, 0.15, 1.40)));
     this.tableNames = stocker.slots.map((slot) => slot.table);
+    const body = carrierBody();
     for (const { table, position } of [...stocker.slots, { table: '공용 캐리어', position: stocker.generic_position }]) {
       const home = new THREE.Vector3(...position);
-      const pod = carrier(scene, table, home.x, home.y, home.z);
+      const pod = body.clone();
+      pod.position.copy(home);
+      scene.add(pod);
+      sign(pod, 1.01, 0.20, 0, 0.78, 0.51, '#253943', '#ffffff', table);
       const tag = at(pod, [0.34, 0.35, 0.544]);
       box(tag, amber, [0.45, 0.35, 0.04], [0, 0, 0]);
       sign(tag, 0.45, 0.32, 0, 0, 0.033, '#e0a21b', '#30260c', '보류');

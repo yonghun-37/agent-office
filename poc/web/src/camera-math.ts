@@ -11,7 +11,7 @@ export interface CameraPose {
 
 export function fitCamera(aspect: number, halfWidth: number, halfHeight: number): CameraFrame {
   // Reserve a border on every side, even when width is the limiting dimension.
-  const height = 2.28 * Math.max(halfHeight, halfWidth / aspect);
+  const height = 2.08 * Math.max(halfHeight, halfWidth / aspect);
   return { width: height * aspect, height };
 }
 

@@ -5,6 +5,7 @@ const license = ['CC0 1.0 Universal', 'https://creativecommons.org/publicdomain/
 const date = '2026-12-07';
 const columns = ['File', 'Original title', 'Author', 'URL', 'Exact license', 'Modifications', 'Date'];
 const changes = {
+  'office-chair': '팔걸이 의자를 0.85 m 높이로 조정하고 사무실 팔레트로 재색상화',
   receiving: '재색상화, 선반·컨베이어·콘솔 조합, FOUP 기본 도형 추가',
   aoi: '재색상화, 스캔 터널·컨베이어 조합, 카메라와 웨이퍼 스테이지 추가',
   equip: '재색상화, 로봇 팔 관절 포즈 조정, 보호창과 콘솔 추가',

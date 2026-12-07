@@ -136,7 +136,9 @@ async function sourcePart(model, pose) {
   for (const material of doc.getRoot().listMaterials()) {
     const name = material.getName();
     material.setMetallicFactor(0).setRoughnessFactor(0.82);
-    if (name === 'material-glass') {
+    if (model === 'station/chair-armrest') {
+      material.setBaseColorFactor(linear('#668e81'));
+    } else if (name === 'material-glass') {
       material.setBaseColorFactor(linear(palette.window, 0.60)).setAlphaMode('BLEND');
     } else if (pack === 'space') {
       material.setBaseColorFactor(linear(name === 'metalDark' || name === 'dark' ? palette.dark : palette.frame));
@@ -330,10 +332,13 @@ async function outputGlb(work, name, doc) {
 const work = await mkdtemp(join(tmpdir(), 'agent-office-assets-'));
 try {
   await readSources(work);
-  const names = [...Object.keys(recipes), 'operator', 'airlock'];
-  for (const [name, recipe] of Object.entries(recipes)) await outputGlb(work, name, await compose(name, recipe));
-  await outputGlb(work, 'operator', await operator());
-  await outputGlb(work, 'airlock', await airlock());
+  const available = [...Object.keys(recipes), 'operator', 'airlock'];
+  const names = process.argv.length > 2 ? process.argv.slice(2) : available;
+  for (const name of names) {
+    if (!available.includes(name)) throw new Error(`Unknown asset: ${name}`);
+    const doc = name === 'operator' ? await operator() : name === 'airlock' ? await airlock() : await compose(name, recipes[name]);
+    await outputGlb(work, name, doc);
+  }
   await mkdir(output, { recursive: true });
   for (const name of names) {
     const data = await readFile(join(work, `${name}.glb`));

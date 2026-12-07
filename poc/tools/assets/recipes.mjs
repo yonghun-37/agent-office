@@ -14,6 +14,7 @@ const box = (name, color, size, at) => ({ shape: 'box', name, color, size, at })
 const drum = (name, color, size, at, pitch = 0) => ({ shape: 'drum', name, color, size, at, pitch });
 
 export const recipes = {
+  'office-chair': [part('station/chair-armrest', [0, 0, 0], 1.55)],
   receiving: [
     part('station/table-large', [-0.43, 0, 0], [1.38, 2.75, 1.28]),
     box('Upper stock shelf', 'frame', [1.9, 0.10, 0.78], [-0.43, 1.11, -0.18]),

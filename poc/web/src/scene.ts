@@ -3,43 +3,43 @@ import { Airlock, AnalystPassage, phaseLabel } from './airlock';
 import { MapLabels } from './labels';
 import type { MapLabel } from './labels';
 import { Asset, box, teamCharacter } from './models';
-import { at, catalogShelf, consoleDesk, evidenceBoard, indicator, libraryShelf, packageModel, teamDesk } from './office-props';
+import { at, catalogShelf, consoleDesk, evidenceBoard, indicator, libraryShelf, packageModel } from './office-props';
+import { Meeting, OfficePaths, Walker } from './office-motion';
+import { buildOfficeInterior } from './office-interior';
 import { FloorCamera } from './camera';
 import { DataFab, sign } from './fab';
 import { tableFor } from './data-tables';
 import { ASSIGN_MS, AssignmentQueue, isFinished, memberRouter } from './team';
-import type { Assignment, AssignmentFrame } from './team';
-import type { Artifact, Lot, Manifest, StepEvent, TeamMember } from './types';
+import type { Assignment } from './team';
+import type { Lot, Manifest, StepEvent, TeamMember } from './types';
 
 const motion = matchMedia('(prefers-reduced-motion: reduce)');
 const processColor = '#2F9E5F';
 const errorColor = '#D2392B';
 const number = new Intl.NumberFormat('ko-KR');
+// The fab's overhead rail is taller than the office partitions and meeting screen.
+const floorBounds = [
+  new THREE.Box3(new THREE.Vector3(-22.4, -0.64, -9.4), new THREE.Vector3(0, 3.08, 10.23)),
+  new THREE.Box3(new THREE.Vector3(-2.7, -0.64, -9.4), new THREE.Vector3(14.3, 4.85, 10.23)),
+];
 
 type Surface = { group: THREE.Group; label: MapLabel; name: string; ring: ReturnType<typeof indicator> };
 type Actor = {
   member: TeamMember;
-  home: THREE.Vector3;
   deck: THREE.Vector3;
   asset: Asset;
   label: MapLabel;
-  deskLabel: MapLabel;
+  walker: Walker;
+  lastBusy: number;
+  loungeDelay: number;
   overlay: ReturnType<MapLabels['overlay']>;
   ring: ReturnType<typeof indicator>;
-  walk?: { points: THREE.CurvePath<THREE.Vector3>; end: THREE.Vector3; progress: number };
 };
 type FlyingCard = { root: THREE.Group; material: THREE.MeshStandardMaterial };
 const up = new THREE.Vector3(0, 1, 0);
 
 function brief(text: string, limit = 68) {
   return text.length > limit ? `${text.slice(0, limit - 1)}…` : text;
-}
-
-function reportDetail(event: StepEvent) {
-  const artifact = event.artifact;
-  const rows = artifact?.metrics?.rows;
-  return event.summary ?? artifact?.error ?? artifact?.items?.[0] ??
-    (rows == null ? undefined : `조회 결과 ${number.format(rows)}행`);
 }
 
 function article(className: string) {
@@ -67,12 +67,6 @@ function card(element: HTMLElement, header: string, title: string, detail?: stri
   if (detail) text(element, 'p', detail);
 }
 
-function artifactTone(artifact?: Artifact | null, failed = false) {
-  if (failed || artifact?.error) return 'error';
-  if ((artifact?.metrics?.freshness_hours ?? 0) > 24 || artifact?.title === '데이터 이상') return 'warning';
-  return '';
-}
-
 export class Cleanroom {
   private scene = new THREE.Scene();
   private camera = new THREE.OrthographicCamera();
@@ -87,11 +81,16 @@ export class Cleanroom {
   private team: ReturnType<typeof memberRouter>;
   private actors = new Map<string, Actor>();
   private queue = new AssignmentQueue();
-  private tasks: Assignment[] = [];
+  private paths: OfficePaths;
+  private entrance: THREE.Vector3;
+  private interior: ReturnType<typeof buildOfficeInterior>;
+  private meeting = new Meeting();
+  private selected?: Actor;
+  private speech?: { memberId: string; text: string };
+  private speechUntil = 0;
   private sqlSeen = new Set<string>();
   private sqlJobs: { task: Assignment; table?: string; dwell: number }[] = [];
   private sqlExit = false;
-  private leaderCard: ReturnType<MapLabels['overlay']>;
   private passageLabel?: MapLabel;
   private passageActor?: Actor;
 
@@ -106,16 +105,18 @@ export class Cleanroom {
   private packageProgress = 0;
   private activeRun?: string;
   private lot?: Lot;
-  private leaderStep?: StepEvent;
-  private finding?: StepEvent;
-  private delivery = 0;
   private pins: string[] = [];
   private flights = new Map<string, FlyingCard>();
   private previous = performance.now();
+  private sampleStart = 0;
+  private sampleFrames = 0;
+  private readonly nativeRatio = Math.min(devicePixelRatio, 1.6);
   private compact = false;
 
   constructor(private viewport: HTMLElement, private manifest: Manifest) {
-    this.renderer.setPixelRatio(Math.min(devicePixelRatio, 1.6));
+    this.renderer.setPixelRatio(this.nativeRatio);
+    // Only the airlock glazing samples the refracted background.
+    this.renderer.transmissionResolutionScale = 0.25;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.domElement.setAttribute('aria-hidden', 'true');
     viewport.append(this.renderer.domElement);
@@ -136,12 +137,15 @@ export class Cleanroom {
     sun.shadow.bias = -0.0004;
     sun.shadow.camera.updateProjectionMatrix();
 
+    this.paths = new OfficePaths(manifest.office.navigation);
+    this.entrance = new THREE.Vector3(...this.paths.nodes['airlock-entry']);
     this.buildFloor();
+    this.interior = buildOfficeInterior(this.scene, manifest);
+    viewport.addEventListener('camerachange', (event) => {
+      if (!(event as CustomEvent).detail.follow) this.selected = undefined;
+    });
     this.team = memberRouter(manifest);
     for (const member of this.team.members) this.addActor(member);
-    const leader = this.actors.get(this.team.leader.id)!;
-    this.leaderCard = this.labels.overlay(article('leader-feedback'), leader.home.clone().addScaledVector(up, 2.3));
-    this.leaderCard.element.id = 'leader-speech';
     for (const [id, spec] of Object.entries(manifest.office.zones)) {
       this.office.set(id, this.surface(spec.label, at(this.scene, spec.position), id === 'structure' ? 1.59 : 1.35));
     }
@@ -157,7 +161,7 @@ export class Cleanroom {
     this.terminal = this.surface(terminal.label, at(this.scene, terminal.position), 2.15);
     this.terminal.label.visible = false;
     this.airlock = new Airlock(this.scene, manifest.airlock);
-    this.passage = new AnalystPassage(this.scene, manifest.characters.default, this.airlock, this.terminal.group.position);
+    this.passage = new AnalystPassage(this.scene, manifest.characters.default, this.airlock, manifest.cleanroom.operator_path);
     this.passage.root.visible = false;
     this.airlockCard = article('airlock-feedback');
     this.labels.overlay(this.airlockCard, this.airlock.root.position.clone().add(new THREE.Vector3(0, 2.35, 1.05)));
@@ -183,15 +187,13 @@ export class Cleanroom {
   private buildFloor() {
     const floor = this.scene;
     box(floor, '#b3bfc1', [36.55, 0.44, 19.5], [-4.0, -0.40, 0.4]);
-    box(floor, '#e2d6c5', [22.16, 0.20, 19.28], [-11.08, -0.105, 0.4]);
     box(floor, '#d9e6e9', [14.16, 0.20, 19.28], [7.08, -0.105, 0.4]);
     const edges: number[] = [];
-    for (let x = -22; x <= 14; x += 2) edges.push(x, 0.004, -9.14, x, 0.004, 10);
-    for (let z = -9; z <= 10; z += 2) edges.push(-22.08, 0.004, z, 14.12, 0.004, z);
+    for (let x = 0; x <= 14; x += 2) edges.push(x, 0.004, -9.14, x, 0.004, 10);
+    for (let z = -9; z <= 10; z += 2) edges.push(0, 0.004, z, 14.12, 0.004, z);
     floor.add(new THREE.LineSegments(new THREE.BufferGeometry().setAttribute('position',
       new THREE.Float32BufferAttribute(edges, 3)), new THREE.LineBasicMaterial({ color: '#657278', transparent: true, opacity: 0.18 })));
     box(floor, '#c5d1d4', [14.05, 0.72, 0.20], [7.02, 0.35, -9.16]);
-    box(floor, '#c8bca9', [22.18, 0.72, 0.20], [-11.07, 0.35, -9.16]);
     const airZ = this.manifest.airlock.position[2];
     for (const [start, end] of [[-9.17, airZ - 1.35], [airZ + 1.35, 10.04]]) {
       const depth = end - start;
@@ -217,30 +219,27 @@ export class Cleanroom {
       group.rotation.x = -Math.PI / 2 + 0.40;
       sign(group, width, 0.80, 0, 0, 0, '', '#47575a', title);
     };
-    section(this.manifest.office.label, -12.0, 9.0, 6.0);
     section(this.manifest.cleanroom.label, 5.8, 8.30, 5.3);
   }
 
   private addActor(member: TeamMember) {
-    const command = member.id === this.team.leader.id;
-    const base = at(this.scene, member.desk);
-    teamDesk(base, member.color, command);
+    const id = 'home-' + member.id;
+    const walker = new Walker(this.paths, id);
+    const home = new THREE.Vector3(...walker.position);
     const asset = teamCharacter(this.manifest.characters.default, member.color);
     asset.object.userData.mobilePart = true;
-    const home = base.position.clone().add(new THREE.Vector3(-0.08, 0, 1.09));
     asset.object.position.copy(home);
-    asset.object.rotation.y = Math.PI * 0.86;
+    asset.object.rotation.y = this.manifest.office.navigation.facing[id] ?? Math.PI;
     this.scene.add(asset.object);
     const ring = indicator(asset.object, member.color, 0.53, 0.50);
-    const deskLabel = this.labels.add(command ? '관제 데스크' : `${member.badge} 데스크`,
-      base.position.clone().add(new THREE.Vector3(-0.10, 0.10, 0.76)));
     const label = this.labels.add(member.label, asset.object.position, 1.98, 0.48);
     label.color = member.color;
     const feedback = article('member-feedback');
     feedback.style.setProperty('--member', member.color);
     feedback.dataset.member = member.id;
     const overlay = this.labels.overlay(feedback, home.clone());
-    this.actors.set(member.id, { member, home, deck: base.position, asset, label, deskLabel, ring, overlay });
+    this.actors.set(member.id, { member, deck: new THREE.Vector3(...member.desk), asset, label,
+      walker, lastBusy: performance.now(), loungeDelay: this.actors.size * 950, ring, overlay });
   }
 
   private surface(label: string, group: THREE.Group, radius: number): Surface {
@@ -253,48 +252,39 @@ export class Cleanroom {
   }
 
   update(lot: Lot | undefined, tasks: Assignment[], leaderStep: StepEvent | undefined,
-    finding: StepEvent | undefined, live: StepEvent | undefined, staleTables: Set<string>) {
+    live: StepEvent | undefined, staleTables: Set<string>, verdict?: StepEvent) {
     const now = performance.now();
     const changed = lot?.runId !== this.activeRun;
     this.activeRun = lot?.runId;
     this.lot = lot;
-    this.leaderStep = leaderStep;
-    this.finding = finding;
-    this.tasks = tasks;
+
     const newTask = changed && live?.run_id === lot?.runId && live?.status === 'started'
       ? tasks.find((task) => task.event.step_id === live.step_id || task.id === live.step_id) : undefined;
     const settled = Boolean(lot && !lot.active);
     this.queue.sync(tasks, now, changed || !live || settled, newTask?.id);
     if (changed || !live) {
-      this.releasePassage();
+      this.meeting.reset();
       this.sqlSeen.clear();
       this.sqlJobs.length = 0;
-      this.sqlExit = false;
+      this.sqlExit = !!this.passageActor;
       this.fab.reset();
-      this.delivery = 0;
-      for (const actor of this.actors.values()) {
-        actor.walk = undefined;
-        actor.asset.object.position.copy(actor.home);
-      }
+      for (const actor of this.actors.values()) actor.lastBusy = now;
     }
-    if (live?.run_id === lot?.runId && live?.status === 'succeeded' &&
-        (live.step_type === 'answer' || live.step_type === 'turn')) this.delivery = now;
+    const currentEvent = live?.run_id === lot?.runId ? live : undefined;
+    this.meeting.observe(this.team.leader.id, tasks, currentEvent ??
+      ((changed || !live) && lot?.active ? leaderStep : undefined));
+    this.interior.setVerdict(verdict?.artifact?.title ?? (this.meeting.members.size ? '근거 검토 중' : ''));
     const finished = tasks.filter(isFinished);
     this.pins = [...finished].sort((a, b) => Date.parse(a.result.occurred_at) - Date.parse(b.result.occurred_at))
       .slice(-4).map((task) => task.status === 'failed' ? '#ed8c7d' : task.member.color);
-    if (settled) {
+    if (settled || this.meeting.members.size) {
       this.sqlJobs.length = 0;
-      this.sqlExit = false;
+      this.sqlExit = !!this.passageActor;
       this.fab.reset();
-      this.releasePassage();
-      for (const actor of this.actors.values()) {
-        actor.walk = undefined;
-        actor.asset.object.position.copy(actor.home);
-      }
     }
     this.fab.hold(staleTables);
     this.viewport.dataset.holds = [...staleTables].join(',');
-    for (const task of settled ? [] : tasks.filter((task) => task.zone === 'terminal')) {
+    for (const task of settled || this.meeting.members.size ? [] : tasks.filter((task) => task.zone === 'terminal')) {
       let job = this.sqlJobs.find((entry) => entry.task.id === task.id);
       if (task.status === 'cancelled') {
         this.sqlSeen.add(task.id);
@@ -321,54 +311,39 @@ export class Cleanroom {
     }
   }
 
-  private workPoint(zone: string) {
-    const surface = this.office.get(zone);
-    return surface?.group.position.clone().add(new THREE.Vector3(0.35, 0, 1.42));
+  focusMember(memberId: string) {
+    const actor = this.actors.get(memberId);
+    if (!actor) return;
+    this.selected = actor;
+    this.speechUntil = performance.now() + 7000;
+    this.view.setFollow(true);
   }
 
-  private advance(actor: Actor, end: THREE.Vector3, dt: number, reduced: boolean,
-    pose: 'stand' | 'seated' | 'work' | 'idle') {
-    const { asset } = actor;
-    const point = asset.object.position;
-    if (actor.walk && actor.walk.end.distanceToSquared(end) > 0.01) actor.walk = undefined;
-    if (reduced) {
-      point.copy(end);
-      actor.walk = undefined;
-    } else if (!actor.walk && point.distanceToSquared(end) > 0.018) {
-      const path = new THREE.CurvePath<THREE.Vector3>();
-      const start = point.clone();
-      const waypoints = [start];
-      const across = Math.abs(start.x - end.x) > 2.3;
-      const opposite = (start.z < 1.5 && end.z > 2.8) || (end.z < 1.5 && start.z > 2.8);
-      if (across && start.x > -2.2 && end.z > 4.5) {
-        const aisle = this.manifest.airlock.position[2] + 2.65;
-        waypoints.push(new THREE.Vector3(start.x, 0, aisle), new THREE.Vector3(end.x, 0, aisle));
-      } else if (across && opposite) {
-        waypoints.push(new THREE.Vector3(start.x, 0, 2.18), new THREE.Vector3(end.x, 0, 2.18));
-      }
-      waypoints.push(end);
-      for (let i = 1; i < waypoints.length; i++) {
-        path.add(new THREE.LineCurve3(waypoints[i - 1], waypoints[i]));
-      }
-      actor.walk = { points: path, end, progress: 0 };
+  setChatSpeech(messages: ReadonlyArray<{ memberId: string; text: string }>) {
+    const latest = messages.at(-1);
+    if (latest?.memberId !== this.speech?.memberId || latest?.text !== this.speech?.text || this.selected) {
+      this.speechUntil = performance.now() + 6000;
     }
-    const walk = actor.walk;
-    if (walk) {
-      const distance = walk.points.getLength();
-      walk.progress = Math.min(1, walk.progress + dt * Math.max(4.9, distance / 1.28) / distance);
-      const next = walk.points.getPoint(walk.progress);
-      this.face(actor, next);
-      point.copy(next);
-      if (walk.progress >= 1) actor.walk = undefined;
-    } else if (pose === 'work' || pose === 'seated') asset.object.rotation.y = Math.PI * 0.94;
-    asset.setState(walk ? 'walk' : reduced && pose === 'stand' ? 'idle' : pose);
-    asset.tick(reduced ? 0 : dt);
-    actor.label.lift = !walk && pose === 'seated' ? 1.66 : 1.98;
+    this.speech = latest;
+  }
+
+  private advance(actor: Actor, destination: string, dt: number, reduced: boolean, pose: string) {
+    const before = actor.asset.object.position;
+    const relaxing = destination.startsWith('lounge-');
+    actor.walker.advance(destination, dt * (relaxing ? 2.8 : 6.2), reduced);
+    const next = new THREE.Vector3(...actor.walker.position);
+    const arrived = actor.walker.at(destination);
+    if (!arrived) this.face(actor, next);
+    before.copy(next);
+    if (arrived) actor.asset.object.rotation.y = this.manifest.office.navigation.facing[destination] ?? Math.PI;
+    actor.asset.setState(arrived ? pose : 'walk');
+    actor.asset.tick(reduced ? 0 : dt);
+    actor.label.lift = arrived && pose === 'seated' ? 1.63 : 1.98;
   }
 
   private face(actor: Actor, next: THREE.Vector3) {
     const from = actor.asset.object.position;
-    if (from.distanceToSquared(next) > 0.018) {
+    if (from.distanceToSquared(next) > 1e-8) {
       actor.asset.object.rotation.y = Math.atan2(next.x - from.x, next.z - from.z);
     }
   }
@@ -406,7 +381,7 @@ export class Cleanroom {
     const job = this.sqlJobs[0];
     if (!this.passageActor && job) {
       const current = this.actors.get(job.task.member.id);
-      if (current) {
+      if (current?.walker.at('airlock-entry')) {
         this.passageActor = current;
         this.passage.root.visible = true;
         current.asset.object.visible = current.label.visible = false;
@@ -420,7 +395,7 @@ export class Cleanroom {
     if (actor) {
       const focus = this.lot;
       const keepInside = active || (!job && !this.sqlExit && focus?.active === true && focus.zone === 'terminal');
-      this.passage.update(actor.home, keepInside, !!job && isFinished(job.task), time, dt, reduced, active);
+      this.passage.update(this.entrance, keepInside, !!job && isFinished(job.task), time, dt, reduced, active);
       if (!keepInside && this.passage.phase === 'office') {
         actor.asset.object.position.copy(this.passage.root.position);
         this.releasePassage();
@@ -452,16 +427,29 @@ export class Cleanroom {
   private resize() {
     const { clientWidth: width, clientHeight: height } = this.viewport;
     if (!width || !height) return;
-    const bounds = new THREE.Box3(new THREE.Vector3(-22.4, -0.64, -9.4), new THREE.Vector3(14.3, 4.85, 10.23));
-    this.view.resize(width, height, bounds);
+    this.view.resize(width, height, floorBounds);
     this.renderer.setSize(width, height, false);
     this.compact = width < 620;
-    this.labels.resize(width, height, this.renderer.getPixelRatio(), this.compact);
+    this.labels.resize(width, height, this.nativeRatio, this.compact);
+  }
+
+  // Keep UI text at display resolution. Lower only the WebGL drawing buffer
+  // during sustained slow rendering, with hysteresis to avoid quality flicker.
+  private tuneResolution(time: number) {
+    if (!this.sampleFrames) this.sampleStart = time;
+    if (++this.sampleFrames < 30) return;
+    const mean = (time - this.sampleStart) / (this.sampleFrames - 1);
+    this.sampleFrames = 0;
+    const current = this.renderer.getPixelRatio();
+    const next = mean > 42 ? Math.max(0.76, current - 0.2) :
+      mean < 19 ? Math.min(this.nativeRatio, current + 0.1) : current;
+    if (Math.abs(next - current) > 0.005) this.renderer.setPixelRatio(next);
   }
 
   private animate(time: number) {
     const dt = Math.min(0.5, Math.max(0, (time - this.previous) / 1000));
     this.previous = time;
+    this.tuneResolution(time);
     const reduced = motion.matches;
     const frames = this.queue.frames(time, reduced);
     const leader = this.actors.get(this.team.leader.id)!;
@@ -477,60 +465,42 @@ export class Cleanroom {
     if (!this.airlockCard.hidden) card(this.airlockCard, '에어샤워', phaseLabel[phase],
       phase === 'shower' ? '방진복 착용' : undefined, phase === 'shower' ? 'shower' : '');
 
+    const loungers: string[] = [];
     let workingMembers = 0;
+    let gathered = this.meeting.members.size > 0;
     for (const actor of this.actors.values()) {
-      const frame = frames.find((item) => item.task.member.id === actor.member.id);
-      const isLeader = actor === leader;
-      const assigning = frame?.phase === 'dispatch';
-      const isSql = frame?.task.zone === 'terminal';
-      const target = frame && !isSql ? this.workPoint(frame.task.zone) : undefined;
-      const company = leader.home.clone().add(new THREE.Vector3(1.33, 0, 0.80));
-      const returning = frame?.phase === 'report' && !reduced && this.walksToReport(frame, leader);
-      const onTask = frame?.phase === 'work' && !isSql;
-      const end = (onTask && target) || (returning && company) || actor.home;
-      const isHere = actor !== this.passageActor;
-      if (isHere) {
-        this.advance(actor, end, dt, reduced || Boolean(frame?.compressed),
-          assigning && !isLeader ? 'stand' : onTask ? 'work' : returning ? 'idle' : 'seated');
-        if (assigning && !isLeader) this.face(actor, leader.home);
+      const id = actor.member.id;
+      const frame = frames.find((item) => item.task.member.id === id);
+      const reviewing = this.meeting.members.has(id);
+      const goingInside = this.sqlJobs[0]?.task.member.id === id;
+      const atFab = actor === this.passageActor;
+      const busy = !!frame || goingInside || atFab || reviewing || (actor === leader && this.lot?.active);
+      if (busy) actor.lastBusy = time;
+      const workNode = frame?.phase === 'work' ? 'zone-' + frame.task.zone : '';
+      const relax = !busy && !reduced && time - actor.lastBusy > (this.lot ? 17000 : 3000) + actor.loungeDelay;
+      const destination = reviewing ? 'meeting-' + id : goingInside ? 'airlock-entry' :
+        workNode in this.paths.nodes ? workNode : relax ? 'lounge-' + id : 'home-' + id;
+      const pose = reviewing ? 'seated' : relax ? 'idle' : destination.startsWith('zone-') ? 'work' : 'seated';
+      if (!atFab) this.advance(actor, destination, dt, reduced, pose);
+      const arrived = !atFab && actor.walker.at(destination);
+      if (reviewing && !arrived) gathered = false;
+      if (relax && arrived) loungers.push(id);
+      if (atFab ? phase === 'data' : frame?.phase === 'work' && arrived) workingMembers++;
+      actor.ring.visible = this.selected === actor || !!frame && !reviewing;
+      const speaking = this.speech?.memberId === id && time < this.speechUntil;
+      actor.label.visible = !atFab && !speaking && (this.selected === actor || !reviewing && this.view.zoom > 1.25 ||
+        ((!this.compact || !!frame) && !reviewing && !relax && (actor === leader || !!frame)));
+      actor.overlay.element.hidden = !speaking;
+      if (speaking) {
+        actor.overlay.offsetX = reviewing && !this.compact ? 145 : 0;
+        actor.overlay.anchor.copy(atFab ? this.passage.root.position : actor.asset.object.position).addScaledVector(up, 2.1);
+        card(actor.overlay.element, actor.member.label, brief(this.speech!.text, this.compact ? 29 : 46));
       }
-      actor.ring.visible = Boolean(frame) || isLeader;
-      const away = !isHere || actor.asset.object.position.distanceToSquared(actor.home) > 1;
-      actor.deskLabel.visible = away;
-      const detailed = !this.compact || this.view.zoom > 1.35;
-      actor.deskLabel.visible &&= detailed || !!frame;
-      actor.label.visible = isHere && (detailed || isLeader || !!frame);
-      actor.overlay.element.hidden = true;
-      if (frame?.phase === 'report' && reporting.length > 1 && !isLeader) {
-        const result = frame.task.result;
-        const detail = reportDetail(result);
-        const origin = actor === this.passageActor ? this.passage.root.position : actor.asset.object.position;
-        actor.overlay.anchor.copy(origin).addScaledVector(up, 2.87);
-        card(actor.overlay.element, `${actor.member.label} 보고`,
-          brief(result.artifact?.title ?? result.label ?? '작업 보고', 37),
-          detail ? brief(detail, 42) : undefined,
-          frame.task.status === 'failed' ? 'error' : '');
-      }
-      if (frame?.phase !== 'work') continue;
-      if (isSql) {
-        if (actor === this.passageActor && phase === 'data') workingMembers++;
-        else if (actor !== this.passageActor) {
-          actor.overlay.anchor.copy(actor.home).addScaledVector(up, 2.4);
-          card(actor.overlay.element, actor.member.label, '에어샤워 입실 대기');
-        }
-        continue;
-      }
-      const atZone = actor.asset.object.position.distanceToSquared(end) < 0.06;
-      if (atZone) workingMembers++;
-      if (isLeader) continue;
-      const artifact = frame.task.event.artifact;
-      actor.overlay.anchor.copy(actor.asset.object.position).addScaledVector(up, 2.83);
-      const short = artifact?.items?.[0];
-      card(actor.overlay.element, atZone ? '작업 중' : '이동 중',
-        artifact?.title ?? frame.task.title, atZone && short ? brief(short, 41) : undefined,
-        artifactTone(artifact, frame.task.event.status === 'failed'));
     }
     this.viewport.dataset.working = String(workingMembers);
+    this.viewport.dataset.meeting = gathered ? 'gathered' : this.meeting.members.size ? 'gathering' : '';
+    this.viewport.dataset.lounge = loungers.join(',');
+    this.meeting.tick(time, gathered);
 
     for (const frame of dispatch) {
       const { task, elapsed, compressed } = frame;
@@ -541,26 +511,19 @@ export class Cleanroom {
     }
     for (const frame of reporting) {
       const { task, elapsed, compressed } = frame;
-      const returns = this.walksToReport(frame, leader);
-      const duration = compressed ? 400 : returns ? 700 : 960;
-      const travel = elapsed - (returns ? 850 : 0);
-      if (reduced || travel < 0 || travel > duration) continue;
-      const origin = returns ? command :
-        (task.zone === 'terminal' ? this.terminal.group.position : this.workPoint(task.zone)) ??
-        this.actors.get(task.member.id)?.deck ?? command;
-      this.fly(task.member.id, origin.clone().addScaledVector(up, returns ? 0.09 : 1.53), this.pin,
-        travel / duration, task.status === 'failed' ? '#f39183' : task.member.color);
+      const actor = this.actors.get(task.member.id);
+      const duration = compressed ? 400 : 960;
+      if (!actor || reduced || elapsed > duration || this.meeting.members.size) continue;
+      const origin = task.zone === 'terminal' ? this.terminal.group.position : actor.asset.object.position;
+      this.fly(task.member.id, origin.clone().addScaledVector(up, 1.53), this.pin,
+        elapsed / duration, task.status === 'failed' ? '#f39183' : task.member.color);
     }
-    const delivered = this.delivery > 0 && time - this.delivery < 1350;
-    if (delivered && !reduced) this.fly('answer', command, command.clone().add(new THREE.Vector3(0.7, 1.2, 4.8)),
-      (time - this.delivery) / 1350, '#83ddbc');
-    this.showLeader(leader, dispatch, reporting, delivered);
 
     const byZone = new Map(work.map(({ task }) => [task.zone, task]));
     const recentReport = new Map(reporting.map(({ task }) => [task.zone, task]));
     for (const [id, surface] of this.office) {
       const task = byZone.get(id) ?? recentReport.get(id);
-      surface.label.visible = !this.compact || !!task || this.view.zoom > 1.35;
+      surface.label.visible = !!task || (!this.meeting.members.size && this.view.zoom > 1.35);
       surface.ring.visible = Boolean(task);
       surface.ring.material.color.set(task?.status === 'failed' ? errorColor : task?.member.color ?? processColor);
     }
@@ -573,58 +536,13 @@ export class Cleanroom {
     this.packageProgress = THREE.MathUtils.lerp(this.packageProgress, Number(Boolean(structure)),
       reduced ? 1 : Math.min(1, dt * 5));
     this.package(this.packageProgress, structure?.event.artifact?.items ?? []);
-    const focus = this.passageActor ? this.passage.root.position :
+    const tracked = this.selected;
+    const focus = tracked ? (tracked === this.passageActor ? this.passage.root.position : tracked.asset.object.position)
+      : this.passageActor ? this.passage.root.position :
       this.actors.get((dispatch.at(-1) ?? work.at(-1) ?? reporting.at(-1))?.task.member.id ?? '')?.asset.object.position;
-    this.view.update(dt, focus ?? (this.lot?.active ? leader.home : undefined));
+    this.view.update(dt, focus ?? (this.lot?.active ? leader.asset.object.position : undefined));
     this.renderer.render(this.scene, this.camera);
     this.labels.draw(this.camera);
-  }
-
-  private walksToReport(frame: AssignmentFrame, leader: Actor) {
-    const target = this.workPoint(frame.task.zone);
-    return !frame.compressed && !frame.queued && Boolean(target && target.distanceTo(leader.home) < 8.5);
-  }
-
-  private showLeader(leader: Actor, dispatch: AssignmentFrame[], reporting: AssignmentFrame[], delivered: boolean) {
-    const pending = this.tasks.filter((task) => !isFinished(task)).length;
-    const label = pending ? `리더 보고 대기 ${pending}` : '리더';
-    const task = dispatch.at(-1)?.task;
-    const report = reporting.length === 1 ? reporting[0].task : undefined;
-    const step = this.leaderStep;
-    if (task && task.member.id !== leader.member.id) {
-      const desk = this.actors.get(task.member.id)?.deck;
-      if (desk) this.face(leader, desk);
-    }
-    const bubble = this.leaderCard.element;
-    if (delivered || this.lot?.complete) {
-      card(bubble, '답변 전달', this.finding?.artifact?.title ?? step?.artifact?.title ?? '최종 보고 완료',
-        this.finding?.summary ? brief(this.finding.summary) : undefined, artifactTone(this.finding?.artifact));
-    } else if (dispatch.length > 1) {
-      card(bubble, label, '병렬 배정', dispatch.slice(-3).map(({ task }) =>
-        `${task.member.label} 담당, ${brief(task.title, 23)}`).join('\n'));
-    } else if (task) {
-      card(bubble, label, task.member.id === leader.member.id ? brief(task.title) :
-        `${task.member.label}, ${brief(task.title, 32)} 부탁해`);
-    } else if (report) {
-      const result = report.result.artifact;
-      const summary = reportDetail(report.result);
-      card(bubble, `${report.member.label} 보고`,
-        report.status === 'cancelled' ? '작업 종료' : result?.title ??
-          (report.status === 'failed' ? '작업 실패' : report.result.label ?? '작업 완료'),
-        summary ? brief(summary) : undefined, report.status === 'failed' ? 'error' : artifactTone(result));
-    } else if (reporting.length) {
-      card(bubble, label, `보고 접수 ${reporting.length}건`);
-    } else if (pending) {
-      card(bubble, '관제 데스크', `보고 대기 ${pending}`);
-    } else if (step?.step_type === 'answer' && this.lot?.active) {
-      card(bubble, '리더', '최종 보고 작성 중');
-    } else if (step?.step_type === 'thinking' && this.lot?.active) {
-      card(bubble, '리더 판단 중', brief(this.finding?.summary ?? step.summary ?? step.label ?? '근거 검토 중'));
-    } else if (this.lot?.active) {
-      card(bubble, '리더', this.pins.length ? '근거 검토 중' : '계획 중');
-    } else if (this.lot) {
-      card(bubble, '리더', '조사 종료', undefined, 'error');
-    } else bubble.hidden = true;
   }
 
   private showSqlCard(sql: StepEvent | undefined, table: string, moving: boolean) {

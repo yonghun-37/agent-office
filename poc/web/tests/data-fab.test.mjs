@@ -12,6 +12,7 @@ test('fits both projected dimensions at desktop and mobile widths and clamps cam
   for (const aspect of [1.2, 1.7, 0.55]) {
     const fit = fitCamera(aspect, 20, 10);
     assert.ok(fit.width > 40 && fit.height > 20);
+    assert.ok(Math.max(40 / fit.width, 20 / fit.height) >= 0.95, 'the limiting dimension fills at least 95% of the frame');
     assert.deepEqual(clampCamera({ zoom: 0.1, x: 999, y: -999 }, fit), { zoom: 1, x: 0, y: 0 });
     const zoomed = clampCamera({ zoom: 20, x: 999, y: -999 }, fit);
     assert.equal(zoomed.zoom, 4);
@@ -39,9 +40,21 @@ test('the office holds the five data-team seats with room between desks', () => 
   const { office, team } = manifest;
   assert.equal(office.engineering, undefined);
   assert.deepEqual(team.members.map(({ id }) => id), ['leader', 'steward', 'query', 'research', 'structure']);
-  for (const [index, { desk: [x, , z] }] of team.members.entries()) {
-    for (const { desk: [otherX, , otherZ] } of team.members.slice(index + 1)) {
-      assert.ok(Math.hypot(x - otherX, z - otherZ) >= 5);
+  const desks = team.members.map(({ id }) =>
+    office.navigation.obstacles.find(obstacle => obstacle.id === 'desk-' + id).bounds);
+  for (const [i, [left, north, right, south]] of desks.entries()) {
+    for (const [otherLeft, otherNorth, otherRight, otherSouth] of desks.slice(i + 1)) {
+      assert.ok(right < otherLeft || left > otherRight || south < otherNorth || north > otherSouth,
+        'desk footprints must remain separate');
+    }
+  }
+  const [northBench, southBench] = ['steward', 'research'].map(id =>
+    office.navigation.obstacles.find(obstacle => obstacle.id === 'desk-' + id).bounds);
+  assert.ok(southBench[1] - northBench[3] >= 1.5, 'central cross aisle fits passing staff');
+  for (const { id } of team.members) {
+    for (const seat of ['home-' + id, 'meeting-' + id]) {
+      assert.equal(office.navigation.edges.filter(edge => edge.includes(seat)).length, 1,
+        'an occupied chair cannot be a through route: ' + seat);
     }
   }
 });

@@ -146,10 +146,10 @@ def simulate_analysis(url, number, _seed, speed, scenario="auto", day=None):
             event["parent_step_id"] = "turn"
         post(url, event | fields)
 
-    def tool(name, args, *, hold=0, minimum=0):
+    def tool(name, args, *, hold=0, minimum=0, label=None):
         kind = TOOL_KINDS[name]
         step_id = uuid4().hex
-        label = _LABELS[name]
+        label = label or _LABELS[name]
         fields = dict(tool_kind=kind, stage=_STAGES[kind], tool_name=name, tool_call_id=step_id)
         result = getattr(world, name)(**args)
         artifact = artifact_for(name, result, args)
@@ -166,7 +166,7 @@ def simulate_analysis(url, number, _seed, speed, scenario="auto", day=None):
 
     pause(0.4 + (number - 1) * 3)
     print(f"{run_id} · {case['id']} · {world.day}", flush=True)
-    send("turn", "turn", "started", "후공정 이상감지 이력 분석", stage=1)
+    send("turn", "turn", "started", f"{world.day} 후공정 이상 이력을 확인하고 원인을 알려 주세요.", stage=1)
     pause(1.8)
     tool("glossary_lookup", {"term": case["term"]}, minimum=2.8, hold=2.1)
     tool("catalog_search", {"query": "이상감지 집계 SPC FDC"}, minimum=2.6, hold=1.9)
@@ -178,7 +178,8 @@ def simulate_analysis(url, number, _seed, speed, scenario="auto", day=None):
         obsolete = f"SELECT process, alarm_total FROM fab.anomaly_mart WHERE day = '{world.day}'"
         tool("clickhouse_query", {"sql": obsolete}, minimum=6.4, hold=0.8)
         mart = tool("catalog_table", {"fqn": "fab.anomaly_mart"}, hold=0.8)
-    candidates = tool("clickhouse_query", {"sql": mart["suggested_sql"]}, minimum=6.4, hold=2)
+    candidates = tool("clickhouse_query", {"sql": mart["suggested_sql"]}, minimum=6.4, hold=2,
+                      label="컬럼 확인 후 SQL 재조회" if case["process"] else None)
     if case["id"] == "bond_lift":
         tool("clickhouse_query", {"sql": "SELECT equipment_id, signal FROM fab.fdc_trace_raw LIMIT 20"}, hold=1.2)
         tool("clickhouse_query",

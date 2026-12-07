@@ -1,3 +1,4 @@
+import type { OfficeLayout, OfficeNavigation } from './office-layout';
 export type StepType = 'turn' | 'thinking' | 'retrieval' | 'tool' | 'answer' | 'verify' |
   'user_input' | 'handoff' | 'report';
 export type Status = 'started' | 'running' | 'waiting' | 'succeeded' | 'failed' | 'cancelled';
@@ -83,12 +84,13 @@ export interface TeamMember {
 
 export interface Manifest extends Routing {
   team?: { members: TeamMember[] };
-  office: { label: string; zones: Record<string, Place> };
+  office: { label: string; zones: Record<string, Place>; layout: OfficeLayout; navigation: OfficeNavigation };
   airlock: AssetSpec & { label: string; position: Position };
   cleanroom: {
     label: string;
     stocker: Place & { generic_position: Position; slots: { table: string; position: Position }[] };
     query_tool: Place;
+    operator_path: Position[];
     oht_path: Position[];
   };
   characters: Record<string, CharacterSpec>;

@@ -49,66 +49,68 @@ export function desk(parent: THREE.Group, width = 2.4, accent = metal) {
   }
 }
 
-export function consoleDesk(parent: THREE.Group, wide = false) {
-  desk(parent, wide ? 2.8 : 1.64, wide ? '#548a8b' : '#547b75');
-  const screenSize = wide ? 1.03 : 0.91;
-  for (const x of wide ? [-0.58, 0.58] : [0]) {
-    box(parent, ink, [0.12, 0.31, 0.16], [x, 1.19, -0.29]);
-    box(parent, ink, [screenSize + 0.13, 0.74, 0.12], [x, 1.68, -0.30]);
-    box(parent, '#234451', [screenSize, 0.64, 0.013], [x, 1.68, -0.23]);
-    for (let row = 0; row < 4; row++) {
-      const length = [0.51, 0.63, 0.45, 0.55][row];
-      box(parent, row === 0 ? '#58d9b7' : '#70a99a',
-        [length, 0.029, 0.012], [x - 0.33 + length / 2, 1.84 - row * 0.108, -0.22]);
-    }
-    box(parent, '#5e7782', [0.61, 0.035, 0.24], [x, 1.035, 0.27]);
+export function consoleDesk(parent: THREE.Group) {
+  box(parent, '#53665e', [1.16, 0.10, 0.86], [0, 0.07, 0]);
+  box(parent, '#937b61', [0.76, 0.98, 0.58], [0, 0.59, -0.06]);
+  box(parent, '#507c70', [0.80, 0.74, 0.08], [0, 0.67, 0.26]);
+  box(parent, '#d6bd92', [1.54, 0.10, 0.88], [0, 1.12, 0]);
+  const panel = at(parent, [0, 1.47, -0.12]);
+  panel.rotation.x = -0.18;
+  box(panel, ink, [1.35, 0.79, 0.11], [0, 0, 0]);
+  box(panel, '#254b52', [1.24, 0.69, 0.023], [0, 0, 0.066]);
+  box(panel, '#87baa6', [0.89, 0.05, 0.012], [-0.06, 0.20, 0.087]);
+  for (let i = 0; i < 3; i++) {
+    box(panel, '#d3c89d', [0.12, 0.11, 0.014], [-0.45, 0.037-i*0.13, 0.088]);
+    box(panel, '#75a6a2', [0.52-i*.07, 0.034, 0.014], [-0.03, 0.037-i*.13, 0.088]);
   }
 }
 
-export function teamDesk(parent: THREE.Group, accent: string, command = false) {
-  if (command) {
-    desk(parent, 3.65, '#46566c');
-    for (const x of [-1.54, 1.54]) {
-      box(parent, '#354650', [0.45, 0.80, 1.21], [x, 0.50, 0]);
-    }
-    box(parent, accent, [3.46, 0.09, 0.08], [0, 0.93, 0.64]);
-  } else desk(parent, 1.86, '#536878');
-  const width = command ? 1.27 : 0.82;
-  const screens = command ? [-0.87, 0.87] : [0];
-  for (const x of screens) {
-    box(parent, '#273e50', [0.12, 0.35, 0.18], [x, 1.20, -0.12]);
-    box(parent, '#263747', [width, 0.54, 0.11], [x, 1.49, -0.12]);
-    box(parent, '#264656', [width - 0.10, 0.44, 0.02], [x, 1.49, -0.052]);
-    box(parent, accent, [width * 0.56, 0.046, 0.025], [x - 0.08, 1.56, -0.033]);
-    box(parent, '#759b9c', [width * 0.43, 0.027, 0.025], [x - 0.12, 1.44, -0.033]);
-    box(parent, '#526878', [0.51, 0.035, 0.20], [x, 1.05, 0.36]);
-  }
-  const chair = at(parent, [-0.08, 0, 1.16]);
-  box(chair, '#43525c', [0.49, 0.11, 0.47], [0, 0.48, 0]);
-  box(chair, '#526477', [0.49, 0.46, 0.10], [0, 0.70, 0.23]);
-  box(chair, '#394a56', [0.11, 0.46, 0.11], [0, 0.24, 0]);
-  box(chair, '#526477', [0.48, 0.06, 0.43], [0, 0.06, 0]);
+// Shelves consist of fixed, opaque, identically lit boxes. Batch only those
+// parts; the pulled binder and the document papers keep their own transforms.
+function batchShelf(group: THREE.Group) {
+  group.updateWorldMatrix(true, true);
+  const local = group.matrixWorld.clone().invert();
+  const boxes: THREE.Mesh<THREE.BoxGeometry, THREE.MeshStandardMaterial>[] = [];
+  group.traverse(child => {
+    if (child instanceof THREE.Mesh) boxes.push(child);
+  });
+  const batch = new THREE.InstancedMesh(new THREE.BoxGeometry(), material('#ffffff'), boxes.length);
+  boxes.forEach((part, i) => {
+    const { width, height, depth } = part.geometry.parameters;
+    const matrix = local.clone().multiply(part.matrixWorld).scale(new THREE.Vector3(width, height, depth));
+    batch.setMatrixAt(i, matrix);
+    batch.setColorAt(i, part.material.color);
+    part.geometry.dispose();
+    part.material.dispose();
+  });
+  group.clear().add(batch);
 }
 
 function cabinet(parent: THREE.Group) {
-  box(parent, ink, [2.24, 2.2, 0.65], [0, 1.15, -0.02]);
+  box(parent, '#6c6655', [2.24, 2.2, 0.65], [0, 1.15, -0.02]);
+  box(parent, '#a88764', [2.45, 0.13, 0.82], [0, 2.31, 0.03]);
   for (const y of [0.16, 0.82, 1.49, 2.21]) box(parent, '#789495', [2.4, 0.085, 0.78], [0, y, 0.03]);
   for (const x of [-1.16, 1.16]) box(parent, '#426466', [0.07, 2.24, 0.78], [x, 1.13, 0.03]);
 }
 
 export function catalogShelf(parent: THREE.Group) {
-  cabinet(parent);
-  const binders: THREE.Group[] = [];
+  const fixed = at(parent, [0, 0, 0]);
+  cabinet(fixed);
+  const selected = new THREE.Group();
+  parent.add(selected);
   for (let shelf = 0; shelf < 3; shelf++) {
     for (let index = 0; index < 7; index++) {
-      const binder = at(parent, [-0.9 + index * 0.295, 0.425 + 0.67 * shelf, 0.061]);
+      const pull = shelf === 2 && index === 3;
+      const binder = pull ? selected : new THREE.Group();
+      if (!pull) fixed.add(binder);
+      binder.position.set(-0.9 + index * 0.295, 0.425 + 0.67 * shelf, 0.061);
       const height = 0.44 + (index % 3) * 0.043;
       box(binder, shelfColors[(index + shelf * 2) % shelfColors.length], [0.231, height, 0.56], [0, 0, 0]);
       box(binder, '#dbe6dc', [0.12, 0.135, 0.018], [0, 0.04, 0.29]);
       box(binder, '#a9c7b5', [0.06, 0.017, 0.021], [0, -0.10, 0.29]);
-      binders.push(binder);
     }
   }
+  batchShelf(fixed);
   const lineage = at(parent, [0, 2.59, 0.19]);
   const middle = new THREE.Vector3(0, 0.11, 0);
   for (const side of [-1, 1]) {
@@ -124,19 +126,21 @@ export function catalogShelf(parent: THREE.Group) {
     lineage.visible = active && isTable;
     node.material.color.set(stale ? '#f2b85e' : '#91ece1');
     node.material.emissive.set(stale ? '#ce7a26' : '#30ac95');
-    binders[17].position.z = 0.061 + (active ? 0.34 * progress : 0);
+    selected.position.z = 0.061 + (active ? 0.34 * progress : 0);
   };
 }
 
 export function libraryShelf(parent: THREE.Group) {
-  cabinet(parent);
+  const fixed = at(parent, [0, 0, 0]);
+  cabinet(fixed);
   for (const y of [0.39, 1.07, 1.76]) {
     for (let index = 0; index < 3; index++) {
       const x = -0.71 + index * 0.71;
-      box(parent, shelfColors[index + 2], [0.60, 0.34, 0.61], [x, y, 0.07]);
-      box(parent, '#d9d2ad', [0.32, 0.065, 0.02], [x, y + 0.021, 0.39]);
+      box(fixed, shelfColors[index + 2], [0.60, 0.34, 0.61], [x, y, 0.07]);
+      box(fixed, '#d9d2ad', [0.32, 0.065, 0.02], [x, y + 0.021, 0.39]);
     }
   }
+  batchShelf(fixed);
   const pins = at(parent, [0, 1.50, 0.48]);
   const papers = Array.from({ length: 3 }, (_, index) => {
     const paper = at(pins, [(index - 1) * 0.67, (index % 2) * 0.25, index * -0.01]);
@@ -156,7 +160,7 @@ export function libraryShelf(parent: THREE.Group) {
 }
 
 export function evidenceBoard(parent: THREE.Group) {
-  for (const x of [-1.105, 1.105]) box(parent, '#5c716d', [0.095, 2.08, 0.13], [x, 1.04, 0]);
+  for (const x of [-0.90, 0.90]) box(parent, '#53665f', [0.18, 0.92, 0.32], [x, 1.45, -0.13]);
   box(parent, '#5b7772', [2.46, 1.43, 0.13], [0, 1.49, 0]);
   box(parent, '#f5fae9', [2.32, 1.29, 0.025], [0, 1.49, 0.078]);
   box(parent, '#79a79a', [1.77, 0.07, 0.023], [0, 1.93, 0.10]);
@@ -195,11 +199,12 @@ export function packageModel(parent: THREE.Group) {
   const balls = layer('solder_ball', 0.04);
   const ballGeometry = new THREE.SphereGeometry(0.084, 9, 7);
   const ballMaterial = material('#a5aeb2');
+  const grid = new THREE.InstancedMesh(ballGeometry, ballMaterial, 35);
+  let instance = 0;
   for (let x = -3; x <= 3; x++) for (let z = -2; z <= 2; z++) {
-    const ball = new THREE.Mesh(ballGeometry, ballMaterial);
-    ball.position.set(x * 0.30, 0, z * 0.25);
-    balls.add(ball);
+    grid.setMatrixAt(instance++, new THREE.Matrix4().makeTranslation(x * 0.30, 0, z * 0.25));
   }
+  balls.add(grid);
   box(layer('substrate', 0.30), '#386a58', [2.05, 0.13, 1.41], [0, 0, 0]);
   box(layer('daf', 0.28), '#d5a966', [1.19, 0.045, 0.9], [0, 0, 0]);
   box(layer('die', 0.29), '#587894', [1.14, 0.106, 0.85], [0, 0, 0]);
