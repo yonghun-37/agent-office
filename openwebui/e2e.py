@@ -245,32 +245,30 @@ def verify_events(events, run_id, chat_id, scenario, answer):
         completed = [e for e in calls if e["status"] == "succeeded"]
         require(all(e.get("artifact") for e in completed), name + " artifact")
         route.append(completed[0]["seq"])
-    require(route == sorted(route), "도구 순서")
-    zones = {e["target_zone"] for e in parent if e["step_type"] == "handoff" and e["status"] == "succeeded"}
-    reports = [e for e in observed if e["role"] == "engineer" and e["step_type"] == "report"]
+    require(all(left < right for left, right in zip(route, route[1:])), "도구 순서")
+    require(all(e["run_id"] == run_id and e.get("role") == "analyst" and not e.get("parent_run_id")
+                and not e.get("target_zone") and e["step_type"] not in {"handoff", "report"}
+                and e.get("tool_kind") != "handoff" and e.get("tool_name") != "handoff_to_engineer"
+                for e in observed), "리더 단일 실행")
+    expected = "데이터 이상" if scenario == "stale_data" else "이상 확인"
+    verdict = next((e for e in parent if e["step_type"] == "answer" and e["status"] == "succeeded"), {})
+    artifact = verdict.get("artifact") or {}
+    require(verdict.get("stage") == 7 and artifact.get("kind") == "verdict" and artifact.get("title") == expected,
+            "최종 답변의 판정 도장")
+    require(verdict.get("summary") and len(artifact.get("items") or []) == 2, "판정 공개 근거")
+    require(expected in answer and any(line.strip().startswith("|") for line in answer.splitlines()), "채팅 판정과 근거표")
+    require(any(e.get("stage") == 6 and e["status"] == "succeeded" and
+                route[-1] < e["seq"] < verdict["seq"] for e in parent), "구조 연결 뒤 판정")
     if scenario == "stale_data":
-        require(not zones and not reports, "데이터 이상으로 공정 인계 생략")
-        require("데이터 이상" in answer, "데이터 이상 최종 판정")
-        require(any(e.get("artifact", {}).get("title") == "데이터 이상"
-                    for e in parent if e.get("artifact")), "데이터 이상 verdict artifact")
         require(any((e["artifact"].get("metrics") or {}).get("freshness_hours", 0) > 24
                     for e in parent_tools if e.get("artifact")), "상류 카탈로그 신선도")
         require(len({e["step_id"] for e in parent_tools
                      if e.get("tool_kind") == "sql" and e["status"] == "succeeded"}) >= 2, "원천 검증 SQL")
     else:
-        zone = {"bond_lift": "wire_bond", "mold_void": "mold",
-                "test_socket": "final_test", "daf_delam": "die_attach"}[scenario]
-        require(zone in zones and 1 <= len(zones) <= 2, "원인 공정 인계")
-        require({e["target_zone"] for e in reports} == zones, "인계 공정별 리포트")
-        require(any(e["target_zone"] == zone and e["status"] == "succeeded" for e in reports), "이상 확인 리포트")
-        for report in reports:
-            child = [e for e in observed if e["run_id"] == report["run_id"]]
-            require(report["summary"] and report["status"] in {"succeeded", "failed"}, "공개 리포트")
-            require({"sql", "rag"} <= {e.get("tool_kind") for e in child
-                                       if e["step_type"] == "tool" and e["status"] == "succeeded"},
-                    "엔지니어 공정 SQL 및 문서 조회")
-            require(any(e["step_type"] == "turn" and e["status"] == "succeeded" for e in child), "엔지니어 조사 완료")
-    print(f"{run_id} SSE 확인 · {scenario} · 이벤트 {len(observed)}건, 공정 리포트 {len(reports)}건")
+        process = {"bond_lift": "WIRE BOND", "mold_void": "MOLD",
+                   "test_socket": "FINAL TEST", "daf_delam": "DIE ATTACH"}[scenario]
+        require(process.lower() in artifact["items"][0].lower().replace("_", " "), "의심 공정 텍스트")
+    print(f"{run_id} SSE 확인 · {scenario} · {expected} · 이벤트 {len(observed)}건", flush=True)
 
 
 def main():
@@ -282,8 +280,8 @@ def main():
                         choices=("bond_lift", "mold_void", "test_socket", "daf_delam", "stale_data"),
                         help="Repeat to verify multiple dated scenarios (default: bond_lift).")
     args = parser.parse_args()
-    if args.temporary_collector and (urlsplit(args.collector_url).port or 80) < 8820:
-        parser.error("--temporary-collector는 8820 이상의 포트를 사용하세요.")
+    if args.temporary_collector and (urlsplit(args.collector_url).port or 80) < 8870:
+        parser.error("--temporary-collector는 8870 이상의 포트를 사용하세요.")
     url, key = webui_settings()
     if not key:
         print("Open WebUI E2E에는 OPENWEBUI_API_KEY가 필요합니다.", file=sys.stderr)

@@ -73,45 +73,6 @@ test('snapshot and reduced-motion projection restore open work without replaying
   assert.equal(queue.frames(20, true)[0].phase, 'report');
 });
 
-test('handoff tool and transfer share one assignment until the engineer reports', () => {
-  const state = new OfficeState(manifest);
-  state.apply(event(1, 'tool', 'handoff', 'started', { target_zone: 'mold' }));
-  const [first] = state.assignments('r');
-  state.apply(event(2, 'handoff', 'handoff', 'succeeded', { step_type: 'handoff', target_zone: 'mold' }));
-  state.apply(event(3, 'tool', 'handoff', 'succeeded', { target_zone: 'mold' }));
-  assert.deepEqual(state.assignments('r').map(({ id, status }) => [id, status]), [[first.id, 'progress']]);
-  state.apply(event(1, 'report', null, 'failed', {
-    role: 'engineer', target_zone: 'mold', run_id: 'child', parent_run_id: 'r',
-    step_type: 'report', summary: '정상 범위',
-  }));
-  const [task] = state.assignments('r');
-  assert.equal(task.status, 'done');
-  assert.equal(task.result.summary, '정상 범위');
-});
-
-test('transfer-first handoffs pair with later children and survive a final snapshot', () => {
-  const state = new OfficeState(manifest);
-  const handoff = (seq, id, status, fields) => event(seq, id, 'handoff', status, {
-    target_zone: 'mold', occurred_at: `2026-12-07T12:00:0${seq}Z`, ...fields,
-  });
-  const opening = handoff(1, 'handoff', 'started', { step_type: 'handoff' });
-  const tool = handoff(2, 'tool', 'started');
-  const transfer = handoff(3, 'handoff', 'succeeded', { step_type: 'handoff' });
-  const child = event(1, 'report', null, 'succeeded', {
-    role: 'engineer', target_zone: 'mold', run_id: 'child', parent_run_id: 'r',
-    step_type: 'report', summary: '편차 확인', occurred_at: '2026-12-07T12:00:04Z',
-  });
-  const end = handoff(5, 'tool', 'succeeded');
-  for (const update of [opening, tool, transfer, child, end]) state.apply(update);
-  assert.deepEqual(state.assignments('r').map(({ id, status, result }) => [id, status, result.summary]),
-    [['handoff', 'done', '편차 확인']]);
-  state.reset({ runs: [
-    { run_id: 'r', agent_id: 'agent', parallel_tools: false, steps: [transfer, end] },
-    { run_id: 'child', agent_id: 'agent', parallel_tools: false, steps: [child] },
-  ], recent: [] });
-  assert.equal(state.assignments('r')[0].status, 'done');
-});
-
 test('changing the displayed LOT restores history and animates only the matching new start', () => {
   const state = new OfficeState(manifest);
   state.apply(event(1, 'old', 'rag', 'succeeded'));
@@ -128,5 +89,5 @@ test('parent completion releases unfinished visual work without inventing a tool
   state.apply(event(1, 'a', 'catalog'));
   state.apply(event(2, 'handoff', 'handoff', 'succeeded', { step_type: 'handoff', target_zone: 'mold' }));
   state.apply(event(3, 'turn', null, 'succeeded', { step_type: 'turn' }));
-  assert.deepEqual(state.assignments('r').map(({ status }) => status), ['cancelled', 'done']);
+  assert.deepEqual(state.assignments('r').map(({ status }) => status), ['cancelled']);
 });

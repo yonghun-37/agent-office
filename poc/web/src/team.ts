@@ -19,20 +19,15 @@ export function memberRouter(manifest: Pick<Partial<Manifest>, 'team'>) {
   const configured = manifest.team?.members ?? [];
   const leader = configured.find((member) => member.id === 'leader') ?? defaultLeader;
   const members = [leader, ...configured.filter((member) => member.id !== leader.id)];
-  const engineers = new Map(members.filter((member) => member.target_zone)
-    .map((member) => [member.target_zone!, member]));
   const patterns = nameRouter(Object.fromEntries(members.flatMap((member) =>
     (member.tool_name_patterns ?? []).map((pattern) => [pattern, member.id]))));
   const ids = new Map(members.map((member) => [member.id, member]));
   return {
-    leader, members, engineers,
+    leader, members,
     resolve(event: StepEvent): TeamMember {
-      const engineer = event.target_zone && (event.step_type === 'handoff' || event.tool_kind === 'handoff' ||
-        event.tool_name === 'handoff_to_engineer' || event.role === 'engineer')
-        ? engineers.get(event.target_zone) : undefined;
       const byKind = members.find((member) => event.tool_kind && member.tool_kinds?.includes(event.tool_kind));
-      if (event.tool_kind === 'sql') return engineer ?? byKind ?? leader;
-      return engineer ?? (event.tool_name ? ids.get(patterns(event.tool_name) ?? '') : undefined) ?? byKind ?? leader;
+      if (event.tool_kind === 'sql') return byKind ?? leader;
+      return (event.tool_name ? ids.get(patterns(event.tool_name) ?? '') : undefined) ?? byKind ?? leader;
     },
   };
 }

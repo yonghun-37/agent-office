@@ -11,7 +11,6 @@ KST = timezone(timedelta(hours=9))
 TOOL_KINDS = {
     "glossary_lookup": "glossary", "catalog_search": "catalog", "catalog_table": "catalog",
     "clickhouse_query": "sql", "doc_search": "rag", "product_structure": "structure",
-    "handoff_to_engineer": "handoff",
 }
 PROCESSES = {
     "die_attach": dict(name="DIE ATTACH", table="die_attach_inspect", equipment="DA-06", metric="DAF_DELAM_PCT",
@@ -188,7 +187,7 @@ def _documents():
                          "section": section, "process": process,
                          "excerpt": f"{spec['equipment']} {scenario['term']} 기준. {excerpt}"})
     for index, (section, title, excerpt) in enumerate((
-        ("SOP", "FDC 적재 지연 대응", "스냅샷 원본 날짜와 적재 시각을 비교한다. 원천이 24시간 이상 지연된 집계는 공정 인계 근거에서 제외한다."),
+        ("SOP", "FDC 적재 지연 대응", "스냅샷 원본 날짜와 적재 시각을 비교한다. 원천이 24시간 이상 지연된 집계는 공정 이상 판정의 근거에서 제외한다."),
         ("과거 사고 보고서", "이전 경보 잔류", "일별 머티리얼라이즈드 뷰가 재집계되었으나 FDC 원천이 갱신되지 않아 과거 경보가 남았다."),
         ("SOP", "카탈로그 신선도 확인", "계보를 anomaly_mart, fdc_alarm_daily, fdc_trace_raw 순서로 추적해 마지막 적재와 기대 주기를 확인한다."),
         ("운영 매뉴얼", "원천 재적재 후 검증", "적재 감사의 날짜가 복구된 후 동일 SQL로 SPC와 경보를 다시 대조한다."),
@@ -521,18 +520,14 @@ def artifact_for(name, result, args):
         return make_artifact(kind, "문서 검색 근거", error=error,
                              items=[f"{doc['title']} · {doc['section']}" for doc in documents],
                              metrics={"score": documents[0]["score"]} if documents else None)
-    if kind == "structure":
-        component = result.get("component")
-        process = result.get("process")
-        items = [f"{result['name']} [{component}]", f"담당 공정 {PROCESSES[process]['name']}"] if process else []
-        return make_artifact(kind, "FBGA 제품 구조", items=items, error=error)
-    process = result.get("process") or args.get("process")
-    items = [PROCESSES[process]["name"]] if process in PROCESSES else []
-    return make_artifact(kind, "공정 조사 인계", items=items, error=error)
+    component = result.get("component")
+    process = result.get("process")
+    items = [f"{result['name']} [{component}]", f"담당 공정 {PROCESSES[process]['name']}"] if process else []
+    return make_artifact(kind, "FBGA 제품 구조", items=items, error=error)
 
 
 def tool_latency(kind, result):
     """Time in seconds for the synthetic operation, before the caller's speed multiplier."""
     if kind == "sql":
         return 1.9 + min(3.5, result.get("elapsed_ms", 0) / 400)
-    return {"glossary": 0.45, "catalog": 1.35, "rag": 1.8, "structure": 1.4, "handoff": 1.2}[kind]
+    return {"glossary": 0.45, "catalog": 1.35, "rag": 1.8, "structure": 1.4}[kind]

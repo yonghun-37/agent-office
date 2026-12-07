@@ -228,11 +228,9 @@ export function packageModel(parent: THREE.Group) {
   halo.rotation.set(-Math.PI / 2, 0, Math.PI / 4);
   halo.scale.set(1.63, 1.17, 1);
   stack.add(halo);
-  const point = new THREE.Vector3();
-  return (progress: number, items: string[], owner?: string | null) => {
+  return (progress: number, items: string[]) => {
     const primary = items.find((item) => Object.values(matches).some((pattern) => pattern.test(item)));
-    const fallback: Record<string, string> = { wire_bond: 'wire', mold: 'emc', die_attach: 'daf' };
-    const suspect = primary ? Object.keys(matches).find((id) => matches[id].test(primary)) : owner && fallback[owner];
+    const suspect = primary && Object.keys(matches).find((id) => matches[id].test(primary));
     socket.visible = suspect === 'test_socket' && progress > 0.1;
     dock.material.emissive.set(socket.visible ? '#f23b30' : '#000000');
     let offset = 0;
@@ -254,8 +252,5 @@ export function packageModel(parent: THREE.Group) {
       halo.position.copy(hit.position);
       halo.position.y += 0.05;
     }
-    if (socket.visible) return socket.getWorldPosition(point);
-    stack.updateWorldMatrix(true, true);
-    return hit?.getWorldPosition(point) ?? stack.getWorldPosition(point);
   };
 }

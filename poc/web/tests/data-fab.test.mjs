@@ -35,22 +35,14 @@ const event = (seq, run_id, step_id, fields) => ({
   step_type: 'tool', occurred_at: '2026-12-07T10:00:00Z', ...fields,
 });
 
-test('uses process desks for handoff and sends scoped SQL with the same engineer to the data fab', () => {
-  const state = new OfficeState(manifest);
-  for (const process of ['die_attach', 'wire_bond', 'mold', 'final_test']) {
-    const handoff = event(1, process, 'handoff', { step_type: 'handoff', target_zone: process });
-    state.apply(handoff);
-    const engineer = state.assignments(process)[0].member;
-    assert.equal(engineer.target_zone, process);
-    assert.ok(engineer.desk[0] < 0);
-    const child = { role: 'engineer', parent_run_id: process, target_zone: process };
-    state.apply(event(1, process + '-child', 'sql', { ...child, tool_kind: 'sql' }));
-    state.apply(event(2, process + '-child', 'sql', { status: 'succeeded', artifact: { kind: 'sql', title: '조회' } }));
-    const [task] = state.engineerQueries(process);
-    assert.equal(task.member, engineer);
-    assert.equal(task.zone, 'terminal');
-    assert.equal(task.status, 'done');
-    assert.equal(state.metrics(process).entries, 1);
+test('the office holds the five data-team seats with room between desks', () => {
+  const { office, team } = manifest;
+  assert.equal(office.engineering, undefined);
+  assert.deepEqual(team.members.map(({ id }) => id), ['leader', 'steward', 'query', 'research', 'structure']);
+  for (const [index, { desk: [x, , z] }] of team.members.entries()) {
+    for (const { desk: [otherX, , otherZ] } of team.members.slice(index + 1)) {
+      assert.ok(Math.hypot(x - otherX, z - otherZ) >= 5);
+    }
   }
 });
 
@@ -77,20 +69,6 @@ test('stocker holds reflect the latest catalog freshness for each LOT and table'
   assert.deepEqual([...state.staleTables('r')], ['fdc_trace_raw']);
   state.apply(sample(3, 'r', 'fdc_trace_raw', 2));
   assert.deepEqual([...state.staleTables('r')], []);
-});
-
-test('parallel scoped queries keep distinct identities when child runs reuse a step ID', () => {
-  const state = new OfficeState(manifest);
-  for (const zone of ['wire_bond', 'mold']) {
-    state.apply(event(1, zone, 'sql', { role: 'engineer', parent_run_id: 'parent',
-      target_zone: zone, tool_kind: 'sql' }));
-  }
-  const tasks = state.engineerQueries('parent');
-  assert.equal(new Set(tasks.map((task) => task.id)).size, 2);
-  assert.deepEqual(tasks.map((task) => task.member.target_zone), ['wire_bond', 'mold']);
-  assert.equal(state.metrics('parent').entries, 2);
-  state.apply(event(1, 'parent', 'turn', { step_type: 'turn', status: 'cancelled' }));
-  assert.deepEqual(state.engineerQueries('parent').map((task) => task.status), ['cancelled', 'cancelled']);
 });
 
 test('reconnect keeps a known opening but a cold late join never mistakes the closing label for a question', () => {

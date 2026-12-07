@@ -7,8 +7,7 @@
       "structure": {"label": "구조 분석 테이블", "position": [-3.5, 0, -2.7]},
       "board": {"label": "근거 보드", "position": [-3.2, 0, -7]}
     },
-    "label": "분석 사무실",
-    "engineering": {"label": "엔지니어링 구역", "position": [-12.2, 0, 6.7]}
+    "label": "분석 사무실"
   },
   "airlock": {"label": "에어샤워", "asset": "/assets/airlock.glb", "position": [0, 0, 2.7]},
   "cleanroom": {
@@ -46,7 +45,7 @@
       "anim": {"idle": "idle", "walk": "walk", "work": "work", "seated": "seated", "stand": "stand", "cheer": "cheer", "error": "error"}
     }
   },
-  "tool_kind_routing": {"glossary": "glossary", "catalog": "catalog", "sql": "terminal", "rag": "library", "structure": "structure", "handoff": "board"},
+  "tool_kind_routing": {"glossary": "glossary", "catalog": "catalog", "sql": "terminal", "rag": "library", "structure": "structure"},
   "tool_routing": {},
   "legacy_tool_routing": {
     "glossary_lookup": "glossary",
@@ -54,7 +53,6 @@
     "clickhouse_query": "terminal",
     "doc_search": "library",
     "product_structure": "structure",
-    "handoff_to_engineer": "board",
     "fdc_alarm_history": "terminal",
     "spc_ooc_query": "terminal",
     "mes_lot_history": "terminal",
@@ -72,13 +70,11 @@
     "user_input": "board",
     "tool": "catalog",
     "retrieval": "library",
-    "handoff": "board",
-    "report": "board",
     "verify": "board"
   },
   "team": {
     "members": [
-      {"id": "leader", "label": "리더", "color": "#2E6FD0", "badge": "리더", "desk": [-11.1, 0, -1.3]},
+      {"id": "leader", "label": "리더", "color": "#2E6FD0", "badge": "리더", "desk": [-12.0, 0, 0.3]},
       {
         "id": "steward",
         "label": "데이터 스튜어드",
@@ -93,7 +89,7 @@
         "label": "쿼리 엔지니어",
         "color": "#477E9D",
         "badge": "SQL",
-        "desk": [-16.4, 0, 1.8],
+        "desk": [-5.4, 0, 6.3],
         "tool_kinds": ["sql"],
         "tool_name_patterns": ["clickhouse_query", "fdc_alarm_history", "spc_ooc_query", "mes_lot_history", "mcp:fdc_*", "mcp:spc_ooc_*", "mcp:mes_*"]
       },
@@ -102,7 +98,7 @@
         "label": "문서 리서처",
         "color": "#A66F58",
         "badge": "문서",
-        "desk": [-6.0, 0, 1.5],
+        "desk": [-16.3, 0, 5.7],
         "tool_kinds": ["rag"],
         "tool_name_patterns": ["doc_search", "mcp:recipe_*", "recipe_lookup"]
       },
@@ -111,14 +107,10 @@
         "label": "구조 분석가",
         "color": "#816BAB",
         "badge": "구조",
-        "desk": [-10.1, 0, 2.4],
+        "desk": [-5.7, 0, 0.2],
         "tool_kinds": ["structure"],
         "tool_name_patterns": ["product_structure"]
-      },
-      {"id": "engineer:die_attach", "target_zone": "die_attach", "label": "다이 어태치 담당", "color": "#797695", "badge": "다이 어태치", "desk": [-19.7, 0, 6.7]},
-      {"id": "engineer:wire_bond", "target_zone": "wire_bond", "label": "와이어 본드 담당", "color": "#5C8597", "badge": "와이어 본드", "desk": [-14.7, 0, 6.7]},
-      {"id": "engineer:mold", "target_zone": "mold", "label": "몰드 담당", "color": "#93806E", "badge": "몰드", "desk": [-9.7, 0, 6.7]},
-      {"id": "engineer:final_test", "target_zone": "final_test", "label": "파이널 테스트 담당", "color": "#66897E", "badge": "파이널 테스트", "desk": [-4.7, 0, 6.7]}
+      }
     ]
   }
 }

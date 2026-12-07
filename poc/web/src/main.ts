@@ -1,9 +1,9 @@
 import './style.css';
 import { Cleanroom } from './scene';
-import { OfficeState, stageOf } from './state';
+import { OfficeState, isLegacyEvent, stageLabels, stageOf } from './state';
 import { isFinished } from './team';
 import type { Assignment } from './team';
-import type { AnalysisReport, Delta, Lot, Manifest, Snapshot, Status, StepEvent } from './types';
+import type { Delta, Lot, Manifest, Snapshot, Status, StepEvent } from './types';
 
 function element<T extends HTMLElement = HTMLElement>(id: string) {
   return document.getElementById(id) as T;
@@ -19,7 +19,6 @@ const mapMessage = element('map-message');
 const route = element('route-stages');
 const formatNumber = new Intl.NumberFormat('ko-KR');
 const timeFormat = new Intl.DateTimeFormat('ko-KR', { hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' });
-const stageLabels = ['질문 해석', '데이터 탐색', '조회', '맥락 확인', '구조 연결', '혐의 판단', '공정 인계', '보고'];
 const statusText: Record<Status, string> = {
   started: '시작', running: '진행', waiting: '대기', succeeded: '완료', failed: '실패', cancelled: '취소',
 };
@@ -87,14 +86,12 @@ function showRoute(state: OfficeState, lot: Lot | undefined, tasks: Assignment[]
     else row.removeAttribute('aria-current');
     if (!current && stamp.visits) completed++;
   }
-  element('route-progress').textContent = completed + ' / 8';
+  element('route-progress').textContent = completed + ' / ' + stageLabels.length;
 }
 
-function showVerdict(runId: string | undefined, evidence: StepEvent[], live: boolean) {
-  const verdict = evidence.find((event) => event.artifact?.kind === 'verdict' && event.status === 'succeeded');
+function showVerdict(runId: string | undefined, verdict: StepEvent | undefined, live: boolean) {
   const title = verdict?.artifact?.title;
-  const rationale = evidence.find((event) => event.artifact?.kind === 'verdict' && event.summary)?.summary
-    ?? verdict?.artifact?.items?.at(-1);
+  const rationale = verdict?.summary ?? verdict?.artifact?.items?.join(' · ');
   element('verdict-rationale').hidden = !rationale;
   element('verdict-rationale').textContent = rationale ? readable(rationale) : '';
   const host = element('verdict');
@@ -141,26 +138,17 @@ function evidenceDetails(event: StepEvent) {
 
 const evidenceKind: Record<string, string> = {
   sql: '조회', catalog: '카탈로그', glossary: '용어', rag: '문서', structure: '구조',
-  handoff: '인계', report: '공정 보고', verdict: '판정',
 };
-function showEvidence(events: StepEvent[], reports: AnalysisReport[], state: OfficeState) {
+function showEvidence(events: StepEvent[]) {
   const list = element('evidence-content');
   const previous = new Map([...list.children].map((el) => [(el as HTMLElement).dataset.key, el as HTMLLIElement]));
-  const rows = events.filter((event) => !!event.artifact && !['verdict', 'report'].includes(event.artifact.kind)
+  const rows = events.filter((event) => !!event.artifact && (event.artifact.kind !== 'verdict' || isLegacyEvent(event))
     && ['succeeded', 'failed'].includes(event.status))
     .map((event) => ({
       id: JSON.stringify([event.run_id, event.step_id]), title: readable(event.artifact!.title),
-      type: evidenceKind[event.artifact!.kind] ?? '근거', time: Date.parse(event.occurred_at),
+      type: isLegacyEvent(event) ? '이전 기록' : evidenceKind[event.artifact!.kind] ?? '근거', time: Date.parse(event.occurred_at),
       detail: () => evidenceDetails(event), signature: JSON.stringify(event),
     }));
-  for (const report of reports) {
-    if (rows.some((row) => row.id === report.id)) continue;
-    const name = state.team.members.find((member) => member.target_zone === report.zone)?.label ?? report.zone;
-    rows.push({ id: report.id, title: name + ' / ' + readable(report.title), type: '공정 보고',
-      time: report.time, detail: () => node('p', readable(report.summary ?? report.title), 'evidence-detail'),
-      signature: JSON.stringify(report) });
-  }
-  rows.sort((a, b) => b.time - a.time);
   for (const [index, item] of rows.entries()) {
     let row = previous.get(item.id);
     previous.delete(item.id);
@@ -187,17 +175,16 @@ function showEvidence(events: StepEvent[], reports: AnalysisReport[], state: Off
 function showEvents(state: OfficeState) {
   element('events').replaceChildren(...[...state.recent].reverse().map((event) => {
     const row = node('li');
-    const report = event.step_type === 'report' && ['succeeded', 'failed'].includes(event.status);
-    row.dataset.status = report ? 'report' : event.status;
+    row.dataset.status = event.status;
     const stamp = node('time', timeFormat.format(new Date(event.occurred_at)));
     stamp.dateTime = event.occurred_at;
     const source = event.parent_run_id ?? event.run_id;
     const name = event.artifact?.title ?? event.label ?? event.tool_name ?? statusText[event.status];
     const member = state.team.resolve(event);
     const title = node('strong', readable(name));
-    const agent = node('small', member.label);
+    const agent = node('small', isLegacyEvent(event) ? '이전 기록' : member.label);
     agent.title = source;
-    row.append(stamp, agent, title, node('span', report ? event.status === 'succeeded' ? '이상 확인' : '이상 없음' : statusText[event.status]));
+    row.append(stamp, agent, title, node('span', statusText[event.status]));
     return row;
   }));
   element('event-count').textContent = String(state.recent.length);
@@ -226,13 +213,10 @@ function showState(state: OfficeState, room: Cleanroom | undefined, live?: StepE
   const lot = state.displayLot();
   const runId = lot?.runId;
   const evidence = runId ? state.evidence(runId) : [];
-  const reports = state.reports().filter((report) => report.runId === runId);
   const tasks = state.assignments(runId);
-  const engineerTasks = state.engineerQueries(runId);
-  const engineers = state.engineers().filter((engineer) => engineer.parentRunId === runId);
-  room?.update(lot, tasks, state.leaderStep(runId), runId ? state.finding(runId) : undefined, engineers,
-    live, engineerTasks, state.staleTables(runId));
-  showTasks([...tasks, ...engineerTasks]);
+  room?.update(lot, tasks, state.leaderStep(runId), runId ? state.finding(runId) : undefined,
+    live, state.staleTables(runId));
+  showTasks(tasks);
   const question = state.question(runId);
   const lotState = lot?.active ? '조사 중' : lot?.complete ? '보고 완료' : '조사 종료';
   element('lot-id').textContent = runId ?? 'LOT 대기';
@@ -242,8 +226,8 @@ function showState(state: OfficeState, room: Cleanroom | undefined, live?: StepE
   element('scene-caption').textContent = !lot ? 'Open WebUI에서 질문하면 여기에서 진행 과정이 보입니다' :
     lot.active && focus ? readable(focus.summary ?? focus.label ?? lotState) : lotState;
   showRoute(state, lot, tasks);
-  showVerdict(runId, evidence, !!live);
-  showEvidence([...evidence, ...engineers.flatMap((engineer) => state.evidence(engineer.runId))], reports, state);
+  showVerdict(runId, state.verdict(runId), !!live);
+  showEvidence(evidence);
   showEvents(state);
   for (const [key, value] of Object.entries(state.metrics(runId))) element('metric-' + key).textContent = formatNumber.format(value);
 }

@@ -1,8 +1,8 @@
 # Agent Office 연결 가이드
 
-이상감지 분석의 기본 연동은 [Open WebUI 네이티브 설치 가이드](../../openwebui/README.md)를 따릅니다. Open WebUI에 커스텀 모델, Python 도구, 모델 전용 Filter를 등록하면 조회와 엔지니어 조사 및 답변이 Agent Office 이벤트를 보냅니다.
+이상감지 분석의 기본 연동은 [Open WebUI 네이티브 설치 가이드](../../openwebui/README.md)를 따릅니다. Open WebUI에 커스텀 모델, Python 도구, 모델 전용 Filter를 등록하면 조회, 근거 검토, 최종 답변을 Agent Office 이벤트로 보냅니다.
 
-아래는 별도의 사내 **OpenAI 호환 에이전트 서버**(tool·MCP 포함)가 실행을 소유하는 경우에 사용하는 SDK 연동입니다. 공정별 조사 위임 예제는 11장에 있습니다.
+아래는 별도의 사내 **OpenAI 호환 에이전트 서버**(tool·MCP 포함)가 실행을 소유하는 경우에 사용하는 SDK 연동입니다. 리더의 최종 판정 예제는 11장에 있습니다.
 
 ```
 [Open WebUI] ──chat/completions──▶ [사내 에이전트 서버] ──tool / MCP 호출
@@ -110,8 +110,7 @@ def make_run_id(headers) -> str:
 | 문서 검색·RAG·벡터 검색 | `retrieval` 또는 `tool` | 문서 라이브러리 | `tool_kind="rag"` |
 | 도구·MCP 호출 | `tool` | 담당자 배정과 작업 구역 또는 데이터 팹 조회 장비 | `tool_kind`, `tool_call_id`에 OpenAI `tool_call.id` |
 | 혐의 판단 및 근거 정리 | `thinking` | 근거 보드 | `stage=6`과 공개 `summary` |
-| 엔지니어에게 조사 위임 | `handoff` | 관제 데스크에서 사무실 공정 담당자에게 작업표 전달 | `tool_kind="handoff"`, `target_zone` |
-| 조사 결과·최종 답변 | `report` 또는 `answer` | 담당자 작업 전표 또는 근거 보드 | `stage=8`, 공개 `artifact` 또는 `summary` |
+| 최종 판정과 답변 | `thinking`, `answer` | 리더와 LOT 트래블러 | `stage=6`과 `stage=7`, 답변에 공개 판정과 요약 |
 | 사용자 입력·승인 대기 | `user_input` | 근거 보드 | `waiting` 이후 종료 상태 |
 
 실행 상태에는 `started`, `running`, `waiting`, `succeeded`, `failed`, `cancelled`를 쓸 수 있습니다. 처음에는 `turn`과 `tool`을 보내면 됩니다. 도구별 필드와 완성된 예제는 11장을 참고하세요.
@@ -237,9 +236,9 @@ async def stream_answer(run_id, turn_id, llm_stream):
 }
 ```
 
-`id`는 고유 값, `label`은 표시 이름, `badge`는 작업표의 짧은 표기, `color`는 강조색, `desk`는 `[x, y, z]` 좌표입니다. 명시적인 SQL은 항상 데이터 팹의 조회 장비로, 유효한 공정 인계는 해당 사무실 책상으로 갑니다. 그 외 작업 구역은 이름 라우팅(`tool_routing`), 종류(`tool_kind_routing`), 이전 도구명(`legacy_tool_routing`), 단계(`step_routing`) 순으로 결정합니다. 분석실의 경로 ID는 `glossary`, `catalog`, `library`, `structure`, `board`이며 데이터 팹 조회 장비는 `terminal`입니다.
+`id`는 고유 값, `label`은 표시 이름, `badge`는 작업표의 짧은 표기, `color`는 강조색, `desk`는 `[x, y, z]` 좌표입니다. 명시적인 SQL은 항상 데이터 팹의 조회 장비로 갑니다. 그 외 작업 구역은 이름 라우팅(`tool_routing`), 종류(`tool_kind_routing`), 이전 도구명(`legacy_tool_routing`), 단계(`step_routing`) 순으로 결정합니다. 분석실의 경로 ID는 `glossary`, `catalog`, `library`, `structure`, `board`이며 데이터 팹 조회 장비는 `terminal`입니다.
 
-리더 모델이 일반 도구 호출을 직접 실행합니다. 팀 위임은 그 호출의 시작과 결과를 배정 카드, 담당자 작업과 보고로 표현하는 시각화입니다. `handoff_to_engineer`는 공정 엔지니어 자식 실행을 호출합니다. `target_zone`과 같은 키를 가진 `team.members[]`의 사무실 책상에 인계가 도착합니다. 자식의 `tool_kind="sql"`은 같은 담당자가 가운을 입고 데이터 팹으로 이동하는 작업으로 표시합니다. 팀을 수정할 때는 매니페스트의 화면 설정을 편집합니다. 도구 이벤트는 기존 스키마로 전송합니다.
+리더 모델이 도구를 실행합니다. 화면에서는 호출의 시작과 결과를 배정 카드, 데이터 팀의 작업과 보고로 표현합니다. 쿼리 엔지니어는 SQL 실행 시 가운을 입고 데이터 팹으로 이동합니다. 팀 설정은 매니페스트에 있습니다.
 
 ## 7. 보안·운영 규칙
 
@@ -304,9 +303,8 @@ curl -N http://127.0.0.1:8000/stream
 | `sql` | 3 조회 | 데이터 팹 조회 장비 | `{"kind":"sql","title":"일별 OOC 집계","sql":"SELECT process, ooc_count FROM fab.anomaly_mart WHERE day = ?","metrics":{"rows":2,"rows_scanned":300,"ms":56}}` |
 | `rag` | 4 맥락 확인 | 문서 라이브러리 | `{"kind":"rag","title":"관련 변경 기록","items":["WB-03 캐필러리 교체 · 4M 변경 기록"],"metrics":{"score":0.89}}` |
 | `structure` | 5 구조 연결 | 구조 분석 테이블 | `{"kind":"structure","title":"FBGA 제품 구조","items":["Au/Cu 와이어 [wire]","담당 공정 WIRE BOND"]}` |
-| `handoff` | 7 공정 인계 | 사무실의 공정 담당 데스크 | `{"kind":"handoff","title":"공정 조사 인계","items":["WIRE BOND"]}` |
 
-`stage`가 없으면 화면이 표의 기본 단계를 적용합니다. 혐의 판단은 `thinking`에 6, 리포트와 답변은 `report` 또는 `answer`에 8을 사용합니다. 구조에서 담당 공정을 연결할 때는 이벤트의 `target_zone="wire_bond"`처럼 공정 ID를 보내고, `items[0]` 끝의 대괄호에 구성품 ID를 넣습니다. 지원하는 ID는 `substrate`, `daf`, `die`, `wire`, `emc`, `solder_ball`, `test_socket`입니다. 카탈로그 계보는 `←`와 `→` 방향이 붙은 FQN을 보내면 읽기 쉽습니다. `freshness_hours`가 24시간을 넘으면 화면에 지연 경고가 켜집니다.
+`stage`가 없으면 화면이 표의 기본 단계를 적용합니다. 판정은 `thinking`에 6, 보고는 `answer`에 7을 사용합니다. 구조 근거의 `items[0]` 끝에는 구성품 ID를 대괄호로 넣고, 해당 공정명은 별도 텍스트 항목에 넣습니다. 지원하는 ID는 `substrate`, `daf`, `die`, `wire`, `emc`, `solder_ball`, `test_socket`입니다. 카탈로그 계보는 `←`와 `→` 방향이 붙은 FQN을 보내면 읽기 쉽습니다. `freshness_hours`가 24시간을 넘으면 화면에 지연 경고가 켜집니다.
 
 아티팩트의 필수 필드는 문자열 `kind`와 `title`입니다. `items`는 최대 6개의 문자열입니다. `metrics`의 `rows`와 `rows_scanned`는 음수가 아닌 정수입니다. `ms`와 `freshness_hours`는 음수가 아닌 유한한 수, `score`는 유한한 수를 사용합니다. `sql`은 최대 300자, `error`는 최대 160자입니다. 전체 객체는 공백 없는 UTF-8 JSON 기준 2,048바이트 이하여야 합니다. SQL은 값과 주석을 제거한 조회 예시를 사용하고 오류는 공개 가능한 정규화 코드만 보냅니다.
 
@@ -347,35 +345,22 @@ async def run_query(office, run_id, turn_id, call, sql):
         return result
 ```
 
-카탈로그로 돌아가 열을 확인하면 조회 → 탐색 → 조회 순서가 작업표에 찍힙니다. 서로 이어지는 SQL 호출은 담당자의 연속된 데이터 팹 입실로 집계합니다. 공정 담당자의 범위 제한 조회도 집계에 포함합니다. 도구 인자가 고정된 활동은 `span(..., tool_kind="catalog", stage=2, artifact=...)`로 시작·종료를 전송할 수 있습니다. 실행 후 통계와 근거를 알게 되는 도구는 예제처럼 종료 시점에 넣습니다.
+카탈로그로 돌아가 열을 확인하면 조회 → 탐색 → 조회 순서가 작업표에 찍힙니다. 서로 이어지는 SQL 호출은 담당자의 연속된 데이터 팹 입실로 집계합니다. 도구 인자가 고정된 활동은 `span(..., tool_kind="catalog", stage=2, artifact=...)`로 시작·종료를 전송할 수 있습니다. 실행 후 통계와 근거를 알게 되는 도구는 예제처럼 종료 시점에 넣습니다.
 
-### 공정 인계와 판정
+### 리더 판정과 보고
 
-공정 ID는 `die_attach`, `wire_bond`, `mold`, `final_test`입니다. 모델의 공정 인자를 검증하고 아래 예제의 SQL과 문서 검색은 서버에서 배정된 공정의 테이블·행과 문서로 제한합니다. 반려된 모델 출력 재시도는 자식 실행의 독립 단계로 기록합니다.
-
-```python
-office.handoff(run_id, "wire_bond", artifact={
-    "kind": "handoff", "title": "공정 조사 인계", "items": ["WIRE BOND"],
-})
-engineer = office.child(run_id, "wire_bond")
-with engineer.span("turn", label="WIRE BOND 조사") as child_turn:
-    with engineer.span("tool", tool_kind="sql", parent_step_id=child_turn):
-        evidence = await query_wire_bond_scope()
-    report = await validate_process_report(evidence)
-    engineer.report(
-        "변경 이후 SPC 관리 상한 초과 3건",
-        confirmed=report.confirmed,
-        label="이상 확인" if report.confirmed else "이상 없음",
-        parent_step_id=child_turn,
-    )
-```
-
-자식에게는 `parent_run_id`, `role="engineer"`, `target_zone`이 붙습니다. 조사를 완료했으나 이상을 확인하지 못하면 `report`의 종료 상태를 `failed`로 보냅니다. 도구나 조사 실행 자체가 실패하면 해당 `tool`이나 자식 `turn`을 실패로 종료합니다.
-
-상류 적재 지연과 최신 실측으로 데이터 이상을 판정했다면 인계 없이 부모의 답변에 판정을 남깁니다. 보고가 끝나면 부모 `turn`을 종료합니다.
+리더는 SQL 실측, 최신 데이터 여부, 문서와 제품 구조를 함께 확인해 이상 확인, 이상 없음, 데이터 이상을 판정합니다. 공정명 또는 지연된 원천을 공개 텍스트에 기록합니다.
 
 ```python
-office.step(run_id, "answer", "succeeded", role="analyst", parent_step_id=turn_id,
-            stage=8, artifact={"kind": "verdict", "title": "데이터 이상", "items": ["fab.fdc_trace_raw"]})
-office.step(run_id, "turn", "succeeded", role="analyst", step_id=turn_id, stage=8)
+office.step(run_id, "thinking", "succeeded", role="analyst", parent_step_id=turn_id,
+            step_id="decision", stage=6, label="근거 검토 완료")
+answer_fields = {"role": "analyst", "parent_step_id": turn_id, "step_id": "answer", "stage": 7}
+office.step(run_id, "answer", "started", **answer_fields)
+office.step(run_id, "answer", "succeeded", **answer_fields,
+            summary="fab.fdc_trace_raw · 원천 적재 54시간 지연, 최신 SPC는 관리 한계 이내",
+            artifact={"kind": "verdict", "title": "데이터 이상",
+                      "items": ["fab.fdc_trace_raw", "최신 SPC는 관리 한계 이내"]})
+office.step(run_id, "turn", "succeeded", role="analyst", step_id=turn_id, stage=7)
 ```
+
+레거시 `handoff`, `report`, `role="engineer"` 또는 `parent_run_id`가 붙은 실행은 v1 호환성을 위해 수집합니다. 웹에서는 이벤트 로그와 공개 근거 목록에만 반영합니다. 기존 답변의 단계 8은 보고 단계 7로 표시합니다.

@@ -29,9 +29,13 @@ ANALYST_PROMPT = """당신은 가상 반도체 후공정 이상감지 분석가�
 3. clickhouse_query에 카탈로그의 suggested_sql을 그대로 넣으세요. UNKNOWN_IDENTIFIER 등 오류가 나면 catalog_table로 열과 테이블을 재확인한 뒤 올바른 SQL로 다시 조회하세요. 전수 스캔 경고는 날짜와 필요 열을 제한해 해결하세요. stale 팻말(상류 freshness_hours > 24)이 있으면 validation_sql도 그대로 실행해 비교하세요.
 4. doc_search에서 실제 SQL 결과의 핵심 불량 코드 또는 검증할 상류 테이블 이름을 검색하세요. top_k는 2입니다.
 5. product_structure에 주요 행의 failure_mode를 넣어 부품과 담당 공정을 확인하세요. 코드가 없으면 두 인자 없이 FBGA를 확인하세요.
-6. 상류 데이터가 24시간 이상 뒤처지고 최신 검증 조회와 다르면 판정은 ‘데이터 이상’입니다. 이 경우 handoff_to_engineer를 호출하지 마세요.
-7. 위 데이터 문제 없이 실측 이상이 확인되면 주요 공정에 handoff_to_engineer(process, finding)를 한 번 호출하고 결과를 기다리세요. process는 die_attach, wire_bond, mold, final_test 중 실제 SQL 또는 구조 결과의 공정 ID를 그대로 쓰세요. finding에는 짧게 가상 LOT, 설비, 수치와 근거를 넣으세요.
-8. 최종 답변은 한국어입니다. 도구에서 확인한 공정 또는 상류 테이블, 설비/LOT, 판정, 증거를 표 한 개로 요약하고 다음 조치를 최대 두 줄로 제시하세요. 제품과 설비를 구분하고 조사 실패를 ‘이상 없음’으로 표시하지 마세요. 가상 데이터임을 표시하세요."""
+6. 모든 근거를 직접 대조해 이상 확인, 이상 없음, 데이터 이상 중 하나를 판정하세요. 상류가 24시간 넘게 늦고 최신 검증 결과가 집계와 다르면 데이터 이상입니다. 유효한 실측이 관리 한계를 넘으면 이상 확인, 최신 실측이 정상 범위면 이상 없음입니다. 조회 실패만으로 이상 없음을 판정하지 마세요.
+7. 최종 한국어 답변은 반드시 아래 세 줄로 시작하세요. 각 값을 한 줄에 쓰고 판정 값은 세 가지 중 하나만 그대로 쓰세요. 확인된 가상 데이터만 적고 사용자 입력 원문을 반복하지 마세요.
+판정: 이상 확인
+의심 공정: WIRE BOND
+근거 요약: 가상 설비/LOT의 실측과 관리 한계 또는 상류 신선도를 180자 이내 한 문장으로 요약
+위 값은 형식 예시이므로 도구 근거에 맞게 바꾸세요. 데이터 이상은 의심 공정 줄에 지연 테이블을 쓰고 특정 공정이 없으면 '특정 공정 없음'을 쓰세요. 다음에 출처, 설비/LOT와 근거를 담은 마크다운 표 한 개와 다음 조치를 최대 두 줄로 적으세요. 제품과 설비를 구분하고 가상 데이터임을 표시하세요."""
+
 
 
 def read_dotenv(path):
@@ -184,7 +188,7 @@ def update_valves(api, plugin_path, overrides):
     return before
 
 
-def provision(api, hive_key):
+def provision(api, hive_key=None):
     if __package__:
         from .build_tool import is_current
     else:
@@ -201,12 +205,15 @@ def provision(api, hive_key):
         if current is not None:
             require_managed(current, resource_id)
 
-    current = api.json("/openai/config")
-    updated = connection_config(current, hive_key)
-    if updated != current:
-        saved = api.json("/openai/config/update", updated)
-        if saved != updated:
-            raise RuntimeError("저장된 OpenAI 연결 설정이 요청과 일치하지 않습니다.")
+    if hive_key is not None:
+        current = api.json("/openai/config")
+        updated = connection_config(current, hive_key)
+        if updated != current:
+            saved = api.json("/openai/config/update", updated)
+            if saved != updated:
+                raise RuntimeError("저장된 OpenAI 연결 설정이 요청과 일치하지 않습니다.")
+    elif not any(row["id"] == BASE_MODEL for row in api.json("/api/models").get("data", [])):
+        raise RuntimeError(f"기존 연결에서 기본 모델을 찾지 못했습니다 · {BASE_MODEL}")
     print(f"OpenAI 연결 확인 · {CONNECTION}")
 
     _save_plugin(api, "/api/v1/tools", TOOL_ID, tool, "후공정 이상감지 Tools",
@@ -215,10 +222,7 @@ def provision(api, hive_key):
                  "functions/agent_office_filter.py")
     if api.json(filter_path).get("is_global"):
         api.json(filter_path + "/toggle/global", {})
-    update_valves(api, tool_path, {
-        "COLLECTOR_URL": DEFAULT_COLLECTOR, "HIVE_BASE_URL": HIVE_URL, "HIVE_API_KEY": hive_key,
-        "ENGINEER_MODEL": HIVE_MODEL,
-    })
+    update_valves(api, tool_path, {"COLLECTOR_URL": DEFAULT_COLLECTOR})
     update_valves(api, filter_path, {"COLLECTOR_URL": DEFAULT_COLLECTOR})
     print(f"도구 및 필터 활성화 · {TOOL_ID}, {FILTER_ID}")
 
@@ -226,7 +230,7 @@ def provision(api, hive_key):
         "id": MODEL_ID, "name": "후공정 이상감지 분석 에이전트", "base_model_id": BASE_MODEL,
         "is_active": True,
         "params": {"system": ANALYST_PROMPT, "function_calling": "native", "max_tokens": 4096},
-        "meta": {MARKER: True, "description": "가상 후공정 용어·카탈로그·SQL·문서·제품 구조 분석 및 공정 조사",
+        "meta": {MARKER: True, "description": "가상 후공정 용어·카탈로그·SQL·문서·제품 구조 분석 및 근거 기반 판정",
                  "toolIds": [TOOL_ID], "filterIds": [FILTER_ID],
                  "capabilities": {"builtin_tools": False}},
     }
@@ -248,9 +252,12 @@ def provision(api, hive_key):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--dry-run", action="store_true", help="Print the provisioning plan without reading keys.")
+    parser.add_argument("--existing-connection", action="store_true",
+                        help="Reuse the existing base model and only write Agent Office Tool, Filter and model.")
     args = parser.parse_args()
     if args.dry_run:
-        print(f"연결 추가 또는 갱신 · {CONNECTION} / {HIVE_URL} / {HIVE_MODEL}")
+        connection_action = "기존 연결 사용" if args.existing_connection else "연결 추가 또는 갱신"
+        print(f"{connection_action} · {CONNECTION} / {HIVE_URL} / {HIVE_MODEL}")
         print(f"도구·필터 등록 및 활성화 · {TOOL_ID}, {FILTER_ID} / 수집기 {DEFAULT_COLLECTOR}")
         print(f"모델 등록 또는 갱신 · {MODEL_ID} / Native / 도구·필터 연결")
         return 0
@@ -259,7 +266,7 @@ def main():
         print("등록 대기 · 저장소 .env에 OPENWEBUI_API_KEY가 필요합니다.", file=sys.stderr)
         return 1
     try:
-        provision(Api(url, key), read_hive_key())
+        provision(Api(url, key), None if args.existing_connection else read_hive_key())
     except RuntimeError as error:
         print(error, file=sys.stderr)
         return 1

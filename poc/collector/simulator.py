@@ -24,9 +24,8 @@ _LABELS = {
     "glossary_lookup": "표준 용어 확인", "catalog_search": "카탈로그 검색",
     "catalog_table": "스키마와 계보 확인", "clickhouse_query": "ClickHouse 조회",
     "doc_search": "4M 및 문서 근거 검색", "product_structure": "FBGA 구성품 분석",
-    "handoff_to_engineer": "공정 조사 인계",
 }
-_STAGES = {"glossary": 1, "catalog": 2, "sql": 3, "rag": 4, "structure": 5, "handoff": 7}
+_STAGES = {"glossary": 1, "catalog": 2, "sql": 3, "rag": 4, "structure": 5}
 
 
 def post(url, payload):
@@ -136,131 +135,97 @@ def simulate_analysis(url, number, _seed, speed, scenario="auto", day=None):
     def pause(seconds):
         sleep(seconds / speed)
 
-    def sender(agent, scoped_run, role, *, target=None, parent_run=None):
-        def send(step_id, step_type, status, label, **fields):
-            event = {
-                "schema_version": 1, "event_id": uuid4().hex, "session_id": session_id,
-                "run_id": scoped_run, "step_id": step_id, "agent_id": agent, "role": role,
-                "step_type": step_type, "status": status, "label": label,
-                "occurred_at": datetime.now(timezone.utc).isoformat(),
-            }
-            if step_type != "turn":
-                event["parent_step_id"] = "turn"
-            if target:
-                event["target_zone"] = target
-                event["parent_run_id"] = parent_run
-            post(url, event | fields)
-        return send
+    def send(step_id, step_type, status, label, **fields):
+        event = {
+            "schema_version": 1, "event_id": uuid4().hex, "session_id": session_id,
+            "run_id": run_id, "step_id": step_id, "agent_id": f"analyst-{number}", "role": "analyst",
+            "step_type": step_type, "status": status, "label": label,
+            "occurred_at": datetime.now(timezone.utc).isoformat(),
+        }
+        if step_type != "turn":
+            event["parent_step_id"] = "turn"
+        post(url, event | fields)
 
-    def tool(send, name, args, *, hold=0, minimum=0, result=None):
+    def tool(name, args, *, hold=0, minimum=0):
         kind = TOOL_KINDS[name]
         step_id = uuid4().hex
         label = _LABELS[name]
         fields = dict(tool_kind=kind, stage=_STAGES[kind], tool_name=name, tool_call_id=step_id)
-        if kind == "handoff":
-            fields["target_zone"] = args["process"]
-        if result is None:
-            result = getattr(world, name)(**args)
+        result = getattr(world, name)(**args)
         artifact = artifact_for(name, result, args)
         opening_artifact = {"kind": artifact["kind"], "title": label}
         if artifact.get("sql"):
             opening_artifact["sql"] = artifact["sql"]
         send(step_id, "tool", "started", label, artifact=opening_artifact, **fields)
         pause(max(minimum, tool_latency(kind, result)))
-        if kind == "structure" and result.get("process"):
-            fields["target_zone"] = result["process"]
         status = "failed" if result.get("error") else "succeeded"
         send(step_id, "tool", status, artifact["title"], artifact=artifact, **fields)
         if hold:
             pause(hold)
         return result
 
-    analyst = sender(f"analyst-{number}", run_id, "analyst")
     pause(0.4 + (number - 1) * 3)
     print(f"{run_id} · {case['id']} · {world.day}", flush=True)
-    analyst("turn", "turn", "started", "후공정 이상감지 이력 분석", stage=1)
+    send("turn", "turn", "started", "후공정 이상감지 이력 분석", stage=1)
     pause(1.8)
-    tool(analyst, "glossary_lookup", {"term": case["term"]}, minimum=2.8, hold=2.1)
-    tool(analyst, "catalog_search", {"query": "이상감지 집계 SPC FDC"}, minimum=2.6, hold=1.9)
-    mart = tool(analyst, "catalog_table", {"fqn": "fab.anomaly_mart"}, minimum=2.6, hold=2.7)
+    tool("glossary_lookup", {"term": case["term"]}, minimum=2.8, hold=2.1)
+    tool("catalog_search", {"query": "이상감지 집계 SPC FDC"}, minimum=2.6, hold=1.9)
+    mart = tool("catalog_table", {"fqn": "fab.anomaly_mart"}, minimum=2.6, hold=2.7)
 
     if case["process"]:
         # The first SELECT uses an obsolete column alias. The next catalog visit
         # supplies the authoritative schema before resubmitting a corrected SELECT.
         obsolete = f"SELECT process, alarm_total FROM fab.anomaly_mart WHERE day = '{world.day}'"
-        tool(analyst, "clickhouse_query", {"sql": obsolete}, minimum=6.4, hold=0.8)
-        mart = tool(analyst, "catalog_table", {"fqn": "fab.anomaly_mart"}, hold=0.8)
-    candidates = tool(analyst, "clickhouse_query", {"sql": mart["suggested_sql"]}, minimum=6.4, hold=2)
+        tool("clickhouse_query", {"sql": obsolete}, minimum=6.4, hold=0.8)
+        mart = tool("catalog_table", {"fqn": "fab.anomaly_mart"}, hold=0.8)
+    candidates = tool("clickhouse_query", {"sql": mart["suggested_sql"]}, minimum=6.4, hold=2)
     if case["id"] == "bond_lift":
-        tool(analyst, "clickhouse_query", {"sql": "SELECT equipment_id, signal FROM fab.fdc_trace_raw LIMIT 20"}, hold=1.2)
-        tool(analyst, "clickhouse_query",
+        tool("clickhouse_query", {"sql": "SELECT equipment_id, signal FROM fab.fdc_trace_raw LIMIT 20"}, hold=1.2)
+        tool("clickhouse_query",
              {"sql": "SELECT * FROM fab.mes_lot_hist WHERE lot_id = 'SYN-LOT-NOT-FOUND'"}, hold=1.7)
+    fresh_rows = []
     if not case["process"]:
-        tool(analyst, "catalog_table", {"fqn": "fab.fdc_alarm_daily"}, hold=3.4)
-        tool(analyst, "catalog_table", {"fqn": "fab.fdc_trace_raw"}, hold=5)
-        tool(analyst, "catalog_table", {"fqn": "fab.spc_measure"}, hold=2)
-        tool(analyst, "clickhouse_query", {"sql": mart["validation_sql"]}, minimum=6.4, hold=2)
-        tool(analyst, "clickhouse_query",
+        tool("catalog_table", {"fqn": "fab.fdc_alarm_daily"}, hold=3.4)
+        tool("catalog_table", {"fqn": "fab.fdc_trace_raw"}, hold=5)
+        tool("catalog_table", {"fqn": "fab.spc_measure"}, hold=2)
+        fresh_rows = tool("clickhouse_query", {"sql": mart["validation_sql"]}, minimum=6.4, hold=2)["rows"]
+        tool("clickhouse_query",
              {"sql": f"SELECT table_fqn, source_day, loaded_at, state FROM fab.ingest_audit WHERE day = '{world.day}'"},
              hold=2)
 
     query = f"{case['term']} {case['suspect']}" if case["process"] else "FDC 적재 지연 카탈로그 신선도"
     structure_focus = {"failure_mode": candidates["rows"][0]["failure_mode"]} if case["process"] else {}
-    # Independent lookups overlap so both specialists can be seen at work.
-    with ThreadPoolExecutor(max_workers=2) as pool:
-        documents = pool.submit(tool, analyst, "doc_search", {"query": query, "top_k": 4}, minimum=5.0)
-        pause(0.26)
-        structure = pool.submit(tool, analyst, "product_structure", structure_focus, minimum=5.0)
-        documents.result()
-        structure.result()
+    tool("doc_search", {"query": query, "top_k": 4}, minimum=5.0)
+    structure = tool("product_structure", structure_focus, minimum=5.0)
     pause(2.1)
 
-    title = PROCESSES[case["process"]]["name"] if case["process"] else case["verdict"]
-    analyst("decision", "thinking", "succeeded", "의심 공정 판단", stage=6,
-            summary=f"{title} · {case['cause']}")
+    measurements = candidates["rows"]
+    exceeded = [row for row in measurements if row["value"] > row["ucl"]]
+    stale = any(item["freshness_hours"] > 24 for item in mart["upstreams"])
+    if stale and measurements and fresh_rows and all(row["value"] <= row["ucl"] for row in fresh_rows):
+        verdict = "데이터 이상"
+        subject = "fab.fdc_trace_raw"
+        summary = f"{case['cause']}. 최신 SPC는 관리 한계 이내."
+    elif exceeded:
+        verdict = "이상 확인"
+        row = exceeded[0]
+        subject = PROCESSES[structure.get("process") or row["process"]]["name"]
+        summary = (f"{row['equipment_id']} · {row['lot_id']} · {row['value']:g}% / "
+                   f"상한 {row['ucl']:g}%. {case['cause']}.")
+    else:
+        verdict = "이상 없음"
+        subject = "특정 공정 없음"
+        summary = "확인한 측정값이 SPC 관리 한계 이내."
+    send("decision", "thinking", "started", "조회·문서·구조 근거 대조", stage=6)
     pause(3.2)
+    send("decision", "thinking", "succeeded", "근거 검토 완료", stage=6, summary=subject)
 
-    def investigate(candidate):
-        process = candidate["process"]
-        spec = PROCESSES[process]
-        engineer = sender(f"eng-{process}", f"{run_id}-{process}-{uuid4().hex[:8]}",
-                          "engineer", target=process, parent_run=run_id)
-        handoff_id = uuid4().hex
-        artifact = make_artifact("handoff", "LOT 공정 조사 요청", items=[spec["name"], candidate["lot_id"]])
-        handoff = dict(tool_kind="handoff", stage=7, target_zone=process, artifact=artifact)
-        analyst(handoff_id, "handoff", "started", "LOT 공정 조사 요청", **handoff)
-        tool(analyst, "handoff_to_engineer", {"process": process}, result={"process": process}, minimum=2.4)
-        analyst(handoff_id, "handoff", "succeeded", "공정 엔지니어에게 인계", **handoff)
-        engineer("turn", "turn", "started", f"{spec['name']} 공정 조사", stage=7)
-        table = tool(engineer, "catalog_table", {"fqn": f"fab.{spec['table']}", "process": process})
-        # Keep parallel scoped queries visible while the engineers share the air shower and load port.
-        evidence = tool(engineer, "clickhouse_query", {"sql": table["suggested_sql"], "process": process},
-                        minimum=6.6, hold=0.7)
-        tool(engineer, "doc_search", {"query": f"{candidate['term']} 단발 센서 경보", "top_k": 3, "process": process})
-        peak = max(row["value"] for row in evidence["rows"])
-        confirmed = peak > spec["ucl"]
-        verdict = "이상 확인" if confirmed else "이상 없음"
-        cause = case["cause"] if confirmed else "단발 센서 경보 후 정상. SPC 관리 한계 이내"
-        summary = f"{spec['equipment']} · {candidate['lot_id']} · {peak:g}% / 상한 {spec['ucl']:g}%. {cause}."
-        report_artifact = make_artifact("report", verdict, items=[spec["name"], summary])
-        engineer("report", "report", "succeeded" if confirmed else "failed", verdict, stage=8,
-                 summary=summary, artifact=report_artifact)
-        engineer("turn", "turn", "succeeded", "공정 조사 완료", stage=8)
-        return spec["name"], verdict
-
-    results = []
-    if case["process"]:
-        suspects = candidates["rows"][:2]
-        with ThreadPoolExecutor(max_workers=len(suspects)) as pool:
-            results = list(pool.map(investigate, suspects))
-
-    evidence = [f"{process} · {verdict}" for process, verdict in results] or [case["suspect"]]
-    report = make_artifact("verdict", case["verdict"], items=[*evidence, case["cause"]])
-    analyst("answer", "answer", "started", "근거표와 최종 판정 정리", stage=8)
-    pause(4.2 if case["process"] else 8)
-    analyst("answer", "answer", "succeeded", case["verdict"], stage=8, summary=case["cause"], artifact=report)
-    analyst("turn", "turn", "succeeded", "답변 전달", stage=8, artifact=report)
-    print(f"{run_id} · {case['verdict']} · 답변 전달", flush=True)
+    artifact = make_artifact("verdict", verdict, items=[subject, summary])
+    send("answer", "answer", "started", "근거표와 최종 판정 정리", stage=7)
+    pause(4.2)
+    send("answer", "answer", "succeeded", verdict, stage=7, summary=f"{subject} · {summary}", artifact=artifact)
+    send("turn", "turn", "succeeded", "답변 전달", stage=7)
+    print(f"{run_id} · {verdict} · 답변 전달", flush=True)
 
 
 def main():

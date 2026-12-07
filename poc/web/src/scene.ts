@@ -3,7 +3,7 @@ import { Airlock, AnalystPassage, phaseLabel } from './airlock';
 import { MapLabels } from './labels';
 import type { MapLabel } from './labels';
 import { Asset, box, teamCharacter } from './models';
-import { at, catalogShelf, consoleDesk, evidenceBoard, indicator, libraryShelf, line, moveLine, packageModel, teamDesk } from './office-props';
+import { at, catalogShelf, consoleDesk, evidenceBoard, indicator, libraryShelf, packageModel, teamDesk } from './office-props';
 import { FloorCamera } from './camera';
 import { DataFab, sign } from './fab';
 import { tableFor } from './data-tables';
@@ -103,7 +103,6 @@ export class Cleanroom {
   private board: ReturnType<typeof evidenceBoard>;
   private pin: THREE.Vector3;
   private package: ReturnType<typeof packageModel>;
-  private beam: ReturnType<typeof line>;
   private packageProgress = 0;
   private activeRun?: string;
   private lot?: Lot;
@@ -111,7 +110,6 @@ export class Cleanroom {
   private finding?: StepEvent;
   private delivery = 0;
   private pins: string[] = [];
-  private jobs = new Map<string, Lot>();
   private flights = new Map<string, FlyingCard>();
   private previous = performance.now();
   private compact = false;
@@ -166,8 +164,6 @@ export class Cleanroom {
     this.labels.add(manifest.airlock.label, this.airlock.root.position.clone().add(new THREE.Vector3(0, 0.24, 1.69)));
     this.sqlCard = article('sql-feedback');
     this.labels.overlay(this.sqlCard, this.terminal.group.position.clone().add(new THREE.Vector3(0, 3.10, 0)));
-    this.beam = line(this.scene, new THREE.Vector3(0, 1, 0), new THREE.Vector3(1, 1, 0), '#ff7561', 0.052);
-    this.beam.material.opacity = 0.82;
 
     this.scene.traverse((node) => {
       if (!(node instanceof THREE.Mesh) || !(node.material instanceof THREE.MeshStandardMaterial)) return;
@@ -194,8 +190,6 @@ export class Cleanroom {
     for (let z = -9; z <= 10; z += 2) edges.push(-22.08, 0.004, z, 14.12, 0.004, z);
     floor.add(new THREE.LineSegments(new THREE.BufferGeometry().setAttribute('position',
       new THREE.Float32BufferAttribute(edges, 3)), new THREE.LineBasicMaterial({ color: '#657278', transparent: true, opacity: 0.18 })));
-    box(floor, '#c6b7a2', [21.75, 0.035, 4.13], [-11.07, 0.014, 7.08]);
-    box(floor, '#f7f4e9', [21.55, 0.032, 3.92], [-11.07, 0.042, 7.08]);
     box(floor, '#c5d1d4', [14.05, 0.72, 0.20], [7.02, 0.35, -9.16]);
     box(floor, '#c8bca9', [22.18, 0.72, 0.20], [-11.07, 0.35, -9.16]);
     const airZ = this.manifest.airlock.position[2];
@@ -223,8 +217,7 @@ export class Cleanroom {
       group.rotation.x = -Math.PI / 2 + 0.40;
       sign(group, width, 0.80, 0, 0, 0, '', '#47575a', title);
     };
-    section(this.manifest.office.label, -17.2, 4.65, 5.4);
-    section(this.manifest.office.engineering.label, this.manifest.office.engineering.position[0], 9.5, 5.8);
+    section(this.manifest.office.label, -12.0, 9.0, 6.0);
     section(this.manifest.cleanroom.label, 5.8, 8.30, 5.3);
   }
 
@@ -239,8 +232,8 @@ export class Cleanroom {
     asset.object.rotation.y = Math.PI * 0.86;
     this.scene.add(asset.object);
     const ring = indicator(asset.object, member.color, 0.53, 0.50);
-    const deskLabel = this.labels.add(member.target_zone ? member.label : command ? '관제 데스크' : `${member.badge} 데스크`,
-      base.position.clone().add(new THREE.Vector3(-0.10, 0.10, member.target_zone ? 2.04 : 0.76)));
+    const deskLabel = this.labels.add(command ? '관제 데스크' : `${member.badge} 데스크`,
+      base.position.clone().add(new THREE.Vector3(-0.10, 0.10, 0.76)));
     const label = this.labels.add(member.label, asset.object.position, 1.98, 0.48);
     label.color = member.color;
     const feedback = article('member-feedback');
@@ -260,8 +253,7 @@ export class Cleanroom {
   }
 
   update(lot: Lot | undefined, tasks: Assignment[], leaderStep: StepEvent | undefined,
-    finding: StepEvent | undefined, engineers: Lot[], live?: StepEvent,
-    engineerQueries: Assignment[] = [], staleTables: Set<string> = new Set()) {
+    finding: StepEvent | undefined, live: StepEvent | undefined, staleTables: Set<string>) {
     const now = performance.now();
     const changed = lot?.runId !== this.activeRun;
     this.activeRun = lot?.runId;
@@ -302,7 +294,7 @@ export class Cleanroom {
     }
     this.fab.hold(staleTables);
     this.viewport.dataset.holds = [...staleTables].join(',');
-    for (const task of settled ? [] : [...tasks.filter((task) => task.zone === 'terminal'), ...engineerQueries]) {
+    for (const task of settled ? [] : tasks.filter((task) => task.zone === 'terminal')) {
       let job = this.sqlJobs.find((entry) => entry.task.id === task.id);
       if (task.status === 'cancelled') {
         this.sqlSeen.add(task.id);
@@ -327,9 +319,6 @@ export class Cleanroom {
         job.table = tableFor(task.event.artifact ?? task.result.artifact, this.fab.tableNames) ?? job.table;
       }
     }
-    this.jobs = new Map(engineers.filter((job) => job.active && job.parentRunId === lot?.runId)
-      .map((job) => [job.focus?.target_zone ?? job.zone, job]));
-
   }
 
   private workPoint(zone: string) {
@@ -429,7 +418,7 @@ export class Cleanroom {
     const actor = this.passageActor;
     const active = Boolean(job && actor === this.actors.get(job.task.member.id) && !this.sqlExit);
     if (actor) {
-      const focus = actor.member.target_zone ? this.jobs.get(actor.member.target_zone) : this.lot;
+      const focus = this.lot;
       const keepInside = active || (!job && !this.sqlExit && focus?.active === true && focus.zone === 'terminal');
       this.passage.update(actor.home, keepInside, !!job && isFinished(job.task), time, dt, reduced, active);
       if (!keepInside && this.passage.phase === 'office') {
@@ -507,10 +496,10 @@ export class Cleanroom {
       }
       actor.ring.visible = Boolean(frame) || isLeader;
       const away = !isHere || actor.asset.object.position.distanceToSquared(actor.home) > 1;
-      actor.deskLabel.visible = actor.member.target_zone ? true : away;
+      actor.deskLabel.visible = away;
       const detailed = !this.compact || this.view.zoom > 1.35;
       actor.deskLabel.visible &&= detailed || !!frame;
-      actor.label.visible = isHere && (!actor.member.target_zone || away) && (detailed || isLeader || !!frame);
+      actor.label.visible = isHere && (detailed || isLeader || !!frame);
       actor.overlay.element.hidden = true;
       if (frame?.phase === 'report' && reporting.length > 1 && !isLeader) {
         const result = frame.task.result;
@@ -521,13 +510,6 @@ export class Cleanroom {
           brief(result.artifact?.title ?? result.label ?? '작업 보고', 37),
           detail ? brief(detail, 42) : undefined,
           frame.task.status === 'failed' ? 'error' : '');
-      }
-      if (actor.member.target_zone && frame?.phase === 'work') {
-        actor.overlay.anchor.copy(actor.home).addScaledVector(up, 2.38);
-        const job = this.jobs.get(actor.member.target_zone);
-        if (actor !== this.passageActor)
-          card(actor.overlay.element, actor.member.label, job?.focus?.label ?? '인계 접수');
-        continue;
       }
       if (frame?.phase !== 'work') continue;
       if (isSql) {
@@ -590,14 +572,7 @@ export class Cleanroom {
     const structure = byZone.get('structure') ?? recentReport.get('structure');
     this.packageProgress = THREE.MathUtils.lerp(this.packageProgress, Number(Boolean(structure)),
       reduced ? 1 : Math.min(1, dt * 5));
-    const target = structure?.event.target_zone;
-    const source = this.package(this.packageProgress, structure?.event.artifact?.items ?? [], target);
-    const receiver = target ? [...this.actors.values()].find((actor) => actor.member.target_zone === target) : undefined;
-    this.beam.visible = Boolean(receiver && this.packageProgress > 0.5);
-    if (this.beam.visible && receiver) moveLine(this.beam, source,
-      receiver.deck.clone().add(new THREE.Vector3(-0.22, 1.18, 0)));
-    this.viewport.dataset.handoff = frames.filter(({ task, phase }) =>
-      task.member.target_zone && phase !== 'report').map(({ task }) => task.member.target_zone).join(',');
+    this.package(this.packageProgress, structure?.event.artifact?.items ?? []);
     const focus = this.passageActor ? this.passage.root.position :
       this.actors.get((dispatch.at(-1) ?? work.at(-1) ?? reporting.at(-1))?.task.member.id ?? '')?.asset.object.position;
     this.view.update(dt, focus ?? (this.lot?.active ? leader.home : undefined));

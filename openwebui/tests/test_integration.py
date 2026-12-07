@@ -1,6 +1,6 @@
 import importlib
 import unittest
-from unittest.mock import AsyncMock, patch
+from unittest.mock import patch
 
 
 def toolkit():
@@ -22,6 +22,7 @@ class GeneratedToolTests(unittest.IsolatedAsyncioTestCase):
     def test_tool_matches_world_and_template(self):
         from openwebui import build_tool
 
+        self.assertFalse(hasattr(toolkit().Tools, "handoff_to_engineer"))
         self.assertTrue(build_tool.is_current(), "Run python3 openwebui/build_tool.py")
 
     async def test_glossary_uses_shared_world_and_emits_kinds(self):
@@ -37,62 +38,6 @@ class GeneratedToolTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([event[0] for event in events], [("tool", "started"), ("tool", "succeeded")])
         self.assertEqual({event[1]["tool_kind"] for event in events}, {"glossary"})
         self.assertEqual(events[-1][1]["artifact"]["kind"], "glossary")
-
-
-class EngineerReportTests(unittest.IsolatedAsyncioTestCase):
-    async def test_strict_json_retries_and_records_each_attempt(self):
-        module = toolkit()
-        tools = module.Tools()
-        office = module.OfficeRun(tools.valves, {}, "wire_bond")
-        responses = iter([
-            {"content": "앞뒤 마크다운도 거절해야 합니다.```"},
-            {"content": '{"verdict":"이상 확인","title":" ","summary":"invalid"}'},
-            {"content": '{"verdict":"이상 확인","title":"본드 리프트","summary":"관리 상한 초과 확인"}'},
-        ])
-        events = []
-        with patch.object(tools, "_engineer_complete", new=AsyncMock(side_effect=lambda *a, **k: next(responses))) as completion:
-            with patch.object(office, "step", side_effect=lambda *args, **fields: events.append((args, fields))):
-                result = await tools._validated_report([], office, None)
-        self.assertEqual(completion.await_count, 3)
-        self.assertEqual(result.verdict, "이상 확인")
-        self.assertEqual([event[0][1] for event in events], ["started", "failed", "started", "succeeded"])
-        self.assertEqual(len({event[1]["step_id"] for event in events}), 2)
-
-    async def test_invalid_json_exhausts_budget(self):
-        module = toolkit()
-        tools = module.Tools()
-        office = module.OfficeRun(tools.valves, {}, "wire_bond")
-        with patch.object(tools, "_engineer_complete", new=AsyncMock(return_value={"content": "{}"})) as completion:
-            with self.assertRaisesRegex(RuntimeError, "유효한 엔지니어 리포트"):
-                await tools._validated_report([], office, None)
-        self.assertEqual(completion.await_count, 3)
-
-    async def test_handoff_publishes_synthetic_evidence_instead_of_generated_report_text(self):
-        module = toolkit()
-        tools = module.Tools()
-        tools.valves = module.Tools.Valves(HIVE_API_KEY="fixture", TOOL_LATENCY_SCALE=0)
-        report = module.EngineerReport(
-            verdict="이상 확인", title="비공개 조사 제목", summary="비공개 조사 본문",
-        )
-        events = []
-        with patch.object(tools, "_engineer_complete", new=AsyncMock(return_value={})):
-            with patch.object(tools, "_validated_report", new=AsyncMock(return_value=report)):
-                with patch.object(module.OfficeRun, "step", side_effect=lambda *args, **fields: events.append((args, fields))):
-                    result = await tools.handoff_to_engineer(
-                        "wire_bond", "조사 요청", __metadata__={"agent_office_day": "2026-12-05"},
-                    )
-        self.assertEqual(result["summary"], report.summary)
-        public_report = next(fields for args, fields in events if args[0] == "report")
-        self.assertIn("WB-03", public_report["summary"])
-        self.assertNotIn("비공개", str(public_report))
-
-    async def test_bad_hive_credentials_return_error_report(self):
-        module = toolkit()
-        tools = module.Tools()
-        tools.valves = module.Tools.Valves(ENABLE_OFFICE_EVENTS=False, TOOL_LATENCY_SCALE=0)
-        report = await tools.handoff_to_engineer("wire_bond", "근거를 확인해 주세요.")
-        self.assertEqual(report["verdict"], "조사 실패")
-        self.assertIn("error", report)
 
 
 class ProvisionTests(unittest.TestCase):
@@ -133,5 +78,36 @@ class FilterTests(unittest.IsolatedAsyncioTestCase):
         await filter_plugin.outlet(body, metadata)
         await filter_plugin.outlet(body, metadata)
         self.assertEqual(events, [('turn', 'started', 1), ('thinking', 'running', 1),
-                                  ('thinking', 'succeeded', 1), ('answer', 'started', 8),
-                                  ('answer', 'succeeded', 8), ('turn', 'succeeded', 8)])
+                                  ('thinking', 'succeeded', 1), ('thinking', 'succeeded', 6), ('answer', 'started', 7),
+                                  ('answer', 'succeeded', 7), ('turn', 'succeeded', 7)])
+
+    async def test_outlet_emits_only_the_declared_verdict_and_summary(self):
+        filters = importlib.import_module('openwebui.functions.agent_office_filter')
+        for verdict in ("이상 확인", "이상 없음", "데이터 이상"):
+            with self.subTest(verdict=verdict):
+                plugin = filters.Filter()
+                events = []
+                plugin._step = lambda metadata, step, status, label, **fields: events.append((step, status, fields))
+                metadata = {}
+                await plugin.inlet({}, metadata)
+                await plugin.outlet({"messages": [{"role": "assistant", "content":
+                    f"<details>판정: 이상 없음</details>\n**판정:** {verdict}\n"
+                    "의심 공정: WIRE BOND\n근거 요약: 최신 SPC와 대조했다.\n\n| 추가 근거 |"
+                }]}, metadata)
+                step = next(fields for kind, status, fields in events if (kind, status) == ("answer", "succeeded"))
+                self.assertEqual(step["stage"], 7)
+                self.assertEqual(step["artifact"], {"kind": "verdict", "title": verdict,
+                                                    "items": ["WIRE BOND", "최신 SPC와 대조했다."]})
+                self.assertEqual(step["summary"], "WIRE BOND · 최신 SPC와 대조했다.")
+
+    async def test_reasoning_and_evidence_table_alone_do_not_stamp_a_verdict(self):
+        filters = importlib.import_module('openwebui.functions.agent_office_filter')
+        plugin = filters.Filter()
+        events = []
+        plugin._step = lambda metadata, step, status, label, **fields: events.append(fields)
+        metadata = {}
+        await plugin.inlet({}, metadata)
+        await plugin.outlet({"messages": [{"role": "assistant", "content":
+            "<details>\n판정: 이상 없음\n</details>\n| 과거 판정 | 이상 확인 |"
+        }]}, metadata)
+        self.assertFalse(any(fields.get("artifact") for fields in events))

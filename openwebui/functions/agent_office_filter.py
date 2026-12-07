@@ -1,7 +1,7 @@
 """
 title: Agent Office 이상감지 이벤트
 id: agent_office_filter
-version: 1.1.0
+version: 1.2.0
 requirements:
 """
 
@@ -84,6 +84,25 @@ def requested_day(messages):
     return datetime.now(timezone(timedelta(hours=9))).date().isoformat()
 
 
+def public_verdict(content):
+    if not isinstance(content, str):
+        return {}
+    # Open WebUI may store reasoning in collapsed details before the visible report.
+    visible = re.sub(r"<details\b[^>]*>.*?</details>", "", content, flags=re.IGNORECASE | re.DOTALL)
+    fields = {}
+    for line in visible.splitlines():
+        line = line.strip().lstrip("-# ").replace("**", "").replace("`", "")
+        key, sep, value = line.partition(":")
+        if sep and key.strip() in {"판정", "의심 공정", "근거 요약"}:
+            fields.setdefault(key.strip(), " ".join(value.split()))
+    title = fields.get("판정")
+    if title not in {"이상 확인", "이상 없음", "데이터 이상"}:
+        return {}
+    items = [fields[key][:limit] for key, limit in (("의심 공정", 65), ("근거 요약", 200)) if fields.get(key)]
+    return {"artifact": {"kind": "verdict", "title": title, "items": items},
+            "summary": " · ".join(items) or None}
+
+
 class Filter:
     class Valves(BaseModel):
         COLLECTOR_URL: str = "http://127.0.0.1:8790"
@@ -116,27 +135,29 @@ class Filter:
         state["done"] = True
         if state.get("thinking") and not state.get("thinking_done"):
             self._step(metadata, "thinking", status, "질문 해석", stage=1)
-        evidence = metadata.get("agent_office_stale_upstream")
-        data_issue = status == "succeeded" and evidence and "데이터 이상" in answer_text
-        if data_issue:
-            self._step(metadata, "thinking", "succeeded", "상류 데이터 신선도 판정", stage=6,
-                       step_id="data-verdict")
-        if state.get("answer") or status == "succeeded":
-            if not state.get("answer"):
-                self._step(metadata, "answer", "started", "분석 리포트 취합", stage=8)
-            verdict = {"artifact": {"kind": "verdict", "title": "데이터 이상", "items": [evidence]}} if data_issue else {}
-            self._step(metadata, "answer", status, "분석 리포트 취합", stage=8, **verdict)
         if status == "succeeded":
-            self._step(metadata, "turn", status, "답변 전달", stage=8)
+            self._start_answer(metadata, state)
+        if state.get("answer"):
+            verdict = public_verdict(answer_text) if status == "succeeded" else {}
+            label = verdict.get("artifact", {}).get("title", "분석 결과 보고")
+            self._step(metadata, "answer", status, label, stage=7, **verdict)
+        if status == "succeeded":
+            self._step(metadata, "turn", status, "답변 전달", stage=7)
         else:
             self._step(metadata, "turn", status, "분석 종료")
+
+    def _start_answer(self, metadata, state):
+        if state.get("answer"):
+            return
+        state["answer"] = True
+        self._step(metadata, "thinking", "succeeded", "근거 검토", stage=6, step_id="verdict-review")
+        self._step(metadata, "answer", "started", "근거표와 최종 판정 정리", stage=7)
 
     async def inlet(self, body, __metadata__=None):
         metadata = {} if __metadata__ is None else __metadata__
         office_identity(metadata)
         metadata["agent_office_filter_state"] = {}
         metadata["agent_office_day"] = requested_day(body.get("messages") or [])
-        metadata.pop("agent_office_stale_upstream", None)
         self._step(metadata, "turn", "started", "후공정 이상감지 이력 분석", stage=1)
         task = asyncio.current_task()
         if task:
@@ -175,8 +196,7 @@ class Filter:
             if state.get("thinking"):
                 state["thinking_done"] = True
                 self._step(metadata, "thinking", "succeeded", "질문 해석", stage=1)
-            state["answer"] = True
-            self._step(metadata, "answer", "started", "분석 리포트 취합", stage=8)
+            self._start_answer(metadata, state)
         return event
 
     async def outlet(self, body, __metadata__=None):
