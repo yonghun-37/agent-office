@@ -1,5 +1,6 @@
 import { tableFor } from './data-tables.ts';
 import { isLegacyEvent, stageLabels, stageOf } from './state.ts';
+import { isToolCall } from './team.ts';
 import type { memberRouter } from './team';
 import type { Artifact, Snapshot, StepEvent, TeamMember } from './types';
 
@@ -136,7 +137,25 @@ function toolMessages(event: StepEvent, team: Team, tables: readonly string[], p
   // Sparse status updates retain identity, but never inherit a prior outcome.
   const source = { ...event, tool_kind: event.tool_kind ?? previous?.tool_kind, tool_name: event.tool_name ?? previous?.tool_name ?? null };
   const member = team.resolve(source);
-  const kind = specialty(source);
+  const station = team.stationFor(source);
+  const chatKind = station?.chat_kind && team.stationFor(source, false)?.chat_kind;
+  if (station && !chatKind) {
+    const subject = source.tool_name ? `${station.label} · ${source.tool_name}` : station.label;
+    if (event.status === 'started') {
+      const ask = member.id === team.leader.id ? undefined : message(event, 'assignment', team.leader,
+        `${member.label}님, ${station.label}에서 ‘${event.label ?? source.tool_name ?? '도구 실행'}’ 작업을 맡아 주세요.`);
+      return [...(ask ? [ask] : []), message(event, 'work', member, `${subject} 작업을 시작할게요.`, ask?.id)];
+    }
+    if (event.status === 'succeeded') {
+      const detail = publicResult(event);
+      return [message(event, 'reply', member,
+        `${subject} 작업을 마쳤어요.${detail ? ' ' + detail : ''}`, assignment)];
+    }
+    if (event.status === 'running') return [message(event, 'work', member, `${subject} 작업을 진행하고 있어요.`, assignment)];
+    return [message(event, event.status === 'failed' ? 'error' : event.status,
+      member, stateNotice(event, subject), assignment)];
+  }
+  const kind = chatKind ?? specialty(source);
   const subject = completed[kind];
   if (event.status === 'started') {
     const retry = previous?.status === 'failed' || /재시도|재조회|다시 (?:시도|조회)/.test(event.label ?? '');
@@ -212,7 +231,8 @@ function conversationTurn(events: StepEvent[], team: Team, tables: readonly stri
   if (!open) messages.push(message(events[0], 'context', system, '질문 원문을 수신하지 못했어요.'));
   for (const event of events) {
     const previous = steps.get(event.step_id);
-    steps.set(event.step_id, { ...event, tool_kind: event.tool_kind ?? previous?.tool_kind, tool_name: event.tool_name ?? previous?.tool_name ?? null });
+    const step = { ...event, tool_kind: event.tool_kind ?? previous?.tool_kind, tool_name: event.tool_name ?? previous?.tool_name ?? null };
+    steps.set(event.step_id, step);
     if (event.step_type === 'turn') {
       closed = terminal(event);
       if (event === open) messages.push(message(event, 'question', questioner, event.label!));
@@ -228,7 +248,7 @@ function conversationTurn(events: StepEvent[], team: Team, tables: readonly stri
       }
       continue;
     }
-    if (event.step_type === 'tool') {
+    if (event.step_type === 'tool' || isToolCall(step)) {
       const rows = toolMessages(event, team, tables, previous, assignments.get(event.step_id));
       const assigned = rows.find(row => row.kind === 'assignment');
       if (assigned) assignments.set(event.step_id, assigned.id);
@@ -257,7 +277,7 @@ function conversationTurn(events: StepEvent[], team: Team, tables: readonly stri
   if (!closed) {
     for (const step of steps.values()) {
       if (step.step_type === 'turn' || !['running', 'started'].includes(step.status)) continue;
-      const member = step.step_type === 'tool' ? team.resolve(step) : team.leader;
+      const member = isToolCall(step) ? team.resolve(step) : team.leader;
       typing.push({ memberId: member.id, speaker: member.label, runId: step.run_id });
     }
   }

@@ -291,3 +291,29 @@ button.bubble:hover, .message.selected .bubble { border-color: #5e7d91; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
 }
+
+#map-message.manifest-error {
+  inset: 12px 12px auto;
+  margin: 0;
+  max-height: calc(100% - 24px);
+  overflow: auto;
+  white-space: pre-wrap;
+  text-align: left;
+  border: 1px solid #bf493d;
+  background: #fff0ea;
+  color: #802f24;
+}
+.layout-debug { pointer-events: none; z-index: 2; }
+.layout-debug-legend {
+  position: absolute;
+  z-index: 3;
+  top: 10px;
+  left: 10px;
+  max-width: calc(100% - 20px);
+  padding: 6px 9px;
+  pointer-events: none;
+  background: #102732ef;
+  color: #edf9fb;
+  font: 12px/1.5 ui-monospace, monospace;
+}
+.layout-debug-legend output { display: block; color: #33eddb; }

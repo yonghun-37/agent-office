@@ -12,6 +12,7 @@
   },
   "dependencies": {
     "@fontsource/ibm-plex-sans-kr": "5.3.1",
+    "ajv": "8.17.1",
     "three": "0.179.1"
   },
   "devDependencies": {

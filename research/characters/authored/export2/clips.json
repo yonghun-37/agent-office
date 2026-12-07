@@ -1,0 +1,277 @@
+{
+  "fps": 24,
+  "clips": [
+    {
+      "name": "idle",
+      "label": "대기",
+      "frames": 72,
+      "loop": true,
+      "representative": 0.25,
+      "duration": 3.0
+    },
+    {
+      "name": "idle_look_around",
+      "label": "둘러보기",
+      "frames": 96,
+      "loop": true,
+      "representative": 0.27,
+      "duration": 4.0
+    },
+    {
+      "name": "idle_stretch",
+      "label": "기지개",
+      "frames": 84,
+      "loop": false,
+      "representative": 0.56,
+      "duration": 3.5
+    },
+    {
+      "name": "walk",
+      "label": "걷기",
+      "frames": 26,
+      "loop": true,
+      "representative": 0.05,
+      "duration": 1.0833333333333333
+    },
+    {
+      "name": "walk_fast",
+      "label": "빠르게 걷기",
+      "frames": 22,
+      "loop": true,
+      "representative": 0.08,
+      "duration": 0.9166666666666666
+    },
+    {
+      "name": "run",
+      "label": "달리기",
+      "frames": 18,
+      "loop": true,
+      "representative": 0.21,
+      "duration": 0.75
+    },
+    {
+      "name": "sit_down",
+      "label": "의자에 앉기",
+      "frames": 32,
+      "loop": false,
+      "representative": 0.57,
+      "duration": 1.3333333333333333
+    },
+    {
+      "name": "sit_idle",
+      "label": "앉아서 대기",
+      "frames": 72,
+      "loop": true,
+      "representative": 0.25,
+      "duration": 3.0
+    },
+    {
+      "name": "stand_up",
+      "label": "일어서기",
+      "frames": 28,
+      "loop": false,
+      "representative": 0.55,
+      "duration": 1.1666666666666667
+    },
+    {
+      "name": "typing",
+      "label": "타이핑",
+      "frames": 32,
+      "loop": true,
+      "representative": 0.21,
+      "duration": 1.3333333333333333
+    },
+    {
+      "name": "typing_fast",
+      "label": "빠른 타이핑",
+      "frames": 24,
+      "loop": true,
+      "representative": 0.33,
+      "duration": 1.0
+    },
+    {
+      "name": "mouse_click",
+      "label": "마우스 클릭",
+      "frames": 30,
+      "loop": false,
+      "representative": 0.5,
+      "duration": 1.25
+    },
+    {
+      "name": "read_screen",
+      "label": "화면 읽기",
+      "frames": 80,
+      "loop": true,
+      "representative": 0.55,
+      "duration": 3.3333333333333335
+    },
+    {
+      "name": "think",
+      "label": "생각하기",
+      "frames": 64,
+      "loop": true,
+      "representative": 0.42,
+      "duration": 2.6666666666666665
+    },
+    {
+      "name": "talk",
+      "label": "말하기",
+      "frames": 54,
+      "loop": true,
+      "representative": 0.27,
+      "duration": 2.25
+    },
+    {
+      "name": "talk_listen",
+      "label": "경청하기",
+      "frames": 68,
+      "loop": true,
+      "representative": 0.38,
+      "duration": 2.8333333333333335
+    },
+    {
+      "name": "nod_yes",
+      "label": "끄덕이기",
+      "frames": 30,
+      "loop": false,
+      "representative": 0.29,
+      "duration": 1.25
+    },
+    {
+      "name": "shake_no",
+      "label": "고개 젓기",
+      "frames": 32,
+      "loop": false,
+      "representative": 0.3,
+      "duration": 1.3333333333333333
+    },
+    {
+      "name": "wave",
+      "label": "손 흔들기",
+      "frames": 50,
+      "loop": false,
+      "representative": 0.44,
+      "duration": 2.0833333333333335
+    },
+    {
+      "name": "point",
+      "label": "가리키기",
+      "frames": 42,
+      "loop": false,
+      "representative": 0.55,
+      "duration": 1.75
+    },
+    {
+      "name": "present",
+      "label": "발표하기",
+      "frames": 68,
+      "loop": false,
+      "representative": 0.54,
+      "duration": 2.8333333333333335
+    },
+    {
+      "name": "cheer",
+      "label": "환호",
+      "frames": 52,
+      "loop": false,
+      "representative": 0.53,
+      "duration": 2.1666666666666665
+    },
+    {
+      "name": "celebrate_jump",
+      "label": "축하 점프",
+      "frames": 36,
+      "loop": false,
+      "representative": 0.47,
+      "duration": 1.5
+    },
+    {
+      "name": "sad",
+      "label": "낙담",
+      "frames": 72,
+      "loop": false,
+      "representative": 0.68,
+      "duration": 3.0
+    },
+    {
+      "name": "error_shock",
+      "label": "깜짝 놀람",
+      "frames": 37,
+      "loop": false,
+      "representative": 0.36,
+      "duration": 1.5416666666666667
+    },
+    {
+      "name": "facepalm",
+      "label": "이마 짚기",
+      "frames": 63,
+      "loop": false,
+      "representative": 0.54,
+      "duration": 2.625
+    },
+    {
+      "name": "coffee_drink",
+      "label": "커피 마시기",
+      "frames": 72,
+      "loop": false,
+      "representative": 0.55,
+      "duration": 3.0
+    },
+    {
+      "name": "carry_box",
+      "label": "운반함 들기",
+      "frames": 64,
+      "loop": true,
+      "representative": 0.3,
+      "duration": 2.6666666666666665
+    },
+    {
+      "name": "push_cart",
+      "label": "카트 밀기",
+      "frames": 34,
+      "loop": true,
+      "representative": 0.16,
+      "duration": 1.4166666666666667
+    },
+    {
+      "name": "scan_badge",
+      "label": "출입증 태그",
+      "frames": 50,
+      "loop": false,
+      "representative": 0.57,
+      "duration": 2.0833333333333335
+    },
+    {
+      "name": "air_shower_spin",
+      "label": "에어샤워 회전",
+      "frames": 96,
+      "loop": false,
+      "representative": 0.47,
+      "duration": 4.0
+    },
+    {
+      "name": "gown_up",
+      "label": "방진복 착용",
+      "frames": 64,
+      "loop": false,
+      "representative": 0.57,
+      "duration": 2.6666666666666665
+    },
+    {
+      "name": "wait_tap_foot",
+      "label": "발로 박자 맞추기",
+      "frames": 50,
+      "loop": true,
+      "representative": 0.35,
+      "duration": 2.0833333333333335
+    },
+    {
+      "name": "sleep_doze",
+      "label": "꾸벅꾸벅 졸기",
+      "frames": 144,
+      "loop": true,
+      "representative": 0.58,
+      "duration": 6.0
+    }
+  ]
+}

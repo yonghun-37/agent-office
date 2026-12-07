@@ -8,7 +8,7 @@ node_modules/
 poc/web/dist/
 poc/.tools/
 
-# Raw downloaded asset packs (rebuild via tools/assets; see poc/README.md)
+# Optional upstream archive cache. Build inputs live in poc/assets/sources/.
 poc/assets-src/
 
 # Codex run logs

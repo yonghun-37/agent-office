@@ -1,13 +1,16 @@
-import { defineConfig } from 'vite';
+import { defineConfig, loadEnv } from 'vite';
 
-const collector = 'http://127.0.0.1:8000';
+export default defineConfig(({ mode }) => {
+  const env = loadEnv(mode, '.', 'AGENT_OFFICE_DEV_');
+  const collector = env.AGENT_OFFICE_DEV_COLLECTOR_URL ?? 'http://127.0.0.1:8000';
 
-export default defineConfig({
-  server: {
-    proxy: {
-      '/stream': collector,
-      '/events': collector,
-      '/healthz': collector,
+  return {
+    server: {
+      proxy: {
+        '/stream': collector,
+        '/events': collector,
+        '/healthz': collector,
+      },
     },
-  },
+  };
 });

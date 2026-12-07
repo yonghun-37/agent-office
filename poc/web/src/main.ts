@@ -5,8 +5,9 @@ import { ChatView, element, node, timeFormat } from './chat-view';
 import { Cleanroom } from './scene';
 import { OfficeState, stageLabels, stageOf } from './state';
 import { isFinished } from './team';
+import { ManifestError, validateManifest } from './manifest';
 import type { Assignment } from './team';
-import type { Delta, Lot, Manifest, Snapshot, StepEvent } from './types';
+import type { Delta, Lot, Snapshot, StepEvent } from './types';
 
 const viewport = element('viewport');
 const mapMessage = element('map-message');
@@ -82,9 +83,17 @@ function showEvents(events: StepEvent[]) {
 }
 
 async function start() {
-  const response = await fetch('./manifest.json');
-  if (!response.ok) throw new Error('현장 설정을 불러오지 못했습니다.');
-  const manifest: Manifest = await response.json();
+  async function loadConfig(path: string) {
+    const response = await fetch(path);
+    if (!response.ok) throw new ManifestError([`${path} HTTP ${response.status}`]);
+    try {
+      return await response.json();
+    } catch {
+      throw new ManifestError([`${path} JSON을 읽을 수 없습니다.`]);
+    }
+  }
+  const [config, schema] = await Promise.all([loadConfig('./manifest.json'), loadConfig('./manifest.schema.json')]);
+  const manifest = validateManifest(config, schema);
   const state = new OfficeState(manifest);
   const history = new ChatHistory();
   const tables = manifest.cleanroom.stocker.slots.map(slot => slot.table);
@@ -157,6 +166,8 @@ async function start() {
 
 void start().catch((error: unknown) => {
   setConnection('retry', '연결 실패');
-  mapMessage.textContent = '현장 지도를 불러오지 못했습니다.';
+  mapMessage.textContent = import.meta.env.DEV && error instanceof ManifestError ?
+    error.message : '현장 지도를 불러오지 못했습니다.';
+  if (import.meta.env.DEV && error instanceof ManifestError) mapMessage.classList.add('manifest-error');
   console.error(error);
 });

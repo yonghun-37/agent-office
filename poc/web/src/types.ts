@@ -1,4 +1,5 @@
 import type { OfficeLayout, OfficeNavigation } from './office-layout';
+import type { PropSpec } from './props/catalog';
 export type StepType = 'turn' | 'thinking' | 'retrieval' | 'tool' | 'answer' | 'verify' |
   'user_input' | 'handoff' | 'report';
 export type Status = 'started' | 'running' | 'waiting' | 'succeeded' | 'failed' | 'cancelled';
@@ -66,7 +67,7 @@ export interface CharacterSpec extends AssetSpec {
 }
 
 export interface Routing {
-  tool_routing: Record<string, string>;
+  tool_routing?: Record<string, string>;
   legacy_tool_routing?: Record<string, string>;
   tool_kind_routing?: Partial<Record<ToolKind, string>>;
   step_routing: Partial<Record<StepType, string>>;
@@ -78,20 +79,40 @@ export interface TeamMember {
   color: string;
   badge: string;
   desk: Position;
+  desk_prop?: PropSpec;
+  character?: string;
   tool_kinds?: string[];
   tool_name_patterns?: string[];
 }
 
+export interface Station {
+  id: string;
+  label: string;
+  tool_kinds: string[];
+  tool_name_patterns: string[];
+  member: string;
+  zone: string;
+  prop: PropSpec;
+  position?: Position;
+  yaw?: number;
+  spot: string | Position;
+  requires_cleanroom: boolean;
+  chat_kind?: Exclude<ToolKind, 'handoff'>;
+}
+
 export interface Manifest extends Routing {
+  stations: Station[];
+  default_station: string;
   team?: { members: TeamMember[] };
   office: { label: string; zones: Record<string, Place>; layout: OfficeLayout; navigation: OfficeNavigation };
   airlock: AssetSpec & { label: string; position: Position };
   cleanroom: {
     label: string;
-    stocker: Place & { generic_position: Position; slots: { table: string; position: Position }[] };
+    stocker: Place & { prop: PropSpec; generic_position: Position; slots: { table: string; position: Position }[] };
     query_tool: Place;
     operator_path: Position[];
     oht_path: Position[];
+    oht_prop: PropSpec;
   };
   characters: Record<string, CharacterSpec>;
   roles?: { analyst?: Routing };
@@ -100,6 +121,7 @@ export interface Manifest extends Routing {
 interface Place {
   label: string;
   position: Position;
+  prop?: PropSpec;
 }
 
 export interface Lot {

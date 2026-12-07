@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
@@ -10,7 +9,6 @@ import { ALL_EXTENSIONS } from '@gltf-transform/extensions';
 import {
   copyToDocument, dedup, dequantize, flatten, getBounds, join as joinMeshes, meshopt, prune, textureCompress, unpartition,
 } from '@gltf-transform/functions';
-import { unzipSync } from 'fflate';
 import { MeshoptDecoder, MeshoptEncoder } from 'meshoptimizer';
 import sharp from 'sharp';
 import { BoxGeometry, Color, CylinderGeometry, Euler, PlaneGeometry, Quaternion } from 'three';
@@ -18,11 +16,10 @@ import sources from './sources.json' with { type: 'json' };
 import animationMap from './animations.json' with { type: 'json' };
 import { palette, recipes } from './recipes.mjs';
 import { writeCredits } from './credits.mjs';
+import { checkSourceHash, sourceRoot } from './source-paths.mjs';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
-const raw = join(root, 'assets-src');
 const output = join(root, 'web/public/assets');
-const cc0 = 'creativecommons.org/publicdomain/zero/1.0/';
 const input = new Map();
 const tinted = new Map();
 const prepared = new Map();
@@ -33,40 +30,18 @@ const io = new NodeIO().registerExtensions(ALL_EXTENSIONS).registerDependencies(
   'meshopt.decoder': MeshoptDecoder,
 });
 
-async function readSources(work) {
-  await mkdir(raw, { recursive: true });
+async function readSources() {
   for (const [name, source] of Object.entries(sources)) {
-    const path = join(raw, source.file);
-    let bytes;
-    try {
-      bytes = await readFile(path);
-    } catch (error) {
-      if (error.code !== 'ENOENT') throw error;
-      throw new Error(`Missing ${path}. See README.md for the pinned download from ${source.url}.`);
+    const directory = join(sourceRoot, name);
+    for (const [file, sha256] of Object.entries(source.files)) {
+      const path = join(directory, file);
+      const bytes = await readFile(path).catch(error => {
+        if (error.code !== 'ENOENT') throw error;
+        throw new Error(`Missing ${path}. Restore it from Git or run npm run fetch-sources -- ${name} in poc/tools/assets.`);
+      });
+      checkSourceHash(bytes, sha256, path);
     }
-    const hash = createHash('sha256').update(bytes).digest('hex');
-    if (hash !== source.sha256) throw new Error(`Unexpected SHA-256 for ${source.file}: ${hash}`);
-    if (!source.directory) {
-      input.set(name, path);
-      continue;
-    }
-    const files = unzipSync(bytes, {
-      filter: ({ name: entry }) => entry === source.license ||
-        (entry.startsWith(`${source.directory}/`) && /\.(glb|png)$/i.test(entry)),
-    });
-    const license = files[source.license];
-    if (!license || !Buffer.from(license).toString().includes(cc0)) {
-      throw new Error(`CC0 license missing in ${source.file}`);
-    }
-    await writeFile(join(raw, `${name}-License.txt`), license);
-    const directory = join(work, name, source.directory);
-    input.set(name, directory);
-    for (const [entry, data] of Object.entries(files)) {
-      if (entry === source.license) continue;
-      const dest = join(work, name, entry);
-      await mkdir(dirname(dest), { recursive: true });
-      await writeFile(dest, data);
-    }
+    input.set(name, source.directory ? directory : join(directory, source.file));
   }
 }
 
@@ -331,7 +306,7 @@ async function outputGlb(work, name, doc) {
 
 const work = await mkdtemp(join(tmpdir(), 'agent-office-assets-'));
 try {
-  await readSources(work);
+  await readSources();
   const available = [...Object.keys(recipes), 'operator', 'airlock'];
   const names = process.argv.length > 2 ? process.argv.slice(2) : available;
   for (const name of names) {

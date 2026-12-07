@@ -152,8 +152,11 @@ def _tool_names(metadata, name, source_id):
 
 def _mapping(valves, names):
     for rule in _rules(valves.TOOL_KIND_MAP):
-        if isinstance(rule, dict) and rule.get("tool_kind") in _KINDS and _matches(rule.get("pattern"), names):
-            return rule["tool_kind"], str(rule.get("label") or names[0])[:120]
+        kind = rule.get("tool_kind") if isinstance(rule, dict) else None
+        if isinstance(kind, str) and kind.strip() and _matches(rule.get("pattern"), names):
+            # Keep custom kinds local to the valve. v1 carries the original
+            # tool_name so the scene can route it with a station name pattern.
+            return kind if kind in _KINDS else None, str(rule.get("label") or names[0])[:120]
     # First consider the operation, then its server. Specific categories win over "query".
     for name in (names[0], *names[1:]):
         for kind, words in _KINDS.items():

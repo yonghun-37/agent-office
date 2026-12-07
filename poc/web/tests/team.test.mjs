@@ -17,7 +17,7 @@ test('tool routing supports explicit names, globs, kind, legacy names, and leade
   assert.equal(resolve(event(1, 'sql', 'sql')).id, 'query');
   assert.equal(resolve(event(1, 'schema', 'glossary')).id, 'steward');
   assert.equal(resolve(event(1, 'legacy', null, 'started', { tool_name: 'mcp:mes_lookup' })).id, 'query');
-  assert.equal(resolve(event(1, 'custom', 'catalog', 'started', { tool_name: 'doc_search' })).id, 'research');
+  assert.equal(resolve(event(1, 'classified', 'catalog', 'started', { tool_name: 'doc_search' })).id, 'steward');
   assert.equal(resolve(event(1, 'custom', 'sql', 'started', { tool_name: 'product_structure' })).id, 'query');
   assert.equal(resolve(event(1, 'unknown', 'future')).id, leader.id);
 });

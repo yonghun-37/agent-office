@@ -50,7 +50,7 @@ npm --prefix web run typecheck
 npm --prefix web run build
 ```
 
-`curl /stream`은 SSE를 열린 채로 두므로 지정한 제한 시간이 지나면 종료 코드 28을 반환한다. `web/dist/`가 있는 상태로 수집기를 시작하면 `http://127.0.0.1:8000/`에서 빌드된 웹을 제공한다. 개발 모드의 Vite는 수집기 API를 로컬 포트 8000으로 프록시한다.
+`curl /stream`은 SSE를 열린 채로 두므로 지정한 제한 시간이 지나면 종료 코드 28을 반환한다. `web/dist/`가 있는 상태로 수집기를 시작하면 `http://127.0.0.1:8000/`에서 빌드된 웹을 제공한다. 개발 모드의 Vite는 기본적으로 수집기 API를 로컬 포트 8000으로 프록시한다. 다른 수집기 주소는 `AGENT_OFFICE_DEV_COLLECTOR_URL`로 지정한다.
 
 ## 이벤트 스키마 v1
 
@@ -82,44 +82,18 @@ npm --prefix web run build
 
 `GET /stream`의 첫 `snapshot`에는 실행별 최신 단계 상태와 최근 이벤트가 포함된다. 이후 `delta`는 `{"event": {...}, "replay": false}` 형태로 도착한다. 재연결 시 브라우저가 `Last-Event-ID`를 보내면 현재 스냅샷 다음에 해당 커서 이후 델타를 `replay: true`로 받는다. 현재 상태를 투영할 때 재생 델타는 건너뛴다. 커서가 최근 512개 버퍼 밖에 있거나 수집기가 재시작됐으면 새 스냅샷부터 재개한다.
 
-## GLB 에셋 재생성
+## 장면 에셋과 매니페스트
 
-`web/public/assets/`에 배포용 GLB가 포함되어 있다. 모델을 다시 만들 때만 아래 원본을 내려받아 `assets-src/`에 지정된 이름으로 저장한다. ZIP은 풀지 않아도 된다. 원본 아카이브와 라이선스는 Git에서 제외한다.
-
-| 저장할 파일 | 제작자 배포본 |
-| --- | --- |
-| `factory.zip` | [Kenney Factory Kit 3.0 ZIP](https://opengameart.org/sites/default/files/kenney_factory-kit_3.0.zip) |
-| `modular.zip` | [Kenney Modular Space Kit 1.0 ZIP](https://opengameart.org/sites/default/files/kenney_modular-space-kit_1.0.zip) |
-| `station.zip` | [Kenney Space Station Kit 1.0 ZIP](https://opengameart.org/sites/default/files/kenney_space-station-kit.zip) |
-| `space.zip` | [Kenney Space Kit 2.0](https://kenney.nl/assets/space-kit)에서 **Download → Continue without donating** |
-| `adventurers.zip` | [KayKit Adventurers](https://kaylousberg.itch.io/kaykit-adventurers)에서 **Download Now → No thanks, just take me to the downloads → Free 2.0** |
-| `animations.zip` | [KayKit Character Animations](https://kaylousberg.itch.io/kaykit-character-animations)에서 **Download Now → No thanks, just take me to the downloads → Free 1.1** |
-| `cleanroom-airlock-lod2.glb` | [tevy Cleanroom Airlock v1 LOD2 GLB](https://tevy.dev/models/cleanroom-airlock/v1/lod2.glb) |
+`assets/sources/`의 사용 원본과 라이선스를 저장소에서 관리한다. 아래 명령은 `poc/` 기준이며 npm 의존성을 설치한 뒤에는 인터넷 연결 없이 GLB를 만들 수 있다.
 
 ```bash
 npm --prefix tools/assets ci
-node tools/assets/build.mjs
+npm --prefix tools/assets run build
 ```
 
-빌더는 [sources.json](tools/assets/sources.json)의 SHA-256을 확인하고 ZIP의 원본 라이선스를 `assets-src/`에 별도로 보존한다. tevy 원본에는 배포 ZIP이 없으며 라이선스 근거는 [제작자 모델 페이지](https://tevy.dev/models/cleanroom-airlock)에 있다. [recipes.mjs](tools/assets/recipes.mjs)에서 부품 배치와 치수를, [animations.json](tools/assets/animations.json)에서 작업자 클립 매핑을 관리한다. GLB와 함께 [THIRD_PARTY_ASSETS.md](THIRD_PARTY_ASSETS.md)와 화면에서 링크하는 로컬 크레딧 페이지를 생성한다.
+매니페스트의 `stations[]`에 도구 이름, 분류, 담당자, 소품, 작업 위치와 팹 출입 여부를 지정한다. `team.members[]`는 화면상의 담당자를 구성하며 실제 호출은 연결된 모델이 실행한다. 미등록 도구는 기본 스테이션으로 배정된다. 시뮬레이터는 `--extra-tool <도구명>`으로 추가 호출을 보낸다.
 
-### 매니페스트
-
-리더 모델이 일반 도구를 직접 실행한다. 데이터 스튜어드·쿼리 엔지니어·문서 리서처·구조 분석가는 기존 도구 이벤트에서 배정, 작업, 보고를 표현하는 화면상의 역할이다. 리더의 성공한 `answer`가 `artifact.kind="verdict"`와 `summary`로 판정을 전달한다.
-
-[매니페스트](web/public/manifest.json)의 `team.members[]`에 팀원을 선언한다. `id: "leader"`의 `desk`가 관제 데스크 위치다.
-
-| 필드 | 용도 |
-| --- | --- |
-| `id`, `label` | 고유 담당자 ID와 지도·말풍선에 표시할 이름 |
-| `color`, `badge` | 담당자 강조색과 짧은 역할 표기 |
-| `desk` | 데스크 바닥 중앙 좌표 `[x, y, z]` |
-| `tool_kinds[]` | 담당할 이벤트 종류. 기본값은 데이터 스튜어드 `glossary`·`catalog`, 쿼리 엔지니어 `sql`, 문서 리서처 `rag`, 구조 분석가 `structure` |
-| `tool_name_patterns[]` | 도구명으로 담당자 재지정. 정확한 이름이나 `*` 패턴(예: `mcp:mes_*`)을 쓴다. 정확한 이름, 패턴, 도구 종류 순으로 확인하고 모두 일치하지 않으면 리더가 맡는다. |
-
-`office.zones`는 용어 키오스크, 카탈로그 서가, 문서 라이브러리, 구조 테이블과 근거 보드를 배치한다. `airlock`은 데이터 접근 통로이고, `cleanroom.stocker`에 가상 카탈로그 테이블을 슬롯으로 등록한다. `cleanroom.oht_path`는 이송 궤도, `cleanroom.query_tool`은 조회 장비다. 이벤트 라우팅에서 `terminal`은 이 장비를 가리킨다. 명시적인 `tool_kind="sql"`은 도구명 재지정보다 우선한다. `characters.default`는 작업자 모델과 애니메이션을 지정한다.
-
-방과 마감은 `office.layout.rooms`, 창·유리 칸막이와 가구는 `walls`, `furniture`에 둔다. 데스크를 옮길 때는 가구 중심과 방향, 의자 앞 이동 노드, 장애물 범위를 함께 갱신한다. `office.navigation`의 미터 단위 노드와 양방향 간선이 좌석, 자료실, 회의실 문, 에어샤워 입구를 연결한다. 담당자를 추가하려면 `home-ID`, `meeting-ID`, `lounge-ID` 세 목적지와 바라볼 방향도 설정한다. [평면도와 검증 기록](docs/specs/office-interior-chat/record.md)
+매니페스트는 로드 시 JSON Schema와 팀원·웨이포인트 참조를 검사한다. Vite 개발 서버의 `?debug=layout`에서 미터 좌표와 통로를 확인할 수 있다. [에셋 재생성 및 좌표 편집](docs/ASSETS.md) · [사내 도구 추가 예제](docs/ADD_A_TOOL.md) · [원본 모델 출처](THIRD_PARTY_ASSETS.md)
 
 ### 화면 읽기
 

@@ -1,8 +1,8 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { box } from './models';
-import { at, line, moveLine } from './office-props';
-import type { Artifact, Manifest } from './types';
+import { at, configureProp, line, moveLine, propPalette } from './office-props';
+import type { Artifact, Manifest, Station } from './types';
 import type { MapLabels } from './labels';
 
 const steel = '#728890';
@@ -92,9 +92,11 @@ export class DataFab {
   private selected?: string;
   private elapsed = 0;
   private state = '대기';
+  private standby: string;
+  private ohtLabel?: string;
   readonly tableNames: string[];
 
-  constructor(private scene: THREE.Scene, spec: Manifest['cleanroom'], private labels: MapLabels) {
+  constructor(private scene: THREE.Scene, spec: Manifest['cleanroom'], private labels: MapLabels, station: Station) {
     const { stocker, query_tool, oht_path } = spec;
     this.spine = oht_path.map((p) => new THREE.Vector3(...p));
     const shelf = at(scene, stocker.position);
@@ -112,7 +114,8 @@ export class DataFab {
       box(shelf, steel, [0.13, 3.06, 0.16], [x, 1.56, -0.72]);
     }
     box(shelf, '#bbc9cd', [span, 2.86, 0.09], [center, 1.6, -0.78]);
-    labels.add(stocker.label, shelf.position.clone().add(new THREE.Vector3(0, 0.15, 1.40)));
+    configureProp(shelf, stocker.prop.params);
+    labels.add(stocker.prop.params?.label ?? stocker.label, shelf.localToWorld(new THREE.Vector3(0, 0.15, 1.40)));
     this.tableNames = stocker.slots.map((slot) => slot.table);
     const body = carrierBody();
     for (const { table, position } of [...stocker.slots, { table: '공용 캐리어', position: stocker.generic_position }]) {
@@ -130,43 +133,51 @@ export class DataFab {
       holdLabel.visible = false;
       this.slots.set(table, { pod, home, tag, holdLabel });
     }
+    const oht = spec.oht_prop.params;
+    this.ohtLabel = oht?.label;
+    const rail = at(scene, [0, 0, 0]);
     for (let i = 1; i < this.spine.length; i++) {
-      line(scene, this.spine[i - 1], this.spine[i], '#7d929b', 0.115);
+      line(rail, this.spine[i - 1], this.spine[i], '#7d929b', 0.115);
       const top = new THREE.Vector3(0, 0.16, 0);
-      line(scene, this.spine[i - 1].clone().add(top), this.spine[i].clone().add(top), '#cbd9dd', 0.065);
+      line(rail, this.spine[i - 1].clone().add(top), this.spine[i].clone().add(top), '#cbd9dd', 0.065);
     }
     for (const p of [this.spine[0], this.spine[1], this.spine[2]]) {
       const outside = p === this.spine[0] ? -0.91 : 0.91;
       const foot = new THREE.Vector3(p.x + outside, 0.08, p.z - 0.68);
       const joint = new THREE.Vector3(foot.x, p.y + 0.20, foot.z);
-      line(scene, foot, joint, '#a3b1b6', 0.09);
-      line(scene, joint, p.clone().add(new THREE.Vector3(0, 0.18, 0)), '#97a9af', 0.09);
+      line(rail, foot, joint, '#a3b1b6', 0.09);
+      line(rail, joint, p.clone().add(new THREE.Vector3(0, 0.18, 0)), '#97a9af', 0.09);
     }
     this.trolley = at(scene, [0, 0, 0]);
     this.trolley.position.copy(this.spine[0]);
     this.trolley.userData.mobilePart = true;
-    enclosure(this.trolley, porcelain, 1.38, 0.48, 0.86, 0, -0.20, 0);
-    box(this.trolley, '#325774', [1.32, 0.14, 0.91], [0, -0.20, 0]);
-    box(this.trolley, '#f4c542', [0.30, 0.09, 0.045], [0.39, -0.18, 0.48]);
-    this.hook = line(scene, this.spine[0], this.spine[0], steel, 0.045);
+    const trolleyBody = at(this.trolley, [0, 0, 0]);
+    enclosure(trolleyBody, porcelain, 1.38, 0.48, 0.86, 0, -0.20, 0);
+    box(trolleyBody, '#325774', [1.32, 0.14, 0.91], [0, -0.20, 0]);
+    box(trolleyBody, oht?.accent ?? '#f4c542', [0.30, 0.09, 0.045], [0.39, -0.18, 0.48]);
+    configureProp(trolleyBody, oht);
+    this.hook = line(scene, this.spine[0], this.spine[0], propPalette(oht).get(steel) ?? steel, 0.045);
+    configureProp(rail, { colors: oht?.colors });
     this.hook.visible = false;
     this.payload = labels.add('', this.trolley.position, 0.72, 0.18);
     this.payload.color = '#2e6fd0';
     this.payload.visible = false;
 
-    const tool = at(scene, query_tool.position);
+    const tool = at(scene, station.position ?? query_tool.position);
+    tool.rotation.y = station.yaw ?? 0;
+    const params = station.prop.params;
     box(tool, '#91a2aa', [4.4, 0.20, 3.18], [-0.65, 0.12, -0.10]);
     enclosure(tool, porcelain, 4.02, 2.78, 2.25, -0.63, 1.58, -0.46);
     box(tool, '#728b9a', [3.95, 0.10, 2.22], [-0.63, 0.45, -0.46]);
     enclosure(tool, ink, 1.85, 1.36, 0.12, -1.44, 1.75, 0.71);
     enclosure(tool, '#597a86', 1.56, 1.10, 0.13, -1.44, 1.75, 0.75);
-    this.scan = box(tool, '#67f0b5', [1.53, 0.065, 0.15], [-1.44, 1.75, 0.80]);
+    this.scan = box(tool, params?.accent ?? '#67f0b5', [1.53, 0.065, 0.15], [-1.44, 1.75, 0.80]);
     this.scan.visible = false;
     enclosure(tool, ink, 1.37, 1.48, 0.14, 0.19, 1.45, 0.73);
     box(tool, '#aabac0', [1.62, 0.19, 1.23], [0, 0.80, 1.18]);
     box(tool, ink, [1.41, 0.07, 1.07], [0, 0.92, 1.20]);
-    this.dock = new THREE.Vector3(0, 0.96, 1.20).add(tool.position);
-    this.screen = sign(tool, 1.72, 0.55, -1.44, 2.61, 0.74, '#253943', '#dcfff0', '조회 대기');
+    this.standby = params?.label ?? '조회 대기';
+    this.screen = sign(tool, 1.72, 0.55, -1.44, 2.61, 0.74, '#253943', '#dcfff0', this.standby);
     const postX = 0.98;
     box(tool, steel, [0.10, 0.40, 0.10], [postX, 3.05, -0.64]);
     for (const [i] of [green, amber, red].entries()) {
@@ -175,7 +186,9 @@ export class DataFab {
       tool.add(lamp);
       this.lights.push(lamp);
     }
-    labels.add(query_tool.label, tool.position.clone().add(new THREE.Vector3(-0.78, 0.12, 2.35)));
+    configureProp(tool, params);
+    this.dock = tool.localToWorld(new THREE.Vector3(0, 0.96, 1.20));
+    labels.add(station.label, tool.localToWorld(new THREE.Vector3(-0.78, 0.12, 2.35)));
     this.signal('대기');
   }
 
@@ -209,7 +222,8 @@ export class DataFab {
     for (let i = 1; i < points.length; i++) {
       if (points[i - 1].distanceToSquared(points[i]) > 0.001) this.rail.add(new THREE.LineCurve3(points[i-1], points[i]));
     }
-    this.labels.rename(this.payload, this.selected);
+    const label = this.ohtLabel ? this.ohtLabel + ' · ' + this.selected : this.selected;
+    this.labels.rename(this.payload, label);
     this.trolley.attach(slot.pod);
     slot.holdLabel.visible = false;
   }
@@ -226,7 +240,7 @@ export class DataFab {
     if (!active) {
       if (this.selected) this.reset();
       this.signal('대기');
-      this.screen('조회 대기');
+      this.screen(this.standby);
       return { moving: false, inAisle: false, state: this.state, table: '' };
     }
     if (this.selected !== (table ?? '공용 캐리어')) this.begin(table);

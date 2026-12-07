@@ -1,7 +1,9 @@
-import { memberRouter, nameRouter } from './team.ts';
+import { isToolCall, memberRouter, nameRouter } from './team.ts';
 import { tableFor } from './data-tables.ts';
 import type { Assignment } from './team.ts';
 import type { Lot, Manifest, Role, Routing, Snapshot, Status, StepEvent, ToolKind } from './types';
+
+type StateConfig = Routing & Pick<Partial<Manifest>, 'roles' | 'team' | 'cleanroom' | 'stations' | 'default_station'>;
 
 const terminal = new Set<Status>(['succeeded', 'failed', 'cancelled']);
 export const stageLabels = ['질문 해석', '데이터 탐색', '조회', '맥락 확인', '구조 연결', '판정', '보고'];
@@ -52,7 +54,7 @@ export function stageOf(event: StepEvent, zone?: string): number | undefined {
 }
 
 function toolRouter(routing: Routing) {
-  const override = nameRouter(routing.tool_routing);
+  const override = nameRouter(routing.tool_routing ?? {});
   const legacy = nameRouter(routing.legacy_tool_routing ?? {});
   return (event: StepEvent) => {
     const name = ['tool', 'retrieval'].includes(event.step_type) ? event.tool_name : null;
@@ -89,7 +91,7 @@ function storeStep(run: Run, event: StepEvent) {
 function projectRun(run: Run) {
   const steps = workSteps(run);
   const turn = steps.findLast((event) => event.step_type === 'turn');
-  const tools = steps.filter((event) => event.step_type === 'tool' && !terminal.has(event.status));
+  const tools = steps.filter((event) => isToolCall(event) && !terminal.has(event.status));
   const runningTool = tools.findLast((event) => event.status !== 'waiting') ?? tools.at(-1);
   const closed = turn && terminal.has(turn.status) ? turn : undefined;
   const focus = closed ?? runningTool ??
@@ -98,14 +100,14 @@ function projectRun(run: Run) {
 }
 
 export class OfficeState {
-  private routing: Routing & Pick<Partial<Manifest>, 'roles' | 'team' | 'cleanroom'>;
+  private routing: StateConfig;
   private runs = new Map<string, Run>();
   readonly team: ReturnType<typeof memberRouter>;
   private lineRoute: ReturnType<typeof toolRouter>;
   private analystRoute?: ReturnType<typeof toolRouter>;
   recent: StepEvent[] = [];
 
-  constructor(routing: Routing & Pick<Partial<Manifest>, 'roles' | 'team' | 'cleanroom'>) {
+  constructor(routing: StateConfig) {
     this.routing = routing;
     this.team = memberRouter(routing);
     this.lineRoute = toolRouter(routing);
@@ -141,9 +143,9 @@ export class OfficeState {
     const run: Run = this.runs.get(event.run_id) ?? { lastSeq: 0, parallelTools: false, steps: new Map(), openings: new Map() };
     if (event.seq <= run.lastSeq) return false;
     storeStep(run, event);
-    if (event.step_type === 'tool' && !isLegacyEvent(event)) {
+    if (isToolCall(run.steps.get(event.step_id)!) && !isLegacyEvent(event)) {
       const open = workSteps(run).filter((step) =>
-        step.step_type === 'tool' && !terminal.has(step.status)).length;
+        isToolCall(step) && !terminal.has(step.status)).length;
       run.parallelTools = open > 0 && (run.parallelTools || open > 1);
     }
     this.runs.set(event.run_id, run);
@@ -152,12 +154,19 @@ export class OfficeState {
   }
 
   route(event: StepEvent): string {
+    const station = this.team.stationFor(event);
+    if (station) return station.id;
     const run = this.runs.get(event.run_id);
     const role = event.role ?? run?.role;
     if (event.tool_kind === 'sql') return 'terminal';
     if (role === 'analyst' && this.analystRoute) return this.analystRoute(event) ?? this.lineRoute(event) ?? 'desk';
-    if (!this.routing.tool_kind_routing && event.step_type === 'turn' && event.status === 'succeeded') return 'shipping';
+    if (!this.routing.stations && !this.routing.tool_kind_routing &&
+        event.step_type === 'turn' && event.status === 'succeeded') return 'shipping';
     return this.lineRoute(event) ?? 'receiving';
+  }
+
+  private entersCleanroom(event: StepEvent) {
+    return this.team.stationFor(event)?.requires_cleanroom ?? this.route(event) === 'terminal';
   }
 
   lots(): Lot[] {
@@ -165,16 +174,17 @@ export class OfficeState {
     for (const [runId, run] of this.runs) {
       const { focus, closed } = projectRun(run);
       if (!focus) continue;
-      const batchAtEquipment = !closed && run.parallelTools && !run.role && !this.routing.tool_kind_routing;
+      const batchAtEquipment = !closed && run.parallelTools && !run.role &&
+        !this.routing.stations && !this.routing.tool_kind_routing;
       const priorAction = !closed && focus.step_type === 'thinking' && !focus.summary
         ? workSteps(run).findLast((step) => step.step_type !== 'thinking' && step.step_type !== 'turn')
         : undefined;
-      const keepInside = priorAction && this.route(priorAction) === 'terminal';
+      const keepInside = priorAction && this.entersCleanroom(priorAction);
       const lot: Lot = {
         runId,
         agentId: focus.agent_id,
         zone: batchAtEquipment ? this.routing.step_routing.tool ?? 'equip' :
-          keepInside ? 'terminal' : this.route(focus),
+          keepInside ? this.route(priorAction) : this.route(focus),
         status: focus.status,
         active: !closed,
         complete: closed?.status === 'succeeded',
@@ -237,15 +247,16 @@ export class OfficeState {
     const run = runId ? this.runs.get(runId) : undefined;
     if (!run) return [];
     const closed = projectRun(run).closed;
-    return workSteps(run).filter((step) => step.step_type === 'tool').map((step) => {
+    return workSteps(run).filter(isToolCall).map((step) => {
       const first = run.openings.get(step.step_id) ?? step;
       const status = step.status === 'failed' ? 'failed' : step.status === 'succeeded' ? 'done' :
         step.status === 'cancelled' || closed ? 'cancelled' : step.status === 'waiting' ? 'waiting' : 'progress';
       const member = this.team.resolve(step);
       const destination = this.route(step);
-      const zone = member.id === this.team.leader.id && destination !== 'terminal' ? 'command' : destination;
+      const station = this.team.stationFor(step);
+      const zone = !station && member.id === this.team.leader.id && destination !== 'terminal' ? 'command' : destination;
       return {
-        id: first.step_id, member, zone, event: step, result: step, status,
+        id: first.step_id, member, zone, station, event: step, result: step, status,
         title: first.label ?? first.artifact?.title ?? first.tool_name ?? '도구 실행',
       };
     });
@@ -295,16 +306,17 @@ export class OfficeState {
     // opening event. Bound its start using the next step as well as its result.
     const starts = steps.map((step) => (run.openings.get(step.step_id) ?? step).seq);
     for (let i = starts.length - 2; i >= 0; i--) starts[i] = Math.min(starts[i], starts[i + 1] - 1);
-    let inside = false;
+    let inside: string | undefined;
     let sqlThrough = 0;
     for (const [i, step] of steps.entries()) {
-      if (step.step_type === 'tool') calls.add(step.tool_call_id ?? step.step_id);
+      if (isToolCall(step)) calls.add(step.tool_call_id ?? step.step_id);
       if (step.step_type === 'tool' || step.step_type === 'retrieval' || step.step_type === 'answer') {
-        if (this.route(step) === 'terminal') {
-          if (!inside) result.entries++;
-          inside = true;
+        if (this.entersCleanroom(step)) {
+          const destination = JSON.stringify([this.team.resolve(step).id, this.route(step)]);
+          if (inside !== destination) result.entries++;
+          inside = destination;
           sqlThrough = Math.max(sqlThrough, terminal.has(step.status) ? step.seq : Infinity);
-        } else if (starts[i] > sqlThrough) inside = false;
+        } else if (starts[i] > sqlThrough) inside = undefined;
       }
     }
     result.calls = calls.size;

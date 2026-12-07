@@ -19,7 +19,7 @@ flowchart LR
 1. **서버와 네트워크를 준비한다.** Linux 사내 서버와 사용 가능한 TCP 포트를 정한다. Open WebUI **서버**에서 수집기의 `POST /events`로, 사용자 **브라우저**에서 웹의 `GET /` 및 `GET /stream`으로 연결되어야 한다. 두 주소는 달라도 된다. 컨테이너 안의 `127.0.0.1`은 그 컨테이너를 가리킨다.
 2. **웹과 수집기를 배포한다.** 저장소 루트의 `.env.example`을 참고해 `.env`에 `PORT`, `AGENT_OFFICE_COLLECTOR_URL`(서버 기준), `AGENT_OFFICE_PUBLIC_URL`(브라우저 기준)을 설정한다. `docker compose up --build -d`로 시작한다. 폐쇄망에서는 준비한 이미지를 반입하거나 npm 캐시·사전 빌드한 dist와 Python wheels로 빌드한다. [폐쇄망 빌드 및 배포 명령](COMPANY_DEPLOYMENT.md)
 3. **기존 모델에 필터를 설치한다.** `.env`에 `OPENWEBUI_URL`, `OPENWEBUI_API_KEY`를 설정한다. 아래에서 `your-workspace-model`은 표시 이름이 아닌 모델 ID다. API 키를 쓸 수 없으면 export 경로를 사용한다.
-4. **도구 이름을 연결한다.** 실제 채팅에서 보이는 이름으로 아래 매핑을 설정한다. 미등록 도구도 표시되며, 이름으로 추정한 분류가 틀리면 첫 번째 규칙으로 재정의한다.
+4. **도구 이름을 연결한다.** 실제 채팅에서 보이는 이름으로 아래 매핑을 설정한다. 미등록 도구는 기타 도구 스테이션에 표시된다. 분류를 재정의하거나 전용 스테이션을 배치할 수 있다.
 5. **확인 채팅을 보낸다.** 업무 데이터가 없는 질문으로 회사 Python·OpenAPI·MCP 도구를 한 번씩 호출한다. Agent Office에서 질문 한 건의 LOT 안에 도구별 배정과 완료가 한 쌍씩 나타나는지 확인한다.
 
 ```bash
@@ -62,7 +62,7 @@ python3 openwebui/provision.py --export /tmp/agent-office-import --collector-url
 ]
 ```
 
-기본 분류는 catalog/metadata, glossary/term, rag/doc/knowledge, bom/structure/product, sql/clickhouse/query 순의 이름 단서를 사용한다. 예제 이름은 가상이다. 인식되지 않는 이름은 일반 도구로 남는다. SQL용 FOUP는 매니페스트에 있는 테이블만 개별 캐리어에 대응하며 그 외에는 공용 캐리어를 쓴다.
+기본 분류는 catalog/metadata, glossary/term, rag/doc/knowledge, bom/structure/product, sql/clickhouse/query 순의 이름 단서를 사용한다. 예제 이름은 가상이다. 인식되지 않는 이름은 일반 도구로 남는다. `spc` 같은 회사 분류를 명시한 규칙은 도구 이름과 공개 레이블을 보내고 v1 `tool_kind`를 생략한다. 매니페스트의 `stations[].tool_name_patterns`에 모델의 실제 호출 이름을 등록해 전용 소품과 담당자를 지정한다. [SPC 도구 추가 예제](ADD_A_TOOL.md) SQL용 FOUP는 매니페스트에 있는 테이블만 개별 캐리어에 대응하며 그 외에는 공용 캐리어를 쓴다.
 
 - **Workspace Python.** `office.py` 블록을 도구 파일에 복사하고 `office_step` 또는 `@office_tool`을 쓴다. `__metadata__`의 채팅·응답 ID를 공유한다.
 - **OpenAPI / MCP.** 선택한 API 경로에 FastAPI 미들웨어를 붙이거나 Python FastMCP 도구에 데코레이터를 붙인다. 두 헤더 `X-OpenWebUI-Chat-Id`, `X-OpenWebUI-Message-Id`가 필요하다. 0.13.4에서는 해당 연결의 커스텀 헤더 값으로 각각 `{{CHAT_ID}}`, `{{MESSAGE_ID}}`를 지정할 수 있다. 전역 `ENABLE_FORWARD_USER_INFO_HEADERS=true`를 사용하면 사용자 정보도 함께 전달된다.
@@ -89,7 +89,7 @@ curl -NsS --max-time 3 "$OFFICE/stream"
 | LOT는 있으나 완료 뒤에만 도구가 보임 | legacy 모드인지, native 구조화 결과가 어느 훅에 도달했는지 확인한다. 실제 시작 시각이 필요하면 해당 도구만 직접 계측한다. |
 | 한 도구가 두 번 보이거나 사라짐 | `RICH_TOOL_PATTERNS`와 실제로 이벤트를 보내는 도구가 일치하는지, 별도 서버에서 두 헤더가 치환되었는지 확인한다. |
 | 화면은 뜨는데 갱신되지 않음 | 브라우저에서 같은 origin의 `/stream` 응답과 프록시 SSE 버퍼링·타임아웃을 확인한다. 단일 수집기 프로세스를 사용한다. |
-| 도구가 다른 담당자에게 배정됨 | 모델에 실제 노출된 alias를 확인하고 `TOOL_KIND_MAP` 앞에 구체적인 규칙을 둔다. |
+| 도구가 다른 담당자에게 배정됨 | 모델에 실제 노출된 이름을 확인하고 필터의 `TOOL_KIND_MAP` 및 매니페스트의 `stations[].tool_name_patterns`를 확인한다. |
 
 ## 데이터 공개 범위
 

@@ -1,8 +1,10 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { Asset, box } from './models';
-import { at } from './office-props';
+import { at, configureProp, desk, propPalette } from './office-props';
 import { sign } from './fab';
+import { propScale } from './props/catalog';
+import type { PropParams, PropSpec } from './props/catalog';
 import type { Bounds, OfficeLayout } from './office-layout';
 import type { Manifest, Position, TeamMember } from './types';
 
@@ -28,11 +30,14 @@ class FurnitureBatch {
   private shapes = new Map<Shape, Instance[]>();
   private local = new THREE.Object3D();
   private origin = new THREE.Object3D();
+  private palette = propPalette();
 
-  place(position: Position, yaw = 0) {
+  place(position: Position, yaw = 0, params?: PropParams) {
     this.origin.position.set(...position);
     this.origin.rotation.set(0, yaw, 0);
+    this.origin.scale.set(...propScale(params?.scale));
     this.origin.updateMatrix();
+    this.palette = propPalette(params);
   }
 
   piece(shape: Shape, color: string, size: Position, center: Position, rotation: Position = [0, 0, 0]) {
@@ -41,11 +46,14 @@ class FurnitureBatch {
     this.local.rotation.set(...rotation);
     this.local.updateMatrix();
     const instances = this.shapes.get(shape) ?? [];
-    instances.push({ color: new THREE.Color(color), matrix: this.origin.matrix.clone().multiply(this.local.matrix) });
+    instances.push({
+      color: new THREE.Color(this.palette.get(color.toLowerCase()) ?? color),
+      matrix: this.origin.matrix.clone().multiply(this.local.matrix),
+    });
     this.shapes.set(shape, instances);
   }
 
-  finish(scene: THREE.Scene) {
+  finish(scene: THREE.Object3D) {
     for (const [shape, instances] of this.shapes) {
       const material = new THREE.MeshStandardMaterial({ roughness: .76 });
       const mesh = new THREE.InstancedMesh(geometries[shape], material, instances.length);
@@ -345,8 +353,10 @@ function chair(scene: THREE.Scene, asset: string, pose: Position, yaw: number) {
   scene.add(seat.object);
 }
 
-function meetingScreen(scene: THREE.Scene, b: FurnitureBatch, position: Position) {
+function meetingScreen(scene: THREE.Object3D, b: FurnitureBatch, position: Position, yaw: number, params?: PropParams) {
   const root = at(scene, position);
+  root.rotation.y = yaw;
+  root.scale.set(...propScale(params?.scale));
   b.piece('round', ink, [5.15, 2.30, .20], [0, 1.83, 0]);
   const canvas = document.createElement('canvas');
   canvas.width = 800;
@@ -365,14 +375,14 @@ function meetingScreen(scene: THREE.Scene, b: FurnitureBatch, position: Position
     lastText = message;
     lastTone = tone;
     const color = message.includes('데이터 이상') || tone === 'warning' ? '#f2bf69' :
-      message.includes('이상 확인') || tone === 'error' ? '#ff9e80' : '#8bdbc5';
-    ctx.fillStyle = '#203e48';
+      message.includes('이상 확인') || tone === 'error' ? '#ff9e80' : params?.accent ?? '#8bdbc5';
+    ctx.fillStyle = params?.colors?.['#203e48'] ?? '#203e48';
     ctx.fillRect(0, 0, 800, 324);
     ctx.fillStyle = color;
     ctx.fillRect(0, 0, 12, 324);
     ctx.fillStyle = '#d6e5de';
     ctx.font = '600 39px "IBM Plex Sans KR", sans-serif';
-    ctx.fillText('회의실   /   REVIEW', 42, 67);
+    ctx.fillText(params?.label ?? '회의실   /   REVIEW', 42, 67);
     ctx.fillStyle = '#52716f';
     ctx.fillRect(43, 81, 707, 3);
     ctx.fillStyle = message ? color : '#d6e4da';
@@ -390,6 +400,51 @@ function meetingScreen(scene: THREE.Scene, b: FurnitureBatch, position: Position
     draw(lastText, lastTone);
   });
   return draw;
+}
+
+function furniture(parent: THREE.Object3D, b: FurnitureBatch, spec: PropSpec, position: Position, yaw: number, label = '') {
+  const { type, params } = spec;
+  b.place(position, yaw, params);
+  switch (type) {
+    case 'sofa': sofa(b); break;
+    case 'tea': teaBar(b); break;
+    case 'plant': plant(b); break;
+    case 'coffeeTable': coffeeTable(b); break;
+    case 'meetingTable': meetingTable(b); break;
+    case 'reception': reception(b); break;
+    case 'screen': return meetingScreen(parent, b, position, yaw, params);
+    case 'desk':
+    case 'wallMonitor':
+    case 'glb': {
+      const root = at(parent, position);
+      root.rotation.y = yaw;
+      if (type === 'desk') desk(root, 2.4, params?.accent);
+      if (type === 'wallMonitor') {
+        const accent = params?.accent ?? '#61c4af';
+        box(root, '#263e49', [2.46, 1.36, .15], [0, 1.57, 0]);
+        box(root, '#214950', [2.31, 1.21, .035], [0, 1.57, .088]);
+        box(root, accent, [2.30, .06, .04], [0, 2.13, .11]);
+        sign(root, 2.19, .32, 0, 1.91, .115, '', '#e8faf1', params?.label ?? label);
+        for (const y of [1.30, 1.49, 1.68]) box(root, '#38646a', [2.03, .012, .014], [0, y, .115]);
+        for (const [i, height] of [.15, .29, .22, .40, .32, .46, .38, .49].entries()) {
+          box(root, accent, [.15, height, .016], [-.91 + i * .26, 1.24 + height / 2, .12]);
+        }
+      }
+      if (type === 'glb') {
+        const model = new Asset({ asset: params?.asset }, new THREE.Group(),
+          object => configureProp(object, { colors: params?.colors }));
+        root.add(model.object);
+      }
+      configureProp(root, params);
+      break;
+    }
+  }
+}
+
+export function buildFurnitureProp(root: THREE.Group, spec: PropSpec, label: string) {
+  const batch = new FurnitureBatch();
+  furniture(root, batch, spec, [0, 0, 0], 0, label);
+  batch.finish(root);
 }
 
 function floorSign(scene: THREE.Scene, label: string, x: number, z: number, width: number, color: string) {
@@ -416,36 +471,29 @@ export function buildOfficeInterior(scene: THREE.Scene, manifest: Manifest) {
   b.piece('round', '#d1b078', [.21, .34, .08], [0, 1.01, jambs[1]]);
   let setVerdict: (message: string, tone?: string) => void = () => {};
   for (const item of layout.furniture) {
-    b.place(item.position, item.yaw);
-    switch (item.kind) {
-      case 'sofa':
-        sofa(b);
-        loungeRug(scene, item.position);
-        break;
-      case 'tea': teaBar(b); break;
-      case 'plant': plant(b); break;
-      case 'coffeeTable': coffeeTable(b); break;
-      case 'meetingTable': meetingTable(b); break;
-      case 'reception': reception(b); break;
-      case 'screen':
-        setVerdict = meetingScreen(scene, b, item.position);
-        break;
-    }
+    const update = furniture(scene, b, item.prop, item.position, item.yaw);
+    if (item.prop.type === 'sofa') loungeRug(scene, item.position);
+    if (update) setVerdict = update;
   }
   for (const member of manifest.team?.members ?? []) {
-    const yaw = layout.deskYaw[member.id];
-    b.place(member.desk, yaw);
-    workstation(b, member, member.id === 'leader');
+    const yaw = layout.deskYaw[member.id] ?? 0;
+    const params = member.desk_prop?.params;
+    const accent = params?.accent ?? member.color;
+    b.place(member.desk, yaw, params);
+    workstation(b, { ...member, color: accent }, member.id === 'leader');
     const base = at(scene, member.desk);
+    base.scale.set(...propScale(params?.scale));
     // Put the physical nameplate on the camera-facing short/long edge of each desk.
     const alongBench = Math.abs(Math.sin(yaw)) > .5;
     const plateW = alongBench ? 1.08 : 1.72;
     const plateZ = alongBench ? 1.20 : .55;
-    box(base, member.color, [plateW, .29, .06], [0, .86, plateZ]);
-    sign(base, plateW - .04, .26, 0, .87, plateZ + .036, '', '#fff9e8', member.badge);
+    box(base, accent, [plateW, .29, .06], [0, .86, plateZ]);
+    sign(base, plateW - .04, .26, 0, .87, plateZ + .036, '', '#fff9e8', params?.label ?? member.badge);
+    configureProp(base, { colors: params?.colors });
     for (const prefix of ['home-', 'meeting-']) {
       const key = prefix + member.id;
-      chair(scene, layout.chairAsset, navigation.nodes[key], navigation.facing[key]);
+      const pose = navigation.nodes[key];
+      if (pose) chair(scene, layout.chairAsset, pose, navigation.facing[key] ?? Math.PI);
     }
   }
   // Room nameplates occupy the open front edge of their finish.

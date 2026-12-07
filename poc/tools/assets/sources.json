@@ -7,7 +7,23 @@
     "url": "https://kenney.nl/assets/factory-kit",
     "download": "https://opengameart.org/sites/default/files/kenney_factory-kit_3.0.zip",
     "directory": "Models/GLB format",
-    "license": "License.txt"
+    "license": "License.txt",
+    "files": {
+      "box-large.glb": "f5c7a7b4d7ec48c2695dc5241d62a38dbb54b487e6be0f089548582c91bacdfd",
+      "box-long.glb": "6a6d7bfed3058809a9833606a6a3e78a156b6f3d898fba59fc054c62b5499c94",
+      "box-small.glb": "fd2ea1ac4f24a9515dc9c53a4a589a8897c824fa5865771799f965a252f684f0",
+      "conveyor-bars-high.glb": "30c2f49b5c003e592337384d6fc469bea1b520f4cce6e32edf0e2eada22c3c3e",
+      "conveyor-long-sides.glb": "511a8f3613c20ccf8039cdc63b7635b9e2fba928c2c9a8a13a63b3e33864b310",
+      "machine-fortified.glb": "0907f6616f49bbdaa20241ac4b568b780f30352f204851c53568b8e7df59b528",
+      "machine-window.glb": "1387bd337354fca7c7cb4163e6bd4bef8711373bbe23dae01ba9d42cd35681b7",
+      "piston-square.glb": "21b5e5dd9bfe39ddc2e77ff432f89f4dc20cabf31bd37a630ce260dcb93280dc",
+      "robot-arm-a.glb": "ad3f766791adadd1cfb5ccc27d2b2ac8787848282f2a15b3c407f350dc281b68",
+      "scanner-low.glb": "0baa337bc3c653522ce01baa09cc02b8810640225e823fe735dc8e4167a7913b",
+      "screen-panel-flat.glb": "6cd45b028859c216860b6436fb2660749038390b60cb3d1b5cc5e7d88072dd4b",
+      "screen-small.glb": "8521b13d7e7a9327ce4afe15a89d4c80abbf373209f8fc9b4192d59127e758e6",
+      "License.txt": "61e86565dd297e143ad631594980eda0a17fc81a4cd7c6d71acf2f5e0cad30b6",
+      "Textures/colormap.png": "35d7bd6900dde0208429eeaec87fa17fbf024ed59f3f4eab54bc92802eba9dd7"
+    }
   },
   "modular": {
     "file": "modular.zip",
@@ -17,7 +33,13 @@
     "url": "https://opengameart.org/content/modular-space-kit",
     "download": "https://opengameart.org/sites/default/files/kenney_modular-space-kit_1.0.zip",
     "directory": "Models/GLB format",
-    "license": "License.txt"
+    "license": "License.txt",
+    "files": {
+      "template-floor.glb": "a8d73df13986aff68927a872f46b121c13a1b1db0877c512e4415b02faced3e7",
+      "template-wall.glb": "d12cfc5bebbabf8f71f5f8898548bd0af4dcaafa7edd386c9de5dacf280ade5f",
+      "License.txt": "38d94a4c79768cf5dc65e55b85f2dedd9f4bad35e325db1d0e5898fc1b7c5bbb",
+      "Textures/colormap.png": "5aa7d186416e85310d99308c8e5510ededda181f3354ba9f4887cd56273f2b1e"
+    }
   },
   "station": {
     "file": "station.zip",
@@ -27,7 +49,19 @@
     "url": "https://kenney-assets.itch.io/space-station-kit",
     "download": "https://opengameart.org/sites/default/files/kenney_space-station-kit.zip",
     "directory": "Models/GLB format",
-    "license": "License.txt"
+    "license": "License.txt",
+    "files": {
+      "chair.glb": "2c42449422dc33515cb894858d2e842d81125301df88b5a4b9dc8b73ae60a1c4",
+      "chair-armrest.glb": "37d619c7c2e8551543407be0e06c5e66eba69354e627c44b73dd1e4ca5d23147",
+      "computer.glb": "dede29d81fd122c484af3e0dbf566f34893ed0f3c80182586feb19b23c33c0b7",
+      "computer-wide.glb": "62420ce928f288f91ce85e2245e80e6c9efbee9b6e91b7ea9b83d0289fa647c4",
+      "container-wide.glb": "3bed318d187ce26b816b7f84b706ecb57cffef94ab1bb8266ca91aa35073e6f0",
+      "table.glb": "c0670a41634afe2ad3fc8236371afbcd26f97ae9d5cb8971bd773fbad30f4f0c",
+      "table-large.glb": "ea32e4fa45beb7841995e9c2ae5f1208566247ce06ffb3ca8d06a55055e3337e",
+      "wall-door-wide.glb": "7a4d64e24032ce0419b751b47c9677222798d22a6efc32973a2c05d2c1b18a56",
+      "License.txt": "e8de83b5cb2f01810e32f07691cb1dcf9494dc4a7f8cce0ec8175dfb8c5d98d9",
+      "Textures/colormap.png": "6ca023be9f12e8c2358fcf94320c8a894b4c05a3dd0bad1f5c268312053caca1"
+    }
   },
   "space": {
     "file": "space.zip",
@@ -36,7 +70,13 @@
     "author": "Kenney",
     "url": "https://kenney.nl/assets/space-kit",
     "directory": "Models/GLTF format",
-    "license": "License.txt"
+    "license": "License.txt",
+    "download": "https://opengameart.org/sites/default/files/spacekit_2.0.zip",
+    "files": {
+      "monorail_trackStraight.glb": "0e56d1390dcc8767f0486a1e695208e082a803d3e5210fe8b094a1afdae3462b",
+      "monorail_trackSupport.glb": "368af81dac43c6a678c855e17de2b20a7384e630d8ca1e1ef559a8dbe1c71cad",
+      "License.txt": "bd4e050e69d41351282c4d53f943cd4d80a80b968593e60653ba5292637941b7"
+    }
   },
   "adventurers": {
     "file": "adventurers.zip",
@@ -45,7 +85,11 @@
     "author": "Kay Lousberg",
     "url": "https://kaylousberg.itch.io/kaykit-adventurers",
     "directory": "KayKit_Adventurers_2.0_FREE/Characters/gltf",
-    "license": "KayKit_Adventurers_2.0_FREE/License.txt"
+    "license": "KayKit_Adventurers_2.0_FREE/License.txt",
+    "files": {
+      "Rogue_Hooded.glb": "e8f3233c6db190506fbef3ad855683e6cb8bd7350de637d923e14a08aef088dc",
+      "License.txt": "d4adc31660d1db22eb60eba648e01db41577548f6fa1a3576cb4a6283dae0a58"
+    }
   },
   "animations": {
     "file": "animations.zip",
@@ -54,7 +98,14 @@
     "author": "Kay Lousberg",
     "url": "https://kaylousberg.itch.io/kaykit-character-animations",
     "directory": "KayKit_Character_Animations_1.1/Animations/gltf/Rig_Medium",
-    "license": "KayKit_Character_Animations_1.1/License.txt"
+    "license": "KayKit_Character_Animations_1.1/License.txt",
+    "files": {
+      "Rig_Medium_General.glb": "5f725c0f745f36078c7238968cd5c04843cbc6260689eb6e7f5e2bbd7ffdd7ad",
+      "Rig_Medium_MovementBasic.glb": "11422afd50abf7e8c92ea107e2e0bc94abd38023d6d15f55ad580347efbfa29e",
+      "Rig_Medium_Simulation.glb": "ab6ffeed40c8281dd0ce0506534eadf7385151f1c266643a10fa2a0f0a7ba3b1",
+      "Rig_Medium_Tools.glb": "e3b62dc122c5073373376a846e354137add2088ddcce8731c389fc5c20734aad",
+      "License.txt": "373b159044d1a886ed15f57ca5a7673ba14e2623c460283452705f2056912ed9"
+    }
   },
   "airlock": {
     "file": "cleanroom-airlock-lod2.glb",
@@ -62,6 +113,12 @@
     "title": "Cleanroom Airlock v1 · LOD2",
     "author": "tevy",
     "url": "https://tevy.dev/models/cleanroom-airlock",
-    "download": "https://tevy.dev/models/cleanroom-airlock/v1/lod2.glb"
+    "download": "https://tevy.dev/models/cleanroom-airlock/v1/lod2.glb",
+    "licenseDownload": "https://creativecommons.org/publicdomain/zero/1.0/legalcode.txt",
+    "files": {
+      "cleanroom-airlock-lod2.glb": "30bb8800d8c9c49741606152fa9caeae5273dd9a47700325d0ffbe927b0b29a8",
+      "License.txt": "a2010f343487d3f7618affe54f789f5487602331c0a8d03f49e9a7c547cf0499"
+    },
+    "license": "cleanroom-airlock-CC0.txt"
   }
 }

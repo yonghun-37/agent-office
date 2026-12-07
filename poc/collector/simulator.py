@@ -51,7 +51,24 @@ def post(url, payload):
         send({key: value for key, value in payload.items() if key not in _ANALYSIS_FIELDS})
 
 
-def simulate_line(url, number, seed, speed):
+def _extra_calls(send, names, speed):
+    for name in names:
+        step_id = uuid4().hex
+        send(step_id, "tool", "started", name, tool_name=name)
+        print(f"외부 도구 실행 · {name}", flush=True)
+        sleep(8 / speed)
+        send(step_id, "tool", "succeeded", name, tool_name=name)
+        sleep(1 / speed)
+
+
+def _tool_name(value):
+    name = value.strip()
+    if not 1 <= len(name) <= 128:
+        raise argparse.ArgumentTypeError("tool names must be 1 to 128 characters")
+    return name
+
+
+def simulate_line(url, number, seed, speed, extra_tools=()):
     rng = Random(seed)
     session_id = uuid4().hex
     run_id = f"LOT-{number}{uuid4().hex[:4].upper()}"
@@ -111,6 +128,7 @@ def simulate_line(url, number, seed, speed):
     print(f"{run_id} started", flush=True)
     send(turn_id, "turn", "started", "Accept incoming lot")
     pause(1.1, 1.6)
+    _extra_calls(send, extra_tools, speed)
     work("retrieval", "Inspect traveler and process limits")
     rework = rng.random() < 0.5
     for attempt in range(2 if rework else 1):
@@ -127,7 +145,7 @@ def simulate_line(url, number, seed, speed):
     print(f"{run_id} shipped", flush=True)
 
 
-def simulate_analysis(url, number, _seed, speed, scenario="auto", day=None):
+def simulate_analysis(url, number, _seed, speed, scenario="auto", day=None, extra_tools=()):
     world = World(day, scenario)
     case = world.scenario
     session_id = uuid4().hex
@@ -145,13 +163,15 @@ def simulate_analysis(url, number, _seed, speed, scenario="auto", day=None):
         }
         if step_type != "turn":
             event["parent_step_id"] = "turn"
+        if fields.get("tool_name"):
+            event["tool_call_id"] = step_id
         post(url, event | fields)
 
     def tool(name, args, *, hold=0, minimum=0, label=None):
         kind = TOOL_KINDS[name]
         step_id = uuid4().hex
         label = label or _LABELS[name]
-        fields = dict(tool_kind=kind, stage=_STAGES[kind], tool_name=name, tool_call_id=step_id)
+        fields = dict(tool_kind=kind, stage=_STAGES[kind], tool_name=name)
         result = getattr(world, name)(**args)
         artifact = artifact_for(name, result, args)
         opening_artifact = {"kind": artifact["kind"], "title": label}
@@ -169,6 +189,7 @@ def simulate_analysis(url, number, _seed, speed, scenario="auto", day=None):
     print(f"{run_id} · {case['id']} · {world.day}", flush=True)
     send("turn", "turn", "started", f"{world.day} 후공정 이상 이력을 확인하고 원인을 알려 주세요.", stage=1)
     pause(1.8)
+    _extra_calls(send, extra_tools, speed)
     tool("glossary_lookup", {"term": case["term"]}, minimum=2.8, hold=2.1)
     tool("catalog_search", {"query": "이상감지 집계 SPC FDC"}, minimum=2.6, hold=1.9)
     mart = tool("catalog_table", {"fqn": "fab.anomaly_mart"}, minimum=2.6, hold=2.7)
@@ -240,6 +261,8 @@ def main():
     parser.add_argument("--speed", type=float, default=1.0, help="Timing multiplier")
     parser.add_argument("--seed", type=int, help="Seed timings and rework for the legacy line scenario")
     parser.add_argument("--date", help="Synthetic date in YYYY-MM-DD (default: today in KST)")
+    parser.add_argument("--extra-tool", action="append", type=_tool_name, default=[], metavar="NAME",
+                        help="Simulate an external tool_name; repeat to add more calls")
     args = parser.parse_args()
     if args.speed <= 0:
         parser.error("--speed must be positive")
@@ -247,7 +270,7 @@ def main():
     rng = Random(args.seed)
     simulate = simulate_line if args.scenario == "line" else simulate_analysis
     scenario = "auto" if args.scenario == "anomaly" else args.scenario
-    extra = () if args.scenario == "line" else (scenario, args.date)
+    extra = (args.extra_tool,) if args.scenario == "line" else (scenario, args.date, args.extra_tool)
     runs = args.runs or (3 if args.scenario == "line" else 1)
     with ThreadPoolExecutor(max_workers=runs) as pool:
         jobs = [

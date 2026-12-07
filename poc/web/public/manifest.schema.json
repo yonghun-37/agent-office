@@ -1,0 +1,409 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Agent Office scene manifest",
+  "type": "object",
+  "properties": {
+    "$schema": {"type": "string", "minLength": 1},
+    "office": {
+      "type": "object",
+      "properties": {
+        "label": {"type": "string", "minLength": 1},
+        "zones": {
+          "type": "object",
+          "propertyNames": {"minLength": 1},
+          "additionalProperties": {
+            "type": "object",
+            "properties": {
+              "label": {"type": "string", "minLength": 1},
+              "position": {"$ref": "#/definitions/position"},
+              "prop": {
+                "type": "object",
+                "properties": {
+                  "type": {
+                    "enum": [
+                      "sofa",
+                      "tea",
+                      "coffeeTable",
+                      "meetingTable",
+                      "screen",
+                      "plant",
+                      "reception",
+                      "kiosk",
+                      "catalogShelf",
+                      "libraryShelf",
+                      "evidenceBoard",
+                      "structureTable",
+                      "wallMonitor",
+                      "desk",
+                      "glb"
+                    ]
+                  },
+                  "params": {"$ref": "#/definitions/propParams"}
+                },
+                "required": ["type"],
+                "additionalProperties": false
+              }
+            },
+            "required": ["label", "position"],
+            "additionalProperties": false
+          }
+        },
+        "layout": {
+          "type": "object",
+          "properties": {
+            "rooms": {
+              "type": "object",
+              "propertyNames": {"minLength": 1},
+              "additionalProperties": {
+                "type": "object",
+                "properties": {
+                  "label": {"type": "string", "minLength": 1},
+                  "bounds": {"$ref": "#/definitions/bounds"},
+                  "finish": {"enum": ["carpet", "wood", "tile"]}
+                },
+                "required": ["label", "bounds", "finish"],
+                "additionalProperties": false
+              }
+            },
+            "walls": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "id": {"type": "string", "pattern": "^[a-z][a-z0-9-]*$"},
+                  "bounds": {"$ref": "#/definitions/bounds"},
+                  "kind": {"enum": ["window", "glass", "low"]}
+                },
+                "required": ["id", "bounds", "kind"],
+                "additionalProperties": false
+              }
+            },
+            "furniture": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "id": {"type": "string", "pattern": "^[a-z][a-z0-9-]*$"},
+                  "prop": {
+                    "type": "object",
+                    "properties": {
+                      "type": {
+                        "enum": [
+                          "sofa",
+                          "tea",
+                          "coffeeTable",
+                          "meetingTable",
+                          "screen",
+                          "plant",
+                          "reception",
+                          "wallMonitor",
+                          "desk",
+                          "glb"
+                        ]
+                      },
+                      "params": {"$ref": "#/definitions/propParams"}
+                    },
+                    "required": ["type"],
+                    "additionalProperties": false
+                  },
+                  "position": {"$ref": "#/definitions/position"},
+                  "yaw": {"type": "number"}
+                },
+                "required": ["id", "prop", "position", "yaw"],
+                "additionalProperties": false
+              }
+            },
+            "deskYaw": {"type": "object", "propertyNames": {"minLength": 1}, "additionalProperties": {"type": "number"}},
+            "chairAsset": {"type": "string", "minLength": 1}
+          },
+          "required": ["rooms", "walls", "furniture", "deskYaw", "chairAsset"],
+          "additionalProperties": false
+        },
+        "navigation": {
+          "type": "object",
+          "properties": {
+            "nodes": {
+              "type": "object",
+              "propertyNames": {"minLength": 1},
+              "additionalProperties": {"$ref": "#/definitions/position"}
+            },
+            "edges": {
+              "type": "array",
+              "items": {"type": "array", "items": {"type": "string", "minLength": 1}, "minItems": 2, "maxItems": 2}
+            },
+            "obstacles": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "id": {"type": "string", "pattern": "^[a-z][a-z0-9-]*$"},
+                  "bounds": {"$ref": "#/definitions/bounds"}
+                },
+                "required": ["id", "bounds"],
+                "additionalProperties": false
+              }
+            },
+            "facing": {"type": "object", "propertyNames": {"minLength": 1}, "additionalProperties": {"type": "number"}}
+          },
+          "required": ["nodes", "edges", "obstacles", "facing"],
+          "additionalProperties": false
+        }
+      },
+      "required": ["label", "zones", "layout", "navigation"],
+      "additionalProperties": false
+    },
+    "airlock": {
+      "type": "object",
+      "properties": {
+        "label": {"type": "string", "minLength": 1},
+        "position": {"$ref": "#/definitions/position"},
+        "asset": {"type": "string", "minLength": 1}
+      },
+      "required": ["label", "position", "asset"],
+      "additionalProperties": false
+    },
+    "cleanroom": {
+      "type": "object",
+      "properties": {
+        "label": {"type": "string", "minLength": 1},
+        "stocker": {
+          "type": "object",
+          "properties": {
+            "label": {"type": "string", "minLength": 1},
+            "position": {"$ref": "#/definitions/position"},
+            "generic_position": {"$ref": "#/definitions/position"},
+            "prop": {
+              "type": "object",
+              "properties": {"type": {"enum": ["stocker"]}, "params": {"$ref": "#/definitions/propParams"}},
+              "required": ["type"],
+              "additionalProperties": false
+            },
+            "slots": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {"table": {"type": "string", "minLength": 1}, "position": {"$ref": "#/definitions/position"}},
+                "required": ["table", "position"],
+                "additionalProperties": false
+              },
+              "minItems": 1
+            }
+          },
+          "required": ["label", "position", "generic_position", "prop", "slots"],
+          "additionalProperties": false
+        },
+        "query_tool": {
+          "type": "object",
+          "properties": {"label": {"type": "string", "minLength": 1}, "position": {"$ref": "#/definitions/position"}},
+          "required": ["label", "position"],
+          "additionalProperties": false
+        },
+        "operator_path": {"type": "array", "items": {"$ref": "#/definitions/position"}, "minItems": 1},
+        "oht_path": {"type": "array", "items": {"$ref": "#/definitions/position"}, "minItems": 3},
+        "oht_prop": {
+          "type": "object",
+          "properties": {"type": {"enum": ["oht"]}, "params": {"$ref": "#/definitions/propParams"}},
+          "required": ["type"],
+          "additionalProperties": false
+        }
+      },
+      "required": ["label", "stocker", "query_tool", "operator_path", "oht_path", "oht_prop"],
+      "additionalProperties": false
+    },
+    "characters": {
+      "type": "object",
+      "propertyNames": {"minLength": 1},
+      "additionalProperties": {
+        "type": "object",
+        "properties": {
+          "asset": {"type": "string", "minLength": 1},
+          "anim": {
+            "type": "object",
+            "propertyNames": {"minLength": 1},
+            "additionalProperties": {"type": "string", "minLength": 1}
+          },
+          "scale": {"type": "number", "exclusiveMinimum": 0},
+          "labelHeight": {"type": "number", "exclusiveMinimum": 0},
+          "color": {"type": "string", "pattern": "^#[a-fA-F0-9]{6}$"},
+          "fallback": {"type": "string", "minLength": 1},
+          "tint": {"type": "string", "pattern": "^#[a-fA-F0-9]{6}$"}
+        },
+        "required": ["asset"],
+        "additionalProperties": false
+      }
+    },
+    "tool_routing": {
+      "type": "object",
+      "propertyNames": {"minLength": 1},
+      "additionalProperties": {"type": "string", "minLength": 1}
+    },
+    "legacy_tool_routing": {
+      "type": "object",
+      "propertyNames": {"minLength": 1},
+      "additionalProperties": {"type": "string", "minLength": 1}
+    },
+    "tool_kind_routing": {
+      "type": "object",
+      "propertyNames": {"minLength": 1},
+      "additionalProperties": {"type": "string", "minLength": 1}
+    },
+    "step_routing": {
+      "type": "object",
+      "propertyNames": {"minLength": 1},
+      "additionalProperties": {"type": "string", "minLength": 1}
+    },
+    "roles": {
+      "type": "object",
+      "properties": {
+        "analyst": {
+          "type": "object",
+          "properties": {
+            "tool_routing": {
+              "type": "object",
+              "propertyNames": {"minLength": 1},
+              "additionalProperties": {"type": "string", "minLength": 1}
+            },
+            "legacy_tool_routing": {
+              "type": "object",
+              "propertyNames": {"minLength": 1},
+              "additionalProperties": {"type": "string", "minLength": 1}
+            },
+            "tool_kind_routing": {
+              "type": "object",
+              "propertyNames": {"minLength": 1},
+              "additionalProperties": {"type": "string", "minLength": 1}
+            },
+            "step_routing": {
+              "type": "object",
+              "propertyNames": {"minLength": 1},
+              "additionalProperties": {"type": "string", "minLength": 1}
+            }
+          },
+          "required": ["step_routing"],
+          "additionalProperties": false
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "team": {
+      "type": "object",
+      "properties": {
+        "members": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {"type": "string", "pattern": "^[a-z][a-z0-9-]*$"},
+              "label": {"type": "string", "minLength": 1},
+              "color": {"type": "string", "pattern": "^#[a-fA-F0-9]{6}$"},
+              "badge": {"type": "string", "minLength": 1},
+              "desk": {"$ref": "#/definitions/position"},
+              "desk_prop": {
+                "type": "object",
+                "properties": {"type": {"enum": ["workstation"]}, "params": {"$ref": "#/definitions/propParams"}},
+                "required": ["type"],
+                "additionalProperties": false
+              },
+              "character": {"type": "string", "pattern": "^[a-z][a-z0-9-]*$"}
+            },
+            "required": ["id", "label", "color", "badge", "desk"],
+            "additionalProperties": false
+          },
+          "minItems": 1
+        }
+      },
+      "required": ["members"],
+      "additionalProperties": false
+    },
+    "stations": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {"type": "string", "pattern": "^[a-z][a-z0-9-]*$"},
+          "label": {"type": "string", "minLength": 1},
+          "tool_kinds": {"type": "array", "items": {"type": "string", "minLength": 1}, "uniqueItems": true},
+          "tool_name_patterns": {"type": "array", "items": {"type": "string", "minLength": 1}, "uniqueItems": true},
+          "member": {"type": "string", "pattern": "^[a-z][a-z0-9-]*$"},
+          "zone": {"type": "string", "pattern": "^[a-z][a-z0-9-]*$"},
+          "prop": {
+            "type": "object",
+            "properties": {
+              "type": {
+                "enum": [
+                  "sofa",
+                  "tea",
+                  "coffeeTable",
+                  "meetingTable",
+                  "screen",
+                  "plant",
+                  "reception",
+                  "kiosk",
+                  "catalogShelf",
+                  "libraryShelf",
+                  "evidenceBoard",
+                  "structureTable",
+                  "wallMonitor",
+                  "desk",
+                  "glb",
+                  "queryTool",
+                  "existing"
+                ]
+              },
+              "params": {"$ref": "#/definitions/propParams"}
+            },
+            "required": ["type"],
+            "additionalProperties": false
+          },
+          "position": {"$ref": "#/definitions/position"},
+          "yaw": {"type": "number"},
+          "spot": {"anyOf": [{"type": "string", "minLength": 1}, {"$ref": "#/definitions/position"}]},
+          "requires_cleanroom": {"type": "boolean"},
+          "chat_kind": {"enum": ["glossary", "catalog", "sql", "rag", "structure"]}
+        },
+        "required": [
+          "id",
+          "label",
+          "tool_kinds",
+          "tool_name_patterns",
+          "member",
+          "zone",
+          "prop",
+          "spot",
+          "requires_cleanroom"
+        ],
+        "additionalProperties": false
+      },
+      "minItems": 1
+    },
+    "default_station": {"type": "string", "pattern": "^[a-z][a-z0-9-]*$"}
+  },
+  "required": ["office", "airlock", "cleanroom", "characters", "team", "stations", "default_station", "step_routing"],
+  "additionalProperties": false,
+  "definitions": {
+    "position": {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3},
+    "bounds": {"type": "array", "items": {"type": "number"}, "minItems": 4, "maxItems": 4},
+    "propParams": {
+      "type": "object",
+      "properties": {
+        "scale": {
+          "anyOf": [
+            {"type": "number", "exclusiveMinimum": 0},
+            {"type": "array", "items": {"type": "number", "exclusiveMinimum": 0}, "minItems": 3, "maxItems": 3}
+          ]
+        },
+        "colors": {
+          "type": "object",
+          "propertyNames": {"type": "string", "pattern": "^#[a-fA-F0-9]{6}$"},
+          "additionalProperties": {"type": "string", "pattern": "^#[a-fA-F0-9]{6}$"}
+        },
+        "accent": {"type": "string", "pattern": "^#[a-fA-F0-9]{6}$"},
+        "label": {"type": "string", "minLength": 1},
+        "asset": {"type": "string", "minLength": 1}
+      },
+      "required": [],
+      "additionalProperties": false
+    }
+  }
+}

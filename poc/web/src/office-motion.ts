@@ -1,5 +1,6 @@
 import type { Position, StepEvent } from './types';
 import type { Assignment } from './team';
+import { isToolCall } from './team.ts';
 
 interface Graph {
   nodes: Record<string, Position>;
@@ -121,7 +122,7 @@ export class Meeting {
     if (!this.members.size) return;
     const interrupted = (event.step_type === 'turn' || review) &&
       (event.status === 'failed' || event.status === 'cancelled');
-    if (interrupted || (event.step_type === 'tool' && event.status === 'started')) {
+    if (interrupted || (isToolCall(event) && event.status === 'started')) {
       this.reset();
     } else if ((event.step_type === 'turn' || event.step_type === 'answer') && event.status === 'succeeded') {
       this.complete = true;

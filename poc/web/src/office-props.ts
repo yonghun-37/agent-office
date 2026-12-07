@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import { box, material } from './models';
 import type { Artifact, Position } from './types';
+import { propScale } from './props/catalog';
+import type { PropParams } from './props/catalog';
 
 const shelfColors = ['#355c6c', '#53766f', '#bbaa87', '#548c83', '#507489', '#9caea4'];
 const ink = '#263d49';
@@ -12,6 +14,38 @@ export function at(parent: THREE.Object3D, position: Position) {
   group.position.set(...position);
   parent.add(group);
   return group;
+}
+
+export function propPalette(params?: PropParams) {
+  return new Map(Object.entries(params?.colors ?? {}).map(([from, to]) => [from.toLowerCase(), to]));
+}
+
+export function configureProp(group: THREE.Object3D, params?: PropParams) {
+  if (params?.scale !== undefined) group.scale.set(...propScale(params.scale));
+  if (!params?.colors) return;
+  const palette = propPalette(params);
+  const color = new THREE.Color();
+  const recolor = (source: THREE.Color) => palette.get('#' + source.getHexString());
+  group.traverse(object => {
+    if (!(object instanceof THREE.Mesh)) return;
+    if (object instanceof THREE.InstancedMesh && object.instanceColor) {
+      for (let i = 0; i < object.count; i++) {
+        object.getColorAt(i, color);
+        const replacement = recolor(color);
+        if (replacement) object.setColorAt(i, color.set(replacement));
+      }
+      object.instanceColor.needsUpdate = true;
+    }
+    const replace = (material: THREE.Material) => {
+      if (!(material instanceof THREE.MeshStandardMaterial || material instanceof THREE.MeshBasicMaterial)) return material;
+      const replacement = recolor(material.color);
+      if (!replacement) return material;
+      const updated = material.clone();
+      updated.color.set(replacement);
+      return updated;
+    };
+    object.material = Array.isArray(object.material) ? object.material.map(replace) : replace(object.material);
+  });
 }
 
 export function line(parent: THREE.Object3D, from: THREE.Vector3, to: THREE.Vector3, color: string, radius = 0.025) {
@@ -49,7 +83,7 @@ export function desk(parent: THREE.Group, width = 2.4, accent = metal) {
   }
 }
 
-export function consoleDesk(parent: THREE.Group) {
+export function consoleDesk(parent: THREE.Group, params?: PropParams) {
   box(parent, '#53665e', [1.16, 0.10, 0.86], [0, 0.07, 0]);
   box(parent, '#937b61', [0.76, 0.98, 0.58], [0, 0.59, -0.06]);
   box(parent, '#507c70', [0.80, 0.74, 0.08], [0, 0.67, 0.26]);
@@ -58,7 +92,7 @@ export function consoleDesk(parent: THREE.Group) {
   panel.rotation.x = -0.18;
   box(panel, ink, [1.35, 0.79, 0.11], [0, 0, 0]);
   box(panel, '#254b52', [1.24, 0.69, 0.023], [0, 0, 0.066]);
-  box(panel, '#87baa6', [0.89, 0.05, 0.012], [-0.06, 0.20, 0.087]);
+  box(panel, params?.accent ?? '#87baa6', [0.89, 0.05, 0.012], [-0.06, 0.20, 0.087]);
   for (let i = 0; i < 3; i++) {
     box(panel, '#d3c89d', [0.12, 0.11, 0.014], [-0.45, 0.037-i*0.13, 0.088]);
     box(panel, '#75a6a2', [0.52-i*.07, 0.034, 0.014], [-0.03, 0.037-i*.13, 0.088]);

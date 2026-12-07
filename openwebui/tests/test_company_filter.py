@@ -77,6 +77,22 @@ class CompanyFilterTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("secret here", str(events))
         self.assertEqual(events[-1]["run_id"], "LOT-AA33BB44")
 
+    async def test_custom_kind_retains_the_tool_name_without_changing_v1(self):
+        self.plugin.valves.TOOL_KIND_MAP = (
+            '[{"pattern":"spc_chart_*","tool_kind":"spc","label":"SPC 관리도 조회"}]'
+        )
+        self.plugin.valves.INCLUDE_SQL_TEXT = True
+        await self.observe("spc_chart_query", "spc", {"sql": "SELECT * FROM fab.orders"}, "OK")
+        events = self.events()
+        self.assertEqual([e["status"] for e in events], ["started", "succeeded"])
+        self.assertEqual(len({e["step_id"] for e in events}), 1)
+        for event in events:
+            self.assertEqual(event["tool_name"], "spc_chart_query")
+            self.assertEqual(event["label"], "SPC 관리도 조회")
+            self.assertNotIn("tool_kind", event)
+            self.assertEqual(event["artifact"]["kind"], "tool")
+            self.assertNotIn("sql", event["artifact"])
+
     async def test_rich_and_unrelated_tool_with_similar_name(self):
         self.plugin.valves.RICH_TOOL_PATTERNS = '["kb:*"]'
         self.meta["tools"]["catalog_search_external"] = {"tool_id": "server:factory"}

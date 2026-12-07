@@ -1,11 +1,17 @@
 {
+  "$schema": "./manifest.schema.json",
   "office": {
     "zones": {
       "glossary": {"label": "용어 키오스크", "position": [-2.22, 0, -0.28]},
       "catalog": {"label": "데이터 카탈로그", "position": [-11.83, 0, -8.4]},
       "library": {"label": "문서 라이브러리", "position": [-8.66, 0, -8.4]},
-      "structure": {"label": "구조 분석 테이블", "position": [-5.47, 0, -7.90]},
-      "board": {"label": "근거 보드", "position": [-1.99, 0, -8.84]}
+      "structure": {"label": "구조 분석 테이블", "position": [-5.47, 0, -7.9]},
+      "board": {
+        "label": "근거 보드",
+        "position": [-1.99, 0, -8.84],
+        "prop": {"type": "evidenceBoard"}
+      },
+      "other": {"label": "기타 도구", "position": [-9.78, 0, -3.35]}
     },
     "label": "분석 사무실",
     "layout": {
@@ -27,22 +33,28 @@
         {"id": "lounge-east-south", "bounds": [-14.62, 7.25, -14.48, 9.95], "kind": "low"}
       ],
       "furniture": [
-        {"id": "meeting-table", "kind": "meetingTable", "position": [-18.45, 0, -5.18], "yaw": 0},
-        {"id": "wall-screen", "kind": "screen", "position": [-18.48, 0, -8.88], "yaw": 0},
-        {"id": "sofa", "kind": "sofa", "position": [-21.26, 0, 5.73], "yaw": 1.570796},
-        {"id": "tea-bar", "kind": "tea", "position": [-19.16, 0, -0.57], "yaw": 0},
-        {"id": "round-table-a", "kind": "coffeeTable", "position": [-19.1, 0, 4.52], "yaw": 0},
-        {"id": "round-table-b", "kind": "coffeeTable", "position": [-19.1, 0, 7.35], "yaw": 0},
-        {"id": "reception-counter", "kind": "reception", "position": [-2.52, 0, 6.72], "yaw": 0},
-        {"id": "plant-0", "kind": "plant", "position": [-21.16, 0, -8.32], "yaw": 0},
-        {"id": "plant-1", "kind": "plant", "position": [-21.2, 0, 1.02], "yaw": 0},
-        {"id": "plant-2", "kind": "plant", "position": [-21.2, 0, 8.86], "yaw": 0},
-        {"id": "plant-3", "kind": "plant", "position": [-15.5, 0, 8.76], "yaw": 0},
-        {"id": "plant-4", "kind": "plant", "position": [-13.76, 0, -8.49], "yaw": 0},
-        {"id": "plant-5", "kind": "plant", "position": [-1.03, 0, 8.6], "yaw": 0},
-        {"id": "plant-6", "kind": "plant", "position": [-5.51, 0, 8.91], "yaw": 0}
+        {"id": "meeting-table", "position": [-18.45, 0, -5.18], "yaw": 0, "prop": {"type": "meetingTable"}},
+        {"id": "wall-screen", "position": [-18.48, 0, -8.88], "yaw": 0, "prop": {"type": "screen"}},
+        {"id": "sofa", "position": [-21.26, 0, 5.73], "yaw": 1.570796, "prop": {"type": "sofa"}},
+        {"id": "tea-bar", "position": [-19.16, 0, -0.57], "yaw": 0, "prop": {"type": "tea"}},
+        {"id": "round-table-a", "position": [-19.1, 0, 4.52], "yaw": 0, "prop": {"type": "coffeeTable"}},
+        {"id": "round-table-b", "position": [-19.1, 0, 7.35], "yaw": 0, "prop": {"type": "coffeeTable"}},
+        {"id": "reception-counter", "position": [-2.52, 0, 6.72], "yaw": 0, "prop": {"type": "reception"}},
+        {"id": "plant-0", "position": [-21.16, 0, -8.32], "yaw": 0, "prop": {"type": "plant"}},
+        {"id": "plant-1", "position": [-21.2, 0, 1.02], "yaw": 0, "prop": {"type": "plant"}},
+        {"id": "plant-2", "position": [-21.2, 0, 8.86], "yaw": 0, "prop": {"type": "plant"}},
+        {"id": "plant-3", "position": [-15.5, 0, 8.76], "yaw": 0, "prop": {"type": "plant"}},
+        {"id": "plant-4", "position": [-13.76, 0, -8.49], "yaw": 0, "prop": {"type": "plant"}},
+        {"id": "plant-5", "position": [-1.03, 0, 8.6], "yaw": 0, "prop": {"type": "plant"}},
+        {"id": "plant-6", "position": [-5.51, 0, 8.91], "yaw": 0, "prop": {"type": "plant"}}
       ],
-      "deskYaw": {"leader": 3.141593, "steward": -1.570796, "research": -1.570796, "query": 1.570796, "structure": 1.570796},
+      "deskYaw": {
+        "leader": 3.141593,
+        "steward": -1.570796,
+        "research": -1.570796,
+        "query": 1.570796,
+        "structure": 1.570796
+      },
       "chairAsset": "/assets/office-chair.glb"
     },
     "navigation": {
@@ -235,11 +247,7 @@
       }
     }
   },
-  "airlock": {
-    "label": "에어샤워",
-    "asset": "/assets/airlock.glb",
-    "position": [0, 0, 2.7]
-  },
+  "airlock": {"label": "에어샤워", "asset": "/assets/airlock.glb", "position": [0, 0, 2.7]},
   "cleanroom": {
     "label": "데이터 팹",
     "stocker": {
@@ -262,33 +270,41 @@
         {"table": "material_lot", "position": [8.0, 1.7, -5]},
         {"table": "package_disposition", "position": [9.45, 1.7, -5]},
         {"table": "ingest_audit", "position": [10.9, 1.7, -5]}
-      ]
+      ],
+      "prop": {"type": "stocker"}
     },
-    "operator_path": [[1.8, 0, 2.7], [3.7, 0, 2.7], [3.7, 0, 5.53], [7.32, 0, 5.53]],
-    "query_tool": {
-      "label": "조회 장비",
-      "position": [9.5, 0, 3.7]
-    },
-    "oht_path": [[1.75, 4.45, -3.45], [12.75, 4.45, -3.45], [12.75, 4.45, 4.9], [9.5, 4.45, 4.9]]
+    "operator_path": [
+      [1.8, 0, 2.7],
+      [3.7, 0, 2.7],
+      [3.7, 0, 5.53],
+      [7.32, 0, 5.53]
+    ],
+    "query_tool": {"label": "조회 장비", "position": [9.5, 0, 3.7]},
+    "oht_path": [
+      [1.75, 4.45, -3.45],
+      [12.75, 4.45, -3.45],
+      [12.75, 4.45, 4.9],
+      [9.5, 4.45, 4.9]
+    ],
+    "oht_prop": {"type": "oht"}
   },
   "characters": {
     "default": {
       "asset": "/assets/operator.glb",
       "scale": 1.42,
       "labelHeight": 1.62,
-      "anim": {"idle": "idle", "walk": "walk", "work": "work", "seated": "seated", "stand": "stand", "cheer": "cheer", "error": "error"}
+      "anim": {
+        "idle": "idle",
+        "walk": "walk",
+        "work": "work",
+        "seated": "seated",
+        "stand": "stand",
+        "cheer": "cheer",
+        "error": "error"
+      }
     }
   },
-  "tool_kind_routing": {
-    "glossary": "glossary",
-    "catalog": "catalog",
-    "sql": "terminal",
-    "rag": "library",
-    "structure": "structure"
-  },
-  "tool_routing": {
-
-  },
+  "tool_routing": {},
   "legacy_tool_routing": {
     "glossary_lookup": "glossary",
     "catalog_*": "catalog",
@@ -316,15 +332,21 @@
   },
   "team": {
     "members": [
-      {"id": "leader", "label": "리더", "color": "#2E6FD0", "badge": "리더", "desk": [-9.78, 0, -3.35]},
+      {
+        "id": "leader",
+        "label": "리더",
+        "color": "#2E6FD0",
+        "badge": "리더",
+        "desk": [-9.78, 0, -3.35],
+        "desk_prop": {"type": "workstation"}
+      },
       {
         "id": "steward",
         "label": "데이터 스튜어드",
         "color": "#368367",
         "badge": "데이터",
         "desk": [-10.48, 0, 0.54],
-        "tool_kinds": ["glossary", "catalog"],
-        "tool_name_patterns": ["glossary_lookup", "catalog_*", "equipment_status"]
+        "desk_prop": {"type": "workstation"}
       },
       {
         "id": "query",
@@ -332,8 +354,7 @@
         "color": "#477E9D",
         "badge": "SQL",
         "desk": [-9.08, 0, 0.54],
-        "tool_kinds": ["sql"],
-        "tool_name_patterns": ["clickhouse_query", "fdc_alarm_history", "spc_ooc_query", "mes_lot_history", "mcp:fdc_*", "mcp:spc_ooc_*", "mcp:mes_*"]
+        "desk_prop": {"type": "workstation"}
       },
       {
         "id": "research",
@@ -341,8 +362,7 @@
         "color": "#A66F58",
         "badge": "문서",
         "desk": [-10.48, 0, 5.04],
-        "tool_kinds": ["rag"],
-        "tool_name_patterns": ["doc_search", "mcp:recipe_*", "recipe_lookup"]
+        "desk_prop": {"type": "workstation"}
       },
       {
         "id": "structure",
@@ -350,9 +370,82 @@
         "color": "#816BAB",
         "badge": "구조",
         "desk": [-9.08, 0, 5.04],
-        "tool_kinds": ["structure"],
-        "tool_name_patterns": ["product_structure"]
+        "desk_prop": {"type": "workstation"}
       }
     ]
-  }
+  },
+  "default_station": "other",
+  "stations": [
+    {
+      "id": "glossary",
+      "label": "용어 키오스크",
+      "tool_kinds": ["glossary"],
+      "chat_kind": "glossary",
+      "tool_name_patterns": [],
+      "member": "steward",
+      "zone": "glossary",
+      "prop": {"type": "kiosk"},
+      "spot": "zone-glossary",
+      "requires_cleanroom": false
+    },
+    {
+      "id": "catalog",
+      "label": "데이터 카탈로그",
+      "tool_kinds": ["catalog"],
+      "chat_kind": "catalog",
+      "tool_name_patterns": [],
+      "member": "steward",
+      "zone": "catalog",
+      "prop": {"type": "catalogShelf"},
+      "spot": "zone-catalog",
+      "requires_cleanroom": false
+    },
+    {
+      "id": "library",
+      "label": "문서 라이브러리",
+      "tool_kinds": ["rag"],
+      "chat_kind": "rag",
+      "tool_name_patterns": [],
+      "member": "research",
+      "zone": "library",
+      "prop": {"type": "libraryShelf"},
+      "spot": "zone-library",
+      "requires_cleanroom": false
+    },
+    {
+      "id": "structure",
+      "label": "구조 분석 테이블",
+      "tool_kinds": ["structure"],
+      "chat_kind": "structure",
+      "tool_name_patterns": [],
+      "member": "structure",
+      "zone": "structure",
+      "prop": {"type": "structureTable"},
+      "spot": "zone-structure",
+      "requires_cleanroom": false
+    },
+    {
+      "id": "terminal",
+      "label": "조회 장비",
+      "tool_kinds": ["sql"],
+      "chat_kind": "sql",
+      "tool_name_patterns": [],
+      "member": "query",
+      "zone": "cleanroom",
+      "prop": {"type": "queryTool"},
+      "spot": [7.32, 0, 5.53],
+      "requires_cleanroom": true
+    },
+    {
+      "id": "other",
+      "label": "기타 도구",
+      "tool_kinds": [],
+      "tool_name_patterns": [],
+      "member": "leader",
+      "zone": "other",
+      "prop": {"type": "existing"},
+      "spot": "home-leader",
+      "requires_cleanroom": false
+    }
+  ]
 }

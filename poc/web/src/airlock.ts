@@ -126,6 +126,8 @@ export class AnalystPassage {
   private target: THREE.Vector3;
   private terminal: THREE.Vector3;
   private aisle: THREE.Vector3[];
+  private path: THREE.Vector3[];
+  private facing?: number;
   private route?: THREE.CurvePath<THREE.Vector3>;
   private from: THREE.Vector3;
   private to: THREE.Vector3;
@@ -142,7 +144,7 @@ export class AnalystPassage {
     this.target = this.root.position.clone();
     this.from = this.root.position.clone();
     this.to = this.root.position.clone();
-    this.aisle = path.map(point => new THREE.Vector3(...point));
+    this.path = this.aisle = path.map(point => new THREE.Vector3(...point));
     this.terminal = this.aisle.at(-1)!;
     const fallback = new THREE.Group();
     const torso = new THREE.Mesh(new THREE.CapsuleGeometry(0.24, 0.55, 5, 12), material('#477176'));
@@ -186,12 +188,16 @@ export class AnalystPassage {
     if (this.ring) this.ring.material.color.set(this.gown ? '#f4c542' : this.color);
   }
 
-  place(target: THREE.Vector3, inside: boolean, color: string) {
+  place(target: THREE.Vector3, inside: boolean, color: string, spot?: Position, yaw?: number) {
+    const end = this.path.at(-1)!;
+    this.terminal = spot ? new THREE.Vector3(...spot) : end;
+    this.aisle = this.terminal.equals(end) ? this.path : [...this.path, this.terminal];
+    this.facing = yaw === undefined ? undefined : Math.PI + yaw;
     this.color = color;
     this.target.copy(target);
     this.root.position.copy(inside ? this.terminal : this.target);
     this.phase = inside ? 'data' : 'office';
-    this.avatar.object.rotation.y = inside ? Math.PI : this.avatar.object.rotation.y;
+    if (inside) this.avatar.object.rotation.y = this.facing ?? Math.PI;
     this.elapsed = 0;
     this.gown = inside;
     this.paint();
@@ -218,6 +224,7 @@ export class AnalystPassage {
       const destination = this.phase === 'data' ? this.terminal : this.target;
       moving = this.root.position.distanceTo(destination) > 0.055;
       if (moving) this.walkToward(destination, this.root.position, reduced ? 1 : Math.min(1, dt * 5.5));
+      else if (this.phase === 'data' && this.facing !== undefined) this.avatar.object.rotation.y = this.facing;
     }
 
     const setGown = this.phase !== 'office' && this.phase !== 'approach' &&
@@ -245,6 +252,7 @@ export class AnalystPassage {
       case 'inner-in':
       case 'exit-approach': {
         const points = phase === 'inner-in' ? this.aisle : this.aisle.slice(0, -1).reverse();
+        if (!points.length) break;
         this.route = new THREE.CurvePath<THREE.Vector3>();
         let previous = this.from;
         for (const point of points) {

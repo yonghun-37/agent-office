@@ -42,8 +42,8 @@ def front(x, z):
     return -0.06
 
 
-def head(f, k, suit, rev):
-    _outer, _pants, hair, skin, _role, _shoe = PEOPLE[k]
+def head(f, k, suit, rev, palette=None, hair_draw=None):
+    _outer, _pants, hair, skin, _role, _shoe = palette or PEOPLE[k]
     idx = KEYS.index(k)
     f.bone = "Head"
     f.loft([(z, 0, 0, w, d) for z, w, d in FACE], skin, 24, 0.834)
@@ -141,7 +141,7 @@ def head(f, k, suit, rev):
             [0.003, 0.007, 0.008, 0.007, 0.003],
         )
     if not suit or rev < 3:
-        hairpiece(f, k, rev, suit)
+        (hair_draw or hairpiece)(f, k, rev, suit)
     else:
         # Only the exposed fringe is worn under the sealed hood.
         fringe = []
@@ -369,8 +369,8 @@ def cleanhood(f, k, rev):
     f.stroke([(-0.023, -0.352, 2.032), (0, -0.357, 2.039), (0.023, -0.352, 2.032)], "81959A", 0.012)
 
 
-def clothes(f, k, suit, rev):
-    outer, pants, _hair, skin, role, shoe = PEOPLE[k]
+def clothes(f, k, suit, rev, palette=None, initials=None, underlayer_end=0.77):
+    outer, pants, _hair, skin, role, shoe = palette or PEOPLE[k]
     fabric = HOOD if suit else outer
     leg = HOOD if suit else pants
     f.bone = "Neck"
@@ -582,7 +582,13 @@ def clothes(f, k, suit, rev):
                 "R": ["0006364543330340"],
                 "A": ["002640", "1333"],
             }
-            initials = ["LD", "DS", "QE", "DR", "SA"][KEYS.index(k)]
+            glyphs.update({
+                "C": ["453606041040"], "G": ["4536060410404232"],
+                "I": ["0646", "2620", "0040"], "J": ["46411001"],
+                "M": ["0006234640"], "N": ["00064046"],
+                "P": ["00063645433303"], "T": ["0646", "2620"],
+            })
+            initials = initials or ["LD", "DS", "QE", "DR", "SA"][KEYS.index(k)]
             for column, letter in enumerate(initials):
                 for path in glyphs[letter]:
                     points = [
@@ -596,7 +602,7 @@ def clothes(f, k, suit, rev):
     else:
         knit = k == "structure"
         if not knit:
-            end = {"leader": 0.979, "research": 1.044}.get(k, 0.77)
+            end = {"leader": 0.979, "research": 1.044}.get(k, underlayer_end)
             panel(
                 [
                     (-0.119, 1.357),

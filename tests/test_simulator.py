@@ -2,6 +2,7 @@ import unittest
 from unittest.mock import patch
 
 from agent_office_world import SCENARIOS
+from poc.collector.app import Event
 from poc.collector import simulator
 
 
@@ -48,3 +49,26 @@ class SimulatorTests(unittest.TestCase):
                                     for event in events), 2)
         self.assertTrue(any(event.get("artifact", {}).get("metrics", {}).get("freshness_hours", 0) > 24
                             for event in events))
+
+    def test_extra_tools_are_v1_calls_with_the_original_names(self):
+        names = ["spc_chart_lookup", "company:unknown_tool"]
+        for scenario in ("bond_lift", "line"):
+            with self.subTest(scenario=scenario):
+                captured = []
+                argv = ["simulator.py", "--scenario", scenario, "--runs", "1", "--seed", "1",
+                        "--url", "http://127.0.0.1:8820/events"]
+                for name in names:
+                    argv.extend(["--extra-tool", name])
+
+                def capture(_, event):
+                    captured.append(Event.model_validate(event))
+
+                with patch.object(simulator, "post", side_effect=capture), patch.object(simulator, "sleep"), \
+                     patch.object(simulator.sys, "argv", argv):
+                    simulator.main()
+                for name in names:
+                    events = [event for event in captured if event.tool_name == name]
+                    self.assertEqual([event.status for event in events], ["started", "succeeded"])
+                    self.assertEqual(len({event.step_id for event in events}), 1)
+                    self.assertTrue(all(event.tool_kind is None and event.tool_call_id == event.step_id for event in events))
+                self.assertEqual(captured[-1].status, "succeeded")

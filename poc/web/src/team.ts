@@ -1,8 +1,15 @@
-import type { Manifest, StepEvent, TeamMember } from './types';
+import type { Manifest, Station, StepEvent, TeamMember } from './types';
+
+type TeamConfig = Pick<Partial<Manifest>, 'team' | 'stations' | 'default_station' | 'tool_routing' | 'legacy_tool_routing'>;
 
 const defaultLeader: TeamMember = {
   id: 'leader', label: '리더', badge: '리더', color: '#f3bb69', desk: [-7, 0, -0.5],
 };
+
+export function isToolCall(event: StepEvent) {
+  return event.step_type === 'tool' ||
+    (event.step_type === 'retrieval' && Boolean(event.tool_name || event.tool_kind));
+}
 
 export function nameRouter(routes: Record<string, string>) {
   const patterns = Object.entries(routes)
@@ -15,16 +22,34 @@ export function nameRouter(routes: Record<string, string>) {
     patterns.find(({ pattern }) => pattern.test(name))?.zone;
 }
 
-export function memberRouter(manifest: Pick<Partial<Manifest>, 'team'>) {
+export function memberRouter(manifest: TeamConfig) {
   const configured = manifest.team?.members ?? [];
   const leader = configured.find((member) => member.id === 'leader') ?? defaultLeader;
   const members = [leader, ...configured.filter((member) => member.id !== leader.id)];
   const patterns = nameRouter(Object.fromEntries(members.flatMap((member) =>
     (member.tool_name_patterns ?? []).map((pattern) => [pattern, member.id]))));
   const ids = new Map(members.map((member) => [member.id, member]));
+  const stations = manifest.stations ?? [];
+  const byId = new Map(stations.map(station => [station.id, station]));
+  const explicitNames = nameRouter(Object.fromEntries(stations.flatMap(station =>
+    station.tool_name_patterns.map(pattern => [pattern, station.id]))));
+  const overrides = nameRouter(manifest.tool_routing ?? {});
+  const legacy = nameRouter(manifest.legacy_tool_routing ?? {});
+  function stationFor(event: StepEvent, allowFallback = true): Station | undefined {
+    if (!isToolCall(event) ||
+        event.tool_kind === 'handoff' || event.tool_name === 'handoff_to_engineer') return;
+    const name = event.tool_name;
+    const explicit = name ? byId.get(explicitNames(name) ?? overrides(name) ?? '') : undefined;
+    const byKind = stations.find(station => event.tool_kind && station.tool_kinds.includes(event.tool_kind));
+    const byLegacyName = name ? byId.get(legacy(name) ?? '') : undefined;
+    return explicit ?? byKind ?? byLegacyName ??
+      (allowFallback ? byId.get(manifest.default_station ?? '') : undefined);
+  }
   return {
-    leader, members,
+    leader, members, stationFor,
     resolve(event: StepEvent): TeamMember {
+      const station = stationFor(event);
+      if (station) return ids.get(station.member) ?? leader;
       const byKind = members.find((member) => event.tool_kind && member.tool_kinds?.includes(event.tool_kind));
       if (event.tool_kind === 'sql') return byKind ?? leader;
       return (event.tool_name ? ids.get(patterns(event.tool_name) ?? '') : undefined) ?? byKind ?? leader;
@@ -37,9 +62,14 @@ export interface Assignment {
   member: TeamMember;
   title: string;
   zone: string;
+  station?: Station;
   status: 'waiting' | 'progress' | 'done' | 'failed' | 'cancelled';
   event: StepEvent;
   result: StepEvent;
+}
+
+export function requiresCleanroom(task: Assignment) {
+  return task.station?.requires_cleanroom ?? task.zone === 'terminal';
 }
 
 export const isFinished = (task: Assignment) => task.status === 'done' || task.status === 'failed' || task.status === 'cancelled';
