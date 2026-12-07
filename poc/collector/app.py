@@ -1,5 +1,6 @@
 import asyncio
 import json
+import re
 from collections import deque
 from datetime import datetime
 from pathlib import Path
@@ -237,6 +238,22 @@ class EventStore:
                 yield ": keepalive\n\n"
 
 
+class CachedStaticFiles(StaticFiles):
+    """Revalidate public files; cache only Vite assets with content hashes."""
+
+    _hashed_asset = re.compile(r"-[A-Za-z0-9_-]{8,}\.")
+
+    def file_response(self, path, stat_result, scope, status_code=200):
+        response = super().file_response(path, stat_result, scope, status_code)
+        request_path = scope.get("path", "")
+        filename = Path(request_path).name
+        if request_path.startswith("/assets/") and self._hashed_asset.search(filename):
+            response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+        else:
+            response.headers["Cache-Control"] = "no-cache"
+        return response
+
+
 app = FastAPI(title="Agent Office Collector")
 app.add_middleware(
     CORSMiddleware,
@@ -268,4 +285,4 @@ async def stream(last_event_id: Annotated[str | None, Header()] = None):
 
 dist = Path(__file__).resolve().parents[1] / "web" / "dist"
 if dist.is_dir():
-    app.mount("/", StaticFiles(directory=dist, html=True), name="web")
+    app.mount("/", CachedStaticFiles(directory=dist, html=True), name="web")

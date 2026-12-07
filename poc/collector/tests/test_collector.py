@@ -1,11 +1,14 @@
 import asyncio
 import json
+import os
+import tempfile
 import unittest
 from datetime import datetime, timezone
+from pathlib import Path
 
 from pydantic import ValidationError
 
-from collector.app import Event, EventStore
+from collector.app import CachedStaticFiles, Event, EventStore
 
 
 def event(event_id, run_id="run-a", **fields):
@@ -166,3 +169,37 @@ class CollectorTests(unittest.IsolatedAsyncioTestCase):
         for fields in bad:
             with self.subTest(fields=list(fields)), self.assertRaises(ValidationError):
                 event("event", **fields)
+
+
+class StaticCacheTests(unittest.TestCase):
+    def test_revalidates_html_and_public_files_but_immutably_caches_hashed_assets(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "index.html").write_text("<html>current</html>")
+            (root / "manifest.json").write_text("{}")
+            assets = root / "assets"
+            assets.mkdir()
+            (assets / "app-AbCdEf12.js").write_text("// hashed")
+            (assets / "logo.svg").write_text("<svg/>")
+
+            static = CachedStaticFiles(directory=root, html=True)
+
+            def cache_control(url, served_file):
+                response = static.file_response(
+                    str(served_file), os.stat(served_file),
+                    {"path": url, "method": "GET", "headers": []},
+                )
+                return response.headers["cache-control"]
+
+            for url, served_file in (
+                ("/", root / "index.html"),
+                ("/nested/spa-route", root / "index.html"),
+                ("/manifest.json", root / "manifest.json"),
+                ("/assets/logo.svg", assets / "logo.svg"),
+            ):
+                with self.subTest(url=url):
+                    self.assertEqual(cache_control(url, served_file), "no-cache")
+            self.assertEqual(
+                cache_control("/assets/app-AbCdEf12.js", assets / "app-AbCdEf12.js"),
+                "public, max-age=31536000, immutable",
+            )
