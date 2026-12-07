@@ -188,8 +188,8 @@ def simulate_analysis(url, number, _seed, speed, scenario="auto", day=None):
         # The first SELECT uses an obsolete column alias. The next catalog visit
         # supplies the authoritative schema before resubmitting a corrected SELECT.
         obsolete = f"SELECT process, alarm_total FROM fab.anomaly_mart WHERE day = '{world.day}'"
-        tool(analyst, "clickhouse_query", {"sql": obsolete}, minimum=6.4, hold=3)
-        mart = tool(analyst, "catalog_table", {"fqn": "fab.anomaly_mart"}, hold=3)
+        tool(analyst, "clickhouse_query", {"sql": obsolete}, minimum=6.4, hold=0.8)
+        mart = tool(analyst, "catalog_table", {"fqn": "fab.anomaly_mart"}, hold=0.8)
     candidates = tool(analyst, "clickhouse_query", {"sql": mart["suggested_sql"]}, minimum=6.4, hold=2)
     if case["id"] == "bond_lift":
         tool(analyst, "clickhouse_query", {"sql": "SELECT equipment_id, signal FROM fab.fdc_trace_raw LIMIT 20"}, hold=1.2)
@@ -233,7 +233,9 @@ def simulate_analysis(url, number, _seed, speed, scenario="auto", day=None):
         analyst(handoff_id, "handoff", "succeeded", "공정 엔지니어에게 인계", **handoff)
         engineer("turn", "turn", "started", f"{spec['name']} 공정 조사", stage=7)
         table = tool(engineer, "catalog_table", {"fqn": f"fab.{spec['table']}", "process": process})
-        evidence = tool(engineer, "clickhouse_query", {"sql": table["suggested_sql"], "process": process}, hold=0.7)
+        # Keep parallel scoped queries visible while the engineers share the air shower and load port.
+        evidence = tool(engineer, "clickhouse_query", {"sql": table["suggested_sql"], "process": process},
+                        minimum=6.6, hold=0.7)
         tool(engineer, "doc_search", {"query": f"{candidate['term']} 단발 센서 경보", "top_k": 3, "process": process})
         peak = max(row["value"] for row in evidence["rows"])
         confirmed = peak > spec["ucl"]

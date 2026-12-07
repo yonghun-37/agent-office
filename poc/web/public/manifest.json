@@ -1,44 +1,52 @@
 {
   "office": {
     "zones": {
-      "glossary": {"label": "용어 키오스크", "position": [-15.4, 0, -5.25]},
-      "catalog": {"label": "데이터 카탈로그", "position": [-10.4, 0, -5.4]},
-      "library": {"label": "문서 라이브러리", "position": [-5, 0, -5.4]},
-      "structure": {"label": "구조 분석 테이블", "position": [-4.2, 0, 5.1]},
-      "board": {"label": "근거 보드", "position": [-2.1, 0, -4.9]}
-    }
+      "glossary": {"label": "용어 키오스크", "position": [-19.2, 0, -7]},
+      "catalog": {"label": "데이터 카탈로그", "position": [-14.3, 0, -7]},
+      "library": {"label": "문서 라이브러리", "position": [-8.4, 0, -7]},
+      "structure": {"label": "구조 분석 테이블", "position": [-3.5, 0, -2.7]},
+      "board": {"label": "근거 보드", "position": [-3.2, 0, -7]}
+    },
+    "label": "분석 사무실",
+    "engineering": {"label": "엔지니어링 구역", "position": [-12.2, 0, 6.7]}
   },
-  "airlock": {"label": "에어샤워", "asset": "/assets/airlock.glb", "position": [0, 0, 4]},
-  "cleanroom": {"terminal": {"label": "클린룸 · 데이터 단말", "position": [4.1, 0, 4.6]}},
-  "zones": {
-    "die_attach": {"station": "die_attach", "position": [4.4, 0, -5.1], "label": "DIE ATTACH"},
-    "wire_bond": {"station": "wire_bond", "position": [9.85, 0, -5.1], "label": "WIRE BOND"},
-    "mold": {"station": "mold", "position": [10.2, 0, -0.65], "label": "MOLD"},
-    "final_test": {"station": "final_test", "position": [10.7, 0, 4.65], "label": "FINAL TEST"}
-  },
-  "stations": {
-    "die_attach": {"asset": "/assets/aoi.glb", "color": "#7d909c", "fallback": "scanner"},
-    "wire_bond": {"asset": "/assets/wire-bond.glb", "color": "#9a7960", "fallback": "bonder"},
-    "mold": {"asset": "/assets/mold.glb", "color": "#687eab", "fallback": "press"},
-    "final_test": {"asset": "/assets/final-test.glb", "color": "#44898e", "fallback": "tester"}
+  "airlock": {"label": "에어샤워", "asset": "/assets/airlock.glb", "position": [0, 0, 2.7]},
+  "cleanroom": {
+    "label": "데이터 팹",
+    "stocker": {
+      "label": "데이터 스토커",
+      "position": [7.2, 0, -5],
+      "generic_position": [12.35, 1.7, -5],
+      "slots": [
+        {"table": "anomaly_mart", "position": [2.2, 0.38, -5]},
+        {"table": "fdc_trace_raw", "position": [3.65, 0.38, -5]},
+        {"table": "fdc_alarm_daily", "position": [5.1, 0.38, -5]},
+        {"table": "spc_measure", "position": [6.55, 0.38, -5]},
+        {"table": "mes_lot_hist", "position": [8.0, 0.38, -5]},
+        {"table": "eqp_event", "position": [9.45, 0.38, -5]},
+        {"table": "recipe_change_log", "position": [10.9, 0.38, -5]},
+        {"table": "bom_package", "position": [12.35, 0.38, -5]},
+        {"table": "test_bin_summary", "position": [2.2, 1.7, -5]},
+        {"table": "die_attach_inspect", "position": [3.65, 1.7, -5]},
+        {"table": "wire_bond_inspect", "position": [5.1, 1.7, -5]},
+        {"table": "mold_inspect", "position": [6.55, 1.7, -5]},
+        {"table": "material_lot", "position": [8.0, 1.7, -5]},
+        {"table": "package_disposition", "position": [9.45, 1.7, -5]},
+        {"table": "ingest_audit", "position": [10.9, 1.7, -5]}
+      ]
+    },
+    "query_tool": {"label": "조회 장비", "position": [9.5, 0, 3.7]},
+    "oht_path": [[1.75, 4.45, -3.45], [12.75, 4.45, -3.45], [12.75, 4.45, 4.9], [9.5, 4.45, 4.9]]
   },
   "characters": {
-    "default": {"asset": "/assets/operator.glb", "scale": 1.42, "labelHeight": 1.62, "anim": {"idle": "idle", "walk": "walk", "work": "work", "seated": "seated", "stand": "stand", "cheer": "cheer", "error": "error"}}
+    "default": {
+      "asset": "/assets/operator.glb",
+      "scale": 1.42,
+      "labelHeight": 1.62,
+      "anim": {"idle": "idle", "walk": "walk", "work": "work", "seated": "seated", "stand": "stand", "cheer": "cheer", "error": "error"}
+    }
   },
-  "engineers": {
-    "die_attach": {"tint": "#526f8b", "idleSpot": [1.3, 0, 0.8], "workSpot": [0.95, 0, 1.13]},
-    "wire_bond": {"tint": "#75608e", "idleSpot": [1.3, 0, 0.8], "workSpot": [0.95, 0, 1.13]},
-    "mold": {"tint": "#75608e", "idleSpot": [1.3, 0, 0.8], "workSpot": [0.95, 0, 1.13]},
-    "final_test": {"tint": "#526f8b", "idleSpot": [1.3, 0, 0.8], "workSpot": [0.95, 0, 1.13]}
-  },
-  "tool_kind_routing": {
-    "glossary": "glossary",
-    "catalog": "catalog",
-    "sql": "terminal",
-    "rag": "library",
-    "structure": "structure",
-    "handoff": "board"
-  },
+  "tool_kind_routing": {"glossary": "glossary", "catalog": "catalog", "sql": "terminal", "rag": "library", "structure": "structure", "handoff": "board"},
   "tool_routing": {},
   "legacy_tool_routing": {
     "glossary_lookup": "glossary",
@@ -70,11 +78,47 @@
   },
   "team": {
     "members": [
-      {"id": "leader", "label": "리더", "color": "#efab57", "badge": "리더", "desk": [-7.8, 0, -0.6]},
-      {"id": "steward", "label": "데이터 스튜어드", "color": "#46c78e", "badge": "데이터", "desk": [-14, 0, -0.75], "tool_kinds": ["glossary", "catalog"], "tool_name_patterns": ["glossary_lookup", "catalog_*", "equipment_status"]},
-      {"id": "query", "label": "쿼리 엔지니어", "color": "#43c7ee", "badge": "SQL", "desk": [-12, 0, 4.1], "tool_kinds": ["sql"], "tool_name_patterns": ["clickhouse_query", "fdc_alarm_history", "spc_ooc_query", "mes_lot_history", "mcp:fdc_*", "mcp:spc_ooc_*", "mcp:mes_*"]},
-      {"id": "research", "label": "문서 리서처", "color": "#f7c04a", "badge": "문서", "desk": [-4.0, 0, -0.5], "tool_kinds": ["rag"], "tool_name_patterns": ["doc_search", "mcp:recipe_*", "recipe_lookup"]},
-      {"id": "structure", "label": "구조 분석가", "color": "#c59bfb", "badge": "구조", "desk": [-8, 0, 5.15], "tool_kinds": ["structure"], "tool_name_patterns": ["product_structure"]}
+      {"id": "leader", "label": "리더", "color": "#2E6FD0", "badge": "리더", "desk": [-11.1, 0, -1.3]},
+      {
+        "id": "steward",
+        "label": "데이터 스튜어드",
+        "color": "#368367",
+        "badge": "데이터",
+        "desk": [-18.6, 0, -1.8],
+        "tool_kinds": ["glossary", "catalog"],
+        "tool_name_patterns": ["glossary_lookup", "catalog_*", "equipment_status"]
+      },
+      {
+        "id": "query",
+        "label": "쿼리 엔지니어",
+        "color": "#477E9D",
+        "badge": "SQL",
+        "desk": [-16.4, 0, 1.8],
+        "tool_kinds": ["sql"],
+        "tool_name_patterns": ["clickhouse_query", "fdc_alarm_history", "spc_ooc_query", "mes_lot_history", "mcp:fdc_*", "mcp:spc_ooc_*", "mcp:mes_*"]
+      },
+      {
+        "id": "research",
+        "label": "문서 리서처",
+        "color": "#A66F58",
+        "badge": "문서",
+        "desk": [-6.0, 0, 1.5],
+        "tool_kinds": ["rag"],
+        "tool_name_patterns": ["doc_search", "mcp:recipe_*", "recipe_lookup"]
+      },
+      {
+        "id": "structure",
+        "label": "구조 분석가",
+        "color": "#816BAB",
+        "badge": "구조",
+        "desk": [-10.1, 0, 2.4],
+        "tool_kinds": ["structure"],
+        "tool_name_patterns": ["product_structure"]
+      },
+      {"id": "engineer:die_attach", "target_zone": "die_attach", "label": "다이 어태치 담당", "color": "#797695", "badge": "다이 어태치", "desk": [-19.7, 0, 6.7]},
+      {"id": "engineer:wire_bond", "target_zone": "wire_bond", "label": "와이어 본드 담당", "color": "#5C8597", "badge": "와이어 본드", "desk": [-14.7, 0, 6.7]},
+      {"id": "engineer:mold", "target_zone": "mold", "label": "몰드 담당", "color": "#93806E", "badge": "몰드", "desk": [-9.7, 0, 6.7]},
+      {"id": "engineer:final_test", "target_zone": "final_test", "label": "파이널 테스트 담당", "color": "#66897E", "badge": "파이널 테스트", "desk": [-4.7, 0, 6.7]}
     ]
   }
 }

@@ -1,4 +1,5 @@
 import { memberRouter, nameRouter } from './team.ts';
+import { tableFor } from './data-tables.ts';
 import type { Assignment } from './team.ts';
 import type { AnalysisReport, Handoff, Lot, Manifest, Role, Routing, Snapshot, Status, StepEvent, ToolKind } from './types';
 
@@ -96,14 +97,14 @@ function projectRun(run: Run) {
 }
 
 export class OfficeState {
-  private routing: Routing & Pick<Partial<Manifest>, 'roles' | 'zones' | 'team'>;
+  private routing: Routing & Pick<Partial<Manifest>, 'roles' | 'zones' | 'team' | 'cleanroom'>;
   private runs = new Map<string, Run>();
   readonly team: ReturnType<typeof memberRouter>;
   private lineRoute: ReturnType<typeof toolRouter>;
   private analystRoute?: ReturnType<typeof toolRouter>;
   recent: StepEvent[] = [];
 
-  constructor(routing: Routing & Pick<Partial<Manifest>, 'roles' | 'zones' | 'team'>) {
+  constructor(routing: Routing & Pick<Partial<Manifest>, 'roles' | 'zones' | 'team' | 'cleanroom'>) {
     this.routing = routing;
     this.team = memberRouter(routing);
     this.lineRoute = toolRouter(routing);
@@ -111,14 +112,20 @@ export class OfficeState {
   }
 
   reset(snapshot: Snapshot) {
-    this.runs.clear();
+    const previous = this.runs;
+    this.runs = new Map();
     for (const source of snapshot.runs) {
       const run: Run = {
         lastSeq: 0, steps: new Map(), openings: new Map(), parallelTools: source.parallel_tools,
         role: source.role, parentRunId: source.parent_run_id, zone: source.target_zone, finding: source.finding,
       };
       // Snapshot steps retain creation order. The captured finding carries its own event sequence.
-      for (const event of source.steps) storeStep(run, event);
+      for (const event of source.steps) {
+        storeStep(run, event);
+        const known = previous.get(source.run_id)?.openings.get(event.step_id);
+        if (known?.status === 'started' && known.session_id === event.session_id &&
+            known.seq <= event.seq) run.openings.set(event.step_id, known);
+      }
       for (const event of snapshot.recent) {
         if (event.run_id === source.run_id && event.status === 'started' && run.steps.has(event.step_id)) {
           run.openings.set(event.step_id, event);
@@ -146,7 +153,11 @@ export class OfficeState {
   route(event: StepEvent): string {
     const run = this.runs.get(event.run_id);
     const role = event.role ?? run?.role;
+    if (event.tool_kind === 'sql') return 'terminal';
+    if (event.target_zone && this.team.engineers.has(event.target_zone) && (event.step_type === 'handoff' ||
+        event.tool_kind === 'handoff' || event.tool_name === 'handoff_to_engineer')) return event.target_zone;
     if (role === 'engineer') {
+      if (event.step_type === 'tool' && this.lineRoute(event) === 'terminal') return 'terminal';
       const source = this.routing.roles?.engineer?.station ?? 'target_zone';
       return event[source] ?? run?.zone ?? 'receiving';
     }
@@ -187,12 +198,68 @@ export class OfficeState {
     return this.projectLots(false);
   }
 
+  displayLot(): Lot | undefined {
+    const lots = this.lots();
+    return lots.findLast((lot) => lot.active) ?? lots.reduce<Lot | undefined>((latest, lot) => {
+      if (!latest || Date.parse(lot.focus!.occurred_at) >= Date.parse(latest.focus!.occurred_at)) return lot;
+      return latest;
+    }, undefined);
+  }
+
   engineers() {
     return this.projectLots(true);
   }
 
   finding(runId: string) {
     return this.runs.get(runId)?.finding;
+  }
+
+  question(runId?: string) {
+    const run = runId ? this.runs.get(runId) : undefined;
+    if (!run) return undefined;
+    return [...run.openings.values()].find((event) => event.step_type === 'turn' &&
+      !terminal.has(event.status) && event.label)?.label ?? undefined;
+  }
+
+  engineerQueries(runId?: string): Assignment[] {
+    if (!runId) return [];
+    const tasks: Assignment[] = [];
+    const parent = this.runs.get(runId);
+    const parentClosed = parent && projectRun(parent).closed;
+    for (const [id, run] of this.runs) {
+      if (run.role !== 'engineer' || run.parentRunId !== runId || !run.zone) continue;
+      const member = this.team.engineers.get(run.zone);
+      if (!member) continue;
+      const closed = parentClosed || projectRun(run).closed;
+      for (const step of run.steps.values()) {
+        if (step.step_type !== 'tool' || this.route(step) !== 'terminal') continue;
+        const opening = run.openings.get(step.step_id) ?? step;
+        const status = step.status === 'succeeded' ? 'done' : step.status === 'failed' ? 'failed' :
+          step.status === 'cancelled' || closed ? 'cancelled' : step.status === 'waiting' ? 'waiting' : 'progress';
+        tasks.push({ id: JSON.stringify([id, step.step_id]), member, zone: 'terminal', status,
+          title: opening.label ?? opening.artifact?.title ?? '공정 데이터 조회', event: step, result: step });
+      }
+    }
+    return tasks;
+  }
+
+  staleTables(runId?: string) {
+    const held = new Set<string>();
+    if (!runId || !this.routing.cleanroom) return held;
+    const tables = this.routing.cleanroom.stocker.slots.map((slot) => slot.table);
+    const samples = [...this.runs.entries()]
+      .filter(([id, run]) => id === runId || run.parentRunId === runId)
+      .flatMap(([, run]) => [...run.steps.values()])
+      .filter((event) => event.status === 'succeeded' && event.artifact?.kind === 'catalog')
+      .sort((a, b) => Date.parse(a.occurred_at) - Date.parse(b.occurred_at) || a.seq - b.seq);
+    for (const event of samples) {
+      const table = tableFor(event.artifact, tables);
+      const age = event.artifact?.metrics?.freshness_hours;
+      if (!table || age == null) continue;
+      if (age > 24) held.add(table);
+      else held.delete(table);
+    }
+    return held;
   }
 
   leaderStep(runId?: string) {
@@ -262,7 +329,8 @@ export class OfficeState {
       const status = failed ? 'failed' : cancelled ? 'cancelled' : done ? 'done' : closed ? 'cancelled' :
         step.status === 'waiting' ? 'waiting' : 'progress';
       const member = this.team.resolve({ ...step, target_zone: bay });
-      const zone = bay ?? (member.id === this.team.leader.id ? 'command' : this.route(step));
+      const destinationZone = this.route(step);
+      const zone = bay ?? (member.id === this.team.leader.id && destinationZone !== 'terminal' ? 'command' : destinationZone);
       return [{
         id: first.step_id, member, zone, event: step,
         title: first.label ?? first.artifact?.title ?? first.tool_name ?? '도구 실행',
@@ -304,16 +372,24 @@ export class OfficeState {
       const parent = id === runId;
       if (!parent && run.parentRunId !== runId) continue;
       const calls = new Set<string>();
+      const steps = [...run.steps.values()];
+      // A cold snapshot retains step creation order, but may have discarded the
+      // opening event. Bound its start using the next step as well as its result.
+      const starts = steps.map((step) => (run.openings.get(step.step_id) ?? step).seq);
+      for (let i = starts.length - 2; i >= 0; i--) starts[i] = Math.min(starts[i], starts[i + 1] - 1);
       let inside = false;
-      for (const step of run.steps.values()) {
+      let sqlThrough = 0;
+      for (const [i, step] of steps.entries()) {
         if (step.step_type === 'tool' || (step.step_type === 'handoff' && step.tool_name)) {
           calls.add(step.tool_call_id ?? step.step_id);
         }
-        if (parent && (step.step_type === 'tool' || step.step_type === 'retrieval' ||
-            step.step_type === 'handoff' || step.step_type === 'answer')) {
-          const sql = this.route(step) === 'terminal';
-          if (sql && !inside) result.entries++;
-          inside = sql;
+        if (step.step_type === 'tool' || step.step_type === 'retrieval' ||
+            step.step_type === 'handoff' || step.step_type === 'answer') {
+          if (this.route(step) === 'terminal') {
+            if (!inside) result.entries++;
+            inside = true;
+            sqlThrough = Math.max(sqlThrough, terminal.has(step.status) ? step.seq : Infinity);
+          } else if (starts[i] > sqlThrough) inside = false;
         }
         if (parent && step.artifact?.kind === 'verdict' &&
             step.artifact.title === '데이터 이상' && step.status === 'succeeded') result.dataIssue = 1;
@@ -372,7 +448,9 @@ export class OfficeState {
   }
 
   private validZone(zone: string | null | undefined): zone is string {
-    return Boolean(zone && (!this.routing.zones || Object.hasOwn(this.routing.zones, zone)));
+    if (!zone) return false;
+    if (this.team.engineers.size) return this.team.engineers.has(zone);
+    return !this.routing.zones || Object.hasOwn(this.routing.zones, zone);
   }
 
   yield(): { passed: number; executed: number } {

@@ -15,25 +15,24 @@ export function nameRouter(routes: Record<string, string>) {
     patterns.find(({ pattern }) => pattern.test(name))?.zone;
 }
 
-export function memberRouter(manifest: Pick<Partial<Manifest>, 'team' | 'zones'>) {
+export function memberRouter(manifest: Pick<Partial<Manifest>, 'team'>) {
   const configured = manifest.team?.members ?? [];
   const leader = configured.find((member) => member.id === 'leader') ?? defaultLeader;
   const members = [leader, ...configured.filter((member) => member.id !== leader.id)];
-  const bays = new Map(Object.entries(manifest.zones ?? {}).map(([id, zone]) => [id, {
-    id: `bay:${id}`, label: `${zone.label} 엔지니어`, badge: zone.label,
-    color: '#71c8d8', desk: zone.position,
-  } satisfies TeamMember]));
+  const engineers = new Map(members.filter((member) => member.target_zone)
+    .map((member) => [member.target_zone!, member]));
   const patterns = nameRouter(Object.fromEntries(members.flatMap((member) =>
     (member.tool_name_patterns ?? []).map((pattern) => [pattern, member.id]))));
   const ids = new Map(members.map((member) => [member.id, member]));
   return {
-    leader, members,
+    leader, members, engineers,
     resolve(event: StepEvent): TeamMember {
-      const bay = event.target_zone && (event.step_type === 'handoff' || event.tool_kind === 'handoff' ||
+      const engineer = event.target_zone && (event.step_type === 'handoff' || event.tool_kind === 'handoff' ||
         event.tool_name === 'handoff_to_engineer' || event.role === 'engineer')
-        ? bays.get(event.target_zone) : undefined;
-      return bay ?? (event.tool_name ? ids.get(patterns(event.tool_name) ?? '') : undefined) ??
-        members.find((member) => event.tool_kind && member.tool_kinds?.includes(event.tool_kind)) ?? leader;
+        ? engineers.get(event.target_zone) : undefined;
+      const byKind = members.find((member) => event.tool_kind && member.tool_kinds?.includes(event.tool_kind));
+      if (event.tool_kind === 'sql') return engineer ?? byKind ?? leader;
+      return engineer ?? (event.tool_name ? ids.get(patterns(event.tool_name) ?? '') : undefined) ?? byKind ?? leader;
     },
   };
 }

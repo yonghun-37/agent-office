@@ -61,7 +61,7 @@ export class Airlock {
 
     this.lamp = indicator(this.root, '#5c9c92', 1.69, 0.91);
     this.lamp.position.y = 0.121;
-    this.light = new THREE.PointLight('#56e5ed', 0, 5, 1.1);
+    this.light = new THREE.PointLight('#f4c542', 0, 5, 1.1);
     this.light.position.set(0, 1.85, 0);
     this.root.add(this.light);
 
@@ -104,7 +104,7 @@ export class Airlock {
     const open = reduced ? 1 : Math.min(1, progress * 6, (1 - progress) * 7);
     this.setDoors(phase.startsWith('outer') ? open : 0, phase.startsWith('inner') ? open : 0);
     this.light.intensity = spray ? 3.5 : 0;
-    this.lamp.material.color.set(spray ? '#71f6f0' : phase === 'office' ? '#5c9c92' : '#68c0a8');
+    this.lamp.material.color.set(spray ? '#f4c542' : phase === 'office' ? '#b19c5d' : '#d7ad40');
     this.rinse.visible = spray && !reduced;
     for (const jet of this.jets) jet.visible = this.rinse.visible;
     if (!this.rinse.visible) return;
@@ -130,16 +130,18 @@ export class AnalystPassage {
   private elapsed = 0;
   private approach?: THREE.CurvePath<THREE.Vector3>;
   private gown = false;
+  private color = '#48817d';
   private profile?: THREE.Object3D;
   private avatar: Asset;
   private ring: ReturnType<typeof indicator>;
 
   constructor(parent: THREE.Scene, spec: CharacterSpec, private airlock: Airlock, terminal: THREE.Vector3) {
     this.root = at(parent, [-3.0, 0, -1.9]);
+    this.root.userData.mobilePart = true;
     this.target = this.root.position.clone();
     this.from = this.root.position.clone();
     this.to = this.root.position.clone();
-    this.terminal = terminal.clone().add(new THREE.Vector3(-0.38, 0, 1.20));
+    this.terminal = terminal.clone().add(new THREE.Vector3(-2.18, 0, 1.83));
     const fallback = new THREE.Group();
     const torso = new THREE.Mesh(new THREE.CapsuleGeometry(0.24, 0.55, 5, 12), material('#477176'));
     torso.name = 'Body';
@@ -177,15 +179,17 @@ export class AnalystPassage {
       const face = piece.includes('head');
       node.visible = !mask || this.gown;
       node.material.color.set(this.gown ? (mask ? '#8cdddd' : '#f6fffd') :
-        face ? '#cfaa89' : '#48817d');
+        face ? '#cfaa89' : this.color);
     });
-    if (this.ring) this.ring.material.color.set(this.gown ? '#43ace0' : '#238e85');
+    if (this.ring) this.ring.material.color.set(this.gown ? '#f4c542' : this.color);
   }
 
-  place(target: THREE.Vector3, inside: boolean) {
+  place(target: THREE.Vector3, inside: boolean, color: string) {
+    this.color = color;
     this.target.copy(target);
     this.root.position.copy(inside ? this.terminal : this.target);
     this.phase = inside ? 'data' : 'office';
+    this.avatar.object.rotation.y = inside ? Math.PI : this.avatar.object.rotation.y;
     this.elapsed = 0;
     this.gown = inside;
     this.paint();
@@ -196,6 +200,8 @@ export class AnalystPassage {
     this.elapsed += dt;
     if (inside && this.phase === 'office') this.begin('approach');
     if (!inside && this.phase === 'data') this.begin('exit-approach');
+    if (!inside && ['approach', 'outer-in', 'shower'].includes(this.phase)) this.begin('outer-out');
+    if (!inside && this.phase === 'inner-in') this.begin('inner-out');
 
     const length = duration[this.phase];
     const passageDuration = length === undefined ? 1 :
@@ -215,7 +221,7 @@ export class AnalystPassage {
     }
 
     const setGown = this.phase !== 'office' && this.phase !== 'approach' &&
-      this.phase !== 'outer-in' && this.phase !== 'outer-out' || (this.phase === 'outer-out' && progress < 0.84);
+      this.phase !== 'outer-out' || (this.phase === 'outer-out' && progress < 0.84);
     if (setGown !== this.gown) {
       this.gown = setGown;
       this.paint();

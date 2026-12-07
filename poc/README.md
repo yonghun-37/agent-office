@@ -1,6 +1,6 @@
 # Agent Office
 
-OpenAI 호환 서버와 Open WebUI에서 실행되는 에이전트의 후공정 이상감지 분석을 시각화하는 로컬 PoC다. FastAPI 수집기는 분석 이벤트를 받아 브라우저에 SSE로 전달한다. 리더가 관제 데스크에서 용어·카탈로그, SQL, 문서, FBGA 구조를 전문 담당자에게 배정하는 모습을 보여준다. 쿼리 엔지니어는 가운을 착용하고 에어샤워를 거쳐 클린룸 단말로 이동한다. 조사 대상이 정해지면 담당 공정의 상주 엔지니어에게 작업표를 전달한다. 장비, 에어록과 작업자는 로컬 CC0 GLB를 사용한다.
+OpenAI 호환 서버와 Open WebUI에서 실행되는 에이전트의 후공정 이상감지 분석을 시각화하는 로컬 PoC다. FastAPI 수집기는 분석 이벤트를 받아 브라우저에 SSE로 전달한다. 리더가 관제 데스크에서 용어·카탈로그, SQL, 문서, FBGA 구조를 전문 담당자에게 배정하는 모습을 보여준다. 공정 인계는 사무실 엔지니어링 구역의 담당자 책상에 도착한다. 쿼리 엔지니어와 공정 담당자는 생산 SQL을 실행할 때 가운을 입고 에어샤워를 지나 데이터 팹에 들어간다. 팹의 스토커에는 테이블별 FOUP가 있고, OHT가 조회할 테이블의 캐리어를 조회 장비로 나른다. 오른쪽 LOT 트래블러에서 질문, 조사 단계, 근거와 최종 판정을 함께 확인한다.
 
 ## 실행
 
@@ -34,7 +34,7 @@ npm --prefix web run dev -- --host 127.0.0.1
 | `test_socket` | 빈 급증과 소켓 마모를 FINAL TEST에 인계한다. 정상 소켓 재검으로 제품 양품을 확인한다. |
 | `daf_delam` | 경화 온도 저하와 DAF 박리를 DIE ATTACH에 인계한다. |
 | `stale_data` | 54시간 지연된 FDC 원천을 찾아 최신 SPC와 대조한다. 공정 인계 없이 데이터 이상을 보고한다. |
-| `line` | 기존 생산 이벤트와 검증 재시도를 보낸다. 화면의 분석실과 베이에서 이전 이벤트 형식을 확인할 수 있다. |
+| `line` | 기존 생산 이벤트와 검증 재시도를 보낸다. 사무실과 데이터 팹에서 이전 이벤트 형식을 확인할 수 있다. |
 
 [공통 가상 데이터 패키지](../agent_office_world/__init__.py)는 표준 라이브러리만 사용한다. 같은 날짜와 시나리오에서 용어·카탈로그·합성 SQL·문서·BOM과 공정 이력이 일치한다. SQL은 메모리 내 단일 테이블 SELECT를 지원하며 결과는 최대 20행이다. 계측에 표시하는 스캔 건수와 시간은 합성 값이다.
 
@@ -66,8 +66,8 @@ npm --prefix web run build
 | `step_type` | `turn`, `thinking`, `retrieval`, `tool`, `answer`, `verify`, `user_input`, `handoff`, `report` |
 | `parent_run_id` | 선택. 엔지니어 자식 실행이 연결되는 분석가의 `run_id`. 자식에 별도 `run_id`를 부여한다. |
 | `target_zone` | 선택. `handoff`의 도착 공정 또는 엔지니어 실행 담당 공정 ID. 예를 들어 `wire_bond`를 사용한다. |
-| `role` | 선택. `analyst`는 분석실, `engineer`는 담당 공정에 표시한다. 인계 또는 분석 소견을 보낸 실행은 생략 시 `analyst`를 적용한다. 역할이 없는 기존 실행은 단계와 도구 이름에 따라 분석실 또는 베이에 표시한다. |
-| `summary` | 선택. 최대 280자의 비민감 일반 텍스트. 분석가의 `thinking`·`answer` 요약은 화이트보드에, 엔지니어의 `report` 요약은 지도와 HUD에 공개된다. |
+| `role` | 선택. `analyst`는 분석실, `engineer`는 담당 공정에 표시한다. 인계 또는 분석 소견을 보낸 실행은 생략 시 `analyst`를 적용한다. 역할이 없는 기존 실행은 단계와 도구 이름에 따라 사무실 또는 데이터 팹에 표시한다. |
+| `summary` | 선택. 최대 280자의 비민감 일반 텍스트. 분석가의 `thinking`·`answer` 요약은 화이트보드에, 엔지니어의 `report` 요약은 작업 전표에 공개된다. |
 | `status` | `started`, `running`, `waiting`, `succeeded`, `failed`, `cancelled` |
 | `tool_name`, `tool_call_id` | 선택적인 도구 이름과 호출 식별자. 예를 들어 `mcp:mes_query`와 `call-42`를 사용한다. |
 | `tool_kind` | 선택. `glossary`, `catalog`, `sql`, `rag`, `structure`, `handoff`를 사용한다. |
@@ -99,11 +99,11 @@ npm --prefix tools/assets ci
 node tools/assets/build.mjs
 ```
 
-빌더는 [sources.json](tools/assets/sources.json)의 SHA-256을 확인하고 ZIP의 원본 라이선스를 `assets-src/`에 별도로 보존한다. tevy 원본에는 배포 ZIP이 없으며 라이선스 근거는 [제작자 모델 페이지](https://tevy.dev/models/cleanroom-airlock)에 있다. [recipes.mjs](tools/assets/recipes.mjs)에서 부품 배치와 치수를, [animations.json](tools/assets/animations.json)에서 작업자 클립 매핑을 관리한다. GLB와 함께 [THIRD_PARTY_ASSETS.md](THIRD_PARTY_ASSETS.md)와 HUD가 링크하는 로컬 크레딧 페이지를 생성한다.
+빌더는 [sources.json](tools/assets/sources.json)의 SHA-256을 확인하고 ZIP의 원본 라이선스를 `assets-src/`에 별도로 보존한다. tevy 원본에는 배포 ZIP이 없으며 라이선스 근거는 [제작자 모델 페이지](https://tevy.dev/models/cleanroom-airlock)에 있다. [recipes.mjs](tools/assets/recipes.mjs)에서 부품 배치와 치수를, [animations.json](tools/assets/animations.json)에서 작업자 클립 매핑을 관리한다. GLB와 함께 [THIRD_PARTY_ASSETS.md](THIRD_PARTY_ASSETS.md)와 화면에서 링크하는 로컬 크레딧 페이지를 생성한다.
 
 ### 매니페스트
 
-리더 모델이 일반 도구를 직접 실행한다. 데이터 스튜어드·쿼리 엔지니어·문서 리서처·구조 분석가는 기존 도구 이벤트에서 배정, 작업, 보고를 표현하는 화면상의 역할이다. `handoff_to_engineer`는 기존 엔지니어 자식 실행을 호출한다. 자식의 조사와 리포트는 담당 공정 베이에 표시한다.
+리더 모델이 일반 도구를 직접 실행한다. 데이터 스튜어드·쿼리 엔지니어·문서 리서처·구조 분석가는 기존 도구 이벤트에서 배정, 작업, 보고를 표현하는 화면상의 역할이다. `handoff_to_engineer`는 기존 엔지니어 자식 실행을 호출한다. 자식 실행은 사무실 담당자에게 연결되며, 해당 공정 범위의 SQL도 에어샤워와 조회 장비를 이용한다.
 
 [매니페스트](web/public/manifest.json)의 `team.members[]`에 팀원을 선언한다. `id: "leader"`의 `desk`가 관제 데스크 위치다.
 
@@ -112,14 +112,18 @@ node tools/assets/build.mjs
 | `id`, `label` | 고유 담당자 ID와 지도·말풍선에 표시할 이름 |
 | `color`, `badge` | 캐릭터·작업표 강조색과 작업 보드의 짧은 담당자 명칭 |
 | `desk` | 데스크 바닥 중앙 좌표 `[x, y, z]` |
+| `target_zone` | 공정 담당자의 인계 및 자식 실행에 쓰는 공정 ID. 네 담당자의 사무실 책상은 각 팀원의 `desk`로 지정한다. |
 | `tool_kinds[]` | 담당할 이벤트 종류. 기본값은 데이터 스튜어드 `glossary`·`catalog`, 쿼리 엔지니어 `sql`, 문서 리서처 `rag`, 구조 분석가 `structure` |
 | `tool_name_patterns[]` | 도구명으로 담당자 재지정. 정확한 이름이나 `*` 패턴(예: `mcp:mes_*`)을 쓴다. 정확한 이름, 패턴, 도구 종류 순으로 확인하고 모두 일치하지 않으면 리더가 맡는다. |
 
-`office.zones`는 용어 키오스크, 카탈로그 서가, 문서 라이브러리, 구조 테이블, 근거 보드의 위치를 설정한다. 작업 구역은 `tool_routing`, `tool_kind_routing`, `legacy_tool_routing`, `step_routing` 순으로 정한다. `airlock`과 `cleanroom.terminal`은 SQL 작업의 입실 통로와 목적지다. `zones`의 공정 베이는 `stations`의 GLB와 `engineers`의 상주 위치를 참조한다. `characters.default`에서 작업자 모델과 애니메이션을 교체할 수 있다.
+`office.zones`는 용어 키오스크, 카탈로그 서가, 문서 라이브러리, 구조 테이블과 근거 보드를 배치한다. `office.engineering`은 공정 담당 구역이다. `airlock`은 데이터 접근 통로이고, `cleanroom.stocker`에 가상 카탈로그 테이블을 슬롯으로 등록한다. `cleanroom.oht_path`는 이송 궤도, `cleanroom.query_tool`은 조회 장비다. 이벤트 라우팅에서 `terminal`은 이 장비를 가리킨다. 명시적인 `tool_kind="sql"`은 도구명 재지정보다 우선한다. `characters.default`는 작업자 모델과 애니메이션을 지정한다.
 
-작업 보드와 보고 대기 수는 이벤트를 즉시 반영한다. 담당자별 연출 큐는 빠른 호출을 카드 전송으로 압축한다. 운영체제의 동작 줄이기를 켜면 이동과 입자 효과가 줄고 작업 상태와 보고 내용은 계속 표시된다. 모바일에서는 분석실·클린룸 버튼과 가로 스크롤로 지도를 둘러볼 수 있다.
+### 화면 읽기
 
-조사 경로는 재방문을 찍는다. 조사 정보는 표시 중인 LOT의 조사 공정, 이상 확인 공정, 데이터 이상, 도구 호출, 클린룸 입실 횟수를 집계한다. 로그는 도구의 배정 관계와 자식 LOT의 담당 공정을 표시한다.
+- 작업 전표 상단에는 공개된 질문과 조사 공정, 이상 확인 공정, 데이터 이상, 도구 호출, 데이터 팹 입실 횟수가 표시된다. 8개 단계의 도장으로 완료와 재방문을 구별한다. 공정 인계가 생략된 사례는 해당 단계에 미실행이 표시된다.
+- 조회에 사용한 테이블은 공개된 `artifact.sql`과 `artifact.title`에서 판별한다. 식별 정보가 없으면 공용 FOUP를 사용한다. 신선도가 24시간을 넘은 테이블에는 보류 표시가 붙는다. 조회 장비의 신호등은 가동(녹색), 대기(황색), SQL 오류(적색)를 표시한다.
+- 지도는 휠이나 핀치로 확대하고 드래그로 이동한다. 지도에 키보드 초점을 두면 방향키와 `+` / `-`를 사용할 수 있다. **전체 보기** 또는 `Home`으로 초기화하고 **따라가기**로 작업 중인 담당자를 볼 수 있다. 작업 보드와 이벤트 기록은 접을 수 있으며 모바일에서는 작업 전표를 하단에서 연다.
+- [IBM Plex Sans KR](web/public/IBM-Plex-LICENSE.txt) 400·500·600·700과 GLB를 로컬에서 제공한다. 폐쇄망 배포에는 준비된 `web/dist/` 전체를 복사한다. 처음부터 폐쇄망에서 다시 빌드할 때는 lockfile에 고정된 npm 패키지의 캐시 또는 사내 미러가 필요하다.
 
 ## OpenAI 호환 서버에 연결
 

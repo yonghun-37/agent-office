@@ -172,14 +172,15 @@ const worldManifest = {
   zones: { wire_bond: {}, mold: {} },
 };
 
-test('routes arbitrary tool names via kind, supports overrides and keeps engineer tools at their bay', () => {
+test('routes SQL to the data fab and keeps other engineer tools at their desk', () => {
   const state = new OfficeState(worldManifest);
   assert.equal(state.route({ ...event(1, 'sql', 'tool', 'started', 'arbitrary'), tool_kind: 'sql' }), 'terminal');
   assert.equal(state.route({ ...event(1, 'sql', 'tool', 'started', 'catalog_api'), tool_kind: 'sql' }), 'terminal');
   assert.equal(state.route(event(1, 'schema', 'tool', 'started', 'catalog_api')), 'catalog');
-  assert.equal(state.route({ ...event(1, 'sql', 'tool', 'started', 'explicit:desk'), tool_kind: 'sql' }), 'board');
+  assert.equal(state.route({ ...event(1, 'sql', 'tool', 'started', 'explicit:desk'), tool_kind: 'sql' }), 'terminal');
   assert.equal(state.route(event(1, 'catalog', 'tool', 'started', 'catalog_api:legacy_schema')), 'catalog');
-  assert.equal(state.route(engineer(1, 'mold', 'tool', 'tool', 'started', { tool_kind: 'sql' })), 'mold');
+  assert.equal(state.route(engineer(1, 'mold', 'tool', 'tool', 'started', { tool_kind: 'sql' })), 'terminal');
+  assert.equal(state.route(engineer(1, 'mold', 'docs', 'tool', 'started', { tool_kind: 'rag' })), 'mold');
   assert.equal(state.route(event(1, 'misc', 'tool', 'started', 'constructor')), 'glossary');
   state.apply({ ...event(1, 'catalog', 'tool', 'started'), tool_kind: 'catalog' });
   state.apply({ ...event(2, 'sql', 'tool', 'started'), tool_kind: 'sql' });

@@ -77,27 +77,33 @@ export interface TeamMember {
   color: string;
   badge: string;
   desk: Position;
+  target_zone?: string;
   tool_kinds?: string[];
   tool_name_patterns?: string[];
 }
 
 export interface Manifest extends Routing {
   team?: { members: TeamMember[] };
-  office: { zones: Record<string, { label: string; position: Position }> };
+  office: { label: string; engineering: Place; zones: Record<string, Place> };
   airlock: AssetSpec & { label: string; position: Position };
-  cleanroom: { terminal: { label: string; position: Position } };
-  zones: Record<string, {
-    station: string;
-    position: [number, number, number];
+  cleanroom: {
     label: string;
-  }>;
-  stations: Record<string, AssetSpec>;
+    stocker: Place & { generic_position: Position; slots: { table: string; position: Position }[] };
+    query_tool: Place;
+    oht_path: Position[];
+  };
   characters: Record<string, CharacterSpec>;
+  // Older routing configurations identified valid process IDs with this map.
+  zones?: Record<string, unknown>;
   roles?: {
     analyst?: Routing;
     engineer?: { station: 'target_zone' };
   };
-  engineers?: Record<string, CharacterSpec & { idleSpot: Position; workSpot: Position }>;
+}
+
+interface Place {
+  label: string;
+  position: Position;
 }
 
 export interface Lot {

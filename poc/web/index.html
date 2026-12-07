@@ -2,106 +2,91 @@
 <html lang="ko">
   <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <meta name="theme-color" content="#102a32">
-    <title>Agent Office | 후공정 이상 분석</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#EEF2F2">
+    <title>Agent Office | 후공정 분석 현장</title>
   </head>
   <body>
+    <svg class="symbol-library" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+      <symbol id="icon-chevron" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+      <symbol id="icon-frame" viewBox="0 0 24 24"><path d="M4 9V4h5m6 0h5v5m0 6v5h-5M9 20H4v-5"/></symbol>
+      <symbol id="icon-focus" viewBox="0 0 24 24"><circle cx="12" cy="12" r="6.5"/><path d="M12 2v5m10 5h-5m-5 10v-5M2 12h5"/></symbol>
+      <symbol id="icon-log" viewBox="0 0 24 24"><path d="M3 12h4l3-7 4 14 3-7h4"/></symbol>
+      <symbol id="icon-board" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16m6-16v16"/></symbol>
+      <symbol id="icon-question" viewBox="0 0 24 24"><path d="M5 4.5h14a2 2 0 0 1 2 2V15a2 2 0 0 1-2 2H9l-5.5 4v-14a2.5 2.5 0 0 1 1.5-2.5Z"/></symbol>
+    </svg>
     <header class="topbar">
-      <div class="shell topbar-content">
-        <div class="brand"><i class="brand-icon" aria-hidden="true"></i><span>Agent Office</span></div>
-        <div class="topbar-status">
-          <span class="lot-id" id="lot-id">LOT 대기</span>
-          <div id="connection" class="connection" data-state="connecting" role="status"><i></i><span>수집기 연결 중</span></div>
-        </div>
+      <div class="brand">
+        <svg viewBox="0 0 32 32" aria-hidden="true"><path fill="#26494b" d="m16 1 13 7.5v15L16 31 3 23.5v-15Z"/><path d="m8 11 8-4.5 8 4.5-8 4.5Zm0 5 8 4.5 8-4.5m-16 5 8 4.5 8-4.5" fill="none" stroke="#f1f7f6" stroke-width="1.7" stroke-linejoin="round"/></svg>
+        <span>Agent Office</span>
       </div>
+      <div class="header-question"><svg class="icon" aria-hidden="true"><use href="#icon-question"/></svg><span id="header-question">질문 대기 중</span></div>
+      <div id="connection" class="connection" data-state="connecting" role="status"><i></i><span>연결 중</span></div>
     </header>
-    <main class="shell">
-      <section class="route" aria-labelledby="route-title">
-        <div class="route-head">
-          <h2 id="route-title">조사 경로</h2>
-        </div>
-        <ol id="route-stages"></ol>
-      </section>
-
-      <div class="dashboard">
-        <div class="floor-column">
-          <section class="map" aria-labelledby="map-title">
-            <header class="map-heading">
-              <h1 id="map-title">후공정 이상 분석</h1>
-              <div class="map-controls">
-                <div class="room-key"><span>분석실</span><span>클린룸</span></div>
-                <div class="room-nav" aria-label="지도 위치">
-                  <button id="office-view" type="button" aria-controls="viewport">분석실</button>
-                  <button id="cleanroom-view" type="button" aria-controls="viewport">클린룸</button>
-                </div>
-                <button id="telemetry-toggle" type="button" aria-expanded="true" aria-controls="telemetry">조사 정보</button>
-              </div>
-            </header>
-            <div class="map-scroll" id="map-scroll" role="region" aria-label="분석실, 에어샤워와 클린룸 3D 지도" tabindex="0">
-              <div id="viewport">
-                <p id="map-message" role="status">현장 지도 불러오는 중…</p>
-              </div>
+    <main class="dashboard">
+      <div class="floor-column">
+        <section class="map" aria-labelledby="map-title">
+          <header class="map-heading">
+            <div><h1 id="map-title">분석 현장</h1><p id="scene-caption">Open WebUI에서 질문하면 여기에서 진행 과정이 보입니다</p></div>
+          </header>
+          <div id="viewport" tabindex="0" role="region" aria-label="사무실과 데이터 팹 지도" aria-describedby="camera-help">
+            <p id="map-message" role="status">현장 지도를 불러오는 중입니다</p>
+          </div>
+          <p id="camera-help" class="sr-only">휠 또는 두 손가락으로 확대하고 드래그로 이동합니다. 키보드에서는 더하기와 빼기로 확대를 조절하고 방향키로 이동합니다. Home 키로 전체 보기를 복원합니다.</p>
+          <div class="map-tools">
+            <div class="camera-controls" role="group" aria-label="지도 조작">
+              <button id="zoom-out" class="zoom-button" aria-label="축소" title="축소">−</button>
+              <output id="zoom-level" aria-label="지도 배율">100%</output>
+              <button id="zoom-in" class="zoom-button" aria-label="확대" title="확대">+</button>
+              <button id="reset-view"><svg class="icon" aria-hidden="true"><use href="#icon-frame"/></svg>전체 보기</button>
+              <button id="follow-view" aria-pressed="false"><svg class="icon" aria-hidden="true"><use href="#icon-focus"/></svg>따라가기</button>
             </div>
-            <section class="kanban" aria-labelledby="kanban-title">
-              <header class="kanban-heading">
-                <h2 id="kanban-title">작업 보드</h2>
-                <span id="kanban-pending" aria-live="polite"></span>
-              </header>
-              <div class="kanban-columns">
-                <section aria-labelledby="waiting-title">
-                  <h3 id="waiting-title">대기 <span id="waiting-count">0</span></h3>
-                  <ol id="waiting-list"></ol>
-                </section>
-                <section aria-labelledby="progress-title">
-                  <h3 id="progress-title">진행 <span id="progress-count">0</span></h3>
-                  <ol id="progress-list"></ol>
-                </section>
-                <section aria-labelledby="done-title">
-                  <h3 id="done-title">완료 <span id="done-count">0</span></h3>
-                  <ol id="done-list"></ol>
-                </section>
+            <section class="kanban" aria-label="작업 보드">
+              <button id="board-toggle" class="board-toggle" aria-controls="board-columns" aria-expanded="true">
+                <svg class="icon" aria-hidden="true"><use href="#icon-board"/></svg>작업 보드
+                <svg class="icon chevron" aria-hidden="true"><use href="#icon-chevron"/></svg>
+              </button>
+              <div class="kanban-columns" id="board-columns">
+                <section><h3>대기 <span id="waiting-count">0</span></h3><ol id="waiting-list"></ol></section>
+                <section><h3>진행 <span id="progress-count">0</span></h3><ol id="progress-list"></ol></section>
+                <section><h3>완료 <span id="done-count">0</span></h3><ol id="done-list"></ol></section>
               </div>
             </section>
-            <footer class="map-footer"><a href="./asset-credits.html">3D 에셋 출처</a></footer>
+          </div>
+        </section>
+        <details class="activity" id="event-drawer">
+          <summary><svg class="icon" aria-hidden="true"><use href="#icon-log"/></svg>이벤트 로그 <span id="event-count">0</span><svg class="icon chevron" aria-hidden="true"><use href="#icon-chevron"/></svg></summary>
+          <ol id="events"></ol><p id="event-empty" class="empty">아직 수신한 이벤트가 없습니다.</p>
+        </details>
+        <footer class="map-footer"><a href="./asset-credits.html">3D 에셋 출처</a><a href="./IBM-Plex-LICENSE.txt">글꼴 라이선스</a></footer>
+      </div>
+      <aside id="traveler" class="traveler" aria-labelledby="traveler-title">
+        <div class="paper-head">
+          <div class="paper-id"><span>작업 전표</span><span id="lot-id">LOT 대기</span></div>
+          <div class="paper-title"><h2 id="traveler-title">LOT 트래블러</h2><button id="sheet-toggle" aria-expanded="false" aria-controls="sheet-body" aria-label="작업 전표 펼치기"><svg class="icon chevron" aria-hidden="true"><use href="#icon-chevron"/></svg></button></div>
+          <p id="paper-question">질문을 기다리고 있습니다.</p>
+        </div>
+        <div id="sheet-body">
+          <dl class="metrics" aria-label="조사 현황">
+            <div><dt>조사 공정</dt><dd id="metric-investigated">0</dd></div>
+            <div><dt>이상 확인</dt><dd id="metric-confirmed">0</dd></div>
+            <div><dt>데이터 이상</dt><dd id="metric-dataIssue">0</dd></div>
+            <div><dt>도구 호출</dt><dd id="metric-calls">0</dd></div>
+            <div><dt>데이터 팹 입실</dt><dd id="metric-entries">0</dd></div>
+          </dl>
+          <section class="route" aria-labelledby="route-title">
+            <div class="section-head"><h3 id="route-title">조사 단계</h3><span id="route-progress">0 / 8</span></div>
+            <ol id="route-stages"></ol>
           </section>
-
-          <section class="evidence" aria-labelledby="evidence-title" aria-live="polite">
-            <header class="panel-heading">
-              <h2 id="evidence-title">근거 보드</h2>
-              <span id="evidence-zone"></span>
-            </header>
-            <p id="retry-note" class="retry-note" hidden></p>
-            <div id="evidence-content"><p class="empty">LOT이 들어오면 최신 조사 근거를 표시합니다.</p></div>
+          <section id="verdict" class="verdict" data-ink="pending" aria-labelledby="verdict-title" aria-live="polite">
+            <h3 id="verdict-title">최종 판정</h3><strong id="verdict-stamp">판정 대기</strong><p id="verdict-rationale" hidden></p>
+          </section>
+          <section class="evidence" aria-labelledby="evidence-title">
+            <div class="section-head"><h3 id="evidence-title">조사 근거</h3><span id="evidence-count">0건</span></div>
+            <p id="evidence-empty" class="empty">근거가 도착하면 기록됩니다.</p><ol id="evidence-content"></ol>
           </section>
         </div>
-
-        <aside id="telemetry" class="telemetry" aria-label="조사 진행 정보">
-          <section class="metrics" aria-labelledby="metrics-title">
-            <h2 id="metrics-title">조사 현황</h2>
-            <div class="metrics-major">
-              <div><span>조사 공정</span><output id="metric-investigated">0</output></div>
-              <div><span>이상 확인</span><output id="metric-confirmed">0</output></div>
-              <div><span>데이터 이상</span><output id="metric-dataIssue">0</output></div>
-            </div>
-            <div class="metrics-minor">
-              <div><span>도구 호출</span><output id="metric-calls">0</output></div>
-              <div><span>클린룸 입실</span><output id="metric-entries">0</output></div>
-            </div>
-          </section>
-
-          <section class="reports" aria-labelledby="reports-title">
-            <header class="panel-heading"><h2 id="reports-title">공정 리포트</h2><span id="report-count"></span></header>
-            <ol id="reports"></ol>
-            <p id="report-empty" class="empty">공정 조사 결과 대기</p>
-          </section>
-          <section class="activity" aria-labelledby="activity-title">
-            <header class="panel-heading"><h2 id="activity-title">이벤트 로그</h2></header>
-            <ol id="events"></ol>
-            <p id="event-empty" class="empty">수집한 이벤트가 없습니다.</p>
-          </section>
-        </aside>
-      </div>
+      </aside>
     </main>
     <script type="module" src="/src/main.ts"></script>
   </body>

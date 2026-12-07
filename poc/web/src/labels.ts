@@ -1,10 +1,10 @@
 import { Vector3 } from 'three';
 import type { OrthographicCamera } from 'three';
 
-const stationFont = '700 13px system-ui, sans-serif';
-const lotFont = '750 13px system-ui, sans-serif';
-const stationHeight = 23;
-const lotHeight = 23;
+const stationFont = '500 11px "IBM Plex Sans KR"';
+const lotFont = '600 11px "IBM Plex Sans KR"';
+const stationHeight = 19;
+const lotHeight = 19;
 const gap = 3;
 const edge = 4;
 const leaderGap = 6;
@@ -79,6 +79,15 @@ export class MapLabels {
     this.overlayLayer.className = 'map-labels';
     viewport.append(this.canvas, this.overlayLayer);
     this.ctx.textBaseline = 'middle';
+    void document.fonts.ready.then(() => {
+      for (const label of [...this.stations, ...this.lots]) this.rename(label, label.text);
+    });
+  }
+
+  rename(label: MapLabel, value: string) {
+    label.text = value;
+    this.ctx.font = label.bodyRadius ? lotFont : stationFont;
+    label.rect.width = Math.min(190, Math.ceil(this.ctx.measureText(value).width) + 12);
   }
 
   add(text: string, anchor: Vector3, lift = 0, bodyRadius = 0, narrowOffset = 0) {
@@ -142,6 +151,10 @@ export class MapLabels {
   }
 
   private place(label: MapLabel, lot: boolean) {
+    if (label.x < edge || label.x > this.width - edge || label.y < edge || label.y > this.height - edge) {
+      label.placed = false;
+      return;
+    }
     const rect = label.rect;
     const start = Math.max(edge, Math.min(
       this.height - rect.height - edge,
@@ -186,6 +199,10 @@ export class MapLabels {
     const point = this.projected.copy(anchor).project(camera);
     const anchorX = (point.x + 1) * this.width / 2;
     const anchorY = (1 - point.y) * this.height / 2;
+    if (anchorX < 0 || anchorX > this.width || anchorY < 0 || anchorY > this.height) {
+      element.style.visibility = 'hidden';
+      return;
+    }
     rect.width = element.offsetWidth;
     rect.height = element.offsetHeight;
     const maxX = this.width - rect.width - edge;
@@ -229,11 +246,15 @@ export class MapLabels {
     const ctx = this.ctx;
     ctx.beginPath();
     ctx.roundRect(x + 0.5, y + 0.5, width - 1, height - 1, lot ? 4 : 3);
-    ctx.fillStyle = lot ? '#183743' : '#f8fcfd';
+    ctx.fillStyle = lot ? '#34454b' : '#f6f7f4';
     ctx.fill();
-    ctx.strokeStyle = lot ? label.color : '#9eb4c0';
+    ctx.strokeStyle = lot ? label.color : '#ccd3d3';
     ctx.stroke();
-    ctx.fillStyle = lot ? '#f4fffb' : '#203d53';
+    if (lot) {
+      ctx.fillStyle = label.color;
+      ctx.fillRect(x + 2, y + 3, 2, height - 6);
+    }
+    ctx.fillStyle = lot ? '#ffffff' : '#303b3f';
     ctx.fillText(label.text, x + width / 2, y + height / 2 + 0.5, width - 10);
   }
 

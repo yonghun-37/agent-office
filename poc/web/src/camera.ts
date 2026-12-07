@@ -1,0 +1,154 @@
+import { Box3, OrthographicCamera, Vector2, Vector3 } from 'three';
+import { clampCamera, fitCamera, type CameraPose } from './camera-math';
+
+const initial: CameraPose = { zoom: 1, x: 0, y: 0 };
+const sight = new Vector3(0.29, 0.97, 1.16).normalize();
+const right = new Vector3(0, 1, 0).cross(sight).normalize();
+const up = sight.clone().cross(right);
+
+export class FloorCamera {
+  private frame = { width: 1, height: 1 };
+  private pose = { ...initial };
+  private origin = new Vector3();
+  private relative = new Vector3();
+  private pointers = new Map<number, Vector2>();
+  private follow = false;
+  private motion = matchMedia('(prefers-reduced-motion: reduce)');
+
+  constructor(private camera: OrthographicCamera, private element: HTMLElement) {
+    camera.near = 0.1;
+    camera.far = 160;
+    camera.position.copy(sight).multiplyScalar(65);
+    camera.lookAt(0, 0, 0);
+    element.style.touchAction = 'none';
+    element.addEventListener('wheel', (event) => {
+      event.preventDefault();
+      const delta = event.deltaY * (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? element.clientHeight : 1);
+      this.zoomBy(Math.exp(-Math.max(-500, Math.min(500, delta)) * 0.0025), this.local(event));
+    }, { passive: false });
+
+    element.addEventListener('pointerdown', (event) => {
+      if (event.button !== 0 || (event.target as Element).closest('button, a, summary')) return;
+      element.setPointerCapture(event.pointerId);
+      this.pointers.set(event.pointerId, this.local(event));
+      element.dataset.dragging = 'true';
+    });
+    element.addEventListener('pointermove', (event) => this.movePointer(event));
+    const release = (event: PointerEvent) => {
+      this.pointers.delete(event.pointerId);
+      if (!this.pointers.size) delete element.dataset.dragging;
+    };
+    element.addEventListener('lostpointercapture', release);
+    element.addEventListener('pointercancel', release);
+    element.addEventListener('pointerup', release);
+    element.addEventListener('keydown', (event) => {
+      if (event.target !== element || event.ctrlKey || event.metaKey || event.altKey) return;
+      switch (event.key) {
+        case '+': case '=': this.zoomBy(1.25); break;
+        case '-': this.zoomBy(0.8); break;
+        case 'Home': this.reset(); break;
+        case 'ArrowLeft': this.pan(65, 0); break;
+        case 'ArrowRight': this.pan(-65, 0); break;
+        case 'ArrowUp': this.pan(0, 65); break;
+        case 'ArrowDown': this.pan(0, -65); break;
+        default: return;
+      }
+      event.preventDefault();
+    });
+  }
+
+  resize(width: number, height: number, bounds: Box3) {
+    bounds.getCenter(this.origin);
+    const half = bounds.getSize(new Vector3()).multiplyScalar(0.5);
+    const extent = (axis: Vector3) => Math.abs(axis.x) * half.x + Math.abs(axis.y) * half.y + Math.abs(axis.z) * half.z;
+    this.frame = fitCamera(width / height, extent(right), extent(up));
+    this.apply(this.pose);
+  }
+
+  get zoom() {
+    return this.pose.zoom;
+  }
+
+  reset() {
+    this.follow = false;
+    this.apply(initial);
+    this.notify();
+  }
+
+  setFollow(enabled: boolean) {
+    this.follow = enabled;
+    this.notify();
+  }
+
+  zoomBy(factor: number, anchor?: Vector2) {
+    this.follow = false;
+    const { zoom, x, y } = this.pose;
+    const next = clampCamera({ zoom: zoom * factor, x, y }, this.frame).zoom;
+    // Preserve the scene point under the pointer while zooming.
+    const scale = 1 / zoom - 1 / next;
+    const dx = anchor ? anchor.x / this.element.clientWidth - 0.5 : 0;
+    const dy = anchor ? 0.5 - anchor.y / this.element.clientHeight : 0;
+    this.apply({ zoom: next, x: x + dx * this.frame.width * scale, y: y + dy * this.frame.height * scale });
+    this.notify();
+  }
+
+  update(dt: number, active?: Vector3) {
+    if (!this.follow || !active) return;
+    const blend = this.motion.matches ? 1 : 1 - Math.exp(-3.2 * dt);
+    const offset = this.relative.copy(active).sub(this.origin);
+    const target = clampCamera({ zoom: Math.max(1.65, this.pose.zoom), x: offset.dot(right), y: offset.dot(up) }, this.frame);
+    const before = Math.round(100 * this.pose.zoom);
+    this.apply({
+      zoom: this.pose.zoom + (target.zoom - this.pose.zoom) * blend,
+      x: this.pose.x + (target.x - this.pose.x) * blend,
+      y: this.pose.y + (target.y - this.pose.y) * blend,
+    });
+    if (before !== Math.round(100 * this.pose.zoom)) this.notify();
+  }
+
+  private apply(pose: CameraPose) {
+    this.pose = clampCamera(pose, this.frame);
+    const { x, y, zoom } = this.pose;
+    const camera = this.camera;
+    camera.position.copy(this.origin).addScaledVector(sight, 65).addScaledVector(right, x).addScaledVector(up, y);
+    camera.left = -this.frame.width / (2 * zoom);
+    camera.right = -camera.left;
+    camera.top = this.frame.height / (2 * zoom);
+    camera.bottom = -camera.top;
+    camera.updateProjectionMatrix();
+    camera.updateMatrixWorld();
+  }
+
+  private local(event: MouseEvent) {
+    const rect = this.element.getBoundingClientRect();
+    return new Vector2(event.clientX - rect.left, event.clientY - rect.top);
+  }
+
+  private movePointer(event: PointerEvent) {
+    const previous = this.pointers.get(event.pointerId);
+    if (!previous) return;
+    const current = this.local(event);
+    this.pointers.set(event.pointerId, current);
+    if (this.pointers.size === 1) {
+      this.pan(current.x - previous.x, current.y - previous.y);
+    } else if (this.pointers.size === 2) {
+      const other = [...this.pointers.values()].find((point) => point !== current)!;
+      const distance = other.distanceTo(previous);
+      if (distance < 2 || other.distanceTo(current) < 2) return;
+      this.zoomBy(other.distanceTo(current) / distance, other.clone().lerp(previous, 0.5));
+      this.pan((current.x - previous.x) / 2, (current.y - previous.y) / 2);
+    }
+  }
+
+  private pan(dx: number, dy: number) {
+    const { zoom, x, y } = this.pose;
+    this.follow = false;
+    this.apply({ zoom, x: x - dx * this.frame.width / (zoom * this.element.clientWidth),
+      y: y + dy * this.frame.height / (zoom * this.element.clientHeight) });
+    this.notify();
+  }
+
+  private notify() {
+    this.element.dispatchEvent(new CustomEvent('camerachange', { detail: { zoom: this.pose.zoom, follow: this.follow } }));
+  }
+}

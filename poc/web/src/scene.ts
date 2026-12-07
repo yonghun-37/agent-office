@@ -2,26 +2,21 @@ import * as THREE from 'three';
 import { Airlock, AnalystPassage, phaseLabel } from './airlock';
 import { MapLabels } from './labels';
 import type { MapLabel } from './labels';
-import { Asset, box, characterAsset, stationPrimitive, teamCharacter } from './models';
-import { at, catalogShelf, consoleDesk, evidenceBoard, indicator, libraryShelf, line, moveLine, packageModel, taskBoard, teamDesk } from './office-props';
-import { displayRun } from './state';
+import { Asset, box, teamCharacter } from './models';
+import { at, catalogShelf, consoleDesk, evidenceBoard, indicator, libraryShelf, line, moveLine, packageModel, teamDesk } from './office-props';
+import { FloorCamera } from './camera';
+import { DataFab, sign } from './fab';
+import { tableFor } from './data-tables';
 import { ASSIGN_MS, AssignmentQueue, isFinished, memberRouter } from './team';
 import type { Assignment, AssignmentFrame } from './team';
-import type { AnalysisReport, Artifact, Lot, Manifest, StepEvent, TeamMember } from './types';
+import type { Artifact, Lot, Manifest, StepEvent, TeamMember } from './types';
 
 const motion = matchMedia('(prefers-reduced-motion: reduce)');
-const idleColor = '#749898';
-const processColor = '#2f9f8b';
-const warningColor = '#f0ad53';
-const errorColor = '#ce5c4a';
+const processColor = '#2F9E5F';
+const errorColor = '#D2392B';
 const number = new Intl.NumberFormat('ko-KR');
 
 type Surface = { group: THREE.Group; label: MapLabel; name: string; ring: ReturnType<typeof indicator> };
-type Bay = Surface & {
-  equipment: Asset; engineer: ReturnType<typeof characterAsset>; point: THREE.Vector3;
-  idle: THREE.Vector3; work: THREE.Vector3; beacon: THREE.Mesh<THREE.SphereGeometry, THREE.MeshBasicMaterial>;
-  console: THREE.Vector3; scan: ReturnType<typeof line>; bubble: MapLabel; card: HTMLElement;
-};
 type Actor = {
   member: TeamMember;
   home: THREE.Vector3;
@@ -56,7 +51,7 @@ function article(className: string) {
 
 function text(root: HTMLElement, tag: string, value: string) {
   const node = document.createElement(tag);
-  node.textContent = value;
+  node.textContent = value.replace(/\s+·\s+/g, ', ');
   root.append(node);
 }
 
@@ -78,34 +73,14 @@ function artifactTone(artifact?: Artifact | null, failed = false) {
   return '';
 }
 
-function scanGrid(parent: THREE.Object3D, position: THREE.Vector3, width: number, depth: number) {
-  const group = at(parent, [position.x, 0.095, position.z]);
-  const plane = new THREE.PlaneGeometry(width, depth);
-  const material = new THREE.MeshBasicMaterial({
-    color: '#54d5c8', transparent: true, opacity: 0.30, side: THREE.DoubleSide, depthWrite: false,
-  });
-  const field = new THREE.Mesh(plane, material);
-  field.rotation.x = -Math.PI / 2;
-  group.add(field);
-  const beam = new THREE.Mesh(new THREE.BoxGeometry(width, 0.05, 0.045),
-    new THREE.MeshBasicMaterial({ color: '#75f7e2' }));
-  group.add(beam);
-  return (active: boolean, time: number, failed: boolean, reduced: boolean) => {
-    group.visible = active;
-    if (!active) return;
-    beam.position.z = reduced ? 0 : (((time / 1100) % 1) - 0.5) * depth;
-    (beam.material as THREE.MeshBasicMaterial).color.set(failed ? '#ff8679' : '#75f7e2');
-    material.color.set(failed ? '#b43d36' : '#54d5c8');
-  };
-}
-
 export class Cleanroom {
   private scene = new THREE.Scene();
   private camera = new THREE.OrthographicCamera();
   private renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
   private labels: MapLabels;
   private office = new Map<string, Surface>();
-  private bays = new Map<string, Bay>();
+  readonly view: FloorCamera;
+  private fab: DataFab;
   private airlock: Airlock;
   private passage: AnalystPassage;
   private terminal: Surface;
@@ -113,14 +88,16 @@ export class Cleanroom {
   private actors = new Map<string, Actor>();
   private queue = new AssignmentQueue();
   private tasks: Assignment[] = [];
-  private noteBoard: ReturnType<typeof taskBoard>;
+  private sqlSeen = new Set<string>();
+  private sqlJobs: { task: Assignment; table?: string; dwell: number }[] = [];
+  private sqlExit = false;
   private leaderCard: ReturnType<MapLabels['overlay']>;
   private passageLabel?: MapLabel;
   private passageActor?: Actor;
-  private passageUntil = 0;
+
   private airlockCard: HTMLElement;
   private sqlCard: HTMLElement;
-  private scans: ReturnType<typeof scanGrid>;
+
   private shelf: ReturnType<typeof catalogShelf>;
   private library: ReturnType<typeof libraryShelf>;
   private board: ReturnType<typeof evidenceBoard>;
@@ -135,9 +112,9 @@ export class Cleanroom {
   private delivery = 0;
   private pins: string[] = [];
   private jobs = new Map<string, Lot>();
-  private reports = new Map<string, AnalysisReport>();
   private flights = new Map<string, FlyingCard>();
   private previous = performance.now();
+  private compact = false;
 
   constructor(private viewport: HTMLElement, private manifest: Manifest) {
     this.renderer.setPixelRatio(Math.min(devicePixelRatio, 1.6));
@@ -145,18 +122,26 @@ export class Cleanroom {
     this.renderer.domElement.setAttribute('aria-hidden', 'true');
     viewport.append(this.renderer.domElement);
     this.labels = new MapLabels(viewport);
-    this.scene.add(new THREE.HemisphereLight('#e9fffb', '#6e7a80', 2.05));
-    const sun = new THREE.DirectionalLight('#ffedce', 2.12);
+    this.view = new FloorCamera(this.camera, viewport);
+    this.scene.add(new THREE.HemisphereLight('#ffffff', '#889294', 1.85));
+    const sun = new THREE.DirectionalLight('#fff3e5', 2.0);
     sun.position.set(-14, 23, 12);
     this.scene.add(sun);
+    // The architecture is fixed. Render its shadows once and keep live people and carriers independent.
+    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.shadowMap.autoUpdate = false;
+    sun.castShadow = true;
+    Object.assign(sun.shadow.camera, { left: -25, right: 25, top: 23, bottom: -23, near: 1, far: 85 });
+    sun.shadow.mapSize.set(2048, 2048);
+    sun.shadow.normalBias = 0.03;
+    sun.shadow.bias = -0.0004;
+    sun.shadow.camera.updateProjectionMatrix();
 
     this.buildFloor();
     this.team = memberRouter(manifest);
     for (const member of this.team.members) this.addActor(member);
     const leader = this.actors.get(this.team.leader.id)!;
-    const board = at(this.scene, [leader.deck.x + 2.0, 0, leader.deck.z - 2.03]);
-    this.noteBoard = taskBoard(board);
-    this.labels.add('작업 보드', board.position.clone().add(new THREE.Vector3(0, 2.60, 0)));
     this.leaderCard = this.labels.overlay(article('leader-feedback'), leader.home.clone().addScaledVector(up, 2.3));
     this.leaderCard.element.id = 'leader-speech';
     for (const [id, spec] of Object.entries(manifest.office.zones)) {
@@ -169,12 +154,10 @@ export class Cleanroom {
     this.board = evidenceBoard(evidence);
     this.pin = evidence.position.clone().add(new THREE.Vector3(0, 1.70, 0.26));
     this.package = packageModel(this.office.get('structure')!.group);
-    const terminal = manifest.cleanroom.terminal;
-    this.terminal = this.surface(terminal.label, at(this.scene, terminal.position), 1.65);
-    const desk = at(this.terminal.group, [0, 0, 0]);
-    desk.scale.setScalar(1.11);
-    consoleDesk(desk, true);
-    this.scans = scanGrid(this.scene, this.terminal.group.position, 2.7, 1.26);
+    const terminal = manifest.cleanroom.query_tool;
+    this.fab = new DataFab(this.scene, manifest.cleanroom, this.labels);
+    this.terminal = this.surface(terminal.label, at(this.scene, terminal.position), 2.15);
+    this.terminal.label.visible = false;
     this.airlock = new Airlock(this.scene, manifest.airlock);
     this.passage = new AnalystPassage(this.scene, manifest.characters.default, this.airlock, this.terminal.group.position);
     this.passage.root.visible = false;
@@ -186,7 +169,16 @@ export class Cleanroom {
     this.beam = line(this.scene, new THREE.Vector3(0, 1, 0), new THREE.Vector3(1, 1, 0), '#ff7561', 0.052);
     this.beam.material.opacity = 0.82;
 
-    for (const [id, zone] of Object.entries(manifest.zones)) this.addBay(id, zone);
+    this.scene.traverse((node) => {
+      if (!(node instanceof THREE.Mesh) || !(node.material instanceof THREE.MeshStandardMaterial)) return;
+      let parent: THREE.Object3D | null = node;
+      while (parent && !parent.userData.mobilePart) parent = parent.parent;
+      if (!parent) {
+        node.castShadow = !node.material.transparent;
+        node.receiveShadow = true;
+      }
+    });
+    this.renderer.shadowMap.needsUpdate = true;
     new ResizeObserver(() => this.resize()).observe(viewport);
     this.resize();
     this.renderer.setAnimationLoop((time) => this.animate(time));
@@ -194,45 +186,46 @@ export class Cleanroom {
 
   private buildFloor() {
     const floor = this.scene;
-    box(floor, '#314c59', [32.30, 0.40, 15.40], [-2.21, -0.35, -0.3]);
-    box(floor, '#56777c', [32.60, 0.16, 15.65], [-2.21, -0.63, -0.3]);
-    box(floor, '#acaa93', [18.28, 0.18, 15.10], [-9.21, -0.105, -0.3]);
-    box(floor, '#81a9ab', [13.93, 0.18, 15.10], [6.96, -0.105, -0.3]);
-    box(floor, '#b9c7b8', [17.80, 0.025, 1.40], [-9.24, 0, 2.19]);
-    box(floor, '#93bdb8', [12.78, 0.025, 1.40], [6.96, 0, 1.94]);
-    box(floor, '#f3d6a0', [18.05, 0.045, 0.08], [-9.16, 0.0, 7.17]);
-    box(floor, '#b3ede0', [13.73, 0.045, 0.08], [6.91, 0.0, 7.17]);
-    const coordinates: number[] = [];
-    for (let x = -18; x <= 13; x += 2) coordinates.push(x, 0.018, -7.82, x, 0.018, 7.20);
-    for (let z = -7; z <= 7; z += 2) coordinates.push(-18.31, 0.018, z, 13.88, 0.018, z);
-    const geometry = new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(coordinates, 3));
-    floor.add(new THREE.LineSegments(geometry,
-      new THREE.LineBasicMaterial({ color: '#425656', transparent: true, opacity: 0.17 })));
-
-    for (const [x, color, width] of [[-9.16, '#a6ae9c', 18.27], [6.97, '#9ac2bf', 13.93]] as const) {
-      box(floor, color, [width, 0.86, 0.17], [x, 0.42, -7.85]);
-      box(floor, '#496a73', [width, 0.075, 0.22], [x, 0.86, -7.85]);
-    }
+    box(floor, '#b3bfc1', [36.55, 0.44, 19.5], [-4.0, -0.40, 0.4]);
+    box(floor, '#e2d6c5', [22.16, 0.20, 19.28], [-11.08, -0.105, 0.4]);
+    box(floor, '#d9e6e9', [14.16, 0.20, 19.28], [7.08, -0.105, 0.4]);
+    const edges: number[] = [];
+    for (let x = -22; x <= 14; x += 2) edges.push(x, 0.004, -9.14, x, 0.004, 10);
+    for (let z = -9; z <= 10; z += 2) edges.push(-22.08, 0.004, z, 14.12, 0.004, z);
+    floor.add(new THREE.LineSegments(new THREE.BufferGeometry().setAttribute('position',
+      new THREE.Float32BufferAttribute(edges, 3)), new THREE.LineBasicMaterial({ color: '#657278', transparent: true, opacity: 0.18 })));
+    box(floor, '#c6b7a2', [21.75, 0.035, 4.13], [-11.07, 0.014, 7.08]);
+    box(floor, '#f7f4e9', [21.55, 0.032, 3.92], [-11.07, 0.042, 7.08]);
+    box(floor, '#c5d1d4', [14.05, 0.72, 0.20], [7.02, 0.35, -9.16]);
+    box(floor, '#c8bca9', [22.18, 0.72, 0.20], [-11.07, 0.35, -9.16]);
     const airZ = this.manifest.airlock.position[2];
-    const opening = 1.43;
-    for (const [start, end] of [[-7.83, airZ - opening], [airZ + opening, 7.23]]) {
+    for (const [start, end] of [[-9.17, airZ - 1.35], [airZ + 1.35, 10.04]]) {
       const depth = end - start;
       const z = (start + end) / 2;
-      box(floor, '#617d82', [0.24, 0.33, depth], [0, 0.17, z]);
-      const glass = box(floor, '#80c6bf', [0.11, 1.25, depth], [0, 0.95, z]);
+      box(floor, '#8b999e', [0.24, 0.25, depth], [0, 0.13, z]);
+      const glass = box(floor, '#91afb8', [0.09, 1.56, depth], [0, 1.03, z]);
       glass.material.transparent = true;
-      glass.material.opacity = 0.30;
+      glass.material.opacity = 0.28;
       glass.material.depthWrite = false;
-      box(floor, '#648b8c', [0.16, 0.075, depth], [0, 1.57, z]);
-      for (const side of [-1, 1]) box(floor, '#476b72', [0.16, 1.25, 0.10], [0, 0.94, z + side * depth / 2]);
+      box(floor, '#98aaaf', [0.14, 0.06, depth], [0, 1.82, z]);
+      for (let x = start; x <= end; x += 3.0) box(floor, '#86989c', [0.13, 1.65, 0.10], [0, 0.96, x]);
     }
-    for (const x of [-3.33, -2.74, -2.14, 1.88, 2.47]) {
+    box(floor, '#f4c542', [3.65, 0.047, 2.88], [0, 0.039, airZ]);
+    for (const x of [-2.63, -2.21, 2.15, 2.57]) {
       for (const side of [-1, 1]) {
-        const mark = box(floor, x < 0 ? '#e9c986' : '#caeedb',
-          [0.34, 0.019, 0.061], [x, 0.023, airZ + side * 0.108]);
+        const mark = box(floor, '#af8934', [0.33, 0.02, 0.065], [x, 0.024, airZ + side * 0.09]);
         mark.rotation.y = side * 0.58;
       }
     }
+    // Section lettering is part of the floor plan. It stays with its room when panning.
+    const section = (title: string, x: number, z: number, width: number) => {
+      const group = at(floor, [x, 0.09, z]);
+      group.rotation.x = -Math.PI / 2 + 0.40;
+      sign(group, width, 0.80, 0, 0, 0, '', '#47575a', title);
+    };
+    section(this.manifest.office.label, -17.2, 4.65, 5.4);
+    section(this.manifest.office.engineering.label, this.manifest.office.engineering.position[0], 9.5, 5.8);
+    section(this.manifest.cleanroom.label, 5.8, 8.30, 5.3);
   }
 
   private addActor(member: TeamMember) {
@@ -240,13 +233,14 @@ export class Cleanroom {
     const base = at(this.scene, member.desk);
     teamDesk(base, member.color, command);
     const asset = teamCharacter(this.manifest.characters.default, member.color);
+    asset.object.userData.mobilePart = true;
     const home = base.position.clone().add(new THREE.Vector3(-0.08, 0, 1.09));
     asset.object.position.copy(home);
     asset.object.rotation.y = Math.PI * 0.86;
     this.scene.add(asset.object);
     const ring = indicator(asset.object, member.color, 0.53, 0.50);
-    const deskLabel = this.labels.add(command ? '관제 데스크' : `${member.badge} 데스크`,
-      base.position.clone().add(new THREE.Vector3(-0.10, 0.10, 0.76)));
+    const deskLabel = this.labels.add(member.target_zone ? member.label : command ? '관제 데스크' : `${member.badge} 데스크`,
+      base.position.clone().add(new THREE.Vector3(-0.10, 0.10, member.target_zone ? 2.04 : 0.76)));
     const label = this.labels.add(member.label, asset.object.position, 1.98, 0.48);
     label.color = member.color;
     const feedback = article('member-feedback');
@@ -265,53 +259,9 @@ export class Cleanroom {
     };
   }
 
-  private addBay(id: string, zone: Manifest['zones'][string]) {
-    const base = at(this.scene, zone.position);
-    const { group, label, ring, name } = this.surface(zone.label, base, 1.95);
-    label.anchor.set(zone.position[0] - 0.13, 0.17, zone.position[2] + 1.08);
-    box(base, '#527b81', [4.15, 0.15, 2.75], [0.10, 0.08, 0]);
-    box(base, '#aec8c4', [4.05, 0.05, 2.64], [0.10, 0.173, 0]);
-    box(base, '#e0e9d8', [3.76, 0.025, 0.041], [0.10, 0.215, 1.28]);
-    const spec = this.manifest.stations[zone.station] ?? {};
-    const fallback = stationPrimitive(spec.fallback ?? 'scanner', spec.color ?? '#7b9896');
-    const equipment = new Asset(spec, fallback);
-    equipment.object.scale.setScalar(1.00);
-    equipment.object.position.set(-0.39, 0.21, -0.15);
-    base.add(equipment.object);
-    ring.position.set(0, 0.217, 0);
-    const place = this.manifest.engineers?.[id];
-    const idle = new THREE.Vector3(...(place?.idleSpot ?? [1.32, 0, 0.8])).add(base.position);
-    const work = new THREE.Vector3(...(place?.workSpot ?? [0.95, 0, 1.06])).add(base.position);
-    idle.y += 0.22;
-    work.y += 0.22;
-    const engineer = characterAsset({ ...this.manifest.characters.default, scale: 1.21, ...place });
-    engineer.object.position.copy(idle);
-    engineer.object.rotation.y = -0.70;
-    this.scene.add(engineer.object);
-    const beacon = new THREE.Mesh(new THREE.SphereGeometry(0.105, 12, 8), new THREE.MeshBasicMaterial({ color: idleColor }));
-    beacon.position.set(-1.41, 0.54, 1);
-    base.add(beacon);
-    box(base, '#426569', [0.07, 0.32, 0.07], [-1.41, 0.37, 1]);
-    const console = base.position.clone().add(new THREE.Vector3(0.94, 1.21, -0.21));
-    box(base, '#39676c', [0.38, 0.88, 0.3], [0.97, 0.65, -0.20]);
-    box(base, '#163e4e', [0.47, 0.12, 0.49], [0.97, 1.12, -0.14]);
-    box(base, '#a3d9c8', [0.36, 0.021, 0.30], [0.97, 1.19, -0.14]);
-    const beamEnd = console.clone().add(new THREE.Vector3(0, 0.62, 0));
-    const scan = line(this.scene, console, beamEnd, '#76f3e3', 0.043);
-    const point = engineer.object.position;
-    const bubble = this.labels.add('!', point, 1.65, 0.20);
-    bubble.color = warningColor;
-    bubble.visible = false;
-    const panel = article('bay-feedback');
-    this.labels.overlay(panel, base.position.clone().add(new THREE.Vector3(0.30, 2.17, 0.0)), {
-      above: true, offsetX: id === 'mold' ? -43 : 0,
-    });
-    this.bays.set(id, { group, label, ring, name, equipment, console, scan, engineer, point,
-      idle, work, beacon, bubble, card: panel });
-  }
-
   update(lot: Lot | undefined, tasks: Assignment[], leaderStep: StepEvent | undefined,
-    finding: StepEvent | undefined, engineers: Lot[], reports: AnalysisReport[], live?: StepEvent) {
+    finding: StepEvent | undefined, engineers: Lot[], live?: StepEvent,
+    engineerQueries: Assignment[] = [], staleTables: Set<string> = new Set()) {
     const now = performance.now();
     const changed = lot?.runId !== this.activeRun;
     this.activeRun = lot?.runId;
@@ -321,9 +271,14 @@ export class Cleanroom {
     this.tasks = tasks;
     const newTask = changed && live?.run_id === lot?.runId && live?.status === 'started'
       ? tasks.find((task) => task.event.step_id === live.step_id || task.id === live.step_id) : undefined;
-    this.queue.sync(tasks, now, changed || !live, newTask?.id);
+    const settled = Boolean(lot && !lot.active);
+    this.queue.sync(tasks, now, changed || !live || settled, newTask?.id);
     if (changed || !live) {
       this.releasePassage();
+      this.sqlSeen.clear();
+      this.sqlJobs.length = 0;
+      this.sqlExit = false;
+      this.fab.reset();
       this.delivery = 0;
       for (const actor of this.actors.values()) {
         actor.walk = undefined;
@@ -335,13 +290,46 @@ export class Cleanroom {
     const finished = tasks.filter(isFinished);
     this.pins = [...finished].sort((a, b) => Date.parse(a.result.occurred_at) - Date.parse(b.result.occurred_at))
       .slice(-4).map((task) => task.status === 'failed' ? '#ed8c7d' : task.member.color);
-    this.noteBoard([
-      tasks.filter((task) => task.status === 'waiting').length,
-      tasks.filter((task) => task.status === 'progress').length,
-      finished.length,
-    ]);
-    this.jobs = new Map(engineers.filter((job) => job.active && job.parentRunId === lot?.runId).map((job) => [job.zone, job]));
-    this.reports = new Map([...reports].reverse().map((report) => [report.zone, report]));
+    if (settled) {
+      this.sqlJobs.length = 0;
+      this.sqlExit = false;
+      this.fab.reset();
+      this.releasePassage();
+      for (const actor of this.actors.values()) {
+        actor.walk = undefined;
+        actor.asset.object.position.copy(actor.home);
+      }
+    }
+    this.fab.hold(staleTables);
+    this.viewport.dataset.holds = [...staleTables].join(',');
+    for (const task of settled ? [] : [...tasks.filter((task) => task.zone === 'terminal'), ...engineerQueries]) {
+      let job = this.sqlJobs.find((entry) => entry.task.id === task.id);
+      if (task.status === 'cancelled') {
+        this.sqlSeen.add(task.id);
+        if (job) {
+          const index = this.sqlJobs.indexOf(job);
+          this.sqlJobs.splice(index, 1);
+          if (index === 0 && this.passageActor) {
+            this.sqlExit = true;
+            this.fab.reset();
+          }
+        }
+        continue;
+      }
+      if (!job && !this.sqlSeen.has(task.id)) {
+        this.sqlSeen.add(task.id);
+        if ((changed || !live) && isFinished(task)) continue;
+        job = { task, dwell: 0 };
+        this.sqlJobs.push(job);
+      }
+      if (job) {
+        job.task = task;
+        job.table = tableFor(task.event.artifact ?? task.result.artifact, this.fab.tableNames) ?? job.table;
+      }
+    }
+    this.jobs = new Map(engineers.filter((job) => job.active && job.parentRunId === lot?.runId)
+      .map((job) => [job.focus?.target_zone ?? job.zone, job]));
+
   }
 
   private workPoint(zone: string) {
@@ -423,78 +411,82 @@ export class Cleanroom {
     if (this.passageLabel) this.labels.remove(this.passageLabel);
     this.passageLabel = undefined;
     this.passageActor = undefined;
-    this.passageUntil = 0;
   }
 
-  private movePassage(frame: AssignmentFrame | undefined, time: number, dt: number, reduced: boolean) {
-    const current = frame && this.actors.get(frame.task.member.id);
-    if (!this.passageActor && current && frame.phase !== 'dispatch') {
-      this.passageActor = current;
-      this.passage.root.visible = true;
-      current.asset.object.visible = current.label.visible = false;
-      this.passage.place(current.asset.object.position, reduced || frame.compressed);
-      this.passageLabel = this.labels.add(current.member.label, this.passage.root.position, 1.99, 0.48);
-      this.passageLabel.color = current.member.color;
+  private movePassage(time: number, dt: number, reduced: boolean) {
+    const job = this.sqlJobs[0];
+    if (!this.passageActor && job) {
+      const current = this.actors.get(job.task.member.id);
+      if (current) {
+        this.passageActor = current;
+        this.passage.root.visible = true;
+        current.asset.object.visible = current.label.visible = false;
+        this.passage.place(current.asset.object.position, reduced, current.member.color);
+        this.passageLabel = this.labels.add(current.member.label, this.passage.root.position, 1.99, 0.48);
+        this.passageLabel.color = current.member.color;
+      }
     }
     const actor = this.passageActor;
-    if (!actor) {
-      this.airlock.update('office', 0, time, reduced);
-      return;
+    const active = Boolean(job && actor === this.actors.get(job.task.member.id) && !this.sqlExit);
+    if (actor) {
+      const focus = actor.member.target_zone ? this.jobs.get(actor.member.target_zone) : this.lot;
+      const keepInside = active || (!job && !this.sqlExit && focus?.active === true && focus.zone === 'terminal');
+      this.passage.update(actor.home, keepInside, !!job && isFinished(job.task), time, dt, reduced, active);
+      if (!keepInside && this.passage.phase === 'office') {
+        actor.asset.object.position.copy(this.passage.root.position);
+        this.releasePassage();
+        this.sqlExit = false;
+      }
+    } else this.airlock.update('office', 0, time, reduced);
+    const inside = active && this.passage.phase === 'data';
+    const pace = this.sqlJobs.length > 1 && job && isFinished(job.task) ? 2.2 : 1;
+    const transport = this.fab.update(inside, job?.table, job?.task.event, dt * pace, reduced);
+    if (inside && !transport.moving && job && isFinished(job.task)) {
+      job.dwell += dt * pace;
+      if (job.dwell >= (reduced ? 0.18 : 0.85)) {
+        this.sqlJobs.shift();
+        this.fab.reset();
+        const next = this.sqlJobs[0];
+        this.sqlExit = Boolean(next && next.task.member.id !== actor?.member.id);
+      }
     }
-    const work = Boolean(frame && actor === current && frame.phase === 'work');
-    if (work) this.passageUntil = time + 2600;
-    const openNext = this.tasks.some((task) => task.zone === 'terminal' && task.member.id === actor.member.id && !isFinished(task));
-    const inside = work || openNext || (this.lot?.active && this.lot.zone === 'terminal' && time < this.passageUntil);
-    const fast = Boolean(frame?.compressed || (frame && isFinished(frame.task)));
-    // The airlock reserves one passage at a time. Other work continues in the office.
-    if (reduced) this.passage.place(actor.home, Boolean(inside));
-    this.passage.update(actor.home, Boolean(inside), fast, time, dt, reduced, work);
-    this.viewport.dataset.passage = this.passage.phase;
-    if (this.passage.phase === 'office' && !inside) {
-      actor.asset.object.position.copy(this.passage.root.position);
-      this.releasePassage();
-    }
+    const ds = this.viewport.dataset;
+    ds.operator = actor?.member.id ?? '';
+    ds.carrier = transport.table;
+    ds.oht = transport.moving ? 'carrying' : inside ? 'docked' : 'idle';
+    ds.ohtLocation = transport.inAisle ? 'aisle' : '';
+    ds.signal = transport.state === '알람' ? 'alarm' : transport.state === '가동' ? 'run' : 'wait';
+    this.terminal.ring.visible = inside;
+    this.showSqlCard(inside ? job?.task.event : undefined, transport.table, transport.moving);
   }
 
   private resize() {
     const { clientWidth: width, clientHeight: height } = this.viewport;
     if (!width || !height) return;
-    const aspect = width / height;
-    const narrow = width < 850;
-    this.camera.position.set(3.85, 35, 37);
-    this.camera.lookAt(-2.45, 0.29, -0.35);
-    this.camera.updateMatrixWorld();
-    const half = Math.max(7.8, 17.65 / aspect);
-    this.camera.left = -half * aspect;
-    this.camera.right = half * aspect;
-    this.camera.top = half;
-    this.camera.bottom = -half;
-    this.camera.near = 0.1;
-    this.camera.far = 100;
-    this.camera.updateProjectionMatrix();
+    const bounds = new THREE.Box3(new THREE.Vector3(-22.4, -0.64, -9.4), new THREE.Vector3(14.3, 4.85, 10.23));
+    this.view.resize(width, height, bounds);
     this.renderer.setSize(width, height, false);
-    this.labels.resize(width, height, this.renderer.getPixelRatio(), narrow);
+    this.compact = width < 620;
+    this.labels.resize(width, height, this.renderer.getPixelRatio(), this.compact);
   }
 
   private animate(time: number) {
-    const dt = Math.min(0.24, Math.max(0, (time - this.previous) / 1000));
+    const dt = Math.min(0.5, Math.max(0, (time - this.previous) / 1000));
     this.previous = time;
     const reduced = motion.matches;
     const frames = this.queue.frames(time, reduced);
     const leader = this.actors.get(this.team.leader.id)!;
     const command = leader.deck.clone().addScaledVector(up, 1.53);
-    const sql = frames.find((frame) => frame.task.zone === 'terminal' &&
-      (!this.passageActor || frame.task.member.id === this.passageActor.member.id));
     const work = frames.filter((frame) => frame.phase === 'work');
     const dispatch = frames.filter((frame) => frame.phase === 'dispatch');
     const reporting = frames.filter((frame) => frame.phase === 'report');
     for (const flight of this.flights.values()) flight.root.visible = false;
-    this.movePassage(sql, time, dt, reduced);
+    this.movePassage(time, dt, reduced);
     const phase = this.passageActor ? this.passage.phase : 'office';
     if (this.viewport.dataset.passage !== phase) this.viewport.dataset.passage = phase;
     this.airlockCard.hidden = phase === 'office' || phase === 'data';
     if (!this.airlockCard.hidden) card(this.airlockCard, '에어샤워', phaseLabel[phase],
-      phase === 'shower' ? '후드 · 마스크 착용' : undefined, phase === 'shower' ? 'shower' : '');
+      phase === 'shower' ? '방진복 착용' : undefined, phase === 'shower' ? 'shower' : '');
 
     let workingMembers = 0;
     for (const actor of this.actors.values()) {
@@ -514,17 +506,28 @@ export class Cleanroom {
         if (assigning && !isLeader) this.face(actor, leader.home);
       }
       actor.ring.visible = Boolean(frame) || isLeader;
-      actor.deskLabel.visible = isLeader || !isHere || actor.asset.object.position.distanceToSquared(actor.home) > 1;
+      const away = !isHere || actor.asset.object.position.distanceToSquared(actor.home) > 1;
+      actor.deskLabel.visible = actor.member.target_zone ? true : away;
+      const detailed = !this.compact || this.view.zoom > 1.35;
+      actor.deskLabel.visible &&= detailed || !!frame;
+      actor.label.visible = isHere && (!actor.member.target_zone || away) && (detailed || isLeader || !!frame);
       actor.overlay.element.hidden = true;
       if (frame?.phase === 'report' && reporting.length > 1 && !isLeader) {
         const result = frame.task.result;
         const detail = reportDetail(result);
         const origin = actor === this.passageActor ? this.passage.root.position : actor.asset.object.position;
         actor.overlay.anchor.copy(origin).addScaledVector(up, 2.87);
-        card(actor.overlay.element, `${actor.member.label} → 리더`,
+        card(actor.overlay.element, `${actor.member.label} 보고`,
           brief(result.artifact?.title ?? result.label ?? '작업 보고', 37),
           detail ? brief(detail, 42) : undefined,
           frame.task.status === 'failed' ? 'error' : '');
+      }
+      if (actor.member.target_zone && frame?.phase === 'work') {
+        actor.overlay.anchor.copy(actor.home).addScaledVector(up, 2.38);
+        const job = this.jobs.get(actor.member.target_zone);
+        if (actor !== this.passageActor)
+          card(actor.overlay.element, actor.member.label, job?.focus?.label ?? '인계 접수');
+        continue;
       }
       if (frame?.phase !== 'work') continue;
       if (isSql) {
@@ -550,7 +553,7 @@ export class Cleanroom {
     for (const frame of dispatch) {
       const { task, elapsed, compressed } = frame;
       if (task.member.id === leader.member.id || reduced) continue;
-      const desk = this.actors.get(task.member.id)?.deck ?? this.bays.get(task.zone)?.work;
+      const desk = this.actors.get(task.member.id)?.deck;
       if (desk) this.fly(task.member.id, command, desk.clone().addScaledVector(up, 1.4),
         elapsed / (compressed ? 240 : ASSIGN_MS), task.member.color);
     }
@@ -562,7 +565,7 @@ export class Cleanroom {
       if (reduced || travel < 0 || travel > duration) continue;
       const origin = returns ? command :
         (task.zone === 'terminal' ? this.terminal.group.position : this.workPoint(task.zone)) ??
-        this.bays.get(task.zone)?.work ?? command;
+        this.actors.get(task.member.id)?.deck ?? command;
       this.fly(task.member.id, origin.clone().addScaledVector(up, returns ? 0.09 : 1.53), this.pin,
         travel / duration, task.status === 'failed' ? '#f39183' : task.member.color);
     }
@@ -575,6 +578,7 @@ export class Cleanroom {
     const recentReport = new Map(reporting.map(({ task }) => [task.zone, task]));
     for (const [id, surface] of this.office) {
       const task = byZone.get(id) ?? recentReport.get(id);
+      surface.label.visible = !this.compact || !!task || this.view.zoom > 1.35;
       surface.ring.visible = Boolean(task);
       surface.ring.material.color.set(task?.status === 'failed' ? errorColor : task?.member.color ?? processColor);
     }
@@ -588,15 +592,15 @@ export class Cleanroom {
       reduced ? 1 : Math.min(1, dt * 5));
     const target = structure?.event.target_zone;
     const source = this.package(this.packageProgress, structure?.event.artifact?.items ?? [], target);
-    const receiver = target ? this.bays.get(target) : undefined;
+    const receiver = target ? [...this.actors.values()].find((actor) => actor.member.target_zone === target) : undefined;
     this.beam.visible = Boolean(receiver && this.packageProgress > 0.5);
     if (this.beam.visible && receiver) moveLine(this.beam, source,
-      receiver.group.position.clone().add(new THREE.Vector3(-0.22, 1.18, 0)));
-    this.showSqlCard(sql?.task.event, phase, time, reduced);
-
-    const arrivals = new Set(frames.filter(({ task, phase }) => task.member.id.startsWith('bay:') && phase === 'dispatch')
-      .map(({ task }) => task.zone));
-    for (const [id, bay] of this.bays) this.updateBay(id, bay, arrivals.has(id), dt, reduced, id === target && this.beam.visible);
+      receiver.deck.clone().add(new THREE.Vector3(-0.22, 1.18, 0)));
+    this.viewport.dataset.handoff = frames.filter(({ task, phase }) =>
+      task.member.target_zone && phase !== 'report').map(({ task }) => task.member.target_zone).join(',');
+    const focus = this.passageActor ? this.passage.root.position :
+      this.actors.get((dispatch.at(-1) ?? work.at(-1) ?? reporting.at(-1))?.task.member.id ?? '')?.asset.object.position;
+    this.view.update(dt, focus ?? (this.lot?.active ? leader.home : undefined));
     this.renderer.render(this.scene, this.camera);
     this.labels.draw(this.camera);
   }
@@ -608,28 +612,28 @@ export class Cleanroom {
 
   private showLeader(leader: Actor, dispatch: AssignmentFrame[], reporting: AssignmentFrame[], delivered: boolean) {
     const pending = this.tasks.filter((task) => !isFinished(task)).length;
-    const label = pending ? `리더 · 보고 대기 ${pending}` : '리더';
+    const label = pending ? `리더 보고 대기 ${pending}` : '리더';
     const task = dispatch.at(-1)?.task;
     const report = reporting.length === 1 ? reporting[0].task : undefined;
     const step = this.leaderStep;
     if (task && task.member.id !== leader.member.id) {
-      const desk = this.actors.get(task.member.id)?.deck ?? this.bays.get(task.zone)?.work;
+      const desk = this.actors.get(task.member.id)?.deck;
       if (desk) this.face(leader, desk);
     }
     const bubble = this.leaderCard.element;
     if (delivered || this.lot?.complete) {
-      card(bubble, '리더 · 답변 전달', this.finding?.artifact?.title ?? step?.artifact?.title ?? '최종 보고 완료',
+      card(bubble, '답변 전달', this.finding?.artifact?.title ?? step?.artifact?.title ?? '최종 보고 완료',
         this.finding?.summary ? brief(this.finding.summary) : undefined, artifactTone(this.finding?.artifact));
     } else if (dispatch.length > 1) {
       card(bubble, label, '병렬 배정', dispatch.slice(-3).map(({ task }) =>
-        `${task.member.label} · ${brief(task.title, 23)}`).join('\n'));
+        `${task.member.label} 담당, ${brief(task.title, 23)}`).join('\n'));
     } else if (task) {
       card(bubble, label, task.member.id === leader.member.id ? brief(task.title) :
         `${task.member.label}, ${brief(task.title, 32)} 부탁해`);
     } else if (report) {
       const result = report.result.artifact;
       const summary = reportDetail(report.result);
-      card(bubble, `${report.member.label} → 리더`,
+      card(bubble, `${report.member.label} 보고`,
         report.status === 'cancelled' ? '작업 종료' : result?.title ??
           (report.status === 'failed' ? '작업 실패' : report.result.label ?? '작업 완료'),
         summary ? brief(summary) : undefined, report.status === 'failed' ? 'error' : artifactTone(result));
@@ -640,7 +644,7 @@ export class Cleanroom {
     } else if (step?.step_type === 'answer' && this.lot?.active) {
       card(bubble, '리더', '최종 보고 작성 중');
     } else if (step?.step_type === 'thinking' && this.lot?.active) {
-      card(bubble, '리더 · 판단 중', brief(this.finding?.summary ?? step.summary ?? step.label ?? '근거 검토 중'));
+      card(bubble, '리더 판단 중', brief(this.finding?.summary ?? step.summary ?? step.label ?? '근거 검토 중'));
     } else if (this.lot?.active) {
       card(bubble, '리더', this.pins.length ? '근거 검토 중' : '계획 중');
     } else if (this.lot) {
@@ -648,48 +652,15 @@ export class Cleanroom {
     } else bubble.hidden = true;
   }
 
-  private showSqlCard(sql: StepEvent | undefined, phase: string, time: number, reduced: boolean) {
-    const visible = Boolean(sql && phase === 'data');
-    const failed = sql?.status === 'failed' || Boolean(sql?.artifact?.error);
-    this.terminal.ring.visible = phase === 'data';
-    this.scans(visible, time, failed, reduced);
-    this.sqlCard.hidden = !visible;
-    if (!visible || !sql) return;
+  private showSqlCard(sql: StepEvent | undefined, table: string, moving: boolean) {
+    this.sqlCard.hidden = !sql;
+    if (!sql) return;
     const artifact = sql.artifact;
+    const failed = sql.status === 'failed' || Boolean(artifact?.error);
     const metrics = artifact?.metrics;
-    const counts = [metrics?.rows, metrics?.rows_scanned, metrics?.ms];
-    const suffix = ['행', '스캔', 'ms'];
-    card(this.sqlCard, 'ClickHouse / SQL', failed ? '쿼리 오류' : artifact?.title ?? '조회 중',
-      artifact?.error ?? (counts.some((count) => count != null)
-        ? counts.flatMap((count, index) => count == null ? [] : `${number.format(count)} ${suffix[index]}`).join(' · ')
-        : '데이터 스캔 중'), failed ? 'error' : '');
-  }
-
-  private updateBay(id: string, bay: Bay, arrival: boolean, dt: number, reduced: boolean, linked: boolean) {
-    const job = this.jobs.get(id);
-    const report = this.reports.get(id);
-    const foc = job?.focus;
-    const kind = foc?.tool_kind;
-    const busy = Boolean(job);
-    bay.bubble.visible = arrival;
-    bay.ring.visible = busy || linked || arrival || Boolean(report);
-    bay.ring.material.color.set(linked ? errorColor : arrival ? warningColor : processColor);
-    bay.beacon.material.color.set(linked ? errorColor : arrival ? warningColor : busy || report?.confirmed ? processColor : idleColor);
-    const destination = busy || arrival ? bay.work : bay.idle;
-    const moving = bay.point.distanceToSquared(destination) > 0.001;
-    bay.point.lerp(destination, reduced ? 1 : Math.min(1, dt * 8));
-    bay.engineer.setState(reduced ? 'idle' : moving ? 'walk' : busy ? 'work' : 'idle');
-    bay.engineer.tick(reduced ? 0 : dt);
-    bay.scan.visible = Boolean(busy && (kind === 'sql' || kind === 'rag'));
-    bay.scan.material.color.set(kind === 'rag' ? '#e9b063' : '#84e6db');
-    const artifact = foc?.artifact;
-    if (arrival) card(bay.card, bay.name, '공정 인계 도착');
-    else if (busy && foc) card(bay.card, displayRun(job!.runId, job!.parentRunId, bay.name),
-      artifact?.title ?? foc.label ?? '공정 조사 중',
-      kind === 'sql' ? '공정 SQL' : kind === 'rag' ? (artifact?.items?.[0] ?? '공정 문서 검색') : undefined,
-      artifactTone(artifact, foc.status === 'failed'));
-    else if (report) card(bay.card, displayRun(report.runId, report.runId, bay.name),
-      report.title, undefined, report.confirmed ? 'confirmed' : '');
-    else bay.card.hidden = true;
+    const detail = artifact?.error ?? [metrics?.rows == null ? '' : `${number.format(metrics.rows)}행`,
+      metrics?.ms == null ? '' : `${number.format(metrics.ms)} ms`].filter(Boolean).join(' / ');
+    card(this.sqlCard, failed ? 'SQL 오류' : moving ? '캐리어 이송 중' : '조회 장비', table,
+      detail || undefined, failed ? 'error' : '');
   }
 }

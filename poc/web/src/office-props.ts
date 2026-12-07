@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { box, dark, material } from './models';
+import { box, material } from './models';
 import type { Artifact, Position } from './types';
 
 const shelfColors = ['#355c6c', '#53766f', '#bbaa87', '#548c83', '#507489', '#9caea4'];
@@ -88,22 +88,6 @@ export function teamDesk(parent: THREE.Group, accent: string, command = false) {
   box(chair, '#526477', [0.49, 0.46, 0.10], [0, 0.70, 0.23]);
   box(chair, '#394a56', [0.11, 0.46, 0.11], [0, 0.24, 0]);
   box(chair, '#526477', [0.48, 0.06, 0.43], [0, 0.06, 0]);
-}
-
-export function taskBoard(parent: THREE.Group) {
-  box(parent, '#485c68', [3.00, 1.46, 0.16], [0, 1.58, 0]);
-  box(parent, '#e2e9dc', [2.87, 1.33, 0.03], [0, 1.58, 0.09]);
-  for (const x of [-1.21, 1.21]) {
-    box(parent, '#485c68', [0.12, 1.22, 0.18], [x, 0.61, 0]);
-  }
-  const notes = ['#768b91', '#bd8348', '#679888'].map((color, index) => {
-    const x = index * 0.93 - 0.93;
-    box(parent, color, [0.74, 0.10, 0.035], [x, 2.12, 0.115]);
-    return [0, 1, 2].map((row) =>
-      box(parent, color, [0.47, 0.20, 0.023], [x - 0.06, 1.85 - row * 0.26, 0.12]));
-  });
-  return (counts: number[]) => notes.forEach((column, index) =>
-    column.forEach((note, row) => { note.visible = row < counts[index]; }));
 }
 
 function cabinet(parent: THREE.Group) {
