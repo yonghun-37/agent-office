@@ -1,6 +1,8 @@
 import './style.css';
 import { Cleanroom } from './scene';
-import { displayRun, OfficeState } from './state';
+import { displayRun, OfficeState, stageOf } from './state';
+import { isFinished } from './team';
+import type { Assignment } from './team';
 import type { AnalysisReport, Delta, Lot, Manifest, Snapshot, Status, StepEvent } from './types';
 
 function element<T extends HTMLElement = HTMLElement>(id: string) {
@@ -28,6 +30,22 @@ const statusText: Record<Status, string> = {
 };
 let lastReports = '';
 let lastEvidence = '';
+let lastTasks = '';
+
+const telemetryToggle = element<HTMLButtonElement>('telemetry-toggle');
+const telemetry = element('telemetry');
+telemetryToggle.addEventListener('click', () => {
+  telemetry.hidden = !telemetry.hidden;
+  telemetryToggle.setAttribute('aria-expanded', String(!telemetry.hidden));
+  telemetry.closest('.dashboard')?.classList.toggle('wide', telemetry.hidden);
+});
+const mapScroll = element('map-scroll');
+function positionMap(fraction: number) {
+  mapScroll.scrollLeft = (mapScroll.scrollWidth - mapScroll.clientWidth) * fraction;
+}
+element('office-view').addEventListener('click', () => positionMap(0.18));
+element('cleanroom-view').addEventListener('click', () => positionMap(1));
+requestAnimationFrame(() => positionMap(0.18));
 
 for (const [index, label] of stageLabels.entries()) {
   const row = node('li');
@@ -53,8 +71,10 @@ function showReports(items: AnalysisReport[], manifest: Manifest) {
     const row = node('li');
     row.dataset.confirmed = String(report.confirmed);
     const top = node('div', undefined, 'report-meta');
-    top.append(node('small', zoneTitle(manifest, report.zone)), node('span', report.confirmed ? '이상 확인' : '이상 없음'));
-    row.append(top, node('strong', report.title));
+    const disposition = report.confirmed ? '이상 확인' : '이상 없음';
+    top.append(node('small', zoneTitle(manifest, report.zone)), node('span', disposition));
+    row.append(top);
+    if (report.title !== disposition) row.append(node('strong', report.title));
     if (report.summary) row.append(node('p', report.summary));
     return row;
   }));
@@ -62,13 +82,16 @@ function showReports(items: AnalysisReport[], manifest: Manifest) {
   element('report-empty').hidden = items.length > 0;
 }
 
-function showRoute(state: OfficeState, lot?: Lot) {
+function showRoute(state: OfficeState, lot: Lot | undefined, tasks: Assignment[]) {
+  const openStages = new Set(tasks.filter((task) => !isFinished(task))
+    .map((task) => stageOf(task.event, state.route(task.event))));
   for (const stamp of state.routeCard(lot?.runId)) {
     const row = route.children[stamp.stage - 1] as HTMLElement;
-    row.dataset.stamp = stamp.current ? 'current' : stamp.visits ? 'done' : 'waiting';
+    const current = stamp.current || openStages.has(stamp.stage);
+    row.dataset.stamp = current ? 'current' : stamp.visits ? 'done' : 'waiting';
     row.dataset.visits = String(stamp.visits);
     row.querySelector('small')!.textContent = stamp.visits > 1 ? `↶ 재방문 ${stamp.visits - 1}` :
-      stamp.current ? '진행 중' : stamp.visits ? '완료' : '대기';
+      current ? '진행 중' : stamp.visits ? '완료' : '대기';
     if (stamp.current) row.setAttribute('aria-current', 'step');
     else row.removeAttribute('aria-current');
   }
@@ -157,13 +180,48 @@ function showEvents(state: OfficeState, manifest: Manifest) {
     meta.append(id, node('span', isReport ? (event.status === 'succeeded' ? '이상 확인' : '이상 없음') :
       statusText[event.status]));
     const name = event.artifact?.title ?? event.label ?? event.tool_name ?? zoneTitle(manifest, state.route(event));
-    const detail = node('p', name);
-    detail.title = [event.tool_name, event.artifact?.error ?? event.artifact?.sql].filter(Boolean).join(' · ') || name;
+    const visualAssignment = event.role !== 'engineer' && ['tool', 'handoff'].includes(event.step_type);
+    const member = visualAssignment ? state.team.resolve(event) : undefined;
+    const leader = state.team.leader;
+    const caption = member ? member.id === leader.id ? `${leader.label} · ${name}` :
+      `${leader.label} → ${member.label} · ${name}` : name;
+    const detail = node('p', caption);
+    detail.title = [event.tool_name, event.artifact?.error ?? event.artifact?.sql].filter(Boolean).join(' · ') || caption;
     column.append(meta, detail);
     row.append(stamp, column);
     return row;
   }));
   element('event-empty').hidden = state.recent.length > 0;
+}
+
+const columns = ['waiting', 'progress', 'done'] as const;
+function showTasks(tasks: Assignment[]) {
+  const signature = JSON.stringify(tasks.map((task) => [task.id, task.status, task.member.id, task.title,
+    task.result.artifact?.title]));
+  if (signature === lastTasks) return;
+  lastTasks = signature;
+  const pending = tasks.filter((task) => !isFinished(task)).length;
+  element('kanban-pending').textContent = pending ? `보고 대기 ${pending}` : '';
+  for (const column of columns) {
+    const list = element(`${column}-list`);
+    const matching = tasks.filter((task) => column === 'done' ? isFinished(task) : task.status === column);
+    if (column === 'done') matching.sort((a, b) => b.result.occurred_at.localeCompare(a.result.occurred_at) ||
+      b.event.seq - a.event.seq);
+    element(`${column}-count`).textContent = String(matching.length);
+    list.replaceChildren(...matching.map((task) => {
+      const row = node('li');
+      row.dataset.task = task.id;
+      row.dataset.assignee = task.member.id;
+      row.dataset.status = task.status;
+      row.style.setProperty('--member', task.member.color);
+      const title = task.status === 'done' ? task.result.artifact?.title ?? task.title : task.title;
+      row.title = `${task.member.label} · ${title}`;
+      const badge = node('span', task.member.badge, 'assignee');
+      const outcome = task.status === 'failed' ? '실패 · ' : task.status === 'cancelled' ? '종료 · ' : '';
+      row.append(badge, node('strong', outcome + title));
+      return row;
+    }));
+  }
 }
 
 function showState(state: OfficeState, room: Cleanroom | undefined, manifest: Manifest, live?: StepEvent) {
@@ -173,11 +231,13 @@ function showState(state: OfficeState, room: Cleanroom | undefined, manifest: Ma
   const finding = lot && state.finding(lot.runId);
   const allReports = state.reports();
   const items = lot ? allReports.filter((report) => report.runId === lot.runId) : [];
-  room?.update(lot, evidence, finding, state.engineers(), state.handoffs(), items, live);
+  const tasks = state.assignments(lot?.runId);
+  room?.update(lot, tasks, state.leaderStep(lot?.runId), finding, state.engineers(), items, live);
+  showTasks(tasks);
   const lotLabel = element('lot-id');
   lotLabel.textContent = lot ? `${displayRun(lot.runId)} / ${lot.active ? '조사 중' : (lot.complete ? '보고 완료' : '조사 종료')}` : 'LOT 대기';
   if (lot) lotLabel.title = lot.runId;
-  showRoute(state, lot);
+  showRoute(state, lot, tasks);
   showEvidence(lot, evidence, finding, manifest);
   showReports(items, manifest);
   showEvents(state, manifest);

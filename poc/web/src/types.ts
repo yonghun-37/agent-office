@@ -71,7 +71,18 @@ export interface Routing {
   step_routing: Partial<Record<StepType, string>>;
 }
 
+export interface TeamMember {
+  id: string;
+  label: string;
+  color: string;
+  badge: string;
+  desk: Position;
+  tool_kinds?: string[];
+  tool_name_patterns?: string[];
+}
+
 export interface Manifest extends Routing {
+  team?: { members: TeamMember[] };
   office: { zones: Record<string, { label: string; position: Position }> };
   airlock: AssetSpec & { label: string; position: Position };
   cleanroom: { terminal: { label: string; position: Position } };

@@ -157,6 +157,8 @@ def simulate_analysis(url, number, _seed, speed, scenario="auto", day=None):
         step_id = uuid4().hex
         label = _LABELS[name]
         fields = dict(tool_kind=kind, stage=_STAGES[kind], tool_name=name, tool_call_id=step_id)
+        if kind == "handoff":
+            fields["target_zone"] = args["process"]
         if result is None:
             result = getattr(world, name)(**args)
         artifact = artifact_for(name, result, args)
@@ -178,17 +180,17 @@ def simulate_analysis(url, number, _seed, speed, scenario="auto", day=None):
     print(f"{run_id} · {case['id']} · {world.day}", flush=True)
     analyst("turn", "turn", "started", "후공정 이상감지 이력 분석", stage=1)
     pause(1.8)
-    tool(analyst, "glossary_lookup", {"term": case["term"]}, hold=3.5)
-    tool(analyst, "catalog_search", {"query": "이상감지 집계 SPC FDC"}, hold=2.0)
-    mart = tool(analyst, "catalog_table", {"fqn": "fab.anomaly_mart"}, hold=5.6)
+    tool(analyst, "glossary_lookup", {"term": case["term"]}, minimum=2.8, hold=2.1)
+    tool(analyst, "catalog_search", {"query": "이상감지 집계 SPC FDC"}, minimum=2.6, hold=1.9)
+    mart = tool(analyst, "catalog_table", {"fqn": "fab.anomaly_mart"}, minimum=2.6, hold=2.7)
 
     if case["process"]:
         # The first SELECT uses an obsolete column alias. The next catalog visit
         # supplies the authoritative schema before resubmitting a corrected SELECT.
         obsolete = f"SELECT process, alarm_total FROM fab.anomaly_mart WHERE day = '{world.day}'"
-        tool(analyst, "clickhouse_query", {"sql": obsolete}, minimum=5.6, hold=3)
+        tool(analyst, "clickhouse_query", {"sql": obsolete}, minimum=6.4, hold=3)
         mart = tool(analyst, "catalog_table", {"fqn": "fab.anomaly_mart"}, hold=3)
-    candidates = tool(analyst, "clickhouse_query", {"sql": mart["suggested_sql"]}, minimum=5.6, hold=2)
+    candidates = tool(analyst, "clickhouse_query", {"sql": mart["suggested_sql"]}, minimum=6.4, hold=2)
     if case["id"] == "bond_lift":
         tool(analyst, "clickhouse_query", {"sql": "SELECT equipment_id, signal FROM fab.fdc_trace_raw LIMIT 20"}, hold=1.2)
         tool(analyst, "clickhouse_query",
@@ -197,15 +199,21 @@ def simulate_analysis(url, number, _seed, speed, scenario="auto", day=None):
         tool(analyst, "catalog_table", {"fqn": "fab.fdc_alarm_daily"}, hold=3.4)
         tool(analyst, "catalog_table", {"fqn": "fab.fdc_trace_raw"}, hold=5)
         tool(analyst, "catalog_table", {"fqn": "fab.spc_measure"}, hold=2)
-        tool(analyst, "clickhouse_query", {"sql": mart["validation_sql"]}, minimum=5.6, hold=2)
+        tool(analyst, "clickhouse_query", {"sql": mart["validation_sql"]}, minimum=6.4, hold=2)
         tool(analyst, "clickhouse_query",
              {"sql": f"SELECT table_fqn, source_day, loaded_at, state FROM fab.ingest_audit WHERE day = '{world.day}'"},
              hold=2)
 
     query = f"{case['term']} {case['suspect']}" if case["process"] else "FDC 적재 지연 카탈로그 신선도"
-    tool(analyst, "doc_search", {"query": query, "top_k": 4}, hold=3.2)
     structure_focus = {"failure_mode": candidates["rows"][0]["failure_mode"]} if case["process"] else {}
-    tool(analyst, "product_structure", structure_focus, hold=4.8)
+    # Independent lookups overlap so both specialists can be seen at work.
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        documents = pool.submit(tool, analyst, "doc_search", {"query": query, "top_k": 4}, minimum=5.0)
+        pause(0.26)
+        structure = pool.submit(tool, analyst, "product_structure", structure_focus, minimum=5.0)
+        documents.result()
+        structure.result()
+    pause(2.1)
 
     title = PROCESSES[case["process"]]["name"] if case["process"] else case["verdict"]
     analyst("decision", "thinking", "succeeded", "의심 공정 판단", stage=6,

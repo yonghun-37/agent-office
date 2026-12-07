@@ -1,10 +1,10 @@
 import { Vector3 } from 'three';
 import type { OrthographicCamera } from 'three';
 
-const stationFont = '700 11px system-ui, sans-serif';
-const lotFont = '700 10px ui-monospace, monospace';
-const stationHeight = 20;
-const lotHeight = 17;
+const stationFont = '700 13px system-ui, sans-serif';
+const lotFont = '750 13px system-ui, sans-serif';
+const stationHeight = 23;
+const lotHeight = 23;
 const gap = 3;
 const edge = 4;
 const leaderGap = 6;
@@ -84,7 +84,7 @@ export class MapLabels {
   add(text: string, anchor: Vector3, lift = 0, bodyRadius = 0, narrowOffset = 0) {
     const lot = bodyRadius > 0;
     this.ctx.font = lot ? lotFont : stationFont;
-    const width = Math.min(153, Math.ceil(this.ctx.measureText(text).width) + (lot ? 12 : 14));
+    const width = Math.min(196, Math.ceil(this.ctx.measureText(text).width) + (lot ? 12 : 14));
     const label: MapLabel = {
       text, anchor, lift, bodyRadius, narrowOffset, color: '#527384', depth: 0, x: 0, y: 0,
       rect: { x: 0, y: 0, width, height: lot ? lotHeight : stationHeight },
@@ -143,10 +143,10 @@ export class MapLabels {
 
   private place(label: MapLabel, lot: boolean) {
     const rect = label.rect;
-    const start = Math.min(
+    const start = Math.max(edge, Math.min(
       this.height - rect.height - edge,
       Math.round(label.y - (lot ? rect.height + leaderGap : rect.height / 2)),
-    );
+    ));
     const maxX = this.width - rect.width - edge;
     const preferredX = Math.max(edge, Math.min(maxX, Math.round(label.x - rect.width / 2)));
     let best = Infinity;
@@ -238,7 +238,8 @@ export class MapLabels {
   }
 
   draw(camera: OrthographicCamera) {
-    const { ctx, stations } = this;
+    const { ctx } = this;
+    const stations = this.stations.filter((label) => label.visible);
     const lots = this.lots.filter((label) => label.visible);
     ctx.clearRect(0, 0, this.width, this.height);
     this.placedCount = 0;

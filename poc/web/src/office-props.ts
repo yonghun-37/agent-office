@@ -65,6 +65,47 @@ export function consoleDesk(parent: THREE.Group, wide = false) {
   }
 }
 
+export function teamDesk(parent: THREE.Group, accent: string, command = false) {
+  if (command) {
+    desk(parent, 3.65, '#46566c');
+    for (const x of [-1.54, 1.54]) {
+      box(parent, '#354650', [0.45, 0.80, 1.21], [x, 0.50, 0]);
+    }
+    box(parent, accent, [3.46, 0.09, 0.08], [0, 0.93, 0.64]);
+  } else desk(parent, 1.86, '#536878');
+  const width = command ? 1.27 : 0.82;
+  const screens = command ? [-0.87, 0.87] : [0];
+  for (const x of screens) {
+    box(parent, '#273e50', [0.12, 0.35, 0.18], [x, 1.20, -0.12]);
+    box(parent, '#263747', [width, 0.54, 0.11], [x, 1.49, -0.12]);
+    box(parent, '#264656', [width - 0.10, 0.44, 0.02], [x, 1.49, -0.052]);
+    box(parent, accent, [width * 0.56, 0.046, 0.025], [x - 0.08, 1.56, -0.033]);
+    box(parent, '#759b9c', [width * 0.43, 0.027, 0.025], [x - 0.12, 1.44, -0.033]);
+    box(parent, '#526878', [0.51, 0.035, 0.20], [x, 1.05, 0.36]);
+  }
+  const chair = at(parent, [-0.08, 0, 1.16]);
+  box(chair, '#43525c', [0.49, 0.11, 0.47], [0, 0.48, 0]);
+  box(chair, '#526477', [0.49, 0.46, 0.10], [0, 0.70, 0.23]);
+  box(chair, '#394a56', [0.11, 0.46, 0.11], [0, 0.24, 0]);
+  box(chair, '#526477', [0.48, 0.06, 0.43], [0, 0.06, 0]);
+}
+
+export function taskBoard(parent: THREE.Group) {
+  box(parent, '#485c68', [3.00, 1.46, 0.16], [0, 1.58, 0]);
+  box(parent, '#e2e9dc', [2.87, 1.33, 0.03], [0, 1.58, 0.09]);
+  for (const x of [-1.21, 1.21]) {
+    box(parent, '#485c68', [0.12, 1.22, 0.18], [x, 0.61, 0]);
+  }
+  const notes = ['#768b91', '#bd8348', '#679888'].map((color, index) => {
+    const x = index * 0.93 - 0.93;
+    box(parent, color, [0.74, 0.10, 0.035], [x, 2.12, 0.115]);
+    return [0, 1, 2].map((row) =>
+      box(parent, color, [0.47, 0.20, 0.023], [x - 0.06, 1.85 - row * 0.26, 0.12]));
+  });
+  return (counts: number[]) => notes.forEach((column, index) =>
+    column.forEach((note, row) => { note.visible = row < counts[index]; }));
+}
+
 function cabinet(parent: THREE.Group) {
   box(parent, ink, [2.24, 2.2, 0.65], [0, 1.15, -0.02]);
   for (const y of [0.16, 0.82, 1.49, 2.21]) box(parent, '#789495', [2.4, 0.085, 0.78], [0, y, 0.03]);
@@ -135,13 +176,16 @@ export function evidenceBoard(parent: THREE.Group) {
   box(parent, '#5b7772', [2.46, 1.43, 0.13], [0, 1.49, 0]);
   box(parent, '#f5fae9', [2.32, 1.29, 0.025], [0, 1.49, 0.078]);
   box(parent, '#79a79a', [1.77, 0.07, 0.023], [0, 1.93, 0.10]);
-  const notes = ['#adc0a2', '#d8bc83', '#90bdb4', '#bbcbad'].map((color, index) => {
-    const note = box(parent, color, [0.34, 0.34, 0.022],
+  const notes = Array.from({ length: 4 }, (_, index) => {
+    const note = box(parent, '#adc0a2', [0.34, 0.34, 0.022],
       [-0.72 + 0.47 * index, 1.50 - (index % 2) * 0.27, 0.113]);
     note.rotation.z = (1 - index) * 0.08;
     return note;
   });
-  return (count: number) => notes.forEach((note, index) => { note.visible = index < count; });
+  return (colors: string[]) => notes.forEach((note, index) => {
+    note.visible = index < colors.length;
+    if (note.visible) note.material.color.set(colors[index]);
+  });
 }
 
 const matches: Record<string, RegExp> = {

@@ -11,7 +11,7 @@ const nextPhase: Partial<Record<PassagePhase, PassagePhase>> = {
   'exit-approach': 'inner-out', 'inner-out': 'outer-out', 'outer-out': 'office',
 };
 const duration: Partial<Record<PassagePhase, number>> = {
-  approach: 0.68, 'outer-in': 0.64, shower: 2.45, 'inner-in': 0.78,
+  approach: 1.04, 'outer-in': 0.55, shower: 2.0, 'inner-in': 0.71,
   'exit-approach': 0.28, 'inner-out': 0.40, 'outer-out': 0.40,
 };
 export const phaseLabel: Record<PassagePhase, string> = {
@@ -128,6 +128,7 @@ export class AnalystPassage {
   private from: THREE.Vector3;
   private to: THREE.Vector3;
   private elapsed = 0;
+  private approach?: THREE.CurvePath<THREE.Vector3>;
   private gown = false;
   private profile?: THREE.Object3D;
   private avatar: Asset;
@@ -203,7 +204,10 @@ export class AnalystPassage {
     let moving = false;
     if (length !== undefined) {
       moving = this.phase !== 'shower';
-      if (moving) this.walkToward(this.to, this.from, reduced ? 1 : THREE.MathUtils.smoothstep(progress, 0, 1));
+      const fraction = reduced ? 1 : THREE.MathUtils.smoothstep(progress, 0, 1);
+      if (this.phase === 'approach' && this.approach) {
+        this.walkToward(this.approach.getPoint(fraction), this.root.position, 1);
+      } else if (moving) this.walkToward(this.to, this.from, fraction);
     } else {
       const destination = this.phase === 'data' ? this.terminal : this.target;
       moving = this.root.position.distanceTo(destination) > 0.055;
@@ -229,7 +233,16 @@ export class AnalystPassage {
     const center = this.airlock.root.position;
     this.to.copy(center);
     switch (phase) {
-      case 'approach':
+      case 'approach': {
+        this.to.x -= 1.8;
+        this.approach = new THREE.CurvePath<THREE.Vector3>();
+        const corridor = this.from.z > 3 ? center.z + 2.65 : center.z - 1.82;
+        const turn = new THREE.Vector3(this.from.x, 0, corridor);
+        const entrance = new THREE.Vector3(this.to.x, 0, corridor);
+        const path = [this.from.clone(), turn, entrance, this.to.clone()];
+        for (let i = 1; i < path.length; i++) this.approach.add(new THREE.LineCurve3(path[i - 1], path[i]));
+        break;
+      }
       case 'outer-out': this.to.x -= 1.8; break;
       case 'exit-approach': this.to.x += 1.8; break;
       case 'inner-in': this.to.copy(this.terminal); break;

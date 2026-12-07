@@ -1,3 +1,5 @@
+import { memberRouter, nameRouter } from './team.ts';
+import type { Assignment } from './team.ts';
 import type { AnalysisReport, Handoff, Lot, Manifest, Role, Routing, Snapshot, Status, StepEvent, ToolKind } from './types';
 
 const terminal = new Set<Status>(['succeeded', 'failed', 'cancelled']);
@@ -10,6 +12,7 @@ interface Run {
   lastSeq: number;
   parallelTools: boolean;
   steps: Map<string, StepEvent>;
+  openings: Map<string, StepEvent>;
   role?: Role;
   parentRunId?: string;
   zone?: string;
@@ -40,17 +43,6 @@ export function displayRun(runId: string, parent?: string | null, bay?: string) 
   return parent && bay ? `${short} › ${bay}` : short;
 }
 
-function nameRouter(routes: Record<string, string>) {
-  const patterns = Object.entries(routes)
-    .filter(([pattern]) => pattern.includes('*'))
-    .map(([pattern, zone]) => {
-      const escaped = pattern.split('*').map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
-      return { pattern: new RegExp(`^${escaped.join('.*')}$`), zone };
-    });
-  return (name: string) => Object.hasOwn(routes, name) ? routes[name] :
-    patterns.find(({ pattern }) => pattern.test(name))?.zone;
-}
-
 function toolRouter(routing: Routing) {
   const override = nameRouter(routing.tool_routing);
   const legacy = nameRouter(routing.legacy_tool_routing ?? {});
@@ -73,6 +65,7 @@ function storeStep(run: Run, event: StepEvent) {
     run.finding = event;
   }
   const previous = run.steps.get(event.step_id);
+  if (!previous) run.openings.set(event.step_id, event);
   if (previous) event = {
     ...event,
     tool_name: event.tool_name ?? previous.tool_name,
@@ -80,10 +73,9 @@ function storeStep(run: Run, event: StepEvent) {
     artifact: event.artifact ?? previous.artifact,
     stage: event.stage ?? previous.stage,
     label: event.label ?? previous.label,
+    target_zone: event.target_zone ?? previous.target_zone,
+    tool_call_id: event.tool_call_id ?? previous.tool_call_id,
   };
-  if (previous && event.step_type === 'handoff') {
-    event = { ...event, target_zone: event.target_zone ?? previous.target_zone };
-  }
   if (previous && event.step_type === 'report') {
     event = { ...event, summary: event.summary ?? previous.summary, label: event.label ?? previous.label };
   }
@@ -104,14 +96,16 @@ function projectRun(run: Run) {
 }
 
 export class OfficeState {
-  private routing: Routing & Pick<Partial<Manifest>, 'roles' | 'zones'>;
+  private routing: Routing & Pick<Partial<Manifest>, 'roles' | 'zones' | 'team'>;
   private runs = new Map<string, Run>();
+  readonly team: ReturnType<typeof memberRouter>;
   private lineRoute: ReturnType<typeof toolRouter>;
   private analystRoute?: ReturnType<typeof toolRouter>;
   recent: StepEvent[] = [];
 
-  constructor(routing: Routing & Pick<Partial<Manifest>, 'roles' | 'zones'>) {
+  constructor(routing: Routing & Pick<Partial<Manifest>, 'roles' | 'zones' | 'team'>) {
     this.routing = routing;
+    this.team = memberRouter(routing);
     this.lineRoute = toolRouter(routing);
     if (routing.roles?.analyst) this.analystRoute = toolRouter(routing.roles.analyst);
   }
@@ -120,18 +114,23 @@ export class OfficeState {
     this.runs.clear();
     for (const source of snapshot.runs) {
       const run: Run = {
-        lastSeq: 0, steps: new Map(), parallelTools: source.parallel_tools,
+        lastSeq: 0, steps: new Map(), openings: new Map(), parallelTools: source.parallel_tools,
         role: source.role, parentRunId: source.parent_run_id, zone: source.target_zone, finding: source.finding,
       };
       // Snapshot steps retain creation order. The captured finding carries its own event sequence.
       for (const event of source.steps) storeStep(run, event);
+      for (const event of snapshot.recent) {
+        if (event.run_id === source.run_id && event.status === 'started' && run.steps.has(event.step_id)) {
+          run.openings.set(event.step_id, event);
+        }
+      }
       this.runs.set(source.run_id, run);
     }
     this.recent = snapshot.recent.slice(-16);
   }
 
   apply(event: StepEvent): boolean {
-    const run: Run = this.runs.get(event.run_id) ?? { lastSeq: 0, parallelTools: false, steps: new Map() };
+    const run: Run = this.runs.get(event.run_id) ?? { lastSeq: 0, parallelTools: false, steps: new Map(), openings: new Map() };
     if (event.seq <= run.lastSeq) return false;
     storeStep(run, event);
     if (event.step_type === 'tool') {
@@ -194,6 +193,83 @@ export class OfficeState {
 
   finding(runId: string) {
     return this.runs.get(runId)?.finding;
+  }
+
+  leaderStep(runId?: string) {
+    const run = runId ? this.runs.get(runId) : undefined;
+    if (!run) return undefined;
+    const { closed } = projectRun(run);
+    return closed ?? [...run.steps.values()].filter((event) =>
+      event.step_type === 'turn' || event.step_type === 'thinking' || event.step_type === 'answer' ||
+      event.step_type === 'user_input' || event.step_type === 'verify')
+      .reduce<StepEvent | undefined>((latest, event) => !latest || event.seq > latest.seq ? event : latest, undefined);
+  }
+
+  assignments(runId?: string): Assignment[] {
+    const run = runId ? this.runs.get(runId) : undefined;
+    if (!run || run.role === 'engineer') return [];
+    const steps = [...run.steps.values()];
+    const isHandoffTool = (step: StepEvent) => step.step_type === 'tool' &&
+      (step.tool_kind === 'handoff' || step.tool_name === 'handoff_to_engineer');
+    const handoffs = steps.filter((step) => step.step_type === 'handoff');
+    const paired = new Set<StepEvent>();
+    const transferFor = new Map<StepEvent, StepEvent>();
+    const opening = (step: StepEvent) => run.openings.get(step.step_id) ?? step;
+    const order = new Map(steps.map((step, index) => [step, index]));
+    for (const tool of steps.filter(isHandoffTool)) {
+      const transfer = handoffs.find((step) => !paired.has(step) &&
+        (tool.target_zone ? tool.target_zone === step.target_zone :
+          Math.abs(opening(tool).seq - opening(step).seq) === 1));
+      if (transfer) {
+        paired.add(transfer);
+        transferFor.set(tool, transfer);
+      }
+    }
+    const closed = projectRun(run).closed;
+    const transfers = steps.filter((step) => (step.step_type === 'handoff' && !paired.has(step)) ||
+      (isHandoffTool(step) && (step.target_zone || transferFor.has(step))));
+    const firstOf = (step: StepEvent) => {
+      const transfer = transferFor.get(step);
+      return transfer && order.get(transfer)! < order.get(step)! ? transfer : step;
+    };
+    return steps.flatMap((step): Assignment[] => {
+      if (step.step_type !== 'tool' && (step.step_type !== 'handoff' || paired.has(step))) return [];
+      const transfer = transferFor.get(step);
+      const destination = transfer?.target_zone ?? step.target_zone;
+      const bay = (transfer || step.step_type === 'handoff' || isHandoffTool(step)) &&
+        this.validZone(destination) ? destination : undefined;
+      const first = opening(firstOf(step));
+      const peers = bay ? transfers.filter((other) => (transferFor.get(other)?.target_zone ?? other.target_zone) === bay) : [];
+      const next = peers.find((other) => order.get(firstOf(other))! > order.get(firstOf(step))!);
+      const since = Date.parse(opening(transfer ?? step).occurred_at);
+      const until = next ? Date.parse(opening(transferFor.get(next) ?? next).occurred_at) : Infinity;
+      const child = bay ? [...this.runs.values()].findLast((item) => {
+        if (item.parentRunId !== runId || item.zone !== bay) return false;
+        // Without the opening event, use the earliest available child step.
+        const childStart = [...item.openings.values()].reduce((earliest, event) =>
+          Math.min(earliest, Date.parse(event.occurred_at)), Infinity);
+        return peers.length === 1 || (childStart >= since && childStart < until);
+      }) : undefined;
+      const report = child && [...child.steps.values()].findLast((event) =>
+        event.step_type === 'report' && terminal.has(event.status));
+      const childEnd = child && projectRun(child).closed;
+      const failed = step.status === 'failed' || transfer?.status === 'failed' ||
+        (!report && childEnd?.status === 'failed');
+      const cancelled = step.status === 'cancelled' || transfer?.status === 'cancelled' ||
+        (!report && childEnd?.status === 'cancelled');
+      const done = Boolean(report || childEnd) ||
+        ((!bay || closed) && (step.status === 'succeeded' || transfer?.status === 'succeeded'));
+      const status = failed ? 'failed' : cancelled ? 'cancelled' : done ? 'done' : closed ? 'cancelled' :
+        step.status === 'waiting' ? 'waiting' : 'progress';
+      const member = this.team.resolve({ ...step, target_zone: bay });
+      const zone = bay ?? (member.id === this.team.leader.id ? 'command' : this.route(step));
+      return [{
+        id: first.step_id, member, zone, event: step,
+        title: first.label ?? first.artifact?.title ?? first.tool_name ?? '도구 실행',
+        status, result: report ?? (failed && transfer && terminal.has(transfer.status) &&
+          !terminal.has(step.status) ? transfer : step),
+      }];
+    });
   }
 
   evidence(runId: string) {

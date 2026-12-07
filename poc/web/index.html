@@ -10,18 +10,16 @@
     <header class="topbar">
       <div class="shell topbar-content">
         <div class="brand"><i class="brand-icon" aria-hidden="true"></i><span>Agent Office</span></div>
-        <div id="connection" class="connection" data-state="connecting" role="status"><i></i><span>수집기 연결 중</span></div>
+        <div class="topbar-status">
+          <span class="lot-id" id="lot-id">LOT 대기</span>
+          <div id="connection" class="connection" data-state="connecting" role="status"><i></i><span>수집기 연결 중</span></div>
+        </div>
       </div>
     </header>
     <main class="shell">
-      <header class="intro">
-        <h1>후공정 이상 분석</h1>
-        <span class="lot-id" id="lot-id">LOT 대기</span>
-      </header>
       <section class="route" aria-labelledby="route-title">
         <div class="route-head">
-          <h2 id="route-title">Route card</h2>
-          <p>LOT 조사 경로</p>
+          <h2 id="route-title">조사 경로</h2>
         </div>
         <ol id="route-stages"></ol>
       </section>
@@ -30,23 +28,47 @@
         <div class="floor-column">
           <section class="map" aria-labelledby="map-title">
             <header class="map-heading">
-              <h2 id="map-title">분석실 · 클린룸</h2>
-              <div class="room-key"><span>Analysis office</span><span>Cleanroom</span></div>
+              <h1 id="map-title">후공정 이상 분석</h1>
+              <div class="map-controls">
+                <div class="room-key"><span>분석실</span><span>클린룸</span></div>
+                <div class="room-nav" aria-label="지도 위치">
+                  <button id="office-view" type="button" aria-controls="viewport">분석실</button>
+                  <button id="cleanroom-view" type="button" aria-controls="viewport">클린룸</button>
+                </div>
+                <button id="telemetry-toggle" type="button" aria-expanded="true" aria-controls="telemetry">조사 정보</button>
+              </div>
             </header>
-            <div class="map-scroll" role="region" aria-label="분석실, 에어샤워와 클린룸 3D 지도" tabindex="0">
+            <div class="map-scroll" id="map-scroll" role="region" aria-label="분석실, 에어샤워와 클린룸 3D 지도" tabindex="0">
               <div id="viewport">
                 <p id="map-message" role="status">현장 지도 불러오는 중…</p>
               </div>
             </div>
-            <footer class="map-footer">
-              <div class="key"><span>조사 중</span><span>경고</span><span>오류 / 혐의</span></div>
-              <a href="./asset-credits.html">3D 에셋 출처</a>
-            </footer>
+            <section class="kanban" aria-labelledby="kanban-title">
+              <header class="kanban-heading">
+                <h2 id="kanban-title">작업 보드</h2>
+                <span id="kanban-pending" aria-live="polite"></span>
+              </header>
+              <div class="kanban-columns">
+                <section aria-labelledby="waiting-title">
+                  <h3 id="waiting-title">대기 <span id="waiting-count">0</span></h3>
+                  <ol id="waiting-list"></ol>
+                </section>
+                <section aria-labelledby="progress-title">
+                  <h3 id="progress-title">진행 <span id="progress-count">0</span></h3>
+                  <ol id="progress-list"></ol>
+                </section>
+                <section aria-labelledby="done-title">
+                  <h3 id="done-title">완료 <span id="done-count">0</span></h3>
+                  <ol id="done-list"></ol>
+                </section>
+              </div>
+            </section>
+            <footer class="map-footer"><a href="./asset-credits.html">3D 에셋 출처</a></footer>
           </section>
 
           <section class="evidence" aria-labelledby="evidence-title" aria-live="polite">
             <header class="panel-heading">
-              <h2 id="evidence-title">Evidence board</h2>
+              <h2 id="evidence-title">근거 보드</h2>
               <span id="evidence-zone"></span>
             </header>
             <p id="retry-note" class="retry-note" hidden></p>
@@ -54,7 +76,7 @@
           </section>
         </div>
 
-        <aside class="telemetry" aria-label="조사 진행 정보">
+        <aside id="telemetry" class="telemetry" aria-label="조사 진행 정보">
           <section class="metrics" aria-labelledby="metrics-title">
             <h2 id="metrics-title">조사 현황</h2>
             <div class="metrics-major">

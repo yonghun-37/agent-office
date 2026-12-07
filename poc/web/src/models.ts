@@ -134,6 +134,23 @@ export function characterAsset(spec: CharacterSpec, tintHood = false) {
   return asset;
 }
 
+export function teamCharacter(spec: CharacterSpec, color: string) {
+  const asset = new Asset(spec, capsule(color), (model) => {
+    model.traverse((object) => {
+      if (!(object instanceof THREE.Mesh) || !(object.material instanceof THREE.MeshStandardMaterial)) return;
+      const part = object.name.toLowerCase();
+      if (part.includes('mask')) object.visible = false;
+      else {
+        object.material = object.material.clone();
+        object.material.color.set(part.includes('head') ? '#d5a589' :
+          part.includes('boot') ? '#334a58' : color);
+      }
+    });
+  });
+  asset.object.scale.setScalar(spec.scale ?? 1.42);
+  return asset;
+}
+
 const models = new Map<string, Promise<GLTF>>();
 let gltfTools: ReturnType<typeof loadGltfTools> | undefined;
 
@@ -189,13 +206,14 @@ export class Asset {
 
   private play(state: string) {
     this.action?.stop();
-    const name = this.spec.anim?.[state];
+    const name = this.spec.anim?.[state] ?? (state === 'seated' || state === 'stand' ? this.spec.anim?.idle : undefined);
     const clip = name ? this.clips.get(name) : undefined;
     this.action = clip && this.mixer ? this.mixer.clipAction(clip) : undefined;
     if (this.action) {
-      const once = ['failed', 'succeeded', 'cancelled', 'cheer', 'error'].includes(state);
+      const once = ['failed', 'succeeded', 'cancelled', 'cheer', 'error', 'stand'].includes(state);
       this.action.setLoop(once ? THREE.LoopOnce : THREE.LoopRepeat, once ? 1 : Infinity);
       this.action.clampWhenFinished = once;
+      this.action.setEffectiveTimeScale(state === 'stand' ? 1.35 : 1);
       this.action.reset().play();
     }
   }

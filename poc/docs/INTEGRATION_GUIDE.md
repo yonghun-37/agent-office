@@ -108,7 +108,7 @@ def make_run_id(headers) -> str:
 |---|---|---|---|
 | 요청 수신 ~ 응답 완료 | `turn` | 근거 보드 | 시작에 `started`, 끝에 `succeeded`, `failed` 또는 `cancelled` |
 | 문서 검색·RAG·벡터 검색 | `retrieval` 또는 `tool` | 문서 라이브러리 | `tool_kind="rag"` |
-| 도구·MCP 호출 | `tool` | 도구 종류별 분석실 구역 또는 클린룸 단말 | `tool_kind`, `tool_call_id`에 OpenAI `tool_call.id` |
+| 도구·MCP 호출 | `tool` | 담당자 배정과 작업 구역 또는 클린룸 단말 | `tool_kind`, `tool_call_id`에 OpenAI `tool_call.id` |
 | 혐의 판단 및 근거 정리 | `thinking` | 근거 보드 | `stage=6`과 공개 `summary` |
 | 엔지니어에게 조사 위임 | `handoff` | 근거 보드에서 담당 베이로 작업표 이동 | `tool_kind="handoff"`, `target_zone` |
 | 조사 결과·최종 답변 | `report` 또는 `answer` | 담당 베이 또는 근거 보드 | `stage=8`, 공개 `artifact` 또는 `summary` |
@@ -223,7 +223,23 @@ async def stream_answer(run_id, turn_id, llm_stream):
 }
 ```
 
-분석가는 도구 이름의 정확한 일치, 선언 순서의 `*` 패턴, `tool_kind_routing`, `step_routing` 순으로 이동합니다. 분석실의 경로 ID는 `glossary`, `catalog`, `library`, `structure`, `board`이며 클린룸 단말은 `terminal`입니다. 엔지니어는 `target_zone`에 지정된 공정 베이에서 조회를 수행합니다.
+화면에서 `team.members[]`의 `tool_name_patterns[]`(정확한 이름 우선, `*` 패턴 지원)과 `tool_kinds[]`로 담당자를 찾습니다. 일치하는 담당자가 없으면 `id: "leader"`가 관제 데스크에서 처리합니다. 예를 들어 아래 항목을 [매니페스트](../web/public/manifest.json)의 `team.members[]`에 둘 수 있습니다.
+
+```json
+{
+  "id": "query",
+  "label": "쿼리 엔지니어",
+  "badge": "SQL",
+  "color": "#43c7ee",
+  "desk": [-12, 0, 4.1],
+  "tool_kinds": ["sql"],
+  "tool_name_patterns": ["legacy_mes_lookup", "mcp:mes_*"]
+}
+```
+
+`id`는 고유 값, `label`은 표시 이름, `badge`는 작업표의 짧은 표기, `color`는 강조색, `desk`는 `[x, y, z]` 좌표입니다. 작업 구역은 이름 라우팅(`tool_routing`), 종류(`tool_kind_routing`), 이전 도구명(`legacy_tool_routing`), 단계(`step_routing`) 순으로 결정합니다. 분석실의 경로 ID는 `glossary`, `catalog`, `library`, `structure`, `board`이며 클린룸 단말은 `terminal`입니다.
+
+리더 모델이 일반 도구 호출을 직접 실행합니다. 팀 위임은 그 호출의 시작과 결과를 배정 카드, 담당자 작업과 보고로 표현하는 시각화입니다. 기존 `handoff_to_engineer`는 실제 공정 엔지니어 자식 실행을 호출하며 `target_zone`의 베이에서 진행됩니다. 팀을 수정할 때는 매니페스트의 화면 설정을 편집합니다. 도구 이벤트는 기존 스키마로 전송합니다.
 
 ## 7. 보안·운영 규칙
 
@@ -288,7 +304,7 @@ curl -N http://127.0.0.1:8000/stream
 | `sql` | 3 조회 | 클린룸 데이터 단말 | `{"kind":"sql","title":"일별 OOC 집계","sql":"SELECT process, ooc_count FROM fab.anomaly_mart WHERE day = ?","metrics":{"rows":2,"rows_scanned":300,"ms":56}}` |
 | `rag` | 4 맥락 확인 | 문서 라이브러리 | `{"kind":"rag","title":"관련 변경 기록","items":["WB-03 캐필러리 교체 · 4M 변경 기록"],"metrics":{"score":0.89}}` |
 | `structure` | 5 구조 연결 | 구조 분석 테이블 | `{"kind":"structure","title":"FBGA 제품 구조","items":["Au/Cu 와이어 [wire]","담당 공정 WIRE BOND"]}` |
-| `handoff` | 7 공정 인계 | 근거 보드 → 담당 베이 | `{"kind":"handoff","title":"공정 조사 인계","items":["WIRE BOND"]}` |
+| `handoff` | 7 공정 인계 | 관제 데스크 → 담당 베이 | `{"kind":"handoff","title":"공정 조사 인계","items":["WIRE BOND"]}` |
 
 `stage`가 없으면 화면이 표의 기본 단계를 적용합니다. 혐의 판단은 `thinking`에 6, 리포트와 답변은 `report` 또는 `answer`에 8을 사용합니다. 구조에서 담당 공정을 연결할 때는 이벤트의 `target_zone="wire_bond"`처럼 공정 ID를 보내고, `items[0]` 끝의 대괄호에 구성품 ID를 넣습니다. 지원하는 ID는 `substrate`, `daf`, `die`, `wire`, `emc`, `solder_ball`, `test_socket`입니다. 카탈로그 계보는 `←`와 `→` 방향이 붙은 FQN을 보내면 읽기 쉽습니다. `freshness_hours`가 24시간을 넘으면 화면에 지연 경고가 켜집니다.
 
@@ -327,7 +343,7 @@ async def run_query(office, run_id, turn_id, call, sql):
         return result
 ```
 
-카탈로그로 돌아가 열을 확인하면 조회 → 탐색 → 조회 순서가 작업표에 찍힙니다. 분석가의 연속 SQL은 한 번의 클린룸 입실로 집계됩니다. 도구 인자가 고정된 활동은 `span(..., tool_kind="catalog", stage=2, artifact=...)`로 시작·종료를 전송할 수 있습니다. 실행 후 통계와 근거를 알게 되는 도구는 예제처럼 종료 시점에 넣습니다.
+카탈로그로 돌아가 열을 확인하면 조회 → 탐색 → 조회 순서가 작업표에 찍힙니다. 서로 이어지는 리더의 SQL 호출은 쿼리 엔지니어의 클린룸 입실 한 번으로 집계됩니다. 도구 인자가 고정된 활동은 `span(..., tool_kind="catalog", stage=2, artifact=...)`로 시작·종료를 전송할 수 있습니다. 실행 후 통계와 근거를 알게 되는 도구는 예제처럼 종료 시점에 넣습니다.
 
 ### 공정 인계와 판정
 
