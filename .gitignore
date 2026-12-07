@@ -13,3 +13,6 @@ poc/assets-src/
 
 # Codex run logs
 research/logs_*.log
+
+# Local secrets
+.env

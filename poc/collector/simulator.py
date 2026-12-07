@@ -152,9 +152,9 @@ def simulate_analysis(url, number, seed, speed):
     print(f"{run_id} analysis started", flush=True)
     analyst(turn_id, "turn", "started", "오늘 이상감지 이력 분석해줘")
     sleep_for(2.8)
-    work(analyst, turn_id, "tool", "FDC 경보 조회", 5.4, tool="mcp:fdc_alarm_history")
-    work(analyst, turn_id, "tool", "SPC 관리한계 이탈 조회", 4.4, tool="mcp:spc_ooc_query")
-    work(analyst, turn_id, "tool", "MES LOT 이력 조회", 4.8, tool="mcp:mes_lot_history")
+    work(analyst, turn_id, "tool", "FDC 경보 조회", 5.4, tool="fdc_alarm_history")
+    work(analyst, turn_id, "tool", "SPC 관리한계 이탈 조회", 4.4, tool="spc_ooc_query")
+    work(analyst, turn_id, "tool", "MES LOT 이력 조회", 4.8, tool="mes_lot_history")
     finding = "\n".join(
         f"{rank}. {processes[zone][0]} {processes[zone][2]}%"
         for rank, zone in enumerate(suspects, 1)
@@ -164,14 +164,15 @@ def simulate_analysis(url, number, seed, speed):
 
     def investigate(index, zone, handoff_id):
         name, code, _, title, confirmed_summary, clear_summary = processes[zone]
-        sleep_for(9.4 + index * 0.9)
+        work(analyst, turn_id, "tool", "엔지니어 공정 조사 요청",
+             9.4 + index * 0.9, tool="handoff_to_engineer")
         analyst(handoff_id, "handoff", "succeeded", "LOT 인계 완료", parent=turn_id, target=zone)
         engineer = sender(f"eng-{zone}", f"{run_id}-{code}", "engineer", run_id, zone)
         child_turn = uuid4().hex
         engineer(child_turn, "turn", "started", f"{name} 공정 조사")
-        work(engineer, child_turn, "tool", "설비 정비 로그 확인", 5.8, tool="mcp:equipment_log")
-        work(engineer, child_turn, "tool", "레시피 변경 비교", 4.2, tool="mcp:recipe_diff")
-        work(engineer, child_turn, "tool", "SPC 추세와 LOT 대조", 4.2 + index * 1.2, tool="mcp:spc_chart")
+        work(engineer, child_turn, "tool", "설비 정비 로그 확인", 5.8, tool="equipment_log")
+        work(engineer, child_turn, "tool", "레시피 변경 비교", 4.2, tool="recipe_diff")
+        work(engineer, child_turn, "tool", "SPC 추세와 LOT 대조", 4.2 + index * 1.2, tool="spc_chart")
         cleared = index == 1 and clear_second
         engineer(uuid4().hex, "report", "failed" if cleared else "succeeded",
                  "이상 없음" if cleared else title, parent=child_turn,

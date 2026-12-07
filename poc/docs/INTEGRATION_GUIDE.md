@@ -1,6 +1,8 @@
 # Agent Office 연결 가이드
 
-사내 **OpenAI 호환 에이전트 서버**(tool·MCP 호출 포함)를 Agent Office 시각화에 연결하는 방법입니다. 기존 실행을 표시하려면 서버의 단계 경계에서 이벤트를 보냅니다. 공정별 조사 위임을 사용하는 이상감지 시나리오는 11장의 도구와 서브에이전트 실행부를 연결합니다.
+이상감지 분석의 기본 연동은 [Open WebUI 네이티브 설치 가이드](../../openwebui/README.md)를 따릅니다. Open WebUI에 커스텀 모델, Python 도구, 모델 전용 Filter를 등록하면 조회와 엔지니어 조사 및 답변이 Agent Office 이벤트를 보냅니다.
+
+아래는 별도의 사내 **OpenAI 호환 에이전트 서버**(tool·MCP 포함)가 실행을 소유하는 경우에 사용하는 SDK 연동입니다. 공정별 조사 위임 예제는 11장에 있습니다.
 
 ```
 [Open WebUI] ──chat/completions──▶ [사내 에이전트 서버] ──tool / MCP 호출

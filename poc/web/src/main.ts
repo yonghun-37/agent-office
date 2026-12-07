@@ -64,6 +64,7 @@ function showState(state: OfficeState, room: Cleanroom | undefined, manifest: Ma
   const sceneReports = room?.setAnalysis(
     analyst, analyst && state.finding(analyst.runId), engineers, state.handoffs(), reports, live,
   );
+  document.title = analyst || !lots.length ? 'Agent Office | 이상감지 이력 분석' : 'Agent Office | Back-end line';
   pageTitle.lang = scenarioTitle.lang = analyst ? 'ko' : 'en';
   pageTitle.textContent = analyst ? '이상감지 이력 분석' : 'Back-end line';
   scenarioTitle.textContent = analyst ? 'Open WebUI 요청에 대한 공정별 조사 진행 상황' :

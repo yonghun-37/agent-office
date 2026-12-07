@@ -9,7 +9,7 @@ Agent Office는 로컬 OpenAI 호환 서버의 에이전트 실행을 반도체 
 - 이상감지 분석은 분석실에서 이력 조회와 1차 소견을 표시하고, OHT로 공정별 LOT을 인계한다. 상주 엔지니어의 조사와 리포트를 공정 위 카드와 최신순 HUD에서 확인할 수 있다. 부모 실행이 끝나면 분석실에서 답변 전달을 표시한다.
 - v1 이벤트에 선택적인 역할, 부모 실행 ID, 대상 공정, 공개 요약과 `handoff`·`report`를 지원한다. 부모와 자식은 독립 순번을 유지하며, 기존 이벤트는 공정 라우팅을 유지한다.
 - 시뮬레이터 기본값은 이상감지 분석이다. 기존 공정 흐름과 재작업은 `--scenario line`으로 실행한다. 표준 라이브러리 SDK는 분석가와 엔지니어 이벤트를 같은 비동기 전송 큐로 연결한다.
-- 실제 Open WebUI 연동은 에이전트 서버의 도구 디스패처에서 구성한다. 예제와 공개 요약의 범위는 [연결 가이드](INTEGRATION_GUIDE.md#11-이상감지-분석-시나리오-연결)에 있다.
+- [Open WebUI 연동](../../openwebui/README.md)은 커스텀 모델의 Native 도구와 모델 전용 필터를 사용한다. 날짜별 가상 FDC·SPC·MES 이력으로 조사 공정을 선택하며, Hive 서브에이전트가 담당 공정의 증거를 조회하고 판정한다. 운영 수집기는 `scripts/run-live.sh`로 시작한다.
 - 수집기는 단일 프로세스에서 작동하며 저장 상태는 재시작 시 초기화된다. 화면과 에셋은 로컬 서버에서 제공한다.
 
 구현 범위와 검증 결과는 [가상 오피스 기능 기록](specs/virtual-office/record.md), [클린룸 에셋 기능 기록](specs/cleanroom-assets/record.md), [공정 화면 개선 기록](specs/cleanroom-assets/visual-polish.md), [이상감지 분석 기록](specs/anomaly-analysis/record.md)에 있다.

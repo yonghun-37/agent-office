@@ -1,0 +1,260 @@
+"""Register the Agent Office connection, Tool, Filter and model for Open WebUI v0.13.4."""
+
+import argparse
+import json
+import os
+import re
+import sys
+from pathlib import Path
+from urllib.error import HTTPError, URLError
+from urllib.parse import urlencode
+from urllib.request import HTTPRedirectHandler, Request, build_opener
+
+ROOT = Path(__file__).resolve().parents[1]
+HERE = Path(__file__).resolve().parent
+HIVE_URL = "https://api-sf1-cdn.deploy.com/api/v1"
+HIVE_MODEL = "deepseek-ai/deepseek-v4.1-flash-1017"
+CONNECTION = "agent_office_hive"
+TOOL_ID = "agent_office_backend_anomaly_tools"
+FILTER_ID = "agent_office_filter"
+MODEL_ID = "agent_office_anomaly_analyst"
+BASE_MODEL = f"{CONNECTION}.{HIVE_MODEL}"
+DEFAULT_COLLECTOR = "http://127.0.0.1:8790"
+MARKER = "agent_office_managed"
+
+ANALYST_PROMPT = """당신은 가상 반도체 후공정 이상감지 분석가입니다. 실제 팹이나 운영 시스템에 조치를 실행하지 않습니다.
+1. 사용자가 이상 이력 분석을 요청하면 첫 도구 호출에서 fdc_alarm_history, spc_ooc_query, mes_lot_history를 모두 조회하세요. 날짜 미지정 또는 '오늘'이면 세 도구 모두 date="today"를 쓰세요. 최초 조회는 공정·LOT 필터 없이 수행하세요.
+2. SPC 결과의 suspects 목록은 SPC OOC 건수, 그다음 FDC 경보 건수로 내림차순 정렬되어 있습니다. MES의 LOT와 설비를 대조하세요.
+3. suspects의 첫 1~2개 공정을 각각 handoff_to_engineer로 조사하세요. 목록에 하나만 있으면 한 번만 호출하세요. process에는 목록의 ID를 그대로 쓰고 date에는 조회 결과의 date를 쓰세요. finding에는 SPC·FDC 집계, 설비, 관련 LOT를 짧게 넣으세요.
+4. 모든 엔지니어 결과를 받은 뒤 한국어로만 답하세요. 공정, 설비/LOT, 이상 판정, 근거를 표 한 개로 정리하고 우선 조치를 최대 세 줄로 제시하세요. 가상 데이터임을 밝히고 도구가 실패하면 조사 실패와 확인이 필요한 근거를 구분하세요.
+기록에 없는 숫자나 공정을 만들지 마세요. 도구는 네이티브 호출로 실행하세요. 도구 호출 전과 호출 사이에 진행 상황을 답변 본문으로 출력하지 마세요."""
+
+
+def read_dotenv(path):
+    entries = {}
+    if path.is_file():
+        for line in path.read_text().splitlines():
+            match = re.fullmatch(r"(?:export\s+)?([A-Za-z_][\w]*)\s*=\s*(.*)", line.strip())
+            if match:
+                entries[match[1]] = match[2].strip().strip("\"'")
+    return entries
+
+
+def webui_settings():
+    entries = read_dotenv(ROOT / ".env")
+    return (
+        os.environ.get("OPENWEBUI_URL") or entries.get("OPENWEBUI_URL") or "http://127.0.0.1:3010",
+        os.environ.get("OPENWEBUI_API_KEY") or entries.get("OPENWEBUI_API_KEY") or "",
+    )
+
+
+def read_hive_key():
+    key = os.environ.get("DEPLOY_API_KEY")
+    path = Path.home() / ".env"
+    if not key and path.is_file():
+        for line in path.read_text().splitlines():
+            line = line.strip()
+            if line.startswith("thehiveapi:"):
+                key = line.split(":", 1)[1].strip()
+                break
+            match = re.fullmatch(r"(?:export\s+)?DEPLOY_API_KEY\s*=\s*(.*)", line)
+            if match:
+                key = match[1].strip().strip("\"'")
+                break
+    if not key or any(char.isspace() for char in key):
+        raise RuntimeError("DEPLOY_API_KEY 또는 ~/.env의 thehiveapi: 항목을 확인하세요.")
+    return key
+
+
+class NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, request, fp, code, msg, headers, newurl):
+        return None
+
+
+class ApiError(RuntimeError):
+    def __init__(self, path, status):
+        super().__init__(f"Open WebUI {path} 요청 실패 (HTTP {status})")
+        self.status = status
+
+
+class Api:
+    def __init__(self, base_url, key):
+        self.base_url = base_url.rstrip("/")
+        self.key = key
+        self.opener = build_opener(NoRedirect())
+
+    def open(self, path, payload=None, *, timeout=30):
+        data = None if payload is None else json.dumps(payload).encode()
+        request = Request(self.base_url + path, data, {
+            "Authorization": f"Bearer {self.key}",
+            "Content-Type": "application/json",
+        })
+        try:
+            return self.opener.open(request, timeout=timeout)
+        except HTTPError as error:
+            code = error.code
+            error.close()
+            raise ApiError(path, code) from None
+        except (URLError, OSError):
+            raise RuntimeError(f"Open WebUI {path} 연결 실패") from None
+
+    def json(self, path, payload=None, *, missing_ok=False):
+        try:
+            with self.open(path, payload) as response:
+                return json.load(response)
+        except ApiError as error:
+            if missing_ok and error.status == 404:
+                return None
+            raise
+        except ValueError:
+            raise RuntimeError(f"Open WebUI {path} JSON 응답을 해석할 수 없습니다.") from None
+
+
+def connection_config(current, hive_key):
+    urls = list(current.get("OPENAI_API_BASE_URLS") or [])
+    keys = list(current.get("OPENAI_API_KEYS") or [])
+    configs = dict(current.get("OPENAI_API_CONFIGS") or {})
+    if not current.get("ENABLE_OPENAI_API"):
+        raise RuntimeError("Open WebUI의 OpenAI 연결 기능이 꺼져 있습니다. 전역 설정을 확인하세요.")
+    if len(keys) > len(urls):
+        raise RuntimeError("기존 OpenAI URL과 키 목록의 길이가 일치하지 않습니다.")
+    keys.extend([""] * (len(urls) - len(keys)))
+    # v0.13.4 only writes indexed configs. Keep effective legacy URL-keyed settings.
+    indexed = {
+        str(index): configs[str(index)] if str(index) in configs else configs[url]
+        for index, url in enumerate(urls) if str(index) in configs or url in configs
+    }
+    owned = [index for index, url in enumerate(urls)
+             if indexed.get(str(index), {}).get("prefix_id") == CONNECTION]
+    if len(owned) > 1 or (owned and urls[owned[0]] != HIVE_URL):
+        raise RuntimeError(f"OpenAI 연결 접두사 {CONNECTION}가 이미 다른 설정에서 사용 중입니다.")
+    if owned:
+        index = owned[0]
+        keys[index] = hive_key
+    else:
+        index = len(urls)
+        urls.append(HIVE_URL)
+        keys.append(hive_key)
+    indexed[str(index)] = indexed.get(str(index), {}) | {
+        "enable": True, "prefix_id": CONNECTION, "model_ids": [HIVE_MODEL],
+        "connection_type": "external", "auth_type": "bearer",
+    }
+    return {
+        "ENABLE_OPENAI_API": current["ENABLE_OPENAI_API"],
+        "OPENAI_API_BASE_URLS": urls, "OPENAI_API_KEYS": keys, "OPENAI_API_CONFIGS": indexed,
+    }
+
+
+def plugin_paths():
+    return (f"/api/v1/tools/id/{TOOL_ID}", f"/api/v1/functions/id/{FILTER_ID}")
+
+
+def require_managed(current, resource_id):
+    if not ((current or {}).get("meta") or {}).get(MARKER):
+        raise RuntimeError(f"{resource_id} ID가 다른 리소스에서 사용 중입니다.")
+
+
+def _save_plugin(api, root_path, resource_id, current, name, filename):
+    payload = {"id": resource_id, "name": name, "content": (HERE / filename).read_text(),
+               "meta": {"description": name, MARKER: True}}
+    if current is None:
+        saved = api.json(root_path + "/create", payload)
+    elif any(current.get(key) != payload[key] for key in ("name", "content")):
+        saved = api.json(f"{root_path}/id/{resource_id}/update", payload)
+    else:
+        saved = current
+    path = f"{root_path}/id/{resource_id}"
+    if saved and saved.get("is_active") is False:
+        saved = api.json(path + "/toggle", {})
+    if not saved or saved["id"] != resource_id or not saved.get("is_active"):
+        raise RuntimeError(f"{resource_id} 활성화를 확인하지 못했습니다.")
+    return saved
+
+
+def update_valves(api, plugin_path, overrides):
+    path = plugin_path + "/valves"
+    before = api.json(path) or {}
+    after = before | overrides
+    if before != after:
+        api.json(path + "/update", after)
+    return before
+
+
+def provision(api, hive_key):
+    tool_path, filter_path = plugin_paths()
+    model_path = "/api/v1/models/model?" + urlencode({"id": MODEL_ID})
+    tool = api.json(tool_path, missing_ok=True)
+    filter_exists = any(row["id"] == FILTER_ID for row in api.json("/api/v1/functions/list"))
+    filter_row = api.json(filter_path) if filter_exists else None
+    model = api.json(model_path, missing_ok=True)
+    for current, resource_id in ((tool, TOOL_ID), (filter_row, FILTER_ID), (model, MODEL_ID)):
+        if current is not None:
+            require_managed(current, resource_id)
+
+    current = api.json("/openai/config")
+    updated = connection_config(current, hive_key)
+    if updated != current:
+        saved = api.json("/openai/config/update", updated)
+        if saved != updated:
+            raise RuntimeError("저장된 OpenAI 연결 설정이 요청과 일치하지 않습니다.")
+    print(f"OpenAI 연결 확인 · {CONNECTION}")
+
+    _save_plugin(api, "/api/v1/tools", TOOL_ID, tool, "후공정 이상감지 Tools",
+                 "tools/backend_anomaly_tools.py")
+    _save_plugin(api, "/api/v1/functions", FILTER_ID, filter_row, "Agent Office 이상감지 이벤트",
+                 "functions/agent_office_filter.py")
+    if api.json(filter_path).get("is_global"):
+        api.json(filter_path + "/toggle/global", {})
+    update_valves(api, tool_path, {
+        "COLLECTOR_URL": DEFAULT_COLLECTOR, "HIVE_BASE_URL": HIVE_URL, "HIVE_API_KEY": hive_key,
+        "ENGINEER_MODEL": HIVE_MODEL,
+    })
+    update_valves(api, filter_path, {"COLLECTOR_URL": DEFAULT_COLLECTOR})
+    print(f"도구 및 필터 활성화 · {TOOL_ID}, {FILTER_ID}")
+
+    payload = {
+        "id": MODEL_ID, "name": "후공정 이상감지 분석 에이전트", "base_model_id": BASE_MODEL,
+        "is_active": True,
+        "params": {"system": ANALYST_PROMPT, "function_calling": "native", "max_tokens": 4096},
+        "meta": {MARKER: True, "description": "가상 후공정 FDC·SPC·MES 이력 분석 및 공정 엔지니어 조사",
+                 "toolIds": [TOOL_ID], "filterIds": [FILTER_ID],
+                 "capabilities": {"builtin_tools": False}},
+    }
+    unchanged = model and all(model.get(key) == payload[key] for key in ("name", "base_model_id", "is_active"))
+    if unchanged:
+        unchanged = all(model.get(section, {}).get(key) == value for section in ("params", "meta")
+                        for key, value in payload[section].items())
+    if not unchanged:
+        path = "/api/v1/models/model/update" if model else "/api/v1/models/create"
+        saved = api.json(path, payload)
+        if not saved or saved.get("id") != MODEL_ID:
+            raise RuntimeError("커스텀 모델 저장을 확인하지 못했습니다.")
+    available = api.json("/api/models")
+    if not any(row["id"] == MODEL_ID for row in available.get("data", [])):
+        raise RuntimeError(f"모델 목록에서 {MODEL_ID}을 찾지 못했습니다.")
+    print(f"커스텀 모델 확인 · {MODEL_ID}")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--dry-run", action="store_true", help="Print the provisioning plan without reading keys.")
+    args = parser.parse_args()
+    if args.dry_run:
+        print(f"연결 추가 또는 갱신 · {CONNECTION} / {HIVE_URL} / {HIVE_MODEL}")
+        print(f"도구·필터 등록 및 활성화 · {TOOL_ID}, {FILTER_ID} / 수집기 {DEFAULT_COLLECTOR}")
+        print(f"모델 등록 또는 갱신 · {MODEL_ID} / Native / 도구·필터 연결")
+        return 0
+    url, key = webui_settings()
+    if not key:
+        print("등록 대기 · 저장소 .env에 OPENWEBUI_API_KEY가 필요합니다.", file=sys.stderr)
+        return 1
+    try:
+        provision(Api(url, key), read_hive_key())
+    except RuntimeError as error:
+        print(error, file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

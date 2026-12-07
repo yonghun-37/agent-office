@@ -21,6 +21,10 @@
   "roles": {
     "analyst": {
       "tool_routing": {
+        "fdc_alarm_history": "data_wall",
+        "spc_ooc_query": "data_wall",
+        "mes_lot_history": "desk",
+        "handoff_to_engineer": "whiteboard",
         "mcp:fdc_*": "data_wall",
         "mcp:spc_ooc_*": "data_wall",
         "mcp:mes_lot_*": "desk"
