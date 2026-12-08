@@ -61,6 +61,7 @@
         <header class="chat-head">
           <span class="room-icon"><svg class="icon" aria-hidden="true"><use href="#icon-chat"/></svg></span>
           <div><h2 id="chat-title">팀 대화</h2><div class="room-members"><svg class="icon" aria-hidden="true"><use href="#icon-team"/></svg><span id="member-count">분석팀</span></div></div>
+          <select id="ask-thread" aria-label="표시할 대화" hidden><option value="">전체 팀 대화</option></select>
         </header>
         <section class="route" aria-label="선택한 조사의 진행 단계">
           <div class="route-head"><span id="route-current">질문 대기</span><span id="route-progress">0 / 7단계</span></div>
@@ -69,11 +70,31 @@
         <div class="chat-body">
           <div id="chat-scroll" tabindex="0" aria-label="팀 대화 내역">
             <div id="chat-empty"><svg class="icon" aria-hidden="true"><use href="#icon-chat"/></svg><strong>아직 대화가 없어요</strong><p>Open WebUI나 opencode에 질문을 보내면<br>담당자들의 대화가 여기에 표시됩니다.</p></div>
+            <article id="ask-intro" hidden>
+              <strong>내 질문</strong><p id="ask-private-question"></p>
+              <p id="ask-session" hidden></p>
+            </article>
             <div id="messages" role="log" aria-live="polite" aria-relevant="additions" aria-label="분석팀 메시지"></div>
+            <section id="ask-result" hidden>
+              <div id="ask-response" hidden>
+                <header><h3>분석 답변</h3><button id="ask-copy" type="button">답변 복사</button></header>
+                <div id="ask-answer"></div>
+              </div>
+              <p id="ask-status" role="status" aria-atomic="true"></p>
+            </section>
           </div>
           <button id="new-messages" hidden>새 메시지 ↓</button>
         </div>
         <div id="chat-status" role="status"><span class="status-mark" aria-hidden="true"></span><span id="typing">질문을 기다리는 중</span></div>
+        <form id="ask-composer" aria-label="분석팀에 질문하기" hidden>
+          <label id="ask-token-label">접속 토큰<input id="ask-token" type="password" autocomplete="off" spellcheck="false" required></label>
+          <label for="ask-question">분석팀에 질문하기</label>
+          <div class="ask-input-row">
+            <textarea id="ask-question" rows="2" required placeholder="질문을 입력하세요"></textarea>
+            <button id="ask-send" type="submit">보내기</button>
+            <button id="ask-cancel" type="button" hidden>취소</button>
+          </div>
+        </form>
       </aside>
     </main>
     <script type="module" src="/src/main.ts"></script>

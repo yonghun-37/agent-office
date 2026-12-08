@@ -2,6 +2,7 @@ import './style.css';
 import { ChatHistory, conversation, lotLabel } from './chat';
 import type { ChatMessage } from './chat';
 import { ChatView, element, node, timeFormat } from './chat-view';
+import type { AskView } from './ask-view';
 import { PlaybackDirector } from './playback';
 import { TimingDebug } from './timing';
 import { Cleanroom } from './scene';
@@ -101,6 +102,7 @@ async function start() {
   const tables = manifest.cleanroom.stocker.slots.map(slot => slot.table);
   const memberIds = new Set(state.team.members.map(m => m.id));
   let model = conversation([], state.team, tables);
+  let ask: AskView | undefined;
   let selectedRun: string | undefined;
   let displayedRun: string | undefined;
   let room: Cleanroom | undefined;
@@ -124,7 +126,10 @@ async function start() {
     room?.focusMember(memberIds.has(msg.memberId) ? msg.memberId : state.team.leader.id);
   } : undefined);
   function showOffice(live?: StepEvent, selected?: ChatMessage, snapshot = false) {
-    const lot = (selectedRun && state.lots().find(lot => lot.runId === selectedRun)) || state.displayLot();
+    const turn = ask?.selected;
+    const followedRun = turn ? model.messages.find(m => m.event.session_id === turn.session)?.event.run_id : selectedRun;
+    const followedLot = followedRun ? state.lots().find(lot => lot.runId === followedRun) : undefined;
+    const lot = followedLot ?? (turn ? undefined : state.displayLot());
     const run = lot?.runId;
     const tasks = state.assignments(run);
     if (snapshot || displayedRun !== run || (live && live.run_id === run)) {
@@ -140,20 +145,38 @@ async function start() {
       speech.delete(msg.memberId);
       speech.set(msg.memberId, msg.text);
     }
+    if (ask?.receiving && !speech.size) speech.set(state.team.leader.id, '새 세션의 질문을 접수했어요.');
     room?.setChatSpeech([...speech].map(([memberId, text]) => ({ memberId, text })));
-    element('header-question').textContent = inRun.findLast(msg => msg.kind === 'question')?.text ??
+    element('header-question').textContent = turn?.question ?? inRun.findLast(msg => msg.kind === 'question')?.text ??
       (lot ? '질문 원문 미수신' : '질문 대기 중');
     const source = element('lot-source');
     source.textContent = lot?.agentId === 'opencode' ? 'opencode' :
       lot?.agentId === 'agent_office_anomaly_analyst' ? 'Open WebUI' : '';
     source.hidden = !source.textContent;
-    element('lot-caption').textContent = !lot ? '질문을 기다리고 있습니다.' :
+    element('lot-caption').textContent = !lot ? turn?.status ?? '질문을 기다리고 있습니다.' :
       (lotLabel(lot.runId) + ' · ' + (lot.active ? '조사 중' : lot.complete ? '보고 완료' : '조사 종료'));
     showRoute(state, lot, tasks);
   }
+  function showChat(live = false) {
+    const turn = ask?.selected;
+    if (!turn) { chat.render(model.messages, model.typing, live); return; }
+    const messages = model.messages.filter(m => m.event.session_id === turn.session);
+    const runs = new Set(messages.map(m => m.event.run_id));
+    chat.render(messages, model.typing.filter(t => runs.has(t.runId)), live);
+  }
+  async function enableAsking() {
+    try {
+      const response = await fetch('/ask/config', { cache: 'no-store', redirect: 'error' });
+      if (!response.ok || (await response.json()).enabled !== true) return;
+    } catch { return; }
+    const { AskView } = await import('./ask-view');
+    element('chat-empty').querySelector('p')!.textContent = '아래에서 질문을 보내면 분석팀의 대화가 여기에 표시됩니다.';
+    ask = new AskView(() => { selectedRun = undefined; showChat(); showOffice(); });
+  }
+  void enableAsking();
   function render(live?: StepEvent, snapshot = false) {
     model = conversation(history.events(), state.team, tables);
-    chat.render(model.messages, model.typing, !!live);
+    showChat(!!live);
     showOffice(live, undefined, snapshot);
     showEvents(state.recent);
   }

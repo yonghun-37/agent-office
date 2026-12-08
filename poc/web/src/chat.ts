@@ -27,6 +27,18 @@ export function lotLabel(runId: string) {
   return runId.replace(/^opencode-([a-f0-9]{8})[a-f0-9]{56}$/i, 'LOT-$1');
 }
 
+const builtinLabels: Record<string, string> = {
+  todowrite: '할 일 목록', todoread: '할 일 목록', task: '업무 위임', read: '파일 읽기',
+  grep: '내용 검색', glob: '파일 검색', list: '파일 목록', edit: '파일 수정', write: '파일 작성',
+  patch: '패치 적용', apply_patch: '패치 적용', bash: '터미널 명령', webfetch: '웹페이지 조회', websearch: '웹 검색',
+};
+export function artifactLabel(event: StepEvent) {
+  const title = event.artifact?.title ?? '';
+  if (event.agent_id !== 'opencode' || title !== event.tool_name) return title;
+  if (event.mcp_server) return event.mcp_server + ' 도구 결과';
+  return Object.hasOwn(builtinLabels, title) ? builtinLabels[title] : '도구 실행 결과';
+}
+
 const terminal = (event: StepEvent) => ['succeeded', 'failed', 'cancelled'].includes(event.status);
 const runKey = (event: StepEvent) => JSON.stringify([event.session_id, event.run_id]);
 const idFor = (event: StepEvent, part: string) => JSON.stringify([event.session_id, event.run_id, event.event_id, part]);

@@ -8,6 +8,7 @@ export default defineConfig(({ mode }) => {
     server: {
       proxy: {
         '/stream': collector,
+        '/ask': collector,
         '/events': collector,
         '/healthz': collector,
       },

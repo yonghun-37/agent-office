@@ -12,7 +12,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("port", type=int, nargs="?", default=setting("PORT", "8790"))
     args = parser.parse_args()
-    for name in ("CORS_ORIGINS", "RING_SIZE"):
+    for name in (
+        "CORS_ORIGINS", "RING_SIZE", "AGENT_OFFICE_OPENCODE_URL", "AGENT_OFFICE_OPENCODE_AGENT",
+        "AGENT_OFFICE_OPENCODE_AUTH", "AGENT_OFFICE_ASK_TOKEN", "AGENT_OFFICE_ASK_CONCURRENCY",
+        "AGENT_OFFICE_ASK_TIMEOUT", "AGENT_OFFICE_ASK_KEEP_SESSIONS",
+    ):
         value = setting(name)
         if value:
             os.environ[name] = value

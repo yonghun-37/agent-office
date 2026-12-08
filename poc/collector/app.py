@@ -3,6 +3,7 @@ import json
 import os
 import re
 from collections import deque
+from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Annotated, Literal
@@ -15,6 +16,8 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import (
     AwareDatetime, BaseModel, ConfigDict, Field, StringConstraints, field_validator, model_validator,
 )
+
+from .ask import AskService, router as ask_router
 
 Identifier = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=128)]
 TERMINAL = {"succeeded", "failed", "cancelled"}
@@ -340,14 +343,24 @@ class CachedStaticFiles(StaticFiles):
         return response
 
 
-app = FastAPI(title="Agent Office Collector")
+@asynccontextmanager
+async def lifespan(application):
+    try:
+        yield
+    finally:
+        await application.state.ask.shutdown()
+
+
+app = FastAPI(title="Agent Office Collector", lifespan=lifespan)
+app.state.ask = AskService()
+app.include_router(ask_router)
 origins = [origin.strip() for origin in os.getenv("CORS_ORIGINS", "").split(",") if origin.strip()]
 app.add_middleware(
     CORSMiddleware,
     allow_origins=origins,
     allow_origin_regex=None if origins else r"http://(localhost|127\.0\.0\.1):\d+",
     allow_methods=["GET", "POST"],
-    allow_headers=["Content-Type", "Last-Event-ID"],
+    allow_headers=["Content-Type", "Last-Event-ID", "X-Ask-Token"],
 )
 replay_size = int(os.getenv("RING_SIZE", "512"))
 if replay_size < 1:
@@ -362,7 +375,9 @@ async def health():
 
 @app.post("/events")
 async def post_event(event: Event):
-    return store.append(event)
+    record = store.append(event)
+    app.state.ask.progress(record)
+    return record
 
 
 @app.get("/debug/runs")

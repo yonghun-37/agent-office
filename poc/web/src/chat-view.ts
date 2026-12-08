@@ -1,4 +1,4 @@
-import { artifactMetrics, lotLabel } from './chat';
+import { artifactLabel, artifactMetrics, lotLabel } from './chat';
 import type { ChatMessage, Typing } from './chat';
 import type { StepEvent, TeamMember } from './types';
 
@@ -37,9 +37,8 @@ function artifactDetail(event: StepEvent) {
 function evidenceRow(event: StepEvent, inVerdict: boolean) {
   const details = node('details', undefined, 'attachment');
   const summary = node('summary');
-  const artifact = event.artifact!;
   summary.append(node('span', event.status === 'failed' ? '오류 기록' : inVerdict ? '근거' : '자료', 'attachment-type'),
-    node('strong', artifact.title));
+    node('strong', artifactLabel(event)));
   details.append(summary, artifactDetail(event));
   return details;
 }
@@ -126,7 +125,7 @@ export class ChatView {
     bubble?.focus({ preventScroll: true });
   }
 
-  private createRow(msg: ChatMessage, reference?: ChatMessage, question?: ChatMessage, threadLabel?: string) {
+  private createRow(msg: ChatMessage, reference?: ChatMessage, question?: ChatMessage) {
     const row = node('article', undefined, 'message');
     row.dataset.kind = msg.kind;
     if (msg.kind === 'verdict') row.dataset.verdict = msg.text === '이상 확인' ? 'alarm' :
@@ -143,7 +142,7 @@ export class ChatView {
       run.title = lotLabel(msg.event.run_id);
       meta.append(run);
     } else if (question) {
-      const thread = node('button', threadLabel, 'thread-link');
+      const thread = node('button', lotLabel(msg.event.run_id), 'thread-link');
       thread.title = question.text + ' · ' + lotLabel(msg.event.run_id);
       thread.setAttribute('aria-label', '질문으로 이동. ' + thread.title);
       thread.addEventListener('click', () => this.jump(question.id));
@@ -204,17 +203,12 @@ export class ChatView {
   }
 
   render(messages: ChatMessage[], typing: Typing[], live: boolean) {
-    const keepBottom = this.panel.hidden ? this.pinned : this.atBottom() || !this.rows.size;
+    // A private question can already fill the scroll area before any public event arrives.
+    const emptyFeed = !this.rows.size && !this.scroll.classList.contains('private-thread');
+    const keepBottom = this.panel.hidden ? this.pinned : this.atBottom() || emptyFeed;
     const lookup = new Map(messages.map(m => [m.id, m]));
     const multiple = new Set(messages.map(m => m.event.run_id)).size > 1;
     this.list.classList.toggle('multiple-runs', multiple);
-    const questionNames = new Map<string, number>();
-    const shortQuestion = (q: ChatMessage) => q.kind === 'context' ? '질문 원문 미수신' :
-      q.text.length > 13 ? q.text.slice(0, 13) + '…' : q.text;
-    for (const q of messages) if (q.kind === 'question' || q.kind === 'context') {
-      const title = shortQuestion(q);
-      questionNames.set(title, (questionNames.get(title) ?? 0) + 1);
-    }
     let added = 0;
     for (const [id, {row}] of this.rows) if (!lookup.has(id)) {
       this.rows.delete(id);
@@ -223,14 +217,10 @@ export class ChatView {
     for (const [i, msg] of messages.entries()) {
       const reference = msg.replyTo ? lookup.get(msg.replyTo) : undefined;
       const question = msg.questionId ? lookup.get(msg.questionId) : undefined;
-      let threadLabel = question && shortQuestion(question);
-      if (threadLabel && (questionNames.get(threadLabel) ?? 0) > 1) {
-        threadLabel = lotLabel(msg.event.run_id) + ' · ' + threadLabel;
-      }
-      const signature = JSON.stringify([msg.questionId, threadLabel, msg.text, msg.reason, msg.evidence?.map(e => e.event_id), reference?.id, msg.memberId, msg.speaker, msg.color]);
+      const signature = JSON.stringify([msg.questionId, msg.text, msg.reason, msg.evidence?.map(e => e.event_id), reference?.id, msg.memberId, msg.speaker, msg.color]);
       let item = this.rows.get(msg.id);
       if (!item || item.signature !== signature) {
-        const row = this.createRow(msg, reference, question, threadLabel);
+        const row = this.createRow(msg, reference, question);
         if (item) item.row.replaceWith(row);
         else {
           added++;

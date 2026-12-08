@@ -647,7 +647,9 @@ export class Cleanroom {
     const recentReport = new Map(reporting.map(({ task }) => [task.zone, task]));
     for (const [id, surface] of this.office) {
       const task = byZone.get(id) ?? recentReport.get(id);
-      surface.label.visible = !!task || (id !== this.manifest.default_station && !this.meeting.members.size && this.view.zoom > 1.35);
+      const fallback = id === this.manifest.default_station;
+      const deskWork = fallback && task?.event.agent_id === 'opencode' && !!task.workSpot;
+      surface.label.visible = (!!task && !deskWork) || (!fallback && !this.meeting.members.size && this.view.zoom > 1.35);
       surface.ring.visible = Boolean(task);
       surface.ring.material.color.set(task?.status === 'failed' ? errorColor : task?.member.color ?? processColor);
     }

@@ -11,6 +11,7 @@
 !poc/web/public/**
 !poc/collector/
 !poc/collector/app.py
+!poc/collector/ask.py
 !poc/collector/diagnose.py
 !poc/collector/requirements.txt
 !offline/

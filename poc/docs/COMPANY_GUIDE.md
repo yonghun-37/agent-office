@@ -20,7 +20,7 @@ flowchart LR
 
 네트워크와 관리자 권한, 이미지가 준비되어 있으면 **30~60분**을 예상한다. 이 중 수집기와 화면의 기본 점검은 약 **5분**이다. 방화벽·TLS·SSO·폐쇄망 반입 승인과 도구별 상세 계측 시간은 별도로 잡는다.
 
-[1. 사전 확인](#준비) · [2. 배포](#배포) · [3. 필터 연결](#필터) · [4. 도구 매핑](#매핑) · [5. 선택 계측](#계측) · [6. 검증](#검증) · [7. 문제 해결](#문제-해결) · [8. 보안·개인정보](#보안과-개인정보) · [9. 운영](#운영) · [10. FAQ](#faq) · [11. opencode 연동](#opencode-연동)
+[1. 사전 확인](#준비) · [2. 배포](#배포) · [3. 필터 연결](#필터) · [4. 도구 매핑](#매핑) · [5. 선택 계측](#계측) · [6. 검증](#검증) · [7. 문제 해결](#문제-해결) · [8. 보안·개인정보](#보안과-개인정보) · [9. 운영](#운영) · [10. FAQ](#faq) · [11. opencode 연동](#opencode-연동) · [12. Agent Office에서 직접 질문하기](#직접-질문)
 
 <a id="준비"></a>
 
@@ -489,3 +489,97 @@ opencode 실행 환경의 `AGENT_OFFICE_COLLECTOR_URL`에 회사 수집기 주�
 `manifest.json`의 `mcp_servers`에는 서버 이름 패턴, 담당자, 스테이션, 작업·성공·오류 동작을 지정한다. 기본 여섯 규칙은 회사에서 바꿀 수 있는 예시다. 예를 들어 `plant_clickhouse`는 쿼리 엔지니어, `plant_catalog`는 데이터 스튜어드가 맡는다. `subagents`에서 에이전트 유형에 맞는 기본 담당자를 지정하고 `spare_members`에서 예비 인력의 이름과 자리를 편집한다. 회사 MCP 배역을 바꾼 후 화면을 새로 고친다. [매니페스트](../web/public/manifest.json)
 
 기본 설정은 도구 이름과 분류, 인자 키, 결과 길이, 허용된 작업 설명·제목과 할 일 진행률을 전송한다. 작업 제목에는 업무명이나 파일명이 들어갈 수 있다. 회사 정책상 제목 공유를 끄려면 opencode 실행 환경에 `AGENT_OFFICE_SHARE_LABELS=0`을 설정하고 재시작한다. [항목별 전송 범위](../../opencode/README.md) · [실제 MCP·위임 검증](../../research/AD.result.md)
+
+<a id="직접-질문"></a>
+
+## 12. Agent Office에서 직접 질문하기 (opencode)
+
+이 기능을 켜면 팀 대화 아래에 질문 입력창이 생긴다. 질문 권한을 받은 사용자가 토큰을 입력하고 질문을 보내면 수집기가 opencode 세션 하나를 열어 분석을 요청한다. 질문한 탭은 해당 LOT의 팀 대화를 따라가며, 최종 답변을 Markdown으로 읽고 복사할 수 있다. 다른 시청자는 도구·담당자·작업 상태를 본다.
+
+```mermaid
+flowchart LR
+    B["질문자 탭"] -->|"POST /ask · HTTPS + 질문 토큰"| C["수집기 · FIFO 대기열"]
+    C -->|"세션 생성 · 질문 · 종료 후 삭제"| O["전용 opencode serve"]
+    O --> M["읽기 전용 카탈로그 · 생산 데이터 MCP"]
+    O -->|"플러그인 · 공개 작업 이벤트"| C
+    C -->|"POST의 SSE 응답 · 대기 순번, 세션 ID, 답변"| B
+    C -->|"GET /stream · 공개 LOT 진행"| V["질문자와 다른 시청자"]
+```
+
+### 질문 서버 설치
+
+배포 대상은 **opencode V1 1.19.6**이다. 전용 서비스 계정과 작업 디렉터리를 준비한다. 그 디렉터리에는 모든 질문자가 조회해도 되는 승인 자료만 두고 읽기 전용으로 마운트한다. 자료를 외부로 연결하는 심볼릭 링크나 마운트도 제거한다. `grep`는 검색식에 권한을 적용하므로 `read`의 비밀 파일명 차단 규칙만으로 디렉터리 전체 검색을 제한할 수 없다. 서비스 설정, DB 접속정보, opencode 상태 디렉터리와 비밀 파일은 작업 디렉터리 밖에 둔다. [V1 권한](https://opencode.ai/v1/docs/permissions/) · [1.19.6 grep 구현](https://github.com/anomalyco/opencode/blob/v1.19.6/packages/opencode/src/tool/grep.ts)
+
+아래 경로는 관리자 설치 예시다. 새 설정 디렉터리에 복사한 뒤 서비스 계정이 읽을 수 있게 한다. 예제는 두 플러그인을 `file://` 경로로 명시한다. 자동 탐색되는 `plugins/`에 같은 플러그인을 추가로 넣으면 훅이 중복될 수 있다.
+
+```bash
+install -d /etc/agent-office/opencode/agents /srv/office-analysis
+install -m 0644 opencode/agents/*.md /etc/agent-office/opencode/agents/
+install -m 0644 opencode/agent-office.ts opencode/office-ask-guard.ts /etc/agent-office/opencode/
+install -m 0644 opencode/opencode.ask.example.json /etc/agent-office/opencode/opencode.json
+```
+
+`office-analyst`와 `office-researcher`의 권한은 각각의 Markdown에 들어 있다. 둘 다 기본 거부에 파일 조회·검색, 할 일 목록, 지정된 MCP 도구만 허용한다. 리더의 `task`는 조사원 한 명만 호출하고, 조사원은 재위임할 수 없다. V1은 하위 에이전트에 자체 도구 권한을 적용한다. 질문 서버 전용 `office-ask-guard.ts`는 위임에 새 전경 작업과 일반 텍스트를 요구하고, 자동으로 첨부가 되는 @ 참조를 차단한다. 파일 도구 대상의 실제 경로도 작업 디렉터리로 제한한다. [리더 설정](../../opencode/agents/office-analyst.md) · [조사원 설정](../../opencode/agents/office-researcher.md) · [하위 세션 권한 처리](https://github.com/anomalyco/opencode/blob/v1.19.6/packages/opencode/src/agent/subagent-permissions.ts)
+
+회사 설정에서 `OFFICE_MODEL`을 사용 중인 `공급자ID/모델ID`로 지정하고 필요한 모델 공급자 설정도 적용한다. 두 MCP의 URL과 조회용 토큰은 전용 opencode 서비스 환경에 주입한다. 예제에서 허용하는 이름은 `plant_catalog`의 `search`, `plant_clickhouse`의 `clickhouse_query`다. 회사 도구명이 다르면 두 에이전트의 허용 목록에서 전체 도구명을 함께 바꾼다. SQL 실행 계정은 승인한 뷰에 SELECT만 부여하고 DB에서 쓰기와 외부 데이터 소스 접근을 제한한다. 도구 인자는 모델이 결정하므로 MCP 서버에서도 쿼리와 입력을 검증한다. [설정 예제](../../opencode/opencode.ask.example.json) · [V1 MCP 설정](https://opencode.ai/v1/docs/mcp-servers/)
+
+전용 서비스에서 아래 환경을 적용한다. 비밀 관리 시스템에서 `OPENCODE_SERVER_PASSWORD`, 모델 자격 증명과 MCP 토큰을 주입한다. 별도 사용자명을 쓰려면 `OPENCODE_SERVER_USERNAME`도 지정한다. 사용할 네트워크는 승인된 모델 제공자, 두 MCP, 수집기로 제한한다. 서버 포트에는 수집기만 접근하게 한다. 두 프로세스가 다른 호스트라면 전용 네트워크와 TLS를 적용한다. [1.19.6 서버 옵션과 Basic 인증](https://github.com/anomalyco/opencode/blob/v1.19.6/packages/web/src/content/docs/server.mdx#authentication)
+
+```bash
+export OPENCODE_CONFIG_DIR=/etc/agent-office/opencode
+export AGENT_OFFICE_COLLECTOR_URL=http://127.0.0.1:8790
+export AGENT_OFFICE_SHARE_LABELS=0
+cd /srv/office-analysis
+opencode agent list
+opencode mcp list
+opencode serve --hostname 127.0.0.1 --port 4096
+```
+
+`agent list`에서 리더와 조사원을, `mcp list`에서 연결된 두 서버를 확인한다. `AGENT_OFFICE_SHARE_LABELS=0`은 이 서버가 모델 작성 작업 제목·상대 경로를 공개 이벤트에 보내는 것을 끈다. 공개 LOT에는 고정 도구 이름과 담당자, 진행 상태, 인자 키, 결과 길이와 할 일 개수가 남는다.
+
+### 수집기와 브라우저 설정
+
+| 수집기 환경 변수 | 기본값 | 용도 |
+| --- | --- | --- |
+| `AGENT_OFFICE_OPENCODE_URL` | 비어 있음 | 수집기가 접근하는 opencode 기준 URL. 위 예시는 `http://127.0.0.1:4096`. 컨테이너의 loopback은 같은 컨테이너만 가리킨다. |
+| `AGENT_OFFICE_ASK_TOKEN` | 비어 있음 | 질문 제출·취소용 공유 비밀. URL과 이 토큰을 모두 설정해야 입력창이 활성화된다. |
+| `AGENT_OFFICE_OPENCODE_AGENT` | `office-analyst` | 수집기가 지정하는 주 에이전트. 다른 에이전트로 변경하면 그 권한이 적용된다. |
+| `AGENT_OFFICE_OPENCODE_AUTH` | 비어 있음 | opencode 서버의 Basic 인증값 `사용자명:암호`. 기본 사용자명은 `opencode`. |
+| `AGENT_OFFICE_ASK_CONCURRENCY` | `1` | 동시에 실행할 질문 수. 초과한 요청은 FIFO로 기다리며 질문한 탭에 대기 순번이 표시된다. |
+| `AGENT_OFFICE_ASK_TIMEOUT` | `600` | 대기 시간을 포함한 질문 제한(초). 초과한 실행은 중단 후 정리한다. |
+| `AGENT_OFFICE_ASK_KEEP_SESSIONS` | `0` | `1`이면 진단을 위해 세션을 보존한다. 질문·답변이 남으므로 접근 및 보존 기한을 관리한다. |
+
+Compose는 저장소의 환경 값을 수집기 서비스에 전달한다. 공유 토큰은 충분히 긴 임의 값으로 발급해서 질문 권한이 있는 사용자에게만 전달한다. 서비스 기동 후 HTTPS의 `GET /ask/config`에서 `{"enabled":true}`를 확인한다. 대기열·취소 요청과 공개 LOT 상태가 같은 프로세스에 있으므로 수집기는 단일 워커로 실행한다.
+
+질문자는 토큰을 해당 탭에서 한 번 입력한다. 브라우저는 토큰을 탭의 `sessionStorage`에 보관하고 제출·취소 요청의 `X-Ask-Token` 헤더에 넣는다. 질문은 JSON 본문 `{"question":"…"}`으로 보낸다. opencode 암호나 모델·MCP 자격 증명은 수집기와 서버에서만 사용한다. 공유 단말에서는 사용 후 탭을 닫는다. 브라우저 앞에 사내 인증을 유지하고 프록시에서 질문 본문, 응답 본문, 토큰 헤더를 기록하지 않는다.
+
+세션 ID는 질문한 탭에서 공개 LOT를 찾는 데 쓴다. 최종 답변은 그 탭의 `POST /ask` 응답에만 실린다. 탭을 닫거나 취소하면 대기 요청은 빠지고 진행 중인 세션은 중단·정리된다. `KEEP_SESSIONS=0`이 기본이며 정상 종료 후 세션을 삭제한다. opencode 서버 장애로 정리에 실패하면 서비스 복구 뒤 관리자가 세션 잔존 여부를 점검한다. 모델 제공자와 MCP의 자체 로그 보존 정책도 적용된다.
+
+### Nginx와 운영 점검
+
+2장의 브라우저용 HTTPS `server` 블록 안에 아래 두 location을 추가한다. 기존 `location /`이 GET을 허용하므로 `GET /ask/config`는 그 설정을 사용한다. 프록시 단계마다 개인 SSE 응답의 버퍼링과 캐시를 끄고 유휴 제한을 충분하게 잡는다.
+
+```nginx
+location = /ask {
+    limit_except POST { deny all; }
+    proxy_pass http://127.0.0.1:8790;
+    proxy_http_version 1.1;
+    proxy_set_header Connection "";
+    proxy_buffering off;
+    proxy_cache off;
+    proxy_read_timeout 15m;
+    gzip off;
+}
+location ~ ^/ask/[^/]+/cancel$ {
+    limit_except POST { deny all; }
+    proxy_pass http://127.0.0.1:8790;
+}
+```
+
+| 증상 | 확인할 사항 |
+| --- | --- |
+| 입력창이 보이지 않음 | 수집기의 URL·토큰 설정 후 재시작했는지, 같은 origin의 `/ask/config`가 활성 상태를 반환하는지 확인한다. |
+| 제출이 401 또는 프록시 403 | 401이면 탭의 질문 토큰을 확인한다. 403이면 사내 인증과 Nginx의 POST 허용 경로를 확인한다. |
+| 대기 순번이 유지됨 또는 결과가 한꺼번에 도착함 | 앞선 질문의 진행과 동시 실행 한도, POST 응답의 `text/event-stream`, 프록시 버퍼링을 확인한다. |
+| 세션·MCP 연결 실패 | 수집기에서 opencode 주소에 접근 가능한지, Basic 사용자명과 암호가 일치하는지, 서비스 계정으로 `opencode mcp list`가 성공하는지 확인한다. |
+| 답은 오지만 LOT가 보이지 않음 | opencode 쪽 플러그인 경로, 송신 활성화와 `AGENT_OFFICE_COLLECTOR_URL`, 수집기에서 해당 세션의 이벤트 수신을 확인한다. |

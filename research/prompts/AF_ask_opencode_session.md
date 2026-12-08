@@ -49,3 +49,13 @@ Builds on AC (opencode plugin) and AD (per-MCP members, subagents, natural chat)
   the agent refuses/is denied. Screenshots `screenshots/ask-*.png`.
 - Unit/integration tests for /ask (fake opencode server): auth, queue, cancel, disconnect cleanup, timeout, delete.
 - All suites green (web tests, tsc, build, collector, openwebui, plugin). You cannot commit. Write `research/AF.result.md`.
+
+## Current state (merged on main, d1814c9)
+AC + AD + the fab expansion (7 instruments, fab tours, collapsible team-chat panel) are merged. The composer must
+work with the collapsible panel and mobile.
+
+## Small polish items seen in review (fix as part of this job)
+- Team-chat message chips show a truncated question text ("2026-12-08 후…") where a short LOT label is expected.
+- A "기타 도구" station label appears at the leader's desk during opencode runs; generic tools should land on a sensible
+  station or not show a misleading label.
+- Artifact chips show raw tool names like "todowrite"; use a Korean label (e.g. "할 일 목록").

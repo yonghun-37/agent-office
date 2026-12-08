@@ -6,6 +6,8 @@ Open WebUI에 연결된 사내 에이전트의 반도체 후공정 이상감지 
 
 opencode 터미널 세션도 같은 사무실에서 볼 수 있습니다. 프로젝트에 플러그인 한 파일을 복사하면 MCP별 담당자, 하위 에이전트의 위임·보고, 할 일 진행률이 질문별 LOT에 표시됩니다. [opencode 설치 및 확인](opencode/README.md)
 
+팀 대화에서 직접 질문하는 기능도 선택해 켤 수 있습니다. 질문마다 읽기 전용 opencode 세션이 열리고, 다른 시청자는 같은 LOT의 진행 상황을 봅니다. 답변은 질문한 탭에만 도착하며 세션은 기본적으로 종료 후 삭제됩니다. [질문 서버 설치와 보안 설정](poc/docs/COMPANY_GUIDE.md#직접-질문)
+
 기존 Open WebUI 모델에 필터를 연결하고 사내 서버에서 Agent Office를 실행합니다. 폐쇄망 배포와 Workspace Python·MCP·OpenAPI 도구의 연결 및 검증은 [회사 Open WebUI 연동 가이드](poc/docs/COMPANY_GUIDE.md)를 따릅니다.
 
 ![직접 제작한 분석팀이 회의실에서 조사 결과를 발표하는 장면](screenshots/chars-5-meeting.png)
