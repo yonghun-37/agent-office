@@ -337,7 +337,7 @@ OpenAPI와 HTTP MCP는 **Admin Panel → Settings → Integrations → Tools →
   curl -fNiS "$OFFICE_READ_BASE/stream"
   ```
 
-  이어서 POST와 채팅을 실행하는 동안 스트림을 열어 둔다. 유휴 시 약 15초마다 `: keepalive`가 보인다. 확인을 끝내려면 Ctrl+C를 누른다.
+  이어서 POST와 채팅을 실행하는 동안 스트림을 열어 둔다. 유휴 시 약 15초마다 `: ping`이 보인다. 확인을 끝내려면 Ctrl+C를 누른다.
 
 - [ ] **수동 POST.** 첫 터미널에서 아래 합성 이벤트를 보낸다. HTTP 200과 `"seq":1`이 응답에 포함된다. 열린 스트림에는 같은 `event_id`의 `delta`와 `"replay":false`가 나온다. 나중에 연결했다면 스냅샷의 `runs[].steps[]`에서 해당 LOT를 찾는다.
 
@@ -378,6 +378,7 @@ OpenAPI와 HTTP MCP는 **Admin Panel → Settings → Integrations → Tools →
 | 이벤트는 있는데 LOT가 나뉜다 | 별도 계측이 다른 채팅 ID나 응답 메시지 ID를 사용함 | 수신기의 `session_id`와 `run_id`를 대조한다. `message_id`는 assistant 응답 ID를 사용한다. 두 HTTP 헤더의 치환을 확인한다. HTTP 409는 같은 `run_id`에 다른 세션 또는 에이전트 ID가 들어온 경우다. |
 | 도구가 기타 도구에 표시된다 | 분류가 없거나 매핑 이름이 다름 | 원본 이벤트의 `tool_name`으로 규칙을 수정한다. `TOOL_KIND_MAP`에 유효한 JSON 배열 문자열을 저장하고 넓은 규칙보다 위에 놓는다. 전용 장면은 실제 수신 이름으로 연결한다. |
 | 도구가 두 번 보이거나 사라진다 | 직접 계측과 필터가 함께 보냈거나, 직접 계측 없이 필터에서 제외됨 | 헤더와 직접 송신을 먼저 확인하고 `RICH_TOOL_PATTERNS`에는 발행에 성공한 도구만 넣는다. |
+| 애니메이션 없이 한꺼번에 끝남 | 필터가 응답 끝에서 도구를 관찰했거나, 수집기와 브라우저 사이에서 SSE가 버퍼링됨 | 아래 절차로 같은 LOT의 발생·수신·브라우저 도착 간격을 비교한다. |
 | 시작 시각이 도구 서버와 다르거나 종료 직전에 두 이벤트가 붙는다 | 필터가 제안을 관찰하거나 실행 후 결과에서 호출을 복구함. Legacy에서는 결과 출처를 본 뒤 발행함 | 승인 시간과 서버 처리 시간을 분리하려면 해당 도구를 5장 방식으로 계측한다. |
 | 프록시 뒤에서 SSE가 끊기거나 모여서 나온다 | 응답 버퍼링, 짧은 유휴 제한, SSE 요청에 로그인 페이지가 반환됨 | `proxy_buffering off`와 15초보다 긴 유휴 제한을 경로 전체에 적용한다. 인증한 상태의 `curl -N` 또는 브라우저에서 응답 유형과 keepalive를 확인한다. |
 | 브라우저에 CORS 오류가 난다 | 다른 origin의 수집기 주소를 직접 호출함 | 기본처럼 화면과 `/stream`을 같은 origin에서 제공한다. 별도 클라이언트가 필요하면 실제 요청 origin을 `CORS_ORIGINS`에 정확히 넣고 재시작한다. |
@@ -387,12 +388,37 @@ OpenAPI와 HTTP MCP는 **Admin Panel → Settings → Integrations → Tools →
 | 큰 결과가 잘리거나 이벤트가 없다 | 필터 기본 요약·길이 제한 또는 수집기 v1 검증에서 HTTP 422 | 문자 수 요약과 미리보기는 8장의 한도를 확인한다. 직접 발행한 아티팩트는 UTF-8 JSON 2,048바이트 이하, `summary`는 280자 이하로 줄이고 수동 POST 응답의 검증 오류를 확인한다. |
 | 서버마다 이벤트 시각이 엇갈린다 | 호스트 시계 차이 또는 브라우저의 표시 시간대 | 호스트 시간을 회사 시간 동기화 서비스와 맞춘다. 같은 LOT의 수신 순서는 `seq`, 서버의 처리 시간은 계측의 `metrics.ms`로 비교한다. |
 
+### 애니메이션 없이 한꺼번에 끝남
+
+LOT가 열린 뒤 담당자가 움직이기 전에 판정까지 뜨면, Agent Office 주소 끝에 `/?debug=timing`을 붙여 화면을 **채팅 전에** 열고 새 LOT를 실행한다. 같은 LOT에서 이벤트 발생 시각(`occurred_at`), 수집기 수신 시각(`received_at`), 브라우저 도착 간격을 비교한다. 수집기 쪽 기록은 저장소 루트에서 다음 명령으로 확인한다.
+
+```bash
+cd poc
+.venv/bin/python -m collector.diagnose --url 'http://collector.example.internal:8790'
+```
+
+Compose 배포에서는 저장소 루트에서 컨테이너 안의 진단기를 실행할 수 있다.
+
+```bash
+docker compose exec collector sh -c 'python -m collector.diagnose --url "http://127.0.0.1:$PORT"'
+```
+
+최근 LOT별 이벤트 수, 도구 이벤트 수, 종료 상태와 발생·수신 시간 폭이 나온다. 한 LOT만 보려면 진단 명령 끝에 `--run 'LOT-…'`으로 실제 ID를 지정한다.
+
+- **도구가 아예 실행되지 않은 경우.** Open WebUI v0.13.4 Native function calling에서 확인했다. 웹 UI의 `chat_id`와 메시지 `id`를 포함한 요청은 `stream: true`일 때 도구 6회와 수집기 이벤트 19건을 24초 동안 실시간으로 보냈고, 같은 요청의 `stream: false`는 도구 0회로 약 2.5초 뒤 실패했다. `chat_id` 없는 `/api/chat/completions` 요청도 `tool_ids` 유무와 관계없이 도구 0회였다. 다른 버전은 미확인이다. 진단기가 “도구가 실행되지 않고 끝남”을 표시하고, 답변에 조회 결과가 없다면 이 경우다. **Stream Chat Response**를 켜고 Open WebUI 웹 채팅에서 다시 확인한다. API 클라이언트는 웹 UI처럼 `chat_id`와 `id`를 보내고 `stream: true`를 사용한다.
+- **도구 이벤트 발생 시각부터 몰린 경우.** 도구 이벤트는 발생했지만 수집기까지 늦게 도착한 실행을 확인한다. 스트리밍이 켜져 있는데도 이벤트 시각이 몰리면 Pipe나 모델 제공자가 실제로 응답을 나눠 보내는지 점검한다. 스트리밍 설정을 확인할 때 관리자는 **Workspace → Models → 대상 모델 → Advanced Params → Stream Chat Response**를 켜고 새 채팅으로 확인한다. 설정을 상속하면 채팅·계정의 고급 설정과 관리자가 지정한 모델 기본값도 확인한다. Workspace 도구에 `@office_tool`을 붙이면 실행 시점에 시작·종료를 발행한다. [Open WebUI 스트리밍 설정](https://docs.openwebui.com/features/chat-conversations/chat-features/chat-params/) · [5장 선택 계측](#계측)
+- **수집기는 나눠 받았는데 브라우저 도착만 몰린 경우.** 수집기 직결 주소와 브라우저용 프록시 주소에서 각각 `curl -N '<주소>/stream'`을 채팅 전에 실행한다. 직결 쪽의 `delta`가 여러 차례 도착하는 동안 프록시 쪽에서 모여 나온다면 2장의 Nginx `location = /stream`에 `proxy_buffering off;`를 적용하고 중간 게이트웨이의 SSE 응답 버퍼링도 해제한다. 유휴 상태에서는 약 15초 간격으로 `: ping`이 도착하는지 확인한다. SSO 환경에서는 로그인한 브라우저의 타이밍 화면으로 비교한다.
+
+접속 중 한꺼번에 받은 이벤트는 화면이 도착 순서대로 간격을 두고 재생한다. 이때 보이는 도구 동작 시간은 화면 재생 시간이다. 실제 실행 시간은 직접 계측한 도구의 `metrics.ms`로 확인한다. 이미 끝난 LOT는 화면을 열 때 마지막 상태로 표시된다.
+
+### 버전과 호출 모드별 필터 관찰 시점
+
 | v0.13.4 검증 경로 | 필터가 쓰는 정보 |
 | --- | --- |
 | 공통 | `inlet`에서 턴을 연다. 종료는 채팅의 `outlet` 또는 관찰한 오류·취소 신호를 사용한다. |
 | Native · Python / OpenAPI / HTTP MCP | `stream`에서 호출 이름과 ID를 보고, 다음 `request`의 assistant 도구 호출과 tool 결과를 ID로 묶는다. `outlet`의 구조화된 `function_call` / `function_call_output`에서도 보완한다. |
 | Legacy · 같은 세 유형 | 실행 후 `request`나 `outlet`의 출처 중 `tool_result: true`를 읽는다. 결과 출처가 없으면 시작·종료를 확보하지 못할 수 있다. |
-| 구버전 및 기타 경로 | v0.6.43의 경우 같은 `request` 훅이 없어 코드에 다음 `stream`의 `__body__.messages` 및 출처를 읽는 경로가 있다. 회사 버전, 비스트리밍/API 전용 호출, 브라우저 직접 도구는 별도 확인한다. |
+| 구버전 및 기타 경로 | v0.6.43의 경우 같은 `request` 훅이 없어 코드에 다음 `stream`의 `__body__.messages` 및 출처를 읽는 경로가 있다. 비스트리밍 및 `chat_id` 없는 API 호출은 v0.13.4 Native에서 도구가 실행되지 않는 것을 확인했으며, 기타 회사 버전·호출 모드는 별도 확인한다. |
 
 OpenAPI가 HTTP 200으로 업무 오류를 반환하거나 MCP가 오류를 정규화하면 필터가 실패로 표시할 수 있다. 오류 표시가 없는 평문이나 완료 근거가 없는 호출은 결과를 확정할 수 없다. [혼합 도구의 훅과 실패 실험](specs/company-integration-kit/experiment.md) · [관찰 위치 결정 기록](adr/ADR-001-openwebui-tool-observation.md)
 

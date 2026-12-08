@@ -42,7 +42,7 @@ FROM ${PYTHON_IMAGE}
 WORKDIR /app/poc
 COPY --from=dependencies /install/ /usr/local/
 COPY --from=frontend /src/dist/ web/dist/
-COPY poc/collector/app.py collector/app.py
+COPY poc/collector/app.py poc/collector/diagnose.py collector/
 ENV PORT=8790 PYTHONDONTWRITEBYTECODE=1
 USER 65532:65532
 EXPOSE 8790

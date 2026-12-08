@@ -58,10 +58,10 @@ export class AnalystPassage {
   }
 
   update(actor: TeamCharacter, inside: boolean, fast: boolean, time: number, dt: number, reduced: boolean,
-    work: string, reaction?: string) {
+    work: string, reaction?: string, catchingUp = false) {
     const root = actor.object;
     const center = this.airlock.root.position;
-    const rate = fast ? 2.75 : 1.8;
+    const rate = catchingUp ? 7.5 : fast ? 2.75 : 1.8;
     const walk = fast ? 'walk_fast' : 'walk';
     if (reduced && this.phase !== 'data' && inside) {
       this.point = this.route.length - 1;
@@ -113,10 +113,10 @@ export class AnalystPassage {
         const phase = this.phase === 'exit-badge' ? 'badge' : this.phase === 'exit-shower' ? 'shower' :
           this.phase === 'ungown' ? 'gown' : this.phase;
         const duration = { badge: 50 / 24, shower: 4, gown: 64 / 24 }[phase];
-        playback = fast ? 1.5 : 1;
+        const entering = this.phase !== 'ungown' && !this.phase.startsWith('exit-');
+        playback = catchingUp && !entering ? 3 : fast ? 1.5 : 1;
         this.elapsed += dt * playback;
         progress = Math.min(1, this.elapsed / duration);
-        const entering = this.phase !== 'ungown' && !this.phase.startsWith('exit-');
         const pose = showerPose(phase, progress, entering);
         clip = pose.clip;
         this.suit = pose.suit;

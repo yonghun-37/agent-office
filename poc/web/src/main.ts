@@ -2,6 +2,8 @@ import './style.css';
 import { ChatHistory, conversation } from './chat';
 import type { ChatMessage } from './chat';
 import { ChatView, element, node, timeFormat } from './chat-view';
+import { PlaybackDirector } from './playback';
+import { TimingDebug } from './timing';
 import { Cleanroom } from './scene';
 import { OfficeState, stageLabels, stageOf } from './state';
 import { isFinished } from './team';
@@ -137,7 +139,7 @@ async function start() {
     room?.setChatSpeech([...speech].map(([memberId, text]) => ({ memberId, text })));
     element('header-question').textContent = inRun.findLast(msg => msg.kind === 'question')?.text ??
       (lot ? '질문 원문 미수신' : '질문 대기 중');
-    element('scene-caption').textContent = !lot ? '질문을 기다리고 있습니다.' :
+    element('lot-caption').textContent = !lot ? '질문을 기다리고 있습니다.' :
       (run + ' · ' + (lot.active ? '조사 중' : lot.complete ? '보고 완료' : '조사 종료'));
     showRoute(state, lot, tasks);
   }
@@ -147,20 +149,47 @@ async function start() {
     showOffice(live, undefined, snapshot);
     showEvents(state.recent);
   }
+  const motion = matchMedia('(prefers-reduced-motion: reduce)');
+  const playback = new PlaybackDirector(({ event, replay }) => {
+    const observed = history.add(event);
+    const advanced = !replay && state.apply(event);
+    if (observed || advanced) render(advanced ? event : undefined);
+  }, event => state.team.stationFor(event)?.requires_cleanroom ?? event.tool_kind === 'sql', () => motion.matches);
+  const hint = element('playback-hint');
+  const timing = new URLSearchParams(location.search).get('debug') === 'timing' ?
+    new TimingDebug(element('timing-debug')) : undefined;
+  let frame = 0;
+  function showPending() {
+    room?.setCatchingUp(playback.pending > 0);
+    hint.hidden = !playback.pending;
+    hint.textContent = playback.pending ? ' · 재생 중 · ' + playback.pending + '건 남음' : '';
+    if (playback.pending && !frame) frame = requestAnimationFrame(tick);
+  }
+  function tick(now: number) {
+    frame = 0;
+    const before = playback.pending;
+    playback.advance(now);
+    if (before !== playback.pending) showPending();
+    else if (before) frame = requestAnimationFrame(tick);
+  }
   const stream = new EventSource('/stream');
   stream.onopen = () => setConnection('live', '연결됨');
   stream.onerror = () => setConnection('retry', '재연결 중');
   stream.addEventListener('snapshot', (message: MessageEvent<string>) => {
     const snapshot = JSON.parse(message.data) as Snapshot;
+    for (const event of playback.reset()) history.add(event);
+    timing?.reset();
+    showPending();
     state.reset(snapshot);
     history.reset(snapshot);
     render(undefined, true);
   });
   stream.addEventListener('delta', (message: MessageEvent<string>) => {
-    const { event, replay } = JSON.parse(message.data) as Delta;
-    const observed = history.add(event);
-    const advanced = !replay && state.apply(event);
-    if (observed || advanced) render(advanced ? event : undefined);
+    const now = performance.now();
+    const delta = JSON.parse(message.data) as Delta;
+    timing?.observe(delta, now);
+    playback.push(delta, now);
+    showPending();
   });
 }
 

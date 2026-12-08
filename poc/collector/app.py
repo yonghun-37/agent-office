@@ -3,7 +3,7 @@ import json
 import os
 import re
 from collections import deque
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Annotated, Literal
 from uuid import uuid4
@@ -111,6 +111,50 @@ def frame(kind, payload, cursor=None):
     return f"{event_id}event: {kind}\ndata: {json.dumps(payload, ensure_ascii=False, separators=(',', ':'))}\n\n"
 
 
+class RunTiming:
+    """Constant-size timing summary, including events evicted from the SSE ring."""
+
+    def __init__(self, event, arrived):
+        self.first_occurred = self.last_occurred = event.occurred_at
+        self.first_received = self.last_received = arrived
+        self.starts_at_inlet = event.step_type == "turn" and event.status == "started"
+        self.tail_start = self.tail_end = None
+        self.ends_at_outlet = False
+        self.spaced_gaps = 0
+        self.tool_event_count = int(event.step_type == "tool")
+        self.terminal_status = event.status if event.step_type == "turn" and event.status in TERMINAL else None
+        self.terminal_elapsed_s = 0. if self.terminal_status else None
+
+    def update(self, event, arrived):
+        occurred = event.occurred_at
+        self.first_occurred = min(self.first_occurred, occurred)
+        self.last_occurred = max(self.last_occurred, occurred)
+        if self.tail_start is None:
+            self.tail_start = self.tail_end = occurred
+        else:
+            self.tail_start = min(self.tail_start, occurred)
+            self.tail_end = max(self.tail_end, occurred)
+        self.spaced_gaps += (arrived - self.last_received).total_seconds() >= 0.5
+        self.tool_event_count += event.step_type == "tool"
+        self.last_received = arrived
+        self.ends_at_outlet = event.step_type == "turn" and event.status in TERMINAL
+        if event.step_type == "turn" and event.status in TERMINAL:
+            self.terminal_status = event.status
+            self.terminal_elapsed_s = max(0., (arrived - self.first_received).total_seconds())
+
+    def summary(self):
+        return {
+            "occurred_span_s": (self.last_occurred - self.first_occurred).total_seconds(),
+            "received_span_s": max(0., (self.last_received - self.first_received).total_seconds()),
+            "outlet_tail_span_s": (self.tail_end - self.tail_start).total_seconds()
+            if self.starts_at_inlet and self.ends_at_outlet else None,
+            "spaced_receive_gaps": self.spaced_gaps,
+            "tool_event_count": self.tool_event_count,
+            "terminal_status": self.terminal_status,
+            "terminal_elapsed_s": self.terminal_elapsed_s,
+        }
+
+
 class EventStore:
     """All accesses run on one asyncio event loop, with no awaits during mutation."""
 
@@ -137,6 +181,11 @@ class EventStore:
         if (run["session_id"], run["agent_id"]) != (event.session_id, event.agent_id):
             raise HTTPException(409, "run_id already belongs to another session or agent")
 
+        received_at = datetime.now(timezone.utc)
+        if run["seq"]:
+            run["timing"].update(event, received_at)
+        else:
+            run["timing"] = RunTiming(event, received_at)
         previous = run["steps"].get(event.step_id, {})
         run["seq"] += 1
         record = event.model_dump(mode="json")
@@ -177,7 +226,7 @@ class EventStore:
 
         self.by_event[event.event_id] = record
         self.index += 1
-        self.ring.append((self.index, record))
+        self.ring.append((self.index, record, received_at.isoformat()))
         self.changed.set()
         self.changed = asyncio.Event()
         return record
@@ -193,8 +242,15 @@ class EventStore:
                 }
                 for run in self.runs.values()
             ],
-            "recent": [record for _, record in list(self.ring)[-16:]],
+            "recent": [record for _, record, _ in list(self.ring)[-16:]],
         }
+
+    def debug_runs(self):
+        recent = dict.fromkeys(record["run_id"] for _, record, _ in reversed(self.ring))
+        return {"runs": [
+            {"run_id": run_id, "event_count": self.runs[run_id]["seq"], **self.runs[run_id]["timing"].summary()}
+            for run_id in recent
+        ]}
 
     def can_replay(self, index):
         oldest = self.ring[0][0] if self.ring else self.index + 1
@@ -225,10 +281,10 @@ class EventStore:
                 continue
 
             if index < self.index:
-                pending = [(number, record) for number, record in self.ring if number > index]
-                for index, record in pending:
+                pending = [entry for entry in self.ring if entry[0] > index]
+                for index, record, received_at in pending:
                     yield frame(
-                        "delta", {"event": record, "replay": index <= snapshot_index},
+                        "delta", {"event": record, "replay": index <= snapshot_index, "received_at": received_at},
                         f"{self.epoch}:{index}",
                     )
                 continue
@@ -236,7 +292,7 @@ class EventStore:
             try:
                 await asyncio.wait_for(self.changed.wait(), timeout=15)
             except asyncio.TimeoutError:
-                yield ": keepalive\n\n"
+                yield ": ping\n\n"
 
 
 class CachedStaticFiles(StaticFiles):
@@ -278,6 +334,11 @@ async def health():
 @app.post("/events")
 async def post_event(event: Event):
     return store.append(event)
+
+
+@app.get("/debug/runs")
+async def debug_runs():
+    return store.debug_runs()
 
 
 @app.get("/stream")

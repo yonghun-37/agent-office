@@ -51,6 +51,7 @@ export interface Snapshot {
 export interface Delta {
   event: StepEvent;
   replay: boolean;
+  received_at?: string;
 }
 
 export interface AssetSpec {

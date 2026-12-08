@@ -115,6 +115,8 @@ export class Cleanroom {
 
   private props = new Map<string, PropAnimation>();
   private pin: THREE.Vector3;
+  private catchingUp = false;
+  private pacedMeeting = false;
   private activeRun?: string;
   private lot?: Lot;
   private pins: string[] = [];
@@ -345,6 +347,7 @@ export class Cleanroom {
     this.meeting.observe(this.team.leader.id, tasks.filter(task => Object.hasOwn(this.paths.nodes, 'meeting-' + task.member.id)), currentEvent ??
       ((changed || !live) && lot?.active ? leaderStep : undefined));
     const meeting = this.meeting.members.size > 0;
+    this.pacedMeeting = meeting && !!live && (this.catchingUp || (!changed && this.pacedMeeting));
     this.queue.sync(tasks, now, changed || !live || (settled && !meeting), newTask?.id);
     if (meeting) this.queue.keepCurrent();
     this.verdict = verdict?.artifact?.title;
@@ -393,6 +396,10 @@ export class Cleanroom {
     }
   }
 
+  setCatchingUp(active: boolean) {
+    this.catchingUp = active;
+  }
+
   focusMember(memberId: string) {
     const actor = this.actors.get(memberId);
     if (!actor) return;
@@ -423,8 +430,9 @@ export class Cleanroom {
     let clip = transition ?? pose;
     let playback = 1;
     if (!atStart && !transition) {
-      const walking = backlog ? 'walk_fast' : 'walk';
-      playback = backlog ? 2.6 : destination.startsWith('lounge-') ? 1.35 : 2.2;
+      const paced = this.catchingUp || this.pacedMeeting;
+      const walking = backlog || paced ? 'walk_fast' : 'walk';
+      playback = paced ? 4.8 : backlog ? 2.6 : destination.startsWith('lounge-') ? 1.35 : 2.2;
       const meters = actor.stride.step(walking, dt, playback, actor.asset.object.scale.x);
       actor.walker.advance(destination, meters, reduced);
       const next = new THREE.Vector3(...actor.walker.position);
@@ -506,8 +514,9 @@ export class Cleanroom {
       const work = job ? workClip(kind, job.task.status, this.worked.has(job.task.id) ?
         (time - this.worked.get(job.task.id)!) / 1000 : 0) : 'sit_idle';
       const error = job?.task.status === 'failed' ? reactionClip(job.task.result, job.task.title) : undefined;
-      this.passage.update(actor.asset, keepInside, this.cleanroomJobs.length > 1 || !!job && isFinished(job.task) ||
-        this.leavingCleanroom, time, dt, reduced, work, actor.reaction?.clip ?? error);
+      const paced = this.catchingUp || this.pacedMeeting;
+      this.passage.update(actor.asset, keepInside, paced || this.cleanroomJobs.length > 1 || !!job && isFinished(job.task) ||
+        this.leavingCleanroom, time, dt, reduced, work, actor.reaction?.clip ?? error, paced);
       if (!keepInside && this.passage.phase === 'office') {
         this.releasePassage();
         this.leavingCleanroom = false;
@@ -595,7 +604,6 @@ export class Cleanroom {
       const frame = frames.find((item) => item.task.member.id === id);
       const invited = this.meeting.members.has(id) && Object.hasOwn(this.paths.nodes, 'meeting-' + id);
       // Preserve the last physical station visit even if a quick tool finishes en route.
-      // Live chat and verdicts still follow the collector immediately.
       const finishingVisit = frame && frame.phase !== 'report' && frame.task.status === 'done' &&
         !requiresCleanroom(frame.task) && !reduced;
       const reviewing = invited && !finishingVisit;
@@ -662,6 +670,7 @@ export class Cleanroom {
     if (gathered) this.gatheredAt ??= time;
     else this.gatheredAt = undefined;
     this.meeting.tick(time, gathered);
+    if (!this.meeting.members.size) this.pacedMeeting = false;
 
     for (const frame of dispatch) {
       const { task, elapsed, compressed } = frame;
