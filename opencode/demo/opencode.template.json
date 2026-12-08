@@ -1,0 +1,41 @@
+{
+  "share": "disabled",
+  "autoupdate": false,
+  "default_agent": "office-analyst",
+  "model": "hive/deepseek-ai/deepseek-v4.1-flash-1017",
+  "small_model": "hive/deepseek-ai/deepseek-v4.1-flash-1017",
+  "provider": {
+    "hive": {
+      "npm": "@ai-sdk/openai-compatible",
+      "name": "Hive",
+      "options": {
+        "baseURL": "https://api-sf1-cdn.deploy.com/api/v1",
+        "apiKey": "{file:__HIVE_KEY_FILE__}"
+      },
+      "models": {
+        "deepseek-ai/deepseek-v4.1-flash-1017": {"name": "DeepSeek Flash"}
+      }
+    }
+  },
+  "plugin": ["__ASK_GUARD_PLUGIN__", "__AGENT_OFFICE_PLUGIN__"],
+  "mcp": {
+    "plant_catalog": {
+      "type": "remote",
+      "url": "http://127.0.0.1:__MCP_PORT__/catalog/mcp",
+      "oauth": false,
+      "timeout": 30000
+    },
+    "plant_clickhouse": {
+      "type": "remote",
+      "url": "http://127.0.0.1:__MCP_PORT__/clickhouse/mcp",
+      "oauth": false,
+      "timeout": 30000
+    },
+    "plant_docs": {
+      "type": "remote",
+      "url": "http://127.0.0.1:__MCP_PORT__/docs/mcp",
+      "oauth": false,
+      "timeout": 30000
+    }
+  }
+}

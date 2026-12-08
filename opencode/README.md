@@ -72,3 +72,18 @@ export AGENT_OFFICE_TOOL_KIND_MAP='[{"pattern":"warehouse:lookup","tool_kind":"c
 4. 제거할 때는 설치한 디렉터리에서 `agent-office.ts`만 삭제하고 opencode를 다시 시작한다. 이 연동 전용으로 추가한 환경 변수도 정리한다.
 
 전송은 메모리 큐에 최대 128건을 대기시킨 뒤 순서대로 처리한다. 요청당 제한은 750ms이고 종료 시에는 최대 800ms 동안 남은 전송을 기다린다. 수집기 장애, 큐 포화, 프로세스 강제 종료 시 일부 단계가 누락될 수 있다. 설치 파일의 단위 테스트는 저장소에서 `npm --prefix opencode test`로 실행한다(Node 22.12 이상).
+
+## 로컬 데모
+
+PoC 가상 환경, 저장소의 opencode 바이너리와 웹 빌드를 준비한다. 저장소 루트에서 Hive 키 파일 경로를 지정해 데모를 시작한 뒤 질문 기능을 켠 수집기를 실행한다.
+
+```bash
+HIVE_KEY_FILE=/path/to/hive.key scripts/run-ask-demo.sh
+AGENT_OFFICE_ASK_DEMO=1 scripts/run-live.sh
+```
+
+`http://127.0.0.1:8790`의 팀 대화에서 질문 토큰을 입력한다. 운영자는 `~/.local/share/agent-office/ask/ask.token`에 보관된 토큰을 질문자에게 전달한다. 예를 들어 “2026-12-08 후공정 최종 검사 수율은 기준을 충족했나요?”라고 질문하면 합성 표와 한국어 기준 문서로 조사한다. Hive가 답변을 생성하며 키는 opencode의 파일 참조로 전달된다.
+
+기본 포트는 opencode 8882, MCP 8883이다. 별도 실행은 `ASK_DEMO_OPENCODE_PORT`, `ASK_DEMO_MCP_PORT`, `ASK_DEMO_COLLECTOR_URL`, `ASK_DEMO_HOME`으로 지정한다. 수집기에도 같은 `ASK_DEMO_HOME`을 전달하고 해당 포트를 `scripts/run-live.sh`의 인자로 지정한다. 도구의 기본 지연은 호출당 2~6초이며, `MCP_DEMO_LATENCY=0`처럼 초 단위의 고정 지연을 설정할 수 있다.
+
+로그는 `~/.local/state/agent-office/`에 쌓인다. `ASK_DEMO_HOME`을 지정한 실행은 그 디렉터리의 `logs/`에 기록한다. `scripts/run-ask-demo.sh stop`을 실행하면 이 데모의 MCP와 opencode를 종료한다. 별도 실행을 종료할 때는 같은 `ASK_DEMO_HOME`을 지정한다.
