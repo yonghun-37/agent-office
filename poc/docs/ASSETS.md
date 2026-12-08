@@ -5,6 +5,7 @@
 | `poc/assets/sources/<pack>/` | 실제 빌드에 쓰는 원본 GLB, 참조 PNG와 팩별 원본 라이선스 |
 | `research/characters/authored/export2/meshopt/` | 자체 제작 의상 24벌, 공용 동작 GLB, 휴대 소품 5개 |
 | `poc/tools/assets/sources.json` | 출처 URL, 배포 파일과 사용 파일별 SHA-256 |
+| `poc/tools/assets/fab-instruments.py` | 자체 제작 분석 설비 7종의 형태, 색상, 동작 원본 |
 | `poc/tools/assets/recipes.mjs` | 부품 조합, 위치, 치수와 색상 |
 | `poc/web/public/assets/` | 웹에 배포되는 GLB와 회사에서 추가하는 GLB |
 | `poc/web/public/manifest.json` | 방, 벽, 가구, 데스크, 스테이션, 통로와 팹 설비 |
@@ -33,6 +34,18 @@ npm --prefix poc/tools/assets run build -- characters
 
 의자 모델은 `office.layout.chairAsset`, 에어샤워는 `airlock.asset`에서 경로를 바꾼다. 에어샤워의 문 애니메이션을 위해 `door_front`, `door_back` 노드 이름을 유지한다. 새 외부 모델을 더할 때는 함께 배포할 권한을 확인하고 원본, 라이선스, 출처와 변경 내역을 기록한다. 빌드 대상 파일명을 덮어쓰면 다음 빌드가 다시 생성하므로 직접 편집한 GLB는 별도 경로로 저장한다.
 
+## 데이터 팹 분석 설비 재생성
+
+Blender 4.5와 위의 에셋 npm 의존성을 사용한다. 저장소 루트에서 실행하면 `poc/web/public/assets/instruments/`에 배포용 GLB를 쓴다.
+
+```bash
+raw=$(mktemp -d)
+blender -b --factory-startup --python-exit-code 1 --python poc/tools/assets/fab-instruments.py -- "$raw"
+node poc/tools/assets/pack-instruments.mjs "$raw"
+```
+
+설비별로 고정 외장과 움직이는 부품을 각각 한 메시로 묶었다. 압축 스크립트는 GLB를 다시 읽어 Meshopt, 동작 채널, 메시 프리미티브 수, 바닥 점유 크기와 합계 용량을 검사한다. 형상이 바뀌면 `sources.json`의 `instruments.files` 체크섬과 manifest의 장애물 범위를 함께 갱신한다.
+
 ## 캐릭터 의상과 공용 동작
 
 `characters` 빌드는 Git의 `research/characters/authored/export2/meshopt/`에서 SHA-256을 확인한 뒤 `web/public/assets/characters/`에 파일을 그대로 복사한다. 24벌의 GLB에는 의상과 골격만 들어 있고 `animations.glb`에 34개 동작과 반복 여부가 들어 있다. GLB를 수정한 뒤에는 제작 스크립트의 검증을 실행하고 `sources.json`의 해당 체크섬을 갱신한다. [제작·검증 절차와 동작표](../../research/characters/authored/NOTES.md)
@@ -56,12 +69,13 @@ npm --prefix poc/tools/assets run build -- characters
 | 같은 위치 | `desk`, `glb` | `scale`, `colors`. `desk`는 `accent`, `glb`는 `asset` 사용 |
 | `team.members[].desk_prop` | `workstation` | `scale`, `colors`, `accent`(기본 팀원 색), `label`(기본 배지) |
 | `office.zones.<id>.prop` 또는 스테이션 | `kiosk`, `catalogShelf`, `libraryShelf`, `structureTable`, `evidenceBoard` | `scale`, `colors`. `kiosk`는 화면 강조색 `accent`도 지원한다. 지도 이름은 구역 또는 스테이션의 `label`을 쓴다. |
+| `cleanroom.instruments[].prop` | `histogram`, `correlation`, `timeseries`, `anomaly`, `validation`, `sampler`, `visualization` | `scale`, 지도에 표시할 `label`, 가동부 빛의 `accent`. 설비 정면은 로컬 +Z다. |
 | 팹의 기본 SQL 스테이션 | `queryTool` | `scale`, `colors`, 스캔선 `accent`, 대기 화면 `label` |
 | `cleanroom.stocker.prop` | `stocker` | `scale`, `colors`, `label`. 선반 자체를 편집하며 캐리어 위치는 `slots`와 `generic_position`에서 이동한다. |
 | `cleanroom.oht_prop` | `oht` | 차체 `scale`, 레일과 차체 `colors`, 차체 표시등 `accent`, 운반 라벨 접두사 `label`. 레일 경로는 `oht_path`에서 편집한다. |
 | 기존 자리를 쓰는 스테이션 | `existing` | 스테이션 `label`과 `spot`으로 표시와 이동을 지정한다. |
 
-소파가 붙은 러그와 회의실 의자도 확인한다. 가구를 움직인 뒤에는 해당 `navigation.obstacles`와 출입 웨이포인트를 함께 옮긴다. 팹 조회 장비를 옮기면 작업자 `spot`, `cleanroom.operator_path`의 끝점과 OHT의 마지막 경유점을 새 장비와 맞춘다. 작업자 통로의 첫 지점은 내문 앞, 두 번째 지점은 스토커 앞의 FOUP 인수 위치다. 퇴실 때는 통로를 거꾸로 따라간다.
+소파가 붙은 러그와 회의실 의자도 확인한다. 가구를 움직인 뒤에는 해당 `navigation.obstacles`와 출입 웨이포인트를 함께 옮긴다. 팹 설비를 옮기면 작업자 `spot`에 연결된 내비게이션 노드와 장애물도 옮긴다. 조회 장비의 적재 포트에는 OHT의 마지막 경유점을 맞춘다. 팀원이 방문하는 설비 순서는 각 스테이션의 `fab_route`에 지정한다.
 
 ## 좌표 확인
 

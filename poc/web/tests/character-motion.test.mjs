@@ -104,3 +104,30 @@ test('a custom standing cleanroom monitor does not sit its operator in an invisi
   assert.equal(actor.clip, 'think');
   assert.deepEqual(actor.object.position.toArray(), [3,0,0]);
 });
+
+test('a suited operator leaves a seat, carries a sample along the next leg and returns by the exit aisle', async () => {
+  const { Group } = await import('three');
+  const { AnalystPassage } = await import('../src/analyst-passage.ts');
+  const gate = { root: new Group(), update() {} };
+  const actor = { object: new Group(), setState(c) { this.clip = c; }, setProp(p) { this.prop = p; }, setSuit() {}, tick() {} };
+  actor.object.position.x = -2;
+  const passage = new AnalystPassage(gate, [[1,0,0],[3,0,0]]);
+  let time = 0;
+  const tick = (inside = true) => passage.update(actor, inside, true, time += 50, .05, false, 'point');
+  passage.place(actor, true, 'queryTool');
+  tick();
+  passage.visit([[3,0,2],[1,0,2]], [[1,0,0],[1,0,2]], 'validation', 0, true);
+  tick();
+  assert.equal(actor.clip, 'stand_up');
+  assert.deepEqual(actor.object.position.toArray(), [3,0,0]);
+  for (let i = 0; i < 80 && actor.clip !== 'carry_walk'; i++) tick();
+  assert.equal(actor.prop, 'foup');
+  for (let i = 0; i < 130 && passage.phase !== 'data'; i++) tick();
+  assert.equal(passage.phase, 'data');
+  assert.deepEqual(actor.object.position.toArray(), [1,0,2]);
+  for (let i = 0; i < 130 && passage.phase !== 'exit-badge'; i++) {
+    tick(false);
+    assert.equal(actor.object.position.x, 1);
+  }
+  assert.equal(passage.phase, 'exit-badge');
+});

@@ -129,5 +129,21 @@
       "structure-suit.glb": "803f61d4fb510e347ec0ae794e469d065b2dd39337e99b30d0cc898974af17bf",
       "structure.glb": "7a18035abe90fddd388a82d6f0c2cb92cba87217eeede3f5a4ae2d7353b5641e"
     }
+  },
+  "instruments": {
+    "title": "데이터 팹 분석 설비 7종",
+    "author": "Agent Office",
+    "credit": "Agent Office original, our own work",
+    "generator": "poc/tools/assets/fab-instruments.py",
+    "repositoryDirectory": "poc/web/public/assets/instruments",
+    "files": {
+      "anomaly.glb": "88d3294656fc78384baf23f811bdcb825c61f4e1ddbcc4c0f38b2f5999a24d6f",
+      "correlation.glb": "4580fa3febdf01bab7a9b42cd1a434103a9b292b845cab8b663e272c86ca0622",
+      "histogram.glb": "6096c900576a273757aff4742f9b5945dbde8e3c891c5f1be96683d0a2a5aab3",
+      "sampler.glb": "4d447fc689bb88fd2d523192e4ee9421f391b772450c3bea32430d8d3a3df7a6",
+      "timeseries.glb": "4707dc195dd5a71836b425646d62475dbc8b9923b54c08fe7c4f33e7c90e1492",
+      "validation.glb": "048e42064c075c3d6e51927e09cda9201c34f987e44bd939f707d503e44eb675",
+      "visualization.glb": "4182b1ea6463b57b6ca8007de25c0a59e355f8233c70bbaae5fdffe8d540eb64"
+    }
   }
 }

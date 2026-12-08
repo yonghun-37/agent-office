@@ -81,7 +81,12 @@ export class PlaybackDirector {
     }
     let cursor = this.clock(now);
     let tail = this.queue.at(-1)?.at ?? 0;
-    let gap = Math.max(Math.min(MAX_SOURCE_GAP, sourceGap), dwell(previous.event, this.cleanroom));
+    // Batched parallel openings should send both workers to the fab together.
+    // The hold after the last opening still gives them time to work before a result.
+    const parallel = sameRun && previous.event.status === 'started' && event.status === 'started' &&
+      previous.event.step_id !== event.step_id && this.cleanroom(previous.event) && this.cleanroom(event);
+    const hold = parallel ? 700 : dwell(previous.event, this.cleanroom);
+    let gap = Math.max(Math.min(MAX_SOURCE_GAP, sourceGap), hold);
     if (this.reduced()) gap = Math.min(400, gap);
     if (newRun) {
       // Freeze the compressed prefix in wall time so the new run starts at 1x.

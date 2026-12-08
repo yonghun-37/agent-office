@@ -45,9 +45,23 @@ test('a complete bond_lift run fits the chat, seven stages, and verdict card', {
   const page = await browser.newPage({ viewport: { width: 1440, height: 970 }, reducedMotion: 'reduce' });
   await page.goto(web.resolvedUrls.local[0]);
   await page.locator('#connection[data-state=live]').waitFor();
+  const toggle = page.locator('#sheet-toggle');
+  const panel = page.locator('#messenger');
+  const scene = page.locator('#viewport');
+  const openWidth = (await scene.boundingBox()).width;
+  await toggle.press('Space');
+  assert.ok(await panel.isHidden());
+  assert.ok((await scene.boundingBox()).width > openWidth + 300);
+  await page.reload();
+  await page.locator('#connection[data-state=live]').waitFor();
+  assert.ok(await panel.isHidden());
+  assert.ok(await page.locator('#chat-unread').isHidden());
 
   await promisify(execFile)(python, ['collector/simulator.py', '--scenario', 'bond_lift', '--runs', '1',
     '--date', '2026-12-07', '--speed', '12', '--url', `${collector}/events`], { cwd: poc, timeout: 25_000 });
+  await page.locator('#chat-unread').waitFor();
+  await toggle.press('Enter');
+  assert.ok(await panel.isVisible() && await page.locator('#chat-unread').isHidden());
   const verdict = page.locator('.message[data-kind=verdict]');
   await verdict.getByText('이상 확인', { exact: true }).waitFor();
   assert.equal(await page.locator('#route-progress').textContent(), '7 / 7단계');
@@ -55,7 +69,12 @@ test('a complete bond_lift run fits the chat, seven stages, and verdict card', {
 
   for (const viewport of [{ width: 1440, height: 970 }, { width: 1920, height: 1080 }, { width: 390, height: 844 }]) {
     await page.setViewportSize(viewport);
-    if (viewport.width < 761) await page.locator('#sheet-toggle').click();
+    if (viewport.width < 761) {
+      await panel.waitFor({ state: 'hidden' });
+      const fullHeight = (await scene.boundingBox()).height;
+      await toggle.click();
+      assert.ok((await scene.boundingBox()).height < fullHeight - 200);
+    }
     await verdict.scrollIntoViewIfNeeded();
     const layout = await page.evaluate(() => {
       const scroll = document.querySelector('#chat-scroll');
@@ -92,4 +111,7 @@ test('a complete bond_lift run fits the chat, seven stages, and verdict card', {
   const reason = await verdict.locator('.full-reason').textContent();
   assert.equal(reason, await verdict.locator('.verdict-reason').textContent());
   assert.match(reason, /1\.104%[\s\S]*0\.8%/);
+  await page.locator('#chat-scroll').press('Escape');
+  assert.ok(await panel.isHidden());
+  assert.equal(await page.evaluate(() => document.activeElement.id), 'sheet-toggle');
 });

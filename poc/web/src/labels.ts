@@ -32,6 +32,7 @@ export interface MapOverlay {
 
 export interface MapLabel {
   text: string;
+  minPixelsPerUnit?: number;
   shortText?: string;
   display: string;
   status?: 'working' | 'waiting' | 'error';
@@ -295,7 +296,8 @@ export class MapLabels {
 
   draw(camera: OrthographicCamera) {
     const { ctx } = this;
-    const stations = this.stations.filter((label) => label.visible);
+    const scale = this.width / (camera.right - camera.left);
+    const stations = this.stations.filter(label => label.visible && scale >= (label.minPixelsPerUnit ?? 0));
     const lots = this.lots.filter((label) => label.visible);
     ctx.clearRect(0, 0, this.width, this.height);
     this.placedCount = 0;

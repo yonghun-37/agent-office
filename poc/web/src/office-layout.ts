@@ -4,6 +4,9 @@ import type { PropSpec } from './props/catalog';
 /** Floor coordinates in metres, ordered west, north, east, south. */
 export type Bounds = [number, number, number, number];
 
+export const officeFloor: Bounds = [-31.65, -13.95, 0, 15.13];
+export const originalFabFloor: Bounds = [0, -13.95, 20.24, 15.13];
+
 export interface OfficeLayout {
   rooms: Record<string, { label: string; bounds: Bounds; finish: 'carpet' | 'wood' | 'tile' }>;
   walls: { id: string; bounds: Bounds; kind: 'glass' | 'window' | 'low' }[];

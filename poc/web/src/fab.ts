@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { box } from './models';
 import { at, configureProp, line, moveLine, propPalette } from './office-props';
@@ -13,7 +14,7 @@ const green = '#2F9E5F';
 const red = '#D2392B';
 
 function enclosure(parent: THREE.Object3D, color: string, w: number, h: number, d: number, x: number, y: number, z: number) {
-  const shell = new THREE.Mesh(new RoundedBoxGeometry(w, h, d, 2, 0.09),
+  const shell = new THREE.Mesh(new RoundedBoxGeometry(w, h, d, 1, 0.09),
     new THREE.MeshStandardMaterial({ color, roughness: 0.46, metalness: 0.07 }));
   shell.position.set(x, y, z);
   parent.add(shell);
@@ -54,26 +55,49 @@ export function sign(parent: THREE.Object3D, width: number, height: number,
   return (value: string) => { if (current !== value) draw(value); };
 }
 
-// Each FOUP moves as a unit, so its fixed ribs and handles share one draw call.
+// Bake fixed pieces in the mount's local space. The mount can still move with its
+// FOUP or trolley. Screens, signal lamps and other live pieces are left separate.
+function batchHardware(group: THREE.Group, unlit = false, moving?: THREE.Mesh) {
+  const parts: THREE.BufferGeometry[] = [];
+  for (const part of [...group.children]) {
+    if (!(part instanceof THREE.Mesh) || part === moving) continue;
+    const paint = part.material;
+    if (unlit ? !(paint instanceof THREE.MeshBasicMaterial) : !(paint instanceof THREE.MeshStandardMaterial)) continue;
+    if (paint.map || paint.opacity < 1) continue;
+    part.updateMatrix();
+    const geometry = part.geometry.index ? part.geometry.toNonIndexed() : part.geometry;
+    geometry.applyMatrix4(part.matrix);
+    geometry.deleteAttribute('uv');
+    const count = geometry.getAttribute('position').count;
+    const colors = new Float32Array(count * 3);
+    for (let i = 0; i < count; i++) paint.color.toArray(colors, i * 3);
+    geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    parts.push(geometry);
+    part.removeFromParent();
+    if (geometry !== part.geometry) part.geometry.dispose();
+    paint.dispose();
+  }
+  if (!parts.length) return;
+  const material = unlit ? new THREE.MeshBasicMaterial({ vertexColors: true }) :
+    new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .64, metalness: .035 });
+  const combined = mergeGeometries(parts)!;
+  group.add(new THREE.Mesh(mergeVertices(combined), material));
+  combined.dispose();
+  for (const geometry of parts) geometry.dispose();
+}
+
 function carrierBody() {
   const body = new THREE.Group();
   enclosure(body, '#526c7f', 1.04, 0.82, 0.89, 0, 0.49, 0);
   enclosure(body, '#91b4c6', 1.10, 0.82, 0.25, 0, 0.49, 0.36);
-  const details = new THREE.InstancedMesh(new THREE.BoxGeometry(),
-    new THREE.MeshStandardMaterial({ roughness: 0.75 }), 13);
-  let index = 0;
-  function piece(color: string, w: number, h: number, d: number, x: number, y: number, z: number) {
-    details.setMatrixAt(index, new THREE.Matrix4().makeScale(w, h, d).setPosition(x, y, z));
-    details.setColorAt(index++, new THREE.Color(color));
-  }
-  piece(ink, 1.16, 0.105, 1.02, 0, 0.055, 0);
-  piece('#dae4e6', 0.47, 0.10, 0.38, 0, 0.96, 0);
+  box(body, ink, [1.16, 0.105, 1.02], [0, 0.055, 0]);
+  box(body, '#dae4e6', [0.47, 0.10, 0.38], [0, 0.96, 0]);
   for (const side of [-1, 1]) {
-    piece('#486571', 0.050, 0.54, 0.51, side * 0.54, 0.48, 0);
-    for (const y of [0.31, 0.45, 0.59]) piece('#aac4ce', 0.09, 0.046, 0.51, side * 0.55, y, 0);
+    box(body, '#486571', [0.050, 0.54, 0.51], [side * 0.54, 0.48, 0]);
+    for (const y of [0.31, 0.45, 0.59]) box(body, '#aac4ce', [0.09, 0.046, 0.51], [side * 0.55, y, 0]);
   }
-  for (const y of [0.32, 0.45, 0.58]) piece('#6b8592', 0.8, 0.036, 0.034, 0, y, 0.503);
-  body.add(details);
+  for (const y of [0.32, 0.45, 0.58]) box(body, '#6b8592', [0.8, 0.036, 0.034], [0, y, 0.503]);
+  batchHardware(body);
   body.userData.mobilePart = true;
   return body;
 }
@@ -91,6 +115,7 @@ export class DataFab {
   private rail: THREE.CurvePath<THREE.Vector3> | undefined;
   private selected?: string;
   private elapsed = 0;
+  private scanTime = 0;
   private state = '대기';
   private standby: string;
   private ohtLabel?: string;
@@ -115,6 +140,7 @@ export class DataFab {
     }
     box(shelf, '#bbc9cd', [span, 2.86, 0.09], [center, 1.6, -0.78]);
     configureProp(shelf, stocker.prop.params);
+    batchHardware(shelf);
     labels.add(stocker.prop.params?.label ?? stocker.label, shelf.localToWorld(new THREE.Vector3(0, 0.15, 1.40)));
     this.tableNames = stocker.slots.map((slot) => slot.table);
     const body = carrierBody();
@@ -156,16 +182,19 @@ export class DataFab {
     box(trolleyBody, '#325774', [1.32, 0.14, 0.91], [0, -0.20, 0]);
     box(trolleyBody, oht?.accent ?? '#f4c542', [0.30, 0.09, 0.045], [0.39, -0.18, 0.48]);
     configureProp(trolleyBody, oht);
+    batchHardware(trolleyBody);
     this.hook = line(scene, this.spine[0], this.spine[0], propPalette(oht).get(steel) ?? steel, 0.045);
     configureProp(rail, { colors: oht?.colors });
+    batchHardware(rail, true);
     this.hook.visible = false;
     this.payload = labels.add('', this.trolley.position, 0.72, 0.18);
     this.payload.color = '#2e6fd0';
     this.payload.visible = false;
 
-    const tool = at(scene, station.position ?? query_tool.position);
-    tool.rotation.y = station.yaw ?? 0;
-    const params = station.prop.params;
+    const consoleSpec = spec.instruments?.find(item => item.spot === station.spot);
+    const tool = at(scene, station.position ?? consoleSpec?.position ?? query_tool.position);
+    tool.rotation.y = station.yaw ?? consoleSpec?.yaw ?? 0;
+    const params = station.prop.params ?? consoleSpec?.prop.params;
     box(tool, '#91a2aa', [4.4, 0.20, 3.18], [-0.65, 0.12, -0.10]);
     enclosure(tool, porcelain, 4.02, 2.78, 2.25, -0.63, 1.58, -0.46);
     box(tool, '#728b9a', [3.95, 0.10, 2.22], [-0.63, 0.45, -0.46]);
@@ -173,6 +202,7 @@ export class DataFab {
     enclosure(tool, '#597a86', 1.56, 1.10, 0.13, -1.44, 1.75, 0.75);
     this.scan = box(tool, params?.accent ?? '#67f0b5', [1.53, 0.065, 0.15], [-1.44, 1.75, 0.80]);
     this.scan.visible = false;
+    this.scan.userData.mobilePart = true;
     enclosure(tool, ink, 1.37, 1.48, 0.14, 0.19, 1.45, 0.73);
     box(tool, '#aabac0', [1.62, 0.19, 1.23], [0, 0.80, 1.18]);
     box(tool, ink, [1.41, 0.07, 1.07], [0, 0.92, 1.20]);
@@ -191,6 +221,7 @@ export class DataFab {
       this.lights.push(lamp);
     }
     configureProp(tool, params);
+    batchHardware(tool, false, this.scan);
     this.dock = tool.localToWorld(new THREE.Vector3(0, 0.96, 1.20));
     labels.add(station.label, tool.localToWorld(new THREE.Vector3(-0.78, 0.12, 2.35)));
     this.signal('대기');
@@ -239,11 +270,15 @@ export class DataFab {
   }
 
   // Lift the selected physical pod out of its slot, carry it under the rail and lower it onto the load port.
-  update(active: boolean, table: string | undefined, event: {status: string; artifact?: Artifact | null} | undefined,
-    dt: number, reduced: boolean) {
+  update(active: boolean, table: string | undefined, event: {status: string; tool_kind?: string | null; artifact?: Artifact | null} | undefined,
+    dt: number, reduced: boolean, atConsole = active) {
+    if (!reduced) this.scanTime += dt * (atConsole ? 4.5 : .85);
+    this.scan.position.y = 1.75 + (reduced ? 0 : Math.sin(this.scanTime) * (atConsole ? .47 : .19));
+    this.scan.scale.x = atConsole ? 1 : .58;
     if (!active) {
       if (this.selected) this.reset();
-      this.signal('대기');
+      this.signal(atConsole ? '가동' : '대기');
+      this.scan.visible = true;
       this.screen(this.standby);
       return { moving: false, inAisle: false, state: this.state, table: '' };
     }
@@ -267,14 +302,13 @@ export class DataFab {
       slot.pod.position.copy(this.dock);
     } else if (slot.pod.parent === this.scene) slot.pod.position.copy(this.dock);
     const failed = event?.status === 'failed' || Boolean(event?.artifact?.error);
-    this.signal(failed ? '알람' : moving || event?.status === 'waiting' ? '대기' : '가동');
+    this.signal(failed ? '알람' : moving || !atConsole || event?.status === 'waiting' ? '대기' : '가동');
     this.payload.visible = moving;
     this.hook.visible = moving && extension >= 1;
     if (this.hook.visible) moveLine(this.hook, position, slot.pod.getWorldPosition(new THREE.Vector3()).add(new THREE.Vector3(0, 0.94, 0)));
-    this.scan.visible = this.state === '가동';
-    this.scan.position.y = 1.75 + (reduced ? 0 : Math.sin(this.elapsed * 3.9) * 0.47);
+    this.scan.visible = true;
     const m = event?.artifact?.metrics;
-    this.screen(failed ? 'SQL 오류' : m?.rows != null || m?.ms != null
+    this.screen(failed ? (event?.tool_kind === 'sql' ? 'SQL 오류' : '분석 오류') : m?.rows != null || m?.ms != null
       ? [m.rows != null ? `${m.rows}행` : '', m.ms != null ? `${m.ms} ms` : ''].filter(Boolean).join('  ')
       : moving ? '캐리어 수신 중' : this.state);
     return { moving, inAisle: moving && position.z > this.spine[0].z + 1.85 && lower === 0,

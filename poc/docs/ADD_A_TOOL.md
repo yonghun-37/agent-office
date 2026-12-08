@@ -82,7 +82,31 @@
 
 이름은 정확한 패턴을 먼저 검사하고, 이어서 `*` 와일드카드를 배열 순서대로 검사한다. 이름 비교에는 모델이 이벤트로 전송한 대소문자를 그대로 사용한다. 이름 규칙에 일치하지 않으면 표준 분류를 확인하고, 이어서 기존 이름 별칭을 확인한다. 조건에 맞는 스테이션이 없으면 `default_station`이 가리키는 자리에서 처리한다. 기본 설정은 리더의 **기타 도구**다. 대화에 실제 호출 이름이 보인다.
 
-팹 안에 새 스테이션을 만들려면 `zone`을 `cleanroom`으로, `requires_cleanroom`을 `true`로 지정하고 장비의 `position`과 담당자의 `spot`을 각각 `[x,y,z]` 좌표로 지정한다. 담당자는 공용 에어샤워와 `cleanroom.operator_path`를 통과한 다음 `spot`까지 이동한다. 공유 통로 끝에서 목적지까지의 경로에 설비가 없는지 확인한다.
+### 팹 장비를 이용하는 도구
+
+기존 설비를 새 MCP 도구에 연결할 때는 `stations`에 항목 하나를 추가한다. 아래 예제는 수집 시각을 대조하는 사내 도구를 검증 벤치로 보낸다. 재사용할 장비가 이미 등록되어 있으므로 모델을 다시 배치할 필요가 없다.
+
+```json
+{
+  "id": "warehouse-freshness",
+  "label": "수집 시각 대조",
+  "tool_kinds": [],
+  "tool_name_patterns": ["mcp:warehouse_check_freshness"],
+  "member": "steward",
+  "zone": "cleanroom",
+  "requires_cleanroom": true,
+  "prop": {"type": "existing"},
+  "spot": "fab-validation",
+  "fab_route": ["stocker", "validation", "terminal"]
+}
+```
+
+- `spot`은 주 설비 앞 작업자의 내비게이션 노드다. `fab_route`에는 `cleanroom.instruments[].id`를 방문 순서대로 넣는다. 한 경로에 주 설비를 포함해 1~4개를 지정할 수 있다. 생략하면 주 설비에서 작업한다.
+- 기본 설비 ID는 `stocker`(테이블 수령), `terminal`(SQL 조회), `histogram`(분포), `correlation`(상관), `timeseries`(시계열), `anomaly`(이상 탐지), `validation`(검증), `sampler`(샘플링), `visualization`(시각화)이다.
+- v1 수집기에서 SQL은 `tool_kind: "sql"`로 보낸다. 회사 고유 분류는 `tool_name`으로 매핑한다. 예를 들어 `validate_freshness`, `stat_distribution`, `detect_anomaly_spc`는 기본 매니페스트에서 각각 검증·통계·이상 탐지로 연결된다. 실제 MCP가 보내는 접두사까지 패턴에 포함한다.
+- 서로 다른 담당자는 공용 에어샤워와 통로를 차례로 사용하고 각 설비에서 동시에 작업한다. 같은 담당자에게 지정한 호출은 순서대로 처리한다. 빠른 호출과 누적 이벤트 재생에서는 경로가 짧아진다. 동작 줄이기를 켜면 주 설비에 배치한다.
+
+새 장비를 배치할 때는 `cleanroom.instruments`에 고유 `id`, `label`, `prop`, `position`, 작업 노드 `spot`을 넣고 필요하면 `yaw`를 지정한다. `office.navigation`에 작업 지점과 연결 간선을 추가한다. 작업 지점은 통과 동선에서 분리하고 장비 앞에 둔다. `instrument-<id>`의 장애물 경계로 장비의 바닥 면적을 지정한다. `?debug=layout`에서 내문 앞 `fab-entry`부터 접근 경로 전체를 확인할 수 있다. 기존 좌표형 팹 스테이션은 `cleanroom.operator_path`와 마지막 `spot: [x,y,z]`를 사용한다.
 
 ## 3. 실행해서 확인한다
 

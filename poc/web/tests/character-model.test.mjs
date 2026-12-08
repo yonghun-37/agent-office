@@ -88,5 +88,35 @@ test('authored performers share a bank, preserve pose across suit swaps and carr
     a.tick(.35);
     assert.ok(raised.angleTo(toe.quaternion) > .05, 'the seated foot still taps');
     assert.equal(a.object.getObjectByName('Hips').position.y, hipsY);
+    // The tip is measured in clipboard coordinates. Its paper faces +Z and the
+    // checklist is 22 cm wide, with the sheet surface at 0.017 m.
+    a.setState('take_notes');
+    await a.setProp('clipboard');
+    a.tick(.3);
+    assert.equal(a.object.userData.clip, 'take_notes');
+    for (const suit of [false, true]) {
+      const tip = () => {
+        const pen = a.object.getObjectByName('held-stylus');
+        const paper = a.object.getObjectByName('held-clipboard');
+        return paper.worldToLocal(pen.localToWorld(new THREE.Vector3(0,-.067,0)));
+      };
+      const before = tip();
+      a.setSuit(suit);
+      assert.ok(before.distanceTo(tip()) < .0001, 'page contact survives an outfit swap');
+      const stroke = [];
+      for (let i = 0; i < 32; i++) {
+        a.tick(.05);
+        stroke.push(tip());
+      }
+      for (const {x,y,z} of stroke) {
+        assert.ok(Math.abs(x) < .111 && y > -.025 && y < .28);
+        assert.ok(z > .008 && z < .049, 'tip stays over the sheet: ' + z);
+      }
+      assert.ok(Math.min(...stroke.map(p => p.z)) < .020, 'stylus meets the paper at each stroke');
+      const dx = stroke.slice(1).map((v,i) => v.x - stroke[i].x).filter(v => Math.abs(v) > .001);
+      assert.ok(dx.filter((v,i) => i && Math.sign(v) !== Math.sign(dx[i-1])).length >= 3, 'multiple writing strokes');
+    }
+    await a.setProp(null);
+    assert.equal(a.object.getObjectByName('held-stylus'), undefined);
   } finally { globalThis.fetch = fetch; }
 });

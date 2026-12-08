@@ -46,7 +46,7 @@ async function loadGltfTools() {
   return { loader: new GLTFLoader().setMeshoptDecoder(MeshoptDecoder), clone };
 }
 
-function loadModel(path: string) {
+export function loadModel(path: string) {
   let pending = models.get(path);
   if (!pending) {
     gltfTools ??= loadGltfTools();
@@ -78,6 +78,29 @@ interface Motion {
 }
 type Motions = Map<string, Motion>;
 const libraries = new WeakMap<GLTF, Motions>();
+
+// The carry pose already bends both elbows and keeps the palms level. Turn
+// those arms inward, then trace three short strokes on the left-hand board.
+const radians = THREE.MathUtils.degToRad;
+function noteTaking(carry: THREE.AnimationClip) {
+  const times = [0, .22, .36, .59, .75, 1.00, 1.17, 1.48];
+  const rightYaw = [49, 36, 45, 35, 43, 34, 39, 49];
+  const pitch = [-21, -20, -22, -20, -22, -20, -23, -21];
+  const tracks = carry.tracks.map(track => {
+    if (!['UpperArmL.quaternion','UpperArmR.quaternion','Head.quaternion'].includes(track.name)) return track.clone();
+    const rest = new THREE.Quaternion().fromArray(track.values);
+    const values = times.flatMap((_, i) => {
+      const left = track.name.startsWith('UpperArmL');
+      const head = track.name === 'Head.quaternion';
+      const tilt = head ? 13 : left ? 0 : pitch[i];
+      const turn = head ? 0 : left ? -40 : rightYaw[i];
+      return new THREE.Quaternion().setFromEuler(new THREE.Euler(radians(tilt), radians(turn), 0))
+        .multiply(rest).toArray();
+    });
+    return new THREE.QuaternionKeyframeTrack(track.name, times, values);
+  });
+  return new THREE.AnimationClip('take_notes', times.at(-1)!, tracks);
+}
 
 function animationLibrary(gltf: GLTF): Motions {
   const cached = libraries.get(gltf);
@@ -116,6 +139,8 @@ function animationLibrary(gltf: GLTF): Motions {
     }
     library.set(name, { clip: new THREE.AnimationClip(name, timing.clip.duration, tracks), loop: timing.loop });
   }
+  const carry = library.get('carry_box');
+  if (carry) library.set('take_notes', { clip: noteTaking(carry.clip), loop: true });
   compose('carry_walk', 'walk_fast', 'carry_box', 'walk_fast');
   for (const name of ['talk', 'talk_listen', 'nod_yes', 'shake_no', 'error_shock', 'facepalm', 'sad', 'wait_tap_foot', 'wave', 'cheer', 'present']) {
     compose('seated:' + name, 'sit_idle', name, name);
@@ -124,7 +149,7 @@ function animationLibrary(gltf: GLTF): Motions {
   return library;
 }
 
-export type CharacterProp = 'coffee-cup' | 'tablet' | 'laptop' | 'foup';
+export type CharacterProp = 'coffee-cup' | 'clipboard' | 'tablet' | 'laptop' | 'foup';
 interface Outfit {
   model: THREE.Object3D;
   clips: Motions;
@@ -152,6 +177,7 @@ export class TeamCharacter {
   private tint?: string;
   private tintMaterials: THREE.MeshStandardMaterial[] = [];
   private otherHand = new THREE.Vector3();
+  private stylus?: THREE.Mesh;
 
   constructor(characters: Record<string, CharacterSpec>, member: TeamMember) {
     const defaults = characters.default;
@@ -285,14 +311,30 @@ export class TeamCharacter {
   }
 
   private mountProp() {
+    this.stylus?.removeFromParent();
     for (const p of this.props.values()) p.removeFromParent();
     this.object.userData.prop = null;
     const p = this.prop && this.props.get(this.prop);
     if (!p || !this.current) return;
     const parent = this.prop === 'foup' || this.prop === 'laptop' ? this.current.model :
-      this.prop === 'tablet' ? this.current.left : this.current.right;
+      this.prop === 'tablet' || this.prop === 'clipboard' ? this.current.left : this.current.right;
     if (!parent) return;
     parent.add(p);
+    if (this.prop === 'clipboard' && this.current.right) {
+      // Compensate the supporting arm's inward turn and tip the paper up
+      // toward the eyes. The grip is on the right edge of the page.
+      p.quaternion.setFromAxisAngle(new THREE.Vector3(0,1,0), radians(40)).multiply(
+        new THREE.Quaternion().setFromEuler(new THREE.Euler(radians(70), Math.PI, 0)));
+      p.position.set(-.025, 0, .005);
+      if (!this.stylus) {
+        const profile = [[0,-.067],[.011,-.039],[.013,.158],[.008,.166],[0,.166]];
+        this.stylus = new THREE.Mesh(new THREE.LatheGeometry(profile.map(([r,y]) => new THREE.Vector2(r,y)), 8),
+          material('#344e60'));
+        this.stylus.name = 'held-stylus';
+        this.stylus.quaternion.setFromUnitVectors(new THREE.Vector3(0,1,0), new THREE.Vector3(-.58,.78,.23).normalize());
+      }
+      this.current.right.add(this.stylus);
+    }
     this.object.userData.prop = this.prop;
     this.placeProp();
   }
