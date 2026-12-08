@@ -151,6 +151,34 @@ class CollectorTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(closed["stage"], 3)
         self.assertEqual(closed["artifact"]["metrics"]["rows"], 0)
 
+    def test_optional_opencode_metadata_and_legacy_shape(self):
+        step = dict(step_id="call-a", step_type="tool", parent_step_id="task-b", agent_id="opencode")
+        meta = dict(mcp_server="plant_floor_sql", subagent_type="explore",
+                    todo_progress={"total": 2, "completed": 1, "titles": ["자료 확인"]})
+        self.store.append(event("unrelated", run_id="unrelated"))
+        first = self.store.append(event("first", **step, **meta))
+        last = self.store.append(event("last", **step, status="succeeded"))
+        for name, value in meta.items():
+            self.assertEqual(first[name], value)
+            self.assertEqual(last[name], value)
+        self.assertEqual(last["parent_step_id"], "task-b")
+        self.assertEqual(last["first_seq"], first["seq"])
+        self.assertEqual(first["first_index"], 2)
+        self.assertEqual(last["first_index"], first["first_index"])
+        legacy = self.store.append(event("v1", run_id="other", step_type="tool"))
+        self.assertNotIn("first_seq", legacy)
+        self.assertFalse(meta.keys() & legacy.keys())
+
+    def test_todo_metadata_rejects_invalid_counts_and_unbounded_text(self):
+        for progress in [
+            {"total": 1, "completed": 2}, {"total": True, "completed": 0},
+            {"total": 1, "completed": -1}, {"total": 1, "completed": 0, "titles": ["a" * 81]},
+            {"total": 12, "completed": 0, "titles": ["a"] * 7},
+            {"total": 2, "completed": 1, "private": "not allowed"},
+        ]:
+            with self.subTest(progress=progress), self.assertRaises(ValidationError):
+                event("todo", todo_progress=progress)
+
     def test_analysis_fields_validate_nested_metadata_and_utf8_size(self):
         self.assertEqual(event("event", stage=8, artifact={"kind": "verdict", "title": "데이터 이상"}).stage, 8)
         self.assertEqual(event("long-title", artifact={

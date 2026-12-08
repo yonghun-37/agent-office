@@ -1,9 +1,9 @@
-import { isToolCall, memberRouter, nameRouter } from './team.ts';
+import { isDelegation, isToolCall, memberRouter, nameRouter } from './team.ts';
 import { tableFor } from './data-tables.ts';
 import type { Assignment } from './team.ts';
 import type { Lot, Manifest, Role, Routing, Snapshot, Status, StepEvent, ToolKind } from './types';
 
-type StateConfig = Routing & Pick<Partial<Manifest>, 'roles' | 'team' | 'cleanroom' | 'stations' | 'default_station'>;
+type StateConfig = Routing & Pick<Partial<Manifest>, 'office' | 'mcp_servers' | 'subagents' | 'spare_members' | 'roles' | 'team' | 'cleanroom' | 'stations' | 'default_station'>;
 
 const terminal = new Set<Status>(['succeeded', 'failed', 'cancelled']);
 export const stageLabels = ['질문 해석', '데이터 탐색', '조회', '맥락 확인', '구조 연결', '판정', '보고'];
@@ -79,6 +79,11 @@ function storeStep(run: Run, event: StepEvent) {
     ...event,
     tool_name: event.tool_name ?? previous.tool_name,
     tool_kind: event.tool_kind ?? previous.tool_kind,
+    first_seq: event.first_seq ?? previous.first_seq,
+    first_index: event.first_index ?? previous.first_index,
+    mcp_server: event.mcp_server ?? previous.mcp_server,
+    subagent_type: event.subagent_type ?? previous.subagent_type,
+    parent_step_id: event.parent_step_id ?? previous.parent_step_id,
     artifact: event.artifact ?? previous.artifact,
     stage: event.stage ?? previous.stage,
     label: event.label ?? previous.label,
@@ -136,6 +141,7 @@ export class OfficeState {
       }
       this.runs.set(source.run_id, run);
     }
+    this.indexCast();
     this.recent = snapshot.recent.slice(-16);
   }
 
@@ -149,8 +155,13 @@ export class OfficeState {
       run.parallelTools = open > 0 && (run.parallelTools || open > 1);
     }
     this.runs.set(event.run_id, run);
+    if (event.agent_id === 'opencode' && isToolCall(event)) this.indexCast();
     this.recent = [...this.recent.slice(-15), event];
     return true;
+  }
+
+  private indexCast() {
+    this.team.indexRuns([...this.runs.values()].map(run => run.steps.values()));
   }
 
   route(event: StepEvent): string {
@@ -254,9 +265,16 @@ export class OfficeState {
       const member = this.team.resolve(step);
       const destination = this.route(step);
       const station = this.team.stationFor(step);
+      const parentTask = this.team.parentTask(step);
+      const atOwnDesk = isDelegation(step) || !station?.requires_cleanroom &&
+        (parentTask && !step.mcp_server || step.agent_id === 'opencode' && station?.id === this.routing.default_station);
       const zone = !station && member.id === this.team.leader.id && destination !== 'terminal' ? 'command' : destination;
       return {
         id: first.step_id, member, zone, station, event: step, result: step, status,
+        parentTask,
+        delegator: isDelegation(step) ? this.team.delegator(step) : undefined,
+        workSpot: atOwnDesk ? member.home ?? 'home-' + member.id : undefined,
+        motions: this.team.serverFor(step)?.motions,
         title: first.label ?? first.artifact?.title ?? first.tool_name ?? '도구 실행',
       };
     });

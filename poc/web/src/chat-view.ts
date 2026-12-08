@@ -1,4 +1,4 @@
-import { artifactMetrics } from './chat';
+import { artifactMetrics, lotLabel } from './chat';
 import type { ChatMessage, Typing } from './chat';
 import type { StepEvent, TeamMember } from './types';
 
@@ -15,7 +15,7 @@ export const timeFormat = new Intl.DateTimeFormat('ko-KR', { hour: '2-digit', mi
 const chatTime = new Intl.DateTimeFormat('ko-KR', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
 const actionNames: Record<ChatMessage['kind'], string> = {
   context: '질문 기록', question: '질문', assignment: '업무 요청', work: '진행', reply: '결과 공유', error: '실패',
-  cancelled: '취소', waiting: '대기', reasoning: '검토', report: '보고', verdict: '최종 판정',
+  cancelled: '취소', waiting: '대기', reasoning: '검토', report: '보고', verdict: '최종 판정', acknowledgment: '보고 확인',
 };
 
 function artifactDetail(event: StepEvent) {
@@ -124,16 +124,16 @@ export class ChatView {
     row.dataset.run = msg.event.run_id;
     row.dataset.event = msg.event.event_id;
     const member = this.members.get(msg.memberId);
-    row.style.setProperty('--member', member?.color ?? '#596a80');
+    row.style.setProperty('--member', msg.color ?? member?.color ?? '#596a80');
     const meta = node('header', undefined, 'message-meta');
     meta.append(node('strong', msg.speaker));
     if (msg.kind === 'question' || msg.kind === 'context') {
-      const run = node('span', msg.event.run_id, 'run-tag');
-      run.title = msg.event.run_id;
+      const run = node('span', lotLabel(msg.event.run_id), 'run-tag');
+      run.title = lotLabel(msg.event.run_id);
       meta.append(run);
     } else if (question) {
       const thread = node('button', threadLabel, 'thread-link');
-      thread.title = question.text + ' · ' + msg.event.run_id;
+      thread.title = question.text + ' · ' + lotLabel(msg.event.run_id);
       thread.setAttribute('aria-label', '질문으로 이동. ' + thread.title);
       thread.addEventListener('click', () => this.jump(question.id));
       meta.append(thread);
@@ -153,6 +153,7 @@ export class ChatView {
       });
     } else bubble.tabIndex = -1;
     const text = node('span', msg.text, 'message-text');
+    if (msg.event.agent_id === 'opencode' && msg.event.tool_name) text.title = msg.event.tool_name;
     if (msg.kind === 'verdict' || msg.kind === 'error' || msg.kind === 'cancelled') bubble.append(node('small', actionNames[msg.kind], 'outcome'));
     bubble.append(text);
     if (msg.reason) {
@@ -161,11 +162,12 @@ export class ChatView {
       bubble.append(reason);
     }
     wrap.append(meta);
-    if (reference && (msg.kind === 'reply' || msg.kind === 'error')) {
-      const link = node('button', '↳ 요청', 'reply-link');
+    if (reference && (msg.kind === 'reply' || msg.kind === 'error' || msg.kind === 'acknowledgment')) {
+      const isReport = reference.kind === 'reply';
+      const link = node('button', isReport ? '↳ 보고' : '↳ 요청', 'reply-link');
       link.title = reference.text;
       link.type = 'button';
-      link.setAttribute('aria-label', '업무 요청으로 이동. ' + reference.text);
+      link.setAttribute('aria-label', (isReport ? '보고로 이동. ' : '업무 요청으로 이동. ') + reference.text);
       link.addEventListener('click', () => this.jump(reference.id));
       meta.append(link);
     }
@@ -212,9 +214,9 @@ export class ChatView {
       const question = msg.questionId ? lookup.get(msg.questionId) : undefined;
       let threadLabel = question && shortQuestion(question);
       if (threadLabel && (questionNames.get(threadLabel) ?? 0) > 1) {
-        threadLabel = msg.event.run_id + ' · ' + threadLabel;
+        threadLabel = lotLabel(msg.event.run_id) + ' · ' + threadLabel;
       }
-      const signature = JSON.stringify([msg.questionId, threadLabel, msg.text, msg.reason, msg.evidence?.map(e => e.event_id), reference?.id, msg.memberId]);
+      const signature = JSON.stringify([msg.questionId, threadLabel, msg.text, msg.reason, msg.evidence?.map(e => e.event_id), reference?.id, msg.memberId, msg.speaker, msg.color]);
       let item = this.rows.get(msg.id);
       if (!item || item.signature !== signature) {
         const row = this.createRow(msg, reference, question, threadLabel);

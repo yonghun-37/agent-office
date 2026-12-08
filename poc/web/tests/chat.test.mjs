@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
-import { ChatHistory, conversation } from '../src/chat.ts';
+import { OfficeState } from '../src/state.ts';
+import { ChatHistory, conversation, lotLabel } from '../src/chat.ts';
 import { memberRouter } from '../src/team.ts';
 
-const team = memberRouter(JSON.parse(readFileSync(new URL('../public/manifest.json', import.meta.url))));
+const manifest = JSON.parse(readFileSync(new URL('../public/manifest.json', import.meta.url)));
+const team = memberRouter(manifest);
 const event = (seq, step_type, status, extra = {}) => ({
   event_id: 'event-' + seq, run_id: 'LOT-A', session_id: 'session', seq, step_id: step_type,
   agent_id: 'agent', step_type, status, occurred_at: new Date(1000 * seq).toISOString(), ...extra,
@@ -164,4 +166,151 @@ test('leader review and report templates use complete sentences and only supplie
     variants.add(rows[0].text);
   }
   assert.ok(variants.size >= 2);
+});
+
+const ocEvent = (seq, type, status, extra = {}) => event(seq, type, status, {
+  agent_id: 'opencode', parent_step_id: type === 'turn' ? null : 'turn', ...extra,
+});
+const ocMessages = (events) => {
+  const state = new OfficeState(manifest);
+  for (const entry of events) state.apply(entry);
+  return conversation(events, state.team).messages;
+};
+const ocOpen = ocEvent(1, 'turn', 'started', { label: '사용자 질문 분석' });
+
+test('opencode wraps up once and gives glob its real purpose without treating metadata as findings', () => {
+  const call = { tool_name: 'glob', label: 'glob', tool_kind: 'catalog' };
+  const rows = ocMessages([ocOpen, ocEvent(2, 'thinking', 'running', { stage: 1 }),
+    ocEvent(3, 'tool', 'started', call), ocEvent(4, 'tool', 'succeeded', { ...call, summary: '결과 텍스트 38자' }),
+    ocEvent(5, 'thinking', 'succeeded', { stage: 1 }), ocEvent(6, 'thinking', 'succeeded', { stage: 6 }),
+    ocEvent(7, 'answer', 'started'), ocEvent(8, 'answer', 'succeeded'), ocEvent(9, 'turn', 'succeeded')]);
+  assert.match(rows.find(m => m.kind === 'assignment').text, /파일 목록/);
+  assert.match(rows.find(m => m.kind === 'reply').text, /파일 목록/);
+  assert.equal(rows.filter(m => ['reasoning', 'report'].includes(m.kind) && m.event.seq > 4).length, 1);
+  assert.match(rows.at(-1).text, /답변/);
+  assert.doesNotMatch(rows.map(m => m.text).join(' '), /glob|38자|근거|판정/);
+});
+
+test('opencode todo reports observed counts including zero and optional titles only on successful updates', () => {
+  const todo = { tool_name: 'todowrite', tool_kind: 'catalog', label: 'todowrite',
+    todo_progress: { total: 3, completed: 2, titles: ['폴더 구조 조사'] } };
+  const rows = ocMessages([ocOpen, ocEvent(2, 'tool', 'started', todo), ocEvent(3, 'tool', 'succeeded', todo),
+    ocEvent(4, 'tool', 'failed', { ...todo, step_id: 'next' }),
+    ocEvent(5, 'tool', 'succeeded', { ...todo, step_id: 'zero', todo_progress: { total: 3, completed: 0 } })]);
+  assert.ok(!rows.some(m => m.event.seq === 2 && ['assignment', 'work'].includes(m.kind)));
+  const replies = rows.filter(m => m.kind === 'reply');
+  assert.match(replies[0].text, /3개 중 2개/);
+  assert.match(replies[0].text, /폴더 구조 조사/);
+  assert.match(replies[1].text, /할 일 3개.+아직.+없어요/);
+  assert.doesNotMatch(rows.find(m => m.kind === 'error').text, /마쳤|끝냈|3개 중 2개/);
+});
+
+test('opencode task conversation links a named delegation, child work, member report and leader reply', () => {
+  const task = { tool_name: 'task', tool_kind: 'structure', subagent_type: 'explore', label: '문서 목차 조사', step_id: 'task-one' };
+  const child = { tool_name: 'read', tool_kind: 'rag', label: 'Read guide.md', parent_step_id: 'task-one', step_id: 'child-read' };
+  const rows = ocMessages([ocOpen, ocEvent(2, 'tool', 'started', task),
+    ocEvent(3, 'tool', 'started', child), ocEvent(4, 'tool', 'succeeded', child), ocEvent(5, 'tool', 'succeeded', task)]);
+  const asks = rows.filter(m => m.kind === 'assignment');
+  assert.equal(asks.length, 1);
+  assert.match(asks[0].text, /문서 목차 조사/);
+  const childRows = rows.filter(m => m.event.step_id === 'child-read');
+  assert.ok(childRows.some(m => /guide\.md/.test(m.text)));
+  const [report, ack] = rows.filter(m => m.event.seq === 5);
+  assert.equal(report.memberId, childRows[0].memberId);
+  assert.notEqual(report.memberId, 'leader');
+  assert.equal(report.replyTo, asks[0].id);
+  assert.equal(ack.memberId, 'leader');
+  assert.equal(ack.replyTo, report.id);
+  assert.doesNotMatch(report.text, /파일 \d+개|판정/);
+});
+
+test('MCP messages name the server, use a public tool title and keep output sizes out of dialogue', () => {
+  const call = { tool_name: 'catalog_ops_catalog_search', tool_kind: 'catalog', mcp_server: 'catalog_ops',
+    label: 'Find process catalog' };
+  const rows = ocMessages([ocOpen, ocEvent(2, 'tool', 'started', call),
+    ocEvent(3, 'tool', 'succeeded', { ...call, summary: '결과 텍스트 34자' })]);
+  const text = rows.map(m => m.text).join(' ');
+  assert.match(text, /catalog_ops/);
+  assert.match(text, /Find process catalog/);
+  assert.doesNotMatch(text, /catalog_ops_catalog_search|결과 텍스트|34자/);
+});
+
+test('only the display label abbreviates a hashed opencode LOT', () => {
+  const run = 'opencode-' + '19f07ab9c3150d8e'.repeat(4);
+  assert.equal(lotLabel(run), 'LOT-19f07ab9');
+  assert.equal(lotLabel('LOT-company-a'), 'LOT-company-a');
+  const [row] = ocMessages([{ ...ocOpen, run_id: run }]);
+  assert.equal(row.event.run_id, run);
+  assert.ok(row.id.includes(run));
+});
+
+test('lookup dialogue uses the MCP service and operation even when a different specialty shares its station', () => {
+  for (const [server, tool, positive, misleading] of [
+    ['team_jira', 'search_issues', /이슈/, /카탈로그/],
+    ['spc_line', 'query_metrics', /지표|공정/, /구조 정보/],
+    ['grafana', 'query_metrics', /지표/, /용어/],
+  ]) {
+    const entry = { mcp_server: server, tool_name: server + '_' + tool, tool_kind: 'catalog' };
+    const text = ocMessages([ocOpen, ocEvent(2, 'tool', 'started', entry), ocEvent(3, 'tool', 'succeeded', entry)])
+      .map(m => m.text).join(' ');
+    assert.match(text, positive);
+    assert.doesNotMatch(text, misleading);
+  }
+});
+
+test('delegation labels ending in 확인 read as a title, without asking the member to confirm twice', () => {
+  const entry = { tool_name: 'task', subagent_type: 'explore', label: 'LOT 안내 확인' };
+  const text = ocMessages([ocOpen, ocEvent(2, 'tool', 'started', entry), ocEvent(3, 'tool', 'succeeded', entry)])
+    .map(m => m.text).join(' ');
+  assert.match(text, /LOT 안내 확인/);
+  assert.doesNotMatch(text, /확인’ 확인/);
+});
+
+test('read titles use the filename in chat and only the reporting subagent’s successful reads', () => {
+  const task = { step_id: 'check', tool_name: 'task', subagent_type: 'explore', label: 'LOT 안내 확인' };
+  const child = { parent_step_id: 'check', step_id: 'child', tool_name: 'read', label: 'read', tool_kind: 'rag' };
+  const other = { parent_step_id: 'turn', step_id: 'outside', tool_name: 'read', label: 'other/guide/secret.md' };
+  const rows = ocMessages([ocOpen, ocEvent(2, 'tool', 'started', task), ocEvent(3, 'tool', 'started', child),
+    ocEvent(4, 'tool', 'succeeded', { ...child, label: 'tmp/ad-office-check/project/lot-guide.md' }),
+    ocEvent(5, 'tool', 'succeeded', other), ocEvent(6, 'tool', 'succeeded', task)]);
+  const receipt = rows.find(m => m.event.seq === 4);
+  assert.match(receipt.text, /lot-guide\.md/);
+  assert.doesNotMatch(receipt.text, /ad-office-check/);
+  const report = rows.find(m => m.event.seq === 6 && m.kind === 'reply');
+  assert.match(report.text, /lot-guide\.md/);
+  assert.doesNotMatch(report.text, /secret\.md|ad-office-check/);
+});
+
+test('completed checklist reports all done and keeps multiple supplied item names', () => {
+  const entry = { tool_name: 'todowrite', todo_progress: { completed: 2, total: 2, titles: ['LOT 확인', '장비 확인'] } };
+  const reply = ocMessages([ocOpen, ocEvent(2, 'tool', 'succeeded', entry)]).at(-1);
+  assert.match(reply.text, /2개.+모두/);
+  assert.match(reply.text, /LOT 확인/);
+  assert.match(reply.text, /장비 확인/);
+});
+
+test('catalog search and warehouse queries announce distinct work even with a generic MCP tool name', () => {
+  const events = [ocOpen];
+  for (const [server, tool] of [['plant_catalog', 'search'], ['plant_clickhouse', 'clickhouse_query']]) {
+    events.push(ocEvent(events.length + 1, 'tool', 'started', {
+      step_id: server, mcp_server: server, tool_name: server + '_' + tool,
+    }));
+  }
+  const rows = ocMessages(events);
+  const work = rows.filter(row => row.kind === 'work');
+  assert.match(work[0].text, /plant_catalog.+카탈로그|plant_catalog.+항목.*찾/);
+  assert.match(work[1].text, /plant_clickhouse.+데이터.+조회/);
+  assert.equal(rows.filter(row => row.kind === 'assignment').length, 0);
+});
+
+
+test('subagent reports count completed read operations even with labels disabled', () => {
+  const task = { tool_name: 'task', step_id: 'delegate', subagent_type: 'explore' };
+  const read = { tool_name: 'read', label: 'read', parent_step_id: 'delegate' };
+  const rows = ocMessages([ocOpen, ocEvent(2, 'tool', 'started', task),
+    ocEvent(3, 'tool', 'succeeded', {...read, step_id: 'a'}),
+    ocEvent(4, 'tool', 'failed', {...read, step_id: 'b'}),
+    ocEvent(5, 'tool', 'succeeded', {...read, step_id: 'c'}),
+    ocEvent(6, 'tool', 'succeeded', task)]);
+  assert.match(rows.find(m => m.event.seq === 6 && m.kind === 'reply').text, /파일 읽기 2회/);
 });

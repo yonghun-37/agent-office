@@ -1,5 +1,5 @@
 import './style.css';
-import { ChatHistory, conversation } from './chat';
+import { ChatHistory, conversation, lotLabel } from './chat';
 import type { ChatMessage } from './chat';
 import { ChatView, element, node, timeFormat } from './chat-view';
 import { PlaybackDirector } from './playback';
@@ -73,7 +73,7 @@ function showEvents(events: StepEvent[]) {
       const title = node('summary');
       const time = node('time', timeFormat.format(new Date(event.occurred_at)));
       time.dateTime = event.occurred_at;
-      title.append(time, node('span', event.step_type + ' / ' + event.status), node('strong', event.label ?? event.tool_name ?? event.run_id));
+      title.append(time, node('span', event.step_type + ' / ' + event.status), node('strong', event.label ?? event.tool_name ?? lotLabel(event.run_id)));
       detail.append(title, node('pre', JSON.stringify(event, null, 2)));
       row.append(detail);
     }
@@ -104,7 +104,9 @@ async function start() {
   let selectedRun: string | undefined;
   let displayedRun: string | undefined;
   let room: Cleanroom | undefined;
-  element('member-count').textContent = '분석팀 ' + memberIds.size + '명';
+  const regulars = state.team.members.filter(member => !member.home).map(member => member.id);
+  const memberCount = element('member-count');
+  memberCount.textContent = '분석팀 ' + regulars.length + '명';
   try {
     room = new Cleanroom(viewport, manifest);
     connectCamera(room, () => {
@@ -128,6 +130,8 @@ async function start() {
     if (snapshot || displayedRun !== run || (live && live.run_id === run)) {
       room?.update(lot, tasks, state.leaderStep(run), live, state.staleTables(run), state.verdict(run));
     }
+    const count = room?.memberCount ?? new Set([...regulars, ...tasks.map(task => task.member.id)]).size;
+    memberCount.textContent = '분석팀 ' + count + '명';
     displayedRun = run;
     const speech = new Map<string, string>();
     const inRun = model.messages.filter(msg => msg.event.run_id === run);
@@ -144,7 +148,7 @@ async function start() {
       lot?.agentId === 'agent_office_anomaly_analyst' ? 'Open WebUI' : '';
     source.hidden = !source.textContent;
     element('lot-caption').textContent = !lot ? '질문을 기다리고 있습니다.' :
-      (run + ' · ' + (lot.active ? '조사 중' : lot.complete ? '보고 완료' : '조사 종료'));
+      (lotLabel(lot.runId) + ' · ' + (lot.active ? '조사 중' : lot.complete ? '보고 완료' : '조사 종료'));
     showRoute(state, lot, tasks);
   }
   function render(live?: StepEvent, snapshot = false) {

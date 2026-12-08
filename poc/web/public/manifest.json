@@ -407,6 +407,27 @@
       }
     ]
   },
+  "spare_members": [
+    {"id": "spc", "label": "공정 분석가", "badge": "공정", "color": "#248288", "home": "west-bench", "lounge": "lounge-leader"},
+    {"id": "equipment", "label": "설비 엔지니어", "badge": "설비", "color": "#A65743", "home": "east-front", "lounge": "lounge-aisle"},
+    {"id": "qa", "label": "품질 담당자", "badge": "품질", "color": "#965C81", "home": "east-bench", "lounge": "lounge-query"},
+    {"id": "junior", "label": "탐색 담당자", "badge": "탐색", "color": "#4D8065", "home": "west-front", "lounge": "lounge-near"},
+    {"id": "senior", "label": "선임 분석가", "badge": "분석", "color": "#845892", "home": "west-rear", "lounge": "lounge-far"},
+    {"id": "infra", "label": "인프라 엔지니어", "badge": "인프라", "color": "#4B729F", "home": "east-rear", "lounge": "lounge-structure"},
+    {"id": "generic", "label": "지원 담당자", "badge": "지원", "color": "#686C85", "home": "east-leader", "lounge": "lounge-door"}
+  ],
+  "mcp_servers": [
+    {"id": "sql", "match": ["*clickhouse*", "*sql*"], "member": "query", "station": "terminal", "motions": {"working": "typing_fast", "success": "nod_yes", "error": "error_shock"}},
+    {"id": "catalog", "match": ["*catalog*", "*metadata*"], "member": "steward", "station": "catalog", "motions": {"working": "read_screen", "success": "nod_yes", "error": "shake_no"}},
+    {"id": "docs", "match": ["*doc*", "*confluence*", "*search*"], "member": "research", "station": "library", "motions": {"working": "read_screen", "success": "nod_yes", "error": "sad"}},
+    {"id": "issue", "match": ["*jira*", "*issue*"], "member": "qa", "station": "catalog", "motions": {"working": "mouse_click", "success": "nod_yes", "error": "facepalm"}},
+    {"id": "process", "match": ["mes", "mes_*", "*_mes", "*spc*"], "member": "spc", "station": "structure", "motions": {"working": "point", "success": "cheer", "error": "error_shock"}},
+    {"id": "monitor", "match": ["*grafana*", "*metrics*"], "member": "infra", "station": "glossary", "motions": {"working": "read_screen", "success": "nod_yes", "error": "shake_no"}}
+  ],
+  "subagents": [
+    {"match": "explore", "member": "junior"},
+    {"match": "general", "member": "senior"}
+  ],
   "default_station": "other",
   "stations": [
     {

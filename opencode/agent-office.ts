@@ -19,6 +19,11 @@ const flag = (value?: string) => /^(1|true|on|yes)$/i.test(value?.trim() ?? '')
 const hash = (...ids: string[]) => createHash('sha256').update(JSON.stringify(ids)).digest('hex')
 const isRecord = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value)
 
+function displayText(value: string, limit: number) {
+  const clean = value.slice(0, 2048).replace(/[\p{Cc}\p{Cf}]/gu, ' ').replace(/\s+/g, ' ').trim()
+  return Array.from(clean).slice(0, limit).join('')
+}
+
 function glob(pattern: string) {
   // Filter valves use shell globs including ?, [abc] and [!abc].
   return '^' + (pattern.match(/\[(?:!|\^)?\]?[^\]]*\]|\*|\?|[\s\S]/g) ?? []).map(token => {
@@ -40,45 +45,78 @@ function parseRules(value?: string) {
         const p = rule.pattern
         rules.push({ test: new RegExp(p.startsWith('re:') ? p.slice(3) : glob(p), 'i'),
           kind: Object.hasOwn(categories, rule.tool_kind) ? rule.tool_kind : undefined,
-          label: String(rule.label || '').trim().slice(0, 120) })
+          label: displayText(String(rule.label || ''), 80) })
       } catch { /* An invalid expression doesn't hide later rules. */ }
     }
   } catch { /* Use built-ins when a valve is malformed. */ }
   return rules
 }
 
-const sqlKeyword = /\b(select|insert|update|delete|create|alter|drop|with|show|describe|grant|attach)\b/i
-function redact(text: string, limit: number) {
-  return text.slice(0, 2048)
-    .replace(/(\w+:\/\/)[^\s/@]+:[^\s/@]+@/gi, '$1[redacted]@')
-    .replace(/\b(?:Bearer\s+\S+|Basic\s+\S+|sk-[\w-]+|gh[pousr]_[\w]+|eyJ[\w-]+\.[\w-]+\.[\w-]+)/gi, '[redacted]')
-    .replace(/((?:authorization|api[-_]?key|token|secret(?:[-_]access[-_]key)?|password|passwd|cookie)["']?\s*[:=]\s*)[\s\S]*/i, '$1[redacted]')
-    .replace(/\s+/g, ' ').trim().slice(0, limit)
+// Only short descriptions from task/todowrite, or verified built-in path titles,
+// can reach label fields. Arbitrary tool result titles may contain entire outputs.
+function publicLabel(value: unknown, privateLabels?: Set<string>) {
+  if (typeof value !== 'string') return
+  const clean = displayText(value, 2048)
+  // Discard labels containing code, command lines, query text, or credentials.
+  if (!clean || /[`$|;&<>{}=\\]|:\/\/|\b(?:Bearer|Basic|sk-|gh[pousr]_|eyJ[\w-]+\.)/i.test(clean) ||
+    /\b(?:select|insert\s+into|delete\s+from|update\s+\S+\s+set|(?:create|drop|alter|truncate)\s+(?:table|view|database)|with\s+\w+\s+as|show\s+(?:tables|databases|columns|create|grants)|describe\s+\S+|grant\s+\S+\s+on)\b/i.test(clean) ||
+    /\b(?:bash|sh|sudo|cat|curl|wget|echo|rm|chmod|python\d*|node|npm|git|ls|grep|sed|awk)\s+\S+/i.test(clean) ||
+    /\b(?:api[-_]?key|token|secret|password|passwd|authorization|cookie)\s*:/i.test(clean)) return
+  const label = Array.from(clean).slice(0, 80).join('')
+  return privateLabels?.has(hash(label)) ? undefined : label
 }
 
-function publicArtifact(kind: Kind | undefined, label: string, args: unknown, includeSql: boolean) {
-  const artifact: { kind: string; title: string; items?: string[]; sql?: string } = { kind: kind ?? 'tool', title: label.slice(0, 100) }
+function fileTitle(tool: string, args: unknown, title: unknown, privateLabels: Set<string>) {
+  if (!isRecord(args) || typeof title !== 'string') return
+  const path = tool === 'glob' ? args.path : ['read', 'edit', 'write'].includes(tool) ? args.filePath : undefined
+  const prefix = tool + ' '
+  const name = title.toLowerCase().startsWith(prefix) ? title.slice(prefix.length) : title
+  if (typeof path !== 'string' || !/^[\p{L}\p{N}_.-]+(?:\/[\p{L}\p{N}_.-]+)*$/u.test(name) ||
+      name.split('/').some(part => part === '..') || !(path === name || path.endsWith('/' + name))) return
+  return publicLabel(name, privateLabels)
+}
+
+function todoProgress(args: unknown, shareLabels: boolean, privateLabels: Set<string>) {
+  if (!isRecord(args) || !Array.isArray(args.todos)) return
+  const todos = args.todos.filter(isRecord)
+  const titles = shareLabels ? todos.slice(0, 6).map(item => publicLabel(item.content, privateLabels)).filter((s): s is string => !!s) : []
+  return { total: todos.length, completed: todos.filter(item => item.status === 'completed').length,
+    ...(titles.length ? { titles } : {}) }
+}
+
+function publicArtifact(kind: Kind | undefined, label: string, args: unknown) {
+  const artifact: { kind: string; title: string; items?: string[] } = { kind: kind ?? 'tool', title: label }
   if (!isRecord(args)) return artifact
   const keys = Object.keys(args).slice(0, 6).filter(key => /^[\p{L}\p{N}_.-]{1,32}$/u.test(key))
   if (keys.length) artifact.items = ['인자 · ' + keys.join(', ').slice(0, 110)]
-  if (includeSql && kind === 'sql') {
-    const sql = [args.sql, args.query, args.statement].find(s => typeof s === 'string' && sqlKeyword.test(s.slice(0, 512)))
-    if (typeof sql === 'string') artifact.sql = redact(sql.slice(0, 2048).replace(/'(?:''|\\.|[^'\\])*(?:'|$)|\/\*[\s\S]*?(?:\*\/|$)|--[^\n]*|#[^\n]*/g, '?'), 250)
-  }
   return artifact
 }
 
 type End = 'succeeded' | 'failed' | 'cancelled'
 type ToolInput = { sessionID: string; tool: string; callID: string }
-type Call = { fields: { step_id: string; tool_call_id: string; tool_name: string; tool_kind?: Kind; artifact: ReturnType<typeof publicArtifact> }; label: string; done: boolean }
+type Call = {
+  session: string
+  backgroundChild?: string
+  fields: {
+    step_id: string; parent_step_id: string; tool_call_id: string; tool_name: string; tool_kind?: Kind
+    mcp_server?: string; subagent_type?: string; todo_progress?: ReturnType<typeof todoProgress>
+    artifact: ReturnType<typeof publicArtifact>
+  }
+  label: string
+  done: boolean
+}
 type Lot = {
   session: string
   prompt: string
+  privateLabels: Set<string>
   id: string
   calls: Map<string, Call>
   taskAliases: Map<string, string>
   assistant?: { id: string; text: boolean; tools: boolean }
   childMessages: Map<string, string>
+  childSteps: Map<string, string>
+  idleChildren: Set<string>
+  awaitingJobs?: boolean
   explicitTask?: string
   queued: boolean
   overflow?: boolean
@@ -127,9 +165,8 @@ const agentOffice: Plugin = async () => {
   if (env.AGENT_OFFICE_ENABLED !== undefined && !flag(env.AGENT_OFFICE_ENABLED)) return {}
   const sender = transport((env.AGENT_OFFICE_COLLECTOR_URL || 'http://127.0.0.1:8790').replace(/\/+$/, '') + '/events')
   const rules = parseRules(env.AGENT_OFFICE_TOOL_KIND_MAP)
-  const includeSql = flag(env.AGENT_OFFICE_INCLUDE_SQL_TEXT)
-  const preview = flag(env.AGENT_OFFICE_INCLUDE_RESULT_PREVIEW)
-  const label = env.AGENT_OFFICE_AGENT_LABEL?.trim().slice(0, 120) || '사용자 질문 분석'
+  const shareLabels = env.AGENT_OFFICE_SHARE_LABELS === undefined || flag(env.AGENT_OFFICE_SHARE_LABELS)
+  const label = displayText(env.AGENT_OFFICE_AGENT_LABEL ?? '', 80) || '사용자 질문 분석'
   let servers: { id: string; prefix: string }[] = []
   // opencode accepts another user message while a tool from the previous one is running.
   const sessions = new Map<string, Lot[]>()
@@ -147,7 +184,7 @@ const agentOffice: Plugin = async () => {
     emit(lot, 'thinking', 'succeeded', '근거 검토', { stage: 6, step_id: 'verdict-review' })
     emit(lot, 'answer', 'started', '답변 정리', { stage: 7 })
   }
-  function close(lot: Lot, status: End) {
+  function finish(lot: Lot, status: End) {
     for (const call of lot.calls.values()) {
       if (!call.done) emit(lot, 'tool', status === 'failed' ? 'failed' : 'cancelled', call.label, call.fields)
     }
@@ -155,24 +192,34 @@ const agentOffice: Plugin = async () => {
     if (lot.answer) emit(lot, 'answer', status, '분석 결과 보고', { stage: 7 })
     else emit(lot, 'thinking', status, '질문 해석', { stage: 1 })
     emit(lot, 'turn', status, status === 'succeeded' ? '답변 전달' : '분석 종료', { stage: status === 'succeeded' ? 7 : undefined })
+    for (const [child, owner] of children) if (owner === lot) {
+      if (lot.idleChildren.has(child)) children.delete(child)
+      else children.set(child, undefined)
+    }
+  }
+  const activeJobs = (lot: Lot) => [...lot.calls.values()].some(call => call.backgroundChild && !call.done)
+  function close(lot: Lot, status: End) {
     const turns = sessions.get(lot.session)!
     turns.shift()
     if (!turns.length) sessions.delete(lot.session)
-    for (const [child, owner] of children) if (owner === lot) children.set(child, undefined)
+    if (status === 'succeeded' && activeJobs(lot)) lot.awaitingJobs = true
+    else finish(lot, status)
   }
   function mapping(name: string) {
     const server = servers.find(entry => name.startsWith(entry.prefix))
     const alias = server && server.id + ':' + name.slice(server.prefix.length)
     for (const rule of rules) {
-      if (rule.test.test(name) || (alias && rule.test.test(alias))) return { kind: rule.kind, label: rule.label || name.slice(0, 120) }
+      if (rule.test.test(name) || (alias && rule.test.test(alias))) return { server, kind: rule.kind, label: rule.label || displayText(name, 80) }
     }
     const kind = Object.hasOwn(builtins, name) ? builtins[name] :
       (Object.keys(categories) as Kind[]).find(k => categories[k].some(word => name.toLowerCase().includes(word))) ??
       (server ? 'catalog' : undefined)
-    return { kind, label: name.slice(0, 120) }
+    return { server, kind, label: displayText(name, 80) }
   }
   const owner = (session: string) => children.get(session) ?? sessions.get(session)?.[0]
-  function tool(input: ToolInput, args: unknown, end?: End, texts: string[] = [], afterHook = false) {
+  function tool(input: ToolInput, args: unknown, update: {
+    end?: End; textLength?: number; afterHook?: boolean; title?: unknown; childID?: unknown; background?: boolean
+  } = {}) {
     const lot = owner(input.sessionID)
     if (!lot || !input.callID || !input.tool?.trim()) return
     const callID = input.tool === 'task' ? lot.taskAliases.get(input.callID) ?? input.callID : input.callID
@@ -181,26 +228,59 @@ const agentOffice: Plugin = async () => {
     const key = JSON.stringify([input.sessionID, message, callID])
     let call = lot.calls.get(key)
     if (!call) {
-      if (afterHook) return // An old call may finish after cancellation.
+      if (update.afterHook) return // An old call may finish after cancellation.
       if (lot.assistant && input.sessionID === lot.session) lot.assistant.tools = true
-      const { kind, label } = mapping(input.tool)
-      call = { label, done: false, fields: {
+      const { kind, label: fallback, server } = mapping(input.tool)
+      const task = input.tool === 'task' && isRecord(args) ? args : undefined
+      const description = task?.description === task?.prompt ? undefined : task?.description
+      const label = (shareLabels && (publicLabel(description, lot.privateLabels) ??
+        fileTitle(input.tool, args, update.title, lot.privateLabels))) || fallback
+      const agent = task?.subagent_type
+      call = { session: input.sessionID, label, done: false, fields: {
+        parent_step_id: lot.childSteps.get(input.sessionID) ?? 'turn',
+        mcp_server: server ? displayText(server.id, 128) || undefined : undefined,
+        subagent_type: typeof agent === 'string' && /^[\p{L}\p{N}_.\/-]{1,128}$/u.test(agent) ? agent : undefined,
+        todo_progress: input.tool === 'todowrite' ? todoProgress(args, shareLabels, lot.privateLabels) : undefined,
         step_id: 'tool-' + hash(lot.id, key), tool_name: input.tool.slice(0, 128), tool_call_id: callID.slice(0, 128),
-        tool_kind: kind, artifact: publicArtifact(kind, label, args, includeSql),
+        tool_kind: kind, artifact: publicArtifact(kind, label, args),
       } }
       lot.calls.set(key, call)
       emit(lot, 'tool', 'started', label, { ...call.fields, summary: '도구 실행 요청' })
     }
-    if (!end || call.done) return
+    if (input.tool === 'task') {
+      if (update.background && typeof update.childID === 'string') call.backgroundChild = update.childID
+      child(update.childID ?? (isRecord(args) ? args.task_id : undefined), input.sessionID, call.fields.step_id)
+    }
+    if (!update.end || call.done || (call.backgroundChild && update.end === 'succeeded')) return
     call.done = true
-    const first = texts[0]?.slice(0, 2048)
-    const snippet = preview && first && !sqlKeyword.test(first) && !/data:/i.test(first) && redact(first, 120)
-    const summary = '결과 텍스트 ' + texts.reduce((sum, s) => sum + s.length, 0) + '자' + (snippet ? ' · ' + snippet : '')
-    emit(lot, 'tool', end, call.label, { ...call.fields, summary })
+    if (shareLabels) {
+      call.label = fileTitle(input.tool, args, update.title, lot.privateLabels) ?? call.label
+      call.fields.artifact.title = call.label
+    }
+    emit(lot, 'tool', update.end, call.label, { ...call.fields, summary: '결과 텍스트 ' + (update.textLength ?? 0) + '자' })
   }
-  function child(id: unknown, parent: string) {
+  function child(id: unknown, parent: string, step?: string) {
     const lot = owner(parent)
-    if (typeof id === 'string' && id && id !== parent && id !== lot?.session) children.set(id, lot)
+    if (typeof id !== 'string' || !id || id === parent || id === lot?.session) return
+    // session.created identifies the LOT. task metadata identifies the exact
+    // delegation, including concurrent calls to the same subagent type.
+    if (step || !children.has(id)) children.set(id, lot)
+    if (!lot) return
+    if (step) lot.childSteps.set(id, step)
+    else if (!lot.childSteps.has(id)) {
+      const tasks = [...lot.calls.values()].filter(call => !call.done && call.session === parent && call.fields.tool_name === 'task')
+      if (tasks.length === 1) lot.childSteps.set(id, tasks[0].fields.step_id)
+    }
+  }
+  function finishJob(id: string, status: End, parent?: string) {
+    const lot = children.get(id)
+    if (!lot) return
+    for (const call of lot.calls.values()) {
+      if (call.done || call.backgroundChild !== id || (parent && call.session !== parent)) continue
+      call.done = true
+      emit(lot, 'tool', status, call.label, call.fields)
+    }
+    if (lot.awaitingJobs && !activeJobs(lot)) finish(lot, 'succeeded')
   }
   const errorEnd = (name?: string) => name === 'MessageAbortedError' ? 'cancelled' : 'failed'
   const safe = <T extends unknown[]>(fn: (...args: T) => void) => async (...args: T) => {
@@ -212,18 +292,39 @@ const agentOffice: Plugin = async () => {
         .sort((a, b) => b.prefix.length - a.prefix.length)
     }),
     'chat.message': safe(({ sessionID }, { message, parts }) => {
-      if (!message.id || children.has(sessionID) || (parts?.length && parts.every(p => p.type === 'text' && p.synthetic))) return
+      if (parts?.length && parts.every(part => part.type === 'text' && part.synthetic)) {
+        // Only read opencode's job envelope. Never retain or serialize its body.
+        for (const part of parts) {
+          if (part.type !== 'text') continue
+          const job = /^<task id="([\w-]{1,128})" state="(completed|error)">\n/.exec(part.text.slice(0, 200))
+          if (job) finishJob(job[1], job[2] === 'completed' ? 'succeeded' : 'failed', sessionID)
+        }
+        return
+      }
+      if (!message.id) return
+      const privateLabels = children.get(sessionID)?.privateLabels ?? new Set<string>()
+      if (shareLabels) {
+        // Compare the displayed form by hash. Prompt text never enters the LOT or queue.
+        for (const part of parts ?? []) {
+          const texts = part.type === 'subtask' ? [part.description, part.prompt] : part.type === 'text' ? [part.text] : []
+          for (const text of texts) {
+            const candidate = publicLabel(text)
+            if (candidate) privateLabels.add(hash(candidate))
+          }
+        }
+      }
+      if (children.has(sessionID)) return
       const turns = sessions.get(sessionID) ?? []
       if (turns.some(turn => turn.prompt === message.id)) return
-      const lot: Lot = { session: sessionID, prompt: message.id, id: 'opencode-' + hash(sessionID, message.id),
-        calls: new Map(), taskAliases: new Map(), childMessages: new Map(), queued: turns.length > 0, answer: false }
+      const lot: Lot = { session: sessionID, prompt: message.id, privateLabels, id: 'opencode-' + hash(sessionID, message.id),
+        calls: new Map(), taskAliases: new Map(), childMessages: new Map(), childSteps: new Map(), idleChildren: new Set(),
+        queued: turns.length > 0, answer: false }
       turns.push(lot)
       sessions.set(sessionID, turns)
       emit(lot, 'turn', 'started', label, { stage: 1 })
       emit(lot, 'thinking', 'running', '질문 해석', { stage: 1 })
     }),
     'tool.execute.before': safe((input, { args }) => {
-      if (input.tool === 'task') child(args?.task_id, input.sessionID)
       tool(input, args)
     }),
     'tool.execute.after': safe((input, result) => {
@@ -233,7 +334,9 @@ const agentOffice: Plugin = async () => {
       const texts = typeof raw.output === 'string' ? [raw.output] :
         (raw.content ?? []).flatMap(item => item.type === 'text' && typeof item.text === 'string' ? [item.text] : [])
       const failed = raw.isError || (input.tool === 'bash' && typeof raw.metadata?.exit === 'number' && raw.metadata.exit !== 0)
-      tool(input, input.args, failed ? 'failed' : 'succeeded', texts, true)
+      tool(input, input.args, { end: failed ? 'failed' : 'succeeded', afterHook: true,
+        title: raw.title, childID: raw.metadata?.sessionId, background: raw.metadata?.background === true,
+        textLength: texts.reduce((sum, text) => sum + text.length, 0) })
     }),
     event: safe(({ event }) => {
       switch (event.type) {
@@ -278,15 +381,16 @@ const agentOffice: Plugin = async () => {
           if (state.status === 'pending') break
           if (part.tool === 'task') {
             lot.taskAliases.set(part.id, part.callID)
-            if (state.status === 'running') child(state.metadata?.sessionId, part.sessionID)
           }
           // handleSubtask's interrupt branch uses a literal error and no assistant.error.
           const explicitAbort = part.sessionID === lot.session && part.tool === 'task' && lot.explicitTask === part.callID &&
             state.status === 'error' && state.error === 'Cancelled'
           const end = state.status === 'completed' ? 'succeeded' : state.status === 'error' ?
             (explicitAbort || state.metadata?.interrupted ? 'cancelled' : 'failed') : undefined
-          tool({ sessionID: part.sessionID, tool: part.tool, callID: part.callID }, state.input, end,
-            state.status === 'completed' ? [state.output] : state.status === 'error' ? [state.error] : [])
+          tool({ sessionID: part.sessionID, tool: part.tool, callID: part.callID }, state.input, {
+            end, background: state.metadata?.background === true, title: state.status === 'error' ? undefined : state.title, childID: state.metadata?.sessionId,
+            textLength: state.status === 'completed' ? state.output.length : state.status === 'error' ? state.error.length : 0,
+          })
           if (explicitAbort) close(lot, 'cancelled')
           break
         }
@@ -297,8 +401,14 @@ const agentOffice: Plugin = async () => {
           const session = event.type === 'session.deleted' ? event.properties.info.id : event.properties.sessionID
           if (!session) break
           if (children.has(session)) {
-            if (event.type === 'session.idle' || event.type === 'session.deleted' ||
-                (event.type === 'session.status' && event.properties.status.type === 'idle')) children.delete(session)
+            const lot = children.get(session)
+            if (event.type === 'session.deleted') {
+              finishJob(session, 'cancelled')
+              children.delete(session)
+            } else if (event.type === 'session.idle' || (event.type === 'session.status' && event.properties.status.type === 'idle')) {
+              if (lot) lot.idleChildren.add(session)
+              else children.delete(session)
+            } else if (event.type === 'session.status') lot?.idleChildren.delete(session)
             break
           }
           const turns = sessions.get(session)

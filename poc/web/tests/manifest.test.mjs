@@ -110,3 +110,26 @@ test('invalid suit references and recolor keys report the offending member', () 
   config.team.members[0].recolor = { primary: '#FFFFFF', accent: 'red' };
   assert.throws(() => validateManifest(config, schema), /team\/members\/0\/recolor\/accent/);
 });
+
+test('cast rules validate member, station, motion and spare standing places', () => {
+  for (const [field, value] of [['member','absent'],['station','absent'],['motions',{working:'bogus',success:'nod_yes',error:'sad'}]]) {
+    const config = structuredClone(manifest);
+    config.mcp_servers = [{id:'test', match:'*demo*', member:'query', station:'terminal', [field]:value}];
+    assert.throws(() => validateManifest(config, schema), new RegExp('mcp_servers/0/' + field));
+  }
+  const config = structuredClone(manifest);
+  config.spare_members = [{id:'equipment',label:'설비',badge:'설비',color:'#123456',home:'missing',lounge:'lounge-near'}];
+  assert.throws(() => validateManifest(config, schema), /spare_members\/0\/home/);
+});
+
+test('explicit generic server tints apply per call and an untinted server uses its configured base', () => {
+  const config = structuredClone(manifest);
+  config.mcp_servers = ['#114477','#996633',undefined].map((tint,i) => ({
+    id:'server-' + i, match:'vendor' + i, member:'generic', station:'catalog', ...(tint && {tint}),
+  }));
+  const state = new OfficeState(validateManifest(config,schema));
+  for (let i=0;i<3;i++) state.apply({...tool('lookup'),seq:i+1,step_id:String(i),agent_id:'opencode',mcp_server:'vendor' + i});
+  assert.deepEqual(state.assignments('run').map(({member}) => member.color), ['#114477','#996633','#686C85']);
+  config.mcp_servers[0].tint = 'red';
+  assert.throws(() => validateManifest(config,schema), /mcp_servers\/0\/tint/);
+});

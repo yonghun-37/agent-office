@@ -157,7 +157,7 @@ export class Cleanroom {
       if (!(event as CustomEvent).detail.follow) this.selected = undefined;
     });
     this.team = memberRouter(manifest);
-    for (const member of this.team.members) this.addActor(member);
+    for (const member of this.team.members) if (!member.home) this.addActor(member);
     for (const [id, spec] of Object.entries(manifest.office.zones)) {
       if (!spec.prop) continue;
       const surface = this.surface(spec.label, at(this.scene, spec.position), 1.35);
@@ -283,7 +283,7 @@ export class Cleanroom {
   }
 
   private addActor(member: TeamMember) {
-    const id = 'home-' + member.id;
+    const id = member.home ? 'entry-junction' : 'home-' + member.id;
     const walker = new Walker(this.paths, id);
     const home = new THREE.Vector3(...walker.position);
     const asset = teamCharacter(this.manifest.characters, member);
@@ -323,6 +323,10 @@ export class Cleanroom {
     const newTask = changed && live?.run_id === lot?.runId && live?.status === 'started'
       ? tasks.find((task) => task.event.step_id === live.step_id || task.id === live.step_id) : undefined;
     const settled = Boolean(lot && !lot.active);
+    const delegated = tasks.some(task => task.delegator);
+    for (const task of tasks) {
+      if (!this.actors.has(task.member.id)) this.addActor(task.member);
+    }
 
     if (changed || !live) {
       this.meeting.reset();
@@ -344,17 +348,18 @@ export class Cleanroom {
       }
     }
     const currentEvent = live?.run_id === lot?.runId ? live : undefined;
-    this.meeting.observe(this.team.leader.id, tasks.filter(task => Object.hasOwn(this.paths.nodes, 'meeting-' + task.member.id)), currentEvent ??
+    if (!delegated) this.meeting.observe(this.team.leader.id, tasks.filter(task => Object.hasOwn(this.paths.nodes, 'meeting-' + task.member.id)), currentEvent ??
       ((changed || !live) && lot?.active ? leaderStep : undefined));
     const meeting = this.meeting.members.size > 0;
     this.pacedMeeting = meeting && !!live && (this.catchingUp || (!changed && this.pacedMeeting));
-    this.queue.sync(tasks, now, changed || !live || (settled && !meeting), newTask?.id);
+    this.queue.sync(tasks, now, changed || !live || (settled && !meeting && !delegated), newTask?.id);
     if (meeting) this.queue.keepCurrent();
     this.verdict = verdict?.artifact?.title;
     if (currentEvent) {
-      const clip = reactionClip(currentEvent, tasks.find(task => task.id === currentEvent.step_id)?.title);
+      const task = tasks.find(task => task.id === currentEvent.step_id);
+      const clip = (currentEvent.status === 'failed' ? task?.motions?.error : undefined) ?? reactionClip(currentEvent, task?.title);
       if (clip) {
-        const actor = this.actors.get(this.team.resolve(currentEvent).id);
+        const actor = this.actors.get(task?.member.id ?? this.team.leader.id);
         if (actor) actor.reaction = { clip, until: now + (clip === 'error_shock' ? 1650 : 2850) };
       }
     }
@@ -395,6 +400,8 @@ export class Cleanroom {
       }
     }
   }
+
+  get memberCount() { return this.actors.size; }
 
   setCatchingUp(active: boolean) {
     this.catchingUp = active;
@@ -511,12 +518,13 @@ export class Cleanroom {
         this.manifest.stations.some(station => station.id === focus.zone && station.requires_cleanroom));
       if (!keepInside) this.leavingCleanroom = true;
       const kind = job?.task.station?.chat_kind ?? job?.task.event.tool_kind;
-      const work = job ? workClip(kind, job.task.status, this.worked.has(job.task.id) ?
-        (time - this.worked.get(job.task.id)!) / 1000 : 0) : 'sit_idle';
-      const error = job?.task.status === 'failed' ? reactionClip(job.task.result, job.task.title) : undefined;
+      const work = job?.task.motions?.working ?? (job ? workClip(kind, job.task.status, this.worked.has(job.task.id) ?
+        (time - this.worked.get(job.task.id)!) / 1000 : 0) : 'sit_idle');
+      const resultClip = job?.task.status === 'failed' ? job.task.motions?.error ?? reactionClip(job.task.result, job.task.title)
+        : job?.task.status === 'done' ? job.task.motions?.success : undefined;
       const paced = this.catchingUp || this.pacedMeeting;
       this.passage.update(actor.asset, keepInside, paced || this.cleanroomJobs.length > 1 || !!job && isFinished(job.task) ||
-        this.leavingCleanroom, time, dt, reduced, work, actor.reaction?.clip ?? error, paced);
+        this.leavingCleanroom, time, dt, reduced, work, actor.reaction?.clip ?? resultClip, paced);
       if (!keepInside && this.passage.phase === 'office') {
         this.releasePassage();
         this.leavingCleanroom = false;
@@ -582,7 +590,7 @@ export class Cleanroom {
       const since = this.worked.get(task.id);
       const isStructure = (task.station?.chat_kind ?? task.event.tool_kind) === 'structure';
       return since !== undefined && time - since >= (isStructure ? 4000 : 2300);
-    });
+    }, task => this.actors.get(task.member.id)?.location?.startsWith('report-') === true);
     const leader = this.actors.get(this.team.leader.id)!;
     const command = leader.deck.clone().addScaledVector(up, 1.53);
     const work = frames.filter((frame) => frame.phase === 'work');
@@ -611,36 +619,64 @@ export class Cleanroom {
       const atFab = actor === this.passageActor;
       const busy = !!frame || goingInside || atFab || reviewing || (actor === leader && this.lot?.active);
       if (busy) actor.lastBusy = time;
-      const workNode = frame?.phase === 'work' ? frame.task.station?.spot ?? 'zone-' + frame.task.zone : '';
+      const homeNode = actor.member.home ?? 'home-' + id;
+      const workNode = frame?.phase === 'work' ? frame.task.workSpot ?? frame.task.station?.spot ?? 'zone-' + frame.task.zone : '';
       const atOfficeStation = typeof workNode === 'string' && Object.hasOwn(this.paths.nodes, workNode);
       const idleSeconds = (time - actor.lastBusy) / 1000;
-      const relax = !busy && !reduced && Object.hasOwn(this.paths.nodes, 'lounge-' + id) &&
-        idleSeconds > (this.lot ? 20 : 4) + actor.loungeDelay / 1000 && actor.slot % 2 === 1;
+      const lounge = actor.member.lounge ?? 'lounge-' + id;
+      const relax = !busy && (actor.member.lounge ? true : !reduced && Object.hasOwn(this.paths.nodes, lounge) &&
+        idleSeconds > (this.lot ? 20 : 4) + actor.loungeDelay / 1000 && actor.slot % 2 === 1);
+      const recipient = frame?.phase === 'report' ? frame.task.delegator : undefined;
+      const reporters = recipient && reporting.filter(other => other.task.delegator?.id === recipient.id);
+      const reportSpot = recipient && this.paths.reportingSpot(recipient.home ?? 'home-' + recipient.id,
+        Math.max(0, reporters!.findIndex(other => other === frame)));
       const destination = reviewing ? 'meeting-' + id : goingInside ? 'airlock-entry' :
-        atOfficeStation ? workNode : relax ? 'lounge-' + id : 'home-' + id;
+        reportSpot ?? (atOfficeStation ? workNode : relax ? lounge : homeNode);
       const here = actor.walker.at(destination);
       const seconds = here && actor.location === destination ? (time - actor.arrivedAt) / 1000 : 0;
-      const home = destination.startsWith('home-');
+      const home = destination === homeNode;
       const kind = frame?.task.station?.chat_kind ?? frame?.task.event.tool_kind;
-      const atDesk = home || !!atOfficeStation && !reviewing && !goingInside &&
-        hasStationSeat(frame?.task.station?.prop.type);
+      const atDesk = (home && !actor.member.home) || !!atOfficeStation && !reviewing && !goingInside &&
+        !frame?.task.workSpot && hasStationSeat(frame?.task.station?.prop.type);
       let pose: string;
       if (reviewing) {
         pose = this.gatheredAt === undefined ? 'talk_listen' :
           meetingClip(actor === leader, (time - this.gatheredAt) / 1000, this.verdict, reduced);
       } else if (actor.reaction) pose = (atDesk ? 'seated:' : '') + actor.reaction.clip;
-      else if (actor === leader && dispatch.length) pose = 'seated:talk';
-      else if (frame?.phase === 'dispatch') pose = 'seated:' + (frame.elapsed > 550 ? 'nod_yes' : 'talk_listen');
+      else if (recipient) pose = 'talk';
+      else if (frame?.phase === 'report' && frame.task.motions) {
+        const outcome = frame.task.status === 'failed' ? frame.task.motions.error : frame.task.motions.success;
+        pose = (atDesk ? 'seated:' : '') + outcome;
+      }
+      else if (actor === leader && (dispatch.length || reporting.some(item => item.task.delegator?.id === id))) {
+        pose = 'seated:' + (dispatch.length ? 'talk' : 'nod_yes');
+      }
+      else if (frame?.phase === 'dispatch') pose = (atDesk ? 'seated:' : '') + (frame.elapsed > 550 ? 'nod_yes' : 'talk_listen');
       else if (atOfficeStation) {
         const start = this.worked.get(frame!.task.id) ?? time;
-        pose = workstationPose(workClip(kind, frame!.task.status, (time - start) / 1000), atDesk);
+        const work = frame!.task.motions?.working ?? workClip(kind, frame!.task.status, (time - start) / 1000);
+        pose = workstationPose(work, atDesk);
       } else if (relax) pose = loungeClip(seconds, actor.slot, reduced);
-      else if (home) pose = !reduced && idleSeconds > 65 ? 'sleep_doze' :
+      else if (home && atDesk) pose = !reduced && idleSeconds > 65 ? 'sleep_doze' :
         (this.lot?.active || actor.slot % 2 === 0) ? 'typing' : 'sit_idle';
       else pose = 'idle';
       const played = !atFab && this.advance(actor, destination, dt, time, reduced, pose, atDesk,
         Boolean(frame?.queued || frame?.compressed || invited && !reviewing));
       const arrived = !atFab && actor.walker.at(destination);
+      if (arrived && !reviewing) {
+        const partnerId = recipient?.id ??
+          (dispatch.find(item => item.task.delegator?.id === id) ?? reporting.find(item => item.task.delegator?.id === id))?.task.member.id;
+        const partner = partnerId && this.actors.get(partnerId);
+        if (partner) this.face(actor, partner.asset.object.position);
+      }
+      if (id === 'generic' && frame && actor.label.color !== frame.task.member.color) {
+        actor.asset.setTint(frame.task.member.color);
+        actor.label.color = frame.task.member.color;
+        actor.ring.material.color.set(actor.label.color);
+        actor.overlay.element.style.setProperty('--member', actor.label.color);
+      }
+      actor.overlay.element.dataset.destination = destination;
+      actor.overlay.element.dataset.phase = frame?.phase ?? 'idle';
       if (arrived && atOfficeStation && !reviewing && !actor.reaction && played === pose && frame && !this.worked.has(frame.task.id)) {
         this.worked.set(frame.task.id, time);
       }
@@ -675,8 +711,10 @@ export class Cleanroom {
     for (const frame of dispatch) {
       const { task, elapsed, compressed } = frame;
       if (task.member.id === leader.member.id || reduced) continue;
-      const desk = this.actors.get(task.member.id)?.deck;
-      if (desk) this.fly(task.member.id, command, desk.clone().addScaledVector(up, 1.4),
+      const target = this.actors.get(task.member.id);
+      const sender = task.delegator && this.actors.get(task.delegator.id);
+      const from = sender ? sender.asset.object.position.clone().addScaledVector(up, 1.53) : command;
+      if (target) this.fly(task.member.id, from, target.asset.object.position.clone().addScaledVector(up, 1.4),
         elapsed / (compressed ? 240 : ASSIGN_MS), task.member.color);
     }
     for (const frame of reporting) {
@@ -686,7 +724,9 @@ export class Cleanroom {
       if (!actor || reduced || elapsed > duration || this.meeting.members.size) continue;
       const origin = task.station?.requires_cleanroom ? new THREE.Vector3(...stationPosition(this.manifest, task.station)) :
         actor.asset.object.position;
-      this.fly(task.member.id, origin.clone().addScaledVector(up, 1.53), this.pin,
+      const receiver = task.delegator && this.actors.get(task.delegator.id);
+      const target = receiver ? receiver.asset.object.position.clone().addScaledVector(up, 1.53) : this.pin;
+      this.fly(task.member.id, origin.clone().addScaledVector(up, 1.53), target,
         elapsed / duration, task.status === 'failed' ? '#f39183' : task.member.color);
     }
 

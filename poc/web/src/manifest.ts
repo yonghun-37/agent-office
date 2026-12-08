@@ -69,6 +69,31 @@ export function validateManifest(value: unknown, schema: AnySchema): Manifest {
     check(Object.hasOwn(nodes, id), path, `웨이포인트 '${id}'가 없습니다.`);
   }
   for (const id of ['airlock-entry', 'meeting-door']) node(id, '/office/navigation/nodes');
+  const spareIds = unique((manifest.spare_members ?? []).map(spare => spare.id), '/spare_members');
+  for (const [i, spare] of (manifest.spare_members ?? []).entries()) {
+    const path = '/spare_members/' + i;
+    check(!memberIds.has(spare.id), path + '/id', '기존 팀원과 중복됩니다.');
+    for (const id of [spare.id, spare.id + '-suit']) {
+      check(Object.hasOwn(characters, id), path + '/id', `캐릭터 '${id}'가 없습니다.`);
+    }
+    node(spare.home, path + '/home');
+    node(spare.lounge, path + '/lounge');
+  }
+  if (spareIds.size) {
+    check(spareIds.has('generic'), '/spare_members', "'generic' 지원 팀원이 필요합니다.");
+    node('entry-junction', '/spare_members');
+  }
+  unique((manifest.mcp_servers ?? []).map(rule => rule.id), '/mcp_servers');
+  for (const [i, rule] of (manifest.mcp_servers ?? []).entries()) {
+    check(stationIds.has(rule.station), '/mcp_servers/' + i + '/station', '스테이션이 없습니다.');
+    if (rule.tint) check(rule.member === 'generic', '/mcp_servers/' + i + '/tint', "'generic' 팀원을 지정해야 합니다.");
+  }
+  for (const field of ['mcp_servers', 'subagents'] as const) {
+    for (const [i, rule] of (manifest[field] ?? []).entries()) {
+      check(memberIds.has(rule.member) || spareIds.has(rule.member), '/' + field + '/' + i + '/member',
+        `팀원 '${rule.member}'이 없습니다.`);
+    }
+  }
   for (const id of Object.keys(facing)) node(id, '/office/navigation/facing/' + id);
 
   const neighbors = new Map(Object.keys(nodes).map(id => [id, new Set<string>()]));

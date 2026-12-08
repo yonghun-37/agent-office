@@ -117,7 +117,7 @@ function animationLibrary(gltf: GLTF): Motions {
     library.set(name, { clip: new THREE.AnimationClip(name, timing.clip.duration, tracks), loop: timing.loop });
   }
   compose('carry_walk', 'walk_fast', 'carry_box', 'walk_fast');
-  for (const name of ['talk', 'talk_listen', 'nod_yes', 'shake_no', 'error_shock', 'facepalm', 'sad', 'wait_tap_foot']) {
+  for (const name of ['talk', 'talk_listen', 'nod_yes', 'shake_no', 'error_shock', 'facepalm', 'sad', 'wait_tap_foot', 'wave', 'cheer', 'present']) {
     compose('seated:' + name, 'sit_idle', name, name);
   }
   libraries.set(gltf, library);
@@ -149,6 +149,8 @@ export class TeamCharacter {
   private fading = new Set<THREE.AnimationAction>();
   private request = 'idle';
   private rate = 1;
+  private tint?: string;
+  private tintMaterials: THREE.MeshStandardMaterial[] = [];
   private otherHand = new THREE.Vector3();
 
   constructor(characters: Record<string, CharacterSpec>, member: TeamMember) {
@@ -163,7 +165,7 @@ export class TeamCharacter {
     this.propDirectory = bankPath.slice(0, bankPath.lastIndexOf('/') + 1) + 'props/';
     const colors: Record<string, string | undefined> = {
       Accent: member.recolor?.accent ?? member.color,
-      Primary: member.recolor?.primary, Secondary: member.recolor?.secondary,
+      Primary: member.recolor?.primary ?? (member.id === 'generic' ? member.color : undefined), Secondary: member.recolor?.secondary,
     };
     const load = async (spec: CharacterSpec, suited: boolean) => {
       if (!spec.asset) return;
@@ -171,21 +173,25 @@ export class TeamCharacter {
       const { clone } = await gltfTools!;
       const model = clone(gltf.scene);
       const materials = new Map<THREE.Material, THREE.Material>();
-      function recolor(material: THREE.Material) {
+      const recolor = (material: THREE.Material) => {
         const color = colors[material.name];
         if (!color || !(material instanceof THREE.MeshStandardMaterial)) return material;
         const cached = materials.get(material);
         if (cached) return cached;
         const result = material.clone();
+        if (member.id === 'generic' && (material.name === 'Accent' || material.name === 'Primary')) {
+          this.tintMaterials.push(result);
+        }
         result.color.set(color);
         materials.set(material, result);
         return result;
-      }
+      };
       model.traverse(part => {
         if (part instanceof THREE.Mesh) {
           part.material = Array.isArray(part.material) ? part.material.map(recolor) : recolor(part.material);
         }
       });
+      if (this.tint) this.setTint(this.tint);
       this.outfits.set(suited, { spec, model, clips: animationLibrary(bank || gltf),
         head: model.getObjectByName('head_top'), right: model.getObjectByName('hand_R_prop'),
         left: model.getObjectByName('hand_L_prop') });
@@ -193,6 +199,11 @@ export class TeamCharacter {
     };
     this.ready = Promise.all([load(office, false), load(suit, true)]).then(() => {});
     void this.ready.catch(error => console.warn('캐릭터 GLB 로드 실패', member.id, error));
+  }
+
+  setTint(color: string) {
+    this.tint = color;
+    for (const material of this.tintMaterials) material.color.set(color);
   }
 
   setSuit(suited: boolean) {

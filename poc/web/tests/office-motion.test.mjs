@@ -104,3 +104,15 @@ test('an opencode report releases its meeting when the turn ends without a verdi
   meeting.observe(leader, tasks, report('turn', 'succeeded'));
   assert.equal(meeting.members.size, 0);
 });
+
+test('a delegate reports within speaking distance without walking through the leader or blocking their seat', () => {
+  const paths = new OfficePaths(manifest.office.navigation);
+  assert.equal(typeof paths.reportingSpot, 'function');
+  const destination = paths.reportingSpot('home-leader');
+  const [x,,z] = paths.nodes[destination];
+  const [lx,,lz] = paths.nodes['home-leader'];
+  assert.ok(Math.hypot(x-lx,z-lz) > 0.8 && Math.hypot(x-lx,z-lz) < 2);
+  const route = paths.route('entry-junction', destination);
+  assert.ok(!route.includes('home-leader'));
+  assert.equal(route.at(-1), destination);
+});

@@ -24,12 +24,17 @@ export interface StepEvent {
   step_id: string;
   parent_step_id: string | null;
   seq: number;
+  first_seq?: number;
+  first_index?: number;
   agent_id: string;
   step_type: StepType;
   status: Status;
   tool_name: string | null;
   tool_call_id: string | null;
   tool_kind?: ToolKind | null;
+  mcp_server?: string;
+  subagent_type?: string;
+  todo_progress?: { total: number; completed: number; titles?: string[] };
   artifact?: Artifact | null;
   stage?: number | null;
   label: string | null;
@@ -75,7 +80,26 @@ export interface Routing {
   step_routing: Partial<Record<StepType, string>>;
 }
 
+export interface SpareMember {
+  id: string;
+  label: string;
+  badge: string;
+  color: string;
+  home: string;
+  lounge: string;
+}
+
+export interface CastRule { match: string | string[]; member: string }
+export interface ServerRule extends CastRule {
+  tint?: string;
+  id: string;
+  station: string;
+  motions?: { working: string; success: string; error: string };
+}
+
 export interface TeamMember {
+  home?: string;
+  lounge?: string;
   id: string;
   label: string;
   color: string;
@@ -105,6 +129,9 @@ export interface Station {
 }
 
 export interface Manifest extends Routing {
+  spare_members?: SpareMember[];
+  mcp_servers?: ServerRule[];
+  subagents?: CastRule[];
   stations: Station[];
   default_station: string;
   team?: { members: TeamMember[] };

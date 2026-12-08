@@ -63,6 +63,21 @@ class Artifact(BaseModel):
         return self
 
 
+class TodoProgress(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    total: NonNegativeInt
+    completed: NonNegativeInt
+    titles: Annotated[list[Annotated[str, StringConstraints(min_length=1, max_length=80)]],
+                      Field(max_length=6)] | None = None
+
+    @model_validator(mode="after")
+    def valid_counts(self):
+        if self.completed > self.total:
+            raise ValueError("completed exceeds total")
+        return self
+
+
 class Event(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
@@ -83,6 +98,9 @@ class Event(BaseModel):
     tool_name: Identifier | None = None
     tool_call_id: Identifier | None = None
     tool_kind: ToolKind | None = None
+    mcp_server: Identifier | None = None
+    subagent_type: Identifier | None = None
+    todo_progress: TodoProgress | None = None
     artifact: Artifact | None = None
     stage: Annotated[int, Field(ge=1, le=8)] | None = None
     label: Label | None = None
@@ -190,8 +208,19 @@ class EventStore:
         run["seq"] += 1
         record = event.model_dump(mode="json")
         record["seq"] = run["seq"]
+        if event.agent_id == "opencode" and event.step_type == "tool":
+            # Snapshots retain only the latest state. Preserve the start order for parallel casting.
+            record["first_seq"] = previous.get("first_seq", run["seq"])
+            record["first_index"] = previous.get("first_index", self.index + 1)
         if event.artifact is not None:
             record["artifact"] = event.artifact.model_dump(mode="json", exclude_none=True)
+        for key in ("mcp_server", "subagent_type", "todo_progress"):
+            if record[key] is None:
+                del record[key]
+                if key in previous:
+                    record[key] = previous[key]
+        if event.todo_progress is not None:
+            record["todo_progress"] = event.todo_progress.model_dump(exclude_none=True)
         for key in ("tool_kind", "artifact", "stage"):
             if record[key] is None and not (key == "stage" and event.step_type == "turn"):
                 record[key] = previous.get(key)

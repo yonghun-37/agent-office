@@ -27,6 +27,7 @@ class CompanyFilterTests(unittest.IsolatedAsyncioTestCase):
         while not self.queue.empty():
             _, e = self.queue.get_nowait()
             Event.model_validate(e)
+            self.assertFalse({"mcp_server", "subagent_type", "todo_progress"} & e.keys())
             if e["step_type"] == "tool":
                 result.append(e)
         return result

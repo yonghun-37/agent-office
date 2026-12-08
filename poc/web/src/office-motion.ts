@@ -14,12 +14,28 @@ export class OfficePaths {
   private neighbors = new Map<string, string[]>();
 
   constructor(graph: Graph) {
-    this.nodes = graph.nodes;
+    this.nodes = { ...graph.nodes };
     for (const id of Object.keys(graph.nodes)) this.neighbors.set(id, []);
     for (const [a, b] of graph.edges) {
       this.neighbors.get(a)!.push(b);
       this.neighbors.get(b)!.push(a);
     }
+  }
+
+  /** Meet just short of an occupied seat, on its existing unobstructed approach. */
+  reportingSpot(home: string, slot = 0): string {
+    const id = 'report-' + home + '-' + slot;
+    if (this.nodes[id]) return id;
+    const approach = this.neighbors.get(home)![0];
+    if (!approach) return home;
+    const point = this.nodes[home], from = this.nodes[approach];
+    const fraction = Math.min(1, (1.1 + .85 * slot) / distance(point, from));
+    this.nodes[id] = [point[0] + (from[0] - point[0]) * fraction, point[1],
+      point[2] + (from[2] - point[2]) * fraction];
+    this.neighbors.set(id, [approach, home]);
+    this.neighbors.get(approach)!.push(id);
+    this.neighbors.get(home)!.push(id);
+    return id;
   }
 
   /** Weighted by walking distance so a long aisle does not beat a short doorway. */

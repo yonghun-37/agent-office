@@ -1,6 +1,6 @@
-import type { Manifest, Station, StepEvent, TeamMember } from './types';
+import type { CastRule, Manifest, ServerRule, Station, StepEvent, TeamMember } from './types';
 
-type TeamConfig = Pick<Partial<Manifest>, 'team' | 'stations' | 'default_station' | 'tool_routing' | 'legacy_tool_routing'>;
+type TeamConfig = Pick<Partial<Manifest>, 'team' | 'office' | 'spare_members' | 'mcp_servers' | 'subagents' | 'stations' | 'default_station' | 'tool_routing' | 'legacy_tool_routing'>;
 
 const defaultLeader: TeamMember = {
   id: 'leader', label: '리더', badge: '리더', color: '#f3bb69', desk: [-7, 0, -0.5],
@@ -22,10 +22,36 @@ export function nameRouter(routes: Record<string, string>) {
     patterns.find(({ pattern }) => pattern.test(name))?.zone;
 }
 
+export function isDelegation(event: StepEvent) {
+  return event.agent_id === 'opencode' && isToolCall(event) && event.tool_name === 'task' && !event.mcp_server;
+}
+
+function castMatcher<T extends CastRule>(rules: T[] = []) {
+  const compiled = rules.map(rule => ({
+    rule, matches: nameRouter(Object.fromEntries([rule.match].flat().map(glob => [glob.toLowerCase(), 'match']))),
+  }));
+  return (name?: string | null) => name ? compiled.find(entry => entry.matches(name.toLowerCase()))?.rule : undefined;
+}
+
+function hash(text: string) {
+  let value = 2166136261;
+  for (const char of text) value = Math.imul(value ^ char.charCodeAt(0), 16777619);
+  return value >>> 0;
+}
+
+interface Cast {
+  member: TeamMember;
+  parent?: string;
+}
+
 export function memberRouter(manifest: TeamConfig) {
   const configured = manifest.team?.members ?? [];
   const leader = configured.find((member) => member.id === 'leader') ?? defaultLeader;
-  const members = [leader, ...configured.filter((member) => member.id !== leader.id)];
+  const spares: TeamMember[] = (manifest.spare_members ?? []).map(spare => ({
+    ...spare, character: spare.id, suit: spare.id + '-suit',
+    desk: manifest.office!.navigation.nodes[spare.home],
+  }));
+  const members = [leader, ...configured.filter(member => member.id !== leader.id), ...spares];
   const patterns = nameRouter(Object.fromEntries(members.flatMap((member) =>
     (member.tool_name_patterns ?? []).map((pattern) => [pattern, member.id]))));
   const ids = new Map(members.map((member) => [member.id, member]));
@@ -35,9 +61,99 @@ export function memberRouter(manifest: TeamConfig) {
     station.tool_name_patterns.map(pattern => [pattern, station.id]))));
   const overrides = nameRouter(manifest.tool_routing ?? {});
   const legacy = nameRouter(manifest.legacy_tool_routing ?? {});
+  const serverRule = castMatcher(manifest.mcp_servers);
+  const agentRule = castMatcher(manifest.subagents);
+  const reserved = new Set(manifest.mcp_servers?.map(rule => rule.member));
+  const pool = spares.filter(member => member.id !== 'generic' && !reserved.has(member.id));
+  const runs = new Map<string, Map<string, Cast>>();
+  function serverFor(event: StepEvent): ServerRule | undefined {
+    return event.agent_id === 'opencode' ? serverRule(event.mcp_server) : undefined;
+  }
+  function serverMember(event: StepEvent) {
+    const rule = serverFor(event);
+    const member = rule && ids.get(rule.member);
+    return member && rule?.tint ? { ...member, color: rule.tint } : member;
+  }
+  // The collector retains each step's first global index and its latest status.
+  // This restores discovery order even when several LOTs were open together.
+  function indexRuns(runSteps: Iterable<Iterable<StepEvent>>) {
+    runs.clear();
+    const events = new Map<string, Map<string, StepEvent>>();
+    const ordered: StepEvent[] = [];
+    for (const steps of runSteps) {
+      for (const step of steps) {
+        if (step.agent_id !== 'opencode') continue;
+        let run = events.get(step.run_id);
+        if (!run) events.set(step.run_id, run = new Map());
+        run.set(step.step_id, step);
+        ordered.push(step);
+      }
+    }
+    // Older snapshots retain run and step insertion order only.
+    ordered.sort((a, b) => (a.first_index ?? -1) - (b.first_index ?? -1));
+    const servers = new Map<string, TeamMember>();
+    const serverSlots = new Set<string>();
+    const delegates = new Map<string, Map<string, number>>();
+    for (const step of ordered) {
+      let cast = runs.get(step.run_id);
+      if (!cast) runs.set(step.run_id, cast = new Map());
+      const ancestors = events.get(step.run_id)!;
+      const visited = new Set([step.step_id]);
+      let parent = step.parent_step_id;
+      while (parent && !visited.has(parent)) {
+        visited.add(parent);
+        const ancestor = ancestors.get(parent);
+        if (!ancestor) { parent = null; break; }
+        if (isDelegation(ancestor)) break;
+        parent = ancestor.parent_step_id;
+      }
+      const delegation = isDelegation(step);
+      if (parent && ancestors.has(parent) && isDelegation(ancestors.get(parent)!)) {
+        // Resolve child rows in a second pass. Old snapshots can lack opening indexes.
+        cast.set(step.step_id, { member: leader, parent });
+      }
+      if (!delegation && (cast.has(step.step_id) || !step.mcp_server)) continue;
+      const server = step.mcp_server;
+      let member = !delegation && server ? serverMember(step) ?? servers.get(server) : undefined;
+      if (!member) {
+        const key = delegation ? 'task/' + step.step_id : 'server/' + server;
+        const value = hash(key);
+        let busy = delegates.get(step.run_id);
+        if (!busy) delegates.set(step.run_id, busy = new Map());
+        const free = (m: TeamMember) => !serverSlots.has(m.id) && (busy.get(m.id) ?? -1) < (step.first_seq ?? 0);
+        const preferred = delegation && ids.get(agentRule(step.subagent_type)?.member ?? '');
+        if (preferred && free(preferred)) member = preferred;
+        for (let i = 0; !member && i < pool.length; i++) {
+          const candidate = pool[(value % pool.length + i) % pool.length];
+          if (free(candidate)) member = candidate;
+        }
+        if (!member) {
+          const fallback = ids.get('generic') ?? leader;
+          const rgb = [0, 8, 16].map(shift => (64 + ((value >>> shift) & 127)).toString(16)).join('');
+          member = { ...fallback, color: '#' + rgb, recolor: { primary: '#' + rgb } };
+        }
+        if (delegation) {
+          const done = ['succeeded', 'failed', 'cancelled'].includes(step.status);
+          busy.set(member.id, done ? step.seq : Infinity);
+        } else if (server) {
+          servers.set(server, member);
+          serverSlots.add(member.id);
+        }
+      }
+      cast.set(step.step_id, { member, parent: cast.get(step.step_id)?.parent });
+    }
+    for (const step of ordered) {
+      const cast = runs.get(step.run_id)!;
+      const entry = cast.get(step.step_id);
+      if (entry?.parent && !isDelegation(step)) entry.member = cast.get(entry.parent)?.member ?? leader;
+    }
+  }
   function stationFor(event: StepEvent, allowFallback = true): Station | undefined {
     if (!isToolCall(event) ||
         event.tool_kind === 'handoff' || event.tool_name === 'handoff_to_engineer') return;
+    if (isDelegation(event)) return;
+    const server = serverFor(event);
+    if (server) return byId.get(server.station);
     const name = event.tool_name;
     const explicit = name ? byId.get(explicitNames(name) ?? overrides(name) ?? '') : undefined;
     const byKind = stations.find(station => event.tool_kind && station.tool_kinds.includes(event.tool_kind));
@@ -46,8 +162,15 @@ export function memberRouter(manifest: TeamConfig) {
       (allowFallback ? byId.get(manifest.default_station ?? '') : undefined);
   }
   return {
-    leader, members, stationFor,
+    leader, members, stationFor, serverFor, indexRuns,
+    parentTask(event: StepEvent) { return runs.get(event.run_id)?.get(event.step_id)?.parent; },
+    delegator(event: StepEvent) {
+      const cast = runs.get(event.run_id);
+      return cast?.get(cast.get(event.step_id)?.parent ?? '')?.member ?? leader;
+    },
     resolve(event: StepEvent): TeamMember {
+      const assigned = runs.get(event.run_id)?.get(event.step_id)?.member ?? serverMember(event);
+      if (assigned) return assigned;
       const station = stationFor(event);
       if (station) return ids.get(station.member) ?? leader;
       const byKind = members.find((member) => event.tool_kind && member.tool_kinds?.includes(event.tool_kind));
@@ -63,6 +186,10 @@ export interface Assignment {
   title: string;
   zone: string;
   station?: Station;
+  motions?: ServerRule['motions'];
+  workSpot?: string;
+  parentTask?: string;
+  delegator?: TeamMember;
   status: 'waiting' | 'progress' | 'done' | 'failed' | 'cancelled';
   event: StepEvent;
   result: StepEvent;
@@ -89,6 +216,7 @@ interface Cue {
   task: Assignment;
   start?: number;
   report?: number;
+  arrivedToReport?: number;
   compressed: boolean;
 }
 
@@ -128,11 +256,20 @@ export class AssignmentQueue {
     for (const queue of this.queues.values()) queue.splice(1);
   }
 
-  frames(now: number, reduced: boolean, performed = (_task: Assignment) => true): AssignmentFrame[] {
+  frames(now: number, reduced: boolean, performed = (_task: Assignment) => true,
+    atDelegator = (_task: Assignment) => true): AssignmentFrame[] {
     const frames: AssignmentFrame[] = [];
     for (const queue of this.queues.values()) {
       while (queue.length) {
-        const cue = queue[0];
+        let cue = queue[0];
+        if (isDelegation(cue.task.event) && now - (cue.start ?? now) >= (cue.compressed ? COMPRESSED_ASSIGN_MS : ASSIGN_MS)) {
+          const child = queue.findIndex(next => next.task.parentTask === cue.task.id);
+          if (child > 0) {
+            [cue] = queue.splice(child, 1);
+            queue.unshift(cue);
+            cue.start ??= now - ASSIGN_MS;
+          }
+        }
         cue.start ??= now;
         const elapsed = now - cue.start;
         const queued = queue.length - 1;
@@ -141,7 +278,8 @@ export class AssignmentQueue {
         if (finished && (reduced || performed(cue.task) && elapsed >= (compressed ? 380 : 1850))) cue.report ??= now;
         // An earlier open call can share a member with later calls. Keep the
         // pending cards in the board and render the next cue once this one ends.
-        if (cue.report != null && now - cue.report >= (compressed ? 400 : 1750)) {
+        if (cue.report != null && (!cue.task.delegator || atDelegator(cue.task))) cue.arrivedToReport ??= now;
+        if (cue.arrivedToReport != null && now - cue.arrivedToReport >= (compressed ? 400 : 1750)) {
           queue.shift();
           continue;
         }

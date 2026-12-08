@@ -37,6 +37,22 @@ test('authored performers share a bank, preserve pose across suit swaps and carr
     };
     assert.equal(accentOf(a), '556677');
     assert.equal(accentOf(b), 'ee4422');
+    // Generic server colors must survive skin loading and reset on the next assigned server.
+    const shared = teamCharacter(characters, { ...member, id:'generic', color:'#686C85', recolor:undefined });
+    shared.setTint('#114477');
+    await shared.ready;
+    const primary = () => {
+      let color;
+      shared.object.traverse(o => { if (o.material?.name === 'Primary') color = o.material.color.getHexString(); });
+      return color;
+    };
+    assert.equal(primary(), '114477');
+    shared.setTint('#996633');
+    shared.setSuit(true);
+    assert.equal(primary(), '996633');
+    shared.setTint('#686C85');
+    assert.equal(accentOf(shared), '686c85');
+    assert.equal(accentOf(a), '556677');
     a.setState('gown_up');
     a.tick(1.1);
     const prior = a.headPosition(new THREE.Vector3());
