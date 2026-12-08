@@ -1,6 +1,12 @@
 import type { Position } from '../types';
 
-export type PropType = 'workstation' | 'sofa' | 'tea' | 'coffeeTable' | 'meetingTable' | 'screen' |
+export const instrumentTypes = ['histogram', 'correlation', 'timeseries', 'anomaly', 'validation', 'sampler', 'visualization'] as const;
+export type InstrumentType = typeof instrumentTypes[number];
+export function isInstrumentType(type: string): type is InstrumentType {
+  return (instrumentTypes as readonly string[]).includes(type);
+}
+
+export type PropType = InstrumentType | 'workstation' | 'sofa' | 'tea' | 'coffeeTable' | 'meetingTable' | 'screen' |
   'plant' | 'reception' | 'kiosk' | 'catalogShelf' | 'libraryShelf' | 'evidenceBoard' |
   'structureTable' | 'wallMonitor' | 'desk' | 'glb' | 'stocker' | 'queryTool' | 'oht' | 'existing';
 

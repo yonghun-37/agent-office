@@ -2,6 +2,7 @@ import Ajv from 'ajv';
 import type { AnySchema, ValidateFunction } from 'ajv';
 import type { Manifest } from './types';
 import type { PropSpec } from './props/catalog';
+import { isInstrumentType } from './props/catalog.ts';
 
 export class ManifestError extends Error {
   constructor(issues: string[]) {
@@ -70,6 +71,11 @@ export function validateManifest(value: unknown, schema: AnySchema): Manifest {
   }
   for (const id of ['airlock-entry', 'meeting-door']) node(id, '/office/navigation/nodes');
   for (const id of Object.keys(facing)) node(id, '/office/navigation/facing/' + id);
+  const instruments = cleanroom.instruments ?? [];
+  const instrumentIds = unique(instruments.map(item => item.id), '/cleanroom/instruments');
+  unique(instruments.map(item => item.spot), '/cleanroom/instruments/spot');
+  if (instruments.length) node('fab-entry', '/office/navigation/nodes');
+  instruments.forEach((item, i) => node(item.spot, '/cleanroom/instruments/' + i + '/spot'));
 
   const neighbors = new Map(Object.keys(nodes).map(id => [id, new Set<string>()]));
   edges.forEach(([a, b], index) => {
@@ -88,6 +94,7 @@ export function validateManifest(value: unknown, schema: AnySchema): Manifest {
     check(reachable.has(id), '/office/navigation/nodes/' + id, 'home-leader와 연결되지 않았습니다.');
   }
   for (const [path, bounds] of [
+    ...(cleanroom.bounds ? [['/cleanroom', cleanroom.bounds] as const] : []),
     ...Object.entries(rooms).map(([id, room]) => ['/office/layout/rooms/' + id, room.bounds] as const),
     ...walls.map((wall, i) => ['/office/layout/walls/' + i, wall.bounds] as const),
     ...obstacles.map((obstacle, i) => ['/office/navigation/obstacles/' + i, obstacle.bounds] as const),
@@ -109,13 +116,24 @@ export function validateManifest(value: unknown, schema: AnySchema): Manifest {
     check(memberIds.has(station.member), path + '/member', `팀원 '${station.member}'이 없습니다.`);
     if (station.requires_cleanroom) {
       check(station.zone === 'cleanroom', path + '/zone', "'cleanroom'이 필요합니다.");
-      check(Array.isArray(station.spot), path + '/spot', '팹 내부 [x, y, z] 좌표가 필요합니다.');
-      check(station.prop.type === 'queryTool' || !!station.position, path + '/position', '팹 에셋 좌표가 필요합니다.');
+      const primary = instruments.find(item => item.spot === station.spot);
+      if (typeof station.spot === 'string') {
+        check(!!primary, path + '/spot', '등록된 팹 설비의 작업 지점이 필요합니다.');
+      }
+      if (primary && station.prop.type !== 'existing') {
+        check(station.prop.type === primary.prop.type, path + '/prop/type', '작업 지점에 배치된 설비 타입이 필요합니다.');
+      }
+      check(!!primary || station.prop.type === 'queryTool' || !!station.position, path + '/position', '팹 에셋 좌표가 필요합니다.');
+      if (station.fab_route) {
+        for (const id of station.fab_route) check(instrumentIds.has(id), path + '/fab_route', `설비 '${id}'가 없습니다.`);
+        check(!!primary && station.fab_route.includes(primary.id), path + '/fab_route', '주 설비를 경로에 포함하세요.');
+      }
     } else {
+      check(!station.fab_route, path + '/fab_route', '팹 스테이션에서 지정하세요.');
       check(Object.hasOwn(office.zones, station.zone), path + '/zone', `구역 '${station.zone}'이 없습니다.`);
       if (typeof station.spot === 'string') node(station.spot, path + '/spot');
       else check(false, path + '/spot', '사무실 웨이포인트 ID가 필요합니다.');
-      check(station.prop.type !== 'queryTool', path + '/prop/type', 'queryTool은 팹에 배치합니다.');
+      check(station.prop.type !== 'queryTool' && !isInstrumentType(station.prop.type), path + '/prop/type', '분석 설비는 팹에 배치합니다.');
     }
     prop(station.prop, path + '/prop');
   });
@@ -129,5 +147,7 @@ export function validateManifest(value: unknown, schema: AnySchema): Manifest {
 }
 
 export function stationPosition(manifest: Manifest, station: Manifest['stations'][number]) {
-  return station.position ?? (station.zone === 'cleanroom' ? manifest.cleanroom.query_tool : manifest.office.zones[station.zone]).position;
+  if (station.zone !== 'cleanroom') return station.position ?? manifest.office.zones[station.zone].position;
+  return station.position ?? manifest.cleanroom.instruments?.find(item => item.spot === station.spot)?.position ??
+    manifest.cleanroom.query_tool.position;
 }

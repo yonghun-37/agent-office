@@ -1,4 +1,4 @@
-import type { OfficeLayout, OfficeNavigation } from './office-layout';
+import type { Bounds, OfficeLayout, OfficeNavigation } from './office-layout';
 import type { PropSpec } from './props/catalog';
 export type StepType = 'turn' | 'thinking' | 'retrieval' | 'tool' | 'answer' | 'verify' |
   'user_input' | 'handoff' | 'report';
@@ -101,7 +101,17 @@ export interface Station {
   yaw?: number;
   spot: string | Position;
   requires_cleanroom: boolean;
+  fab_route?: string[];
   chat_kind?: Exclude<ToolKind, 'handoff'>;
+}
+
+export interface FabInstrument {
+  id: string;
+  label: string;
+  position: Position;
+  prop: PropSpec;
+  spot: string;
+  yaw?: number;
 }
 
 export interface Manifest extends Routing {
@@ -111,6 +121,8 @@ export interface Manifest extends Routing {
   office: { label: string; zones: Record<string, Place>; layout: OfficeLayout; navigation: OfficeNavigation };
   airlock: AssetSpec & { label: string; position: Position };
   cleanroom: {
+    bounds?: Bounds;
+    instruments?: FabInstrument[];
     label: string;
     stocker: Place & { prop: PropSpec; generic_position: Position; slots: { table: string; position: Position }[] };
     query_tool: Place;

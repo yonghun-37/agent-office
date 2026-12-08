@@ -94,3 +94,26 @@ test('fab access enters at the inner door and uses the aisle outside the query m
       Math.min(z,v) > mz+1.49+0.2 || Math.max(z,v) < mz-1.69-0.2);
   }
 });
+
+test('fab walkways clear fixture footprints for a full-width walking character', () => {
+  const { nodes, edges, obstacles } = manifest.office.navigation;
+  const radius = 1.318 / 2;
+  for (const [a, b] of edges.filter(edge => edge.every(id => id.startsWith('fab-')))) {
+    const [x,,z] = nodes[a], [u,,v] = nodes[b];
+    for (const { id, bounds: [l, t, r, s] } of obstacles.filter(o => o.id.startsWith('instrument-'))) {
+      const dx = Math.max(l - Math.max(x, u), Math.min(x, u) - r, 0);
+      const dz = Math.max(t - Math.max(z, v), Math.min(z, v) - s, 0);
+      assert.ok(Math.hypot(dx, dz) >= radius, `${a} → ${b} approaches ${id} too closely`);
+    }
+  }
+});
+
+test('equipment banks leave passing aisles 2.5 walking widths wide', () => {
+  const obstacles = manifest.office.navigation.obstacles;
+  const bounds = id => obstacles.find(o => o.id === 'instrument-' + id).bounds;
+  for (const bank of [['terminal', 'histogram', 'anomaly'], ['sampler', 'validation', 'timeseries', 'correlation']]) {
+    for (let i = 1; i < bank.length; i++) {
+      assert.ok(bounds(bank[i])[0] - bounds(bank[i-1])[2] >= 2.5 * 1.318, bank.join(', '));
+    }
+  }
+});

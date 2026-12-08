@@ -157,3 +157,17 @@ test('a quiet inlet followed only by outlet events still paces the answer', () =
   director.push(delta(4, 30000, { step_type: 'answer', status: 'succeeded' }), 30002);
   assert.equal(played.length, 2);
 });
+
+test('parallel cleanroom tool openings share the presentation window while their results get a dwell', () => {
+  const { director, played } = setup();
+  const tool = (seq, step_id, status) => delta(seq, 0, { step_id, status, step_type: 'tool', tool_name: 'company-query' });
+  director.push(tool(1, 'select', 'started'), 0);
+  director.push(tool(2, 'compare', 'started'), 2);
+  director.push(tool(3, 'select', 'succeeded'), 3);
+  director.advance(1200);
+  assert.deepEqual(played.map(d => d.event.step_id), ['select','compare']);
+  director.advance(18000);
+  assert.equal(played.length, 2);
+  director.advance(25000);
+  assert.equal(played.length, 3);
+});

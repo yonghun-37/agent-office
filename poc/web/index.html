@@ -23,6 +23,9 @@
       </div>
       <div class="header-question"><svg class="icon" aria-hidden="true"><use href="#icon-question"/></svg><span id="header-question">질문 대기 중</span></div>
       <div id="connection" class="connection" data-state="connecting" role="status"><i></i><span>연결 중</span></div>
+      <button id="sheet-toggle" type="button" aria-expanded="true" aria-controls="messenger">
+        <svg class="icon" aria-hidden="true"><use href="#icon-chat"/></svg>팀 대화<span id="chat-unread" hidden><span class="sr-only"> · 읽지 않은 메시지</span></span>
+      </button>
     </header>
     <main class="dashboard">
       <div class="floor-column">
@@ -58,7 +61,6 @@
         <header class="chat-head">
           <span class="room-icon"><svg class="icon" aria-hidden="true"><use href="#icon-chat"/></svg></span>
           <div><h2 id="chat-title">팀 대화</h2><div class="room-members"><svg class="icon" aria-hidden="true"><use href="#icon-team"/></svg><span id="member-count">분석팀</span></div></div>
-          <button id="sheet-toggle" aria-expanded="false" aria-controls="chat-scroll" aria-label="팀 대화 펼치기"><svg class="icon chevron" aria-hidden="true"><use href="#icon-chevron"/></svg></button>
         </header>
         <section class="route" aria-label="선택한 조사의 진행 단계">
           <div class="route-head"><span id="route-current">질문 대기</span><span id="route-progress">0 / 7단계</span></div>

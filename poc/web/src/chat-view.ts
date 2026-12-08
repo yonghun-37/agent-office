@@ -58,6 +58,8 @@ export class ChatView {
   private list = element('messages');
   private scroll = element('chat-scroll');
   private newButton = element<HTMLButtonElement>('new-messages');
+  private panel = element('messenger');
+  private panelUnread = element('chat-unread');
   private unread = 0;
   private pinned = true;
   private selected?: HTMLElement;
@@ -71,7 +73,7 @@ export class ChatView {
     this.scroll.addEventListener('scroll', () => {
       // A layout change can dispatch a native scroll before ResizeObserver runs.
       // Preserve the reader's previous position preference through that event.
-      if (this.scroll.clientWidth !== width || this.scroll.clientHeight !== height) return;
+      if (this.panel.hidden || this.scroll.clientWidth !== width || this.scroll.clientHeight !== height) return;
       this.pinned = this.atBottom();
       if (this.pinned) this.clearUnread();
     });
@@ -84,21 +86,30 @@ export class ChatView {
       this.toBottom();
       this.scroll.focus({ preventScroll: true });
     });
-    const panel = element('messenger');
     const toggle = element<HTMLButtonElement>('sheet-toggle');
-    const expand = (open: boolean) => {
-      const wasBottom = this.atBottom();
-      panel.classList.toggle('expanded', open);
+    const narrow = matchMedia('(max-width: 1050px)');
+    const preferenceKey = () => 'agent-office.chat.' + (narrow.matches ? 'narrow' : 'wide');
+    const apply = (open: boolean) => {
+      if (!open && this.panel.contains(document.activeElement)) toggle.focus({ preventScroll: true });
+      this.panel.hidden = !open;
       toggle.setAttribute('aria-expanded', String(open));
-      toggle.setAttribute('aria-label', open ? '팀 대화 접기' : '팀 대화 펼치기');
-      if (wasBottom) this.toBottom();
+      toggle.title = open ? '팀 대화 접기' : '팀 대화 펼치기';
+      if (open) this.panelUnread.hidden = true;
     };
-    toggle.addEventListener('click', () => expand(!panel.classList.contains('expanded')));
-    panel.addEventListener('keydown', event => {
-      if (event.key === 'Escape' && panel.classList.contains('expanded')) {
-        expand(false);
-        toggle.focus();
-      }
+    const restore = () => {
+      let saved;
+      try { saved = localStorage.getItem(preferenceKey()); } catch { /* Storage may be disabled. */ }
+      apply(saved === 'open' || (saved !== 'closed' && !narrow.matches));
+    };
+    const setOpen = (open: boolean) => {
+      apply(open);
+      try { localStorage.setItem(preferenceKey(), open ? 'open' : 'closed'); } catch { /* Session-only toggle. */ }
+    };
+    restore();
+    narrow.addEventListener('change', restore);
+    toggle.addEventListener('click', () => setOpen(this.panel.hidden));
+    this.panel.addEventListener('keydown', event => {
+      if (event.key === 'Escape') setOpen(false);
     });
   }
   private atBottom() {
@@ -191,7 +202,7 @@ export class ChatView {
   }
 
   render(messages: ChatMessage[], typing: Typing[], live: boolean) {
-    const keepBottom = this.atBottom() || !this.rows.size;
+    const keepBottom = this.panel.hidden ? this.pinned : this.atBottom() || !this.rows.size;
     const lookup = new Map(messages.map(m => [m.id, m]));
     const multiple = new Set(messages.map(m => m.event.run_id)).size > 1;
     this.list.classList.toggle('multiple-runs', multiple);
@@ -233,6 +244,7 @@ export class ChatView {
     const status = actors.length ? actors.join(', ') + ' 입력 중' : messages.length ? '새 메시지 대기 중' : '질문을 기다리는 중';
     if (element('typing').textContent !== status) element('typing').textContent = status;
     element('chat-status').classList.toggle('typing', !!actors.length);
+    if (live && added && this.panel.hidden) this.panelUnread.hidden = false;
     if (keepBottom) this.toBottom();
     else if (live && added) {
       this.unread += added;

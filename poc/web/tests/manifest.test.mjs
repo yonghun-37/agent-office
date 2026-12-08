@@ -110,3 +110,16 @@ test('invalid suit references and recolor keys report the offending member', () 
   config.team.members[0].recolor = { primary: '#FFFFFF', accent: 'red' };
   assert.throws(() => validateManifest(config, schema), /team\/members\/0\/recolor\/accent/);
 });
+
+test('analysis routes resolve instrument IDs and their operator spots', () => {
+  const call = tool('validate_freshness', 'sql');
+  const state = new OfficeState(manifest);
+  assert.equal(state.route(call), 'validation');
+  assert.equal(state.route(tool('mcp:stat_distribution', 'sql')), 'histogram');
+  assert.equal(state.route(tool('detect_anomaly_spc')), 'anomaly');
+  state.apply(call);
+  assert.equal(state.assignments('run')[0].member.id, 'steward');
+  const config = structuredClone(manifest);
+  config.stations.find(s => s.id === 'terminal').fab_route = ['missing'];
+  assert.throws(() => validateManifest(config, schema), /fab_route.*missing/);
+});

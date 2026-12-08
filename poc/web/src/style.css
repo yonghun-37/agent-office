@@ -74,6 +74,7 @@ summary::-webkit-details-marker { display: none; }
   display: grid; grid-template-columns: minmax(0, 1fr) clamp(350px, 25.5vw, 420px); gap: clamp(12px, 1.15vw, 22px);
   max-width: 2400px; padding: 22px clamp(16px, 1.45vw, 32px) 12px; margin: 0 auto; align-items: start;
 }
+.dashboard:has(#messenger[hidden]) { grid-template-columns: minmax(0, 1fr); }
 .floor-column { min-width: 0; }
 .map {
   height: clamp(510px, calc(100dvh - 152px), 1060px); isolation: isolate; overflow: hidden; position: relative;
@@ -153,7 +154,16 @@ summary::-webkit-details-marker { display: none; }
 .chat-head h2 { font-size: 22px; font-weight: 700; letter-spacing: -.065em; line-height: 1.15; }
 .room-members { display: flex; align-items: center; gap: 4px; font-size: 12px; color: #495c62; margin-top: 3px; }
 .room-members .icon { width: 13px; height: 13px; }
-#sheet-toggle { display: none; }
+#sheet-toggle {
+  position: relative; display: inline-flex; align-items: center; justify-content: center; gap: 7px; flex: none;
+  min-height: 44px; padding: 6px 12px; border: 1px solid #b7c4c3; border-radius: 6px;
+  background: var(--panel); color: #31545a; font-size: 13px; font-weight: 600;
+}
+#sheet-toggle:hover, #sheet-toggle[aria-expanded=true] { background: #e6eeec; }
+#chat-unread {
+  position: absolute; top: 6px; left: 24px; width: 9px; height: 9px; border: 2px solid var(--panel);
+  border-radius: 50%; background: #2564ac;
+}
 .route { padding: 0 18px 11px; border-bottom: 1px solid #cdd7d9; }
 .route-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; font-size: 12px; }
 #route-current { min-width: 0; font-weight: 600; color: #244d4c; overflow-wrap: anywhere; }
@@ -246,15 +256,16 @@ button.bubble:hover, .message.selected .bubble { border-color: #5e7d91; }
   #messages { padding-inline: 10px; }
 }
 @media (max-width: 760px) {
-  :root { --sheet-height: clamp(217px, 36svh, 310px); }
+  :root { --split-map: max(280px, 43svh); }
   .topbar { height: 54px; padding-inline: 14px; gap: 12px; }
   .brand { font-size: 20px; gap: 6px; }
   .brand svg { width: 24px; height: 24px; }
   .header-question { border: 0; padding: 0; font-size: 12px; gap: 0; }
   .header-question .icon { display: none; }
   .connection { font-size: 12px; gap: 6px; }
-  .dashboard { display: block; padding: 8px 8px calc(var(--sheet-height) + 12px + env(safe-area-inset-bottom)); }
-  .map { height: max(300px, calc(100svh - var(--sheet-height) - 118px - env(safe-area-inset-bottom))); padding: 12px 10px; border-radius: 7px; }
+  .dashboard { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; padding: 8px 8px calc(5px + env(safe-area-inset-bottom)); }
+  .map { height: var(--split-map); padding: 12px 10px; border-radius: 7px; }
+  .dashboard:has(#messenger[hidden]) .map { height: max(300px, calc(100svh - 112px - env(safe-area-inset-bottom))); }
   .map-heading h1 { font-size: 22px; }
   .map-heading p { margin-top: 2px; font-size: 12px; }
   #viewport { margin: 0 -10px 43px; }
@@ -268,17 +279,15 @@ button.bubble:hover, .message.selected .bubble { border-color: #5e7d91; }
   .activity > summary { min-height: 36px; }
   .map-footer:has(.activity[open]) { flex-wrap: wrap; }
   .activity[open] { flex-basis: 100%; }
-  #messenger { position: fixed; z-index: 5; inset: auto 4px 0; height: calc(var(--sheet-height) + env(safe-area-inset-bottom)); border-radius: 14px 14px 0 0; border-bottom: 0; padding-bottom: env(safe-area-inset-bottom); box-shadow: 0 -3px 12px #253c4617; }
-  #messenger.expanded { height: min(84svh, 780px); }
+  #messenger { height: max(260px, calc(100svh - var(--split-map) - 112px - env(safe-area-inset-bottom))); }
+  #sheet-toggle { padding-inline: 8px; gap: 4px; }
+  #chat-unread { left: 20px; }
   .chat-head { padding: 6px 12px; gap: 8px; }
   .room-icon { width: 32px; height: 32px; border-radius: 9px 9px 9px 3px; }
   .room-icon .icon { width: 21px; height: 21px; }
   .chat-head > div { display: flex; align-items: baseline; gap: 7px; }
   .chat-head h2 { font-size: 19px; }
   .room-members { font-size: 11px; }
-  #sheet-toggle { display: grid; place-items: center; margin-left: auto; width: 44px; height: 38px; border-radius: 8px; border: 1px solid #c7d3d5; background: #f8fafa; }
-  #sheet-toggle .icon { transform: rotate(180deg); }
-  #messenger.expanded #sheet-toggle .icon { transform: none; }
   .route { padding: 0 12px 6px; }
   .route-head { font-size: 11px; }
   #route-stages { margin-top: 3px; }

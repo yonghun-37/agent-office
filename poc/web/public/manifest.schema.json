@@ -198,6 +198,28 @@
           "required": ["label", "position"],
           "additionalProperties": false
         },
+        "bounds": {"$ref": "#/definitions/bounds"},
+        "instruments": {
+          "type": "array",
+          "items": {
+            "type": "object", "additionalProperties": false,
+            "required": ["id", "label", "position", "prop", "spot"],
+            "properties": {
+              "id": {"type": "string", "pattern": "^[a-z][a-z0-9-]*$"},
+              "label": {"type": "string", "minLength": 1},
+              "position": {"$ref": "#/definitions/position"},
+              "yaw": {"type": "number"},
+              "spot": {"type": "string", "minLength": 1},
+              "prop": {
+                "type": "object", "required": ["type"], "additionalProperties": false,
+                "properties": {
+                  "type": {"enum": ["stocker", "queryTool", "histogram", "correlation", "timeseries", "anomaly", "validation", "sampler", "visualization"]},
+                  "params": {"$ref": "#/definitions/propParams"}
+                }
+              }
+            }
+          }
+        },
         "operator_path": {"type": "array", "items": {"$ref": "#/definitions/position"}, "minItems": 1},
         "oht_path": {"type": "array", "items": {"$ref": "#/definitions/position"}, "minItems": 3},
         "oht_prop": {
@@ -355,6 +377,7 @@
                   "desk",
                   "glb",
                   "queryTool",
+                  "histogram", "correlation", "timeseries", "anomaly", "validation", "sampler", "visualization",
                   "existing"
                 ]
               },
@@ -367,6 +390,7 @@
           "yaw": {"type": "number"},
           "spot": {"anyOf": [{"type": "string", "minLength": 1}, {"$ref": "#/definitions/position"}]},
           "requires_cleanroom": {"type": "boolean"},
+          "fab_route": {"type": "array", "minItems": 1, "maxItems": 4, "uniqueItems": true, "items": {"type": "string", "minLength": 1}},
           "chat_kind": {"enum": ["glossary", "catalog", "sql", "rag", "structure"]}
         },
         "required": [

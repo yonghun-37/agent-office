@@ -7,7 +7,7 @@ import type { PropType } from './props/catalog';
 import { Seat, Stride, showerPose, workstationPose } from './character-motion.ts';
 
 export type PassagePhase = 'office' | 'badge' | 'outer-in' | 'shower' | 'gown' | 'inner-in' |
-  'stocker' | 'pickup' | 'carry' | 'to-tool' | 'data' | 'return' | 'exit-badge' | 'inner-out' | 'exit-shower' | 'ungown' | 'outer-out';
+  'depart' | 'stocker' | 'pickup' | 'carry' | 'to-tool' | 'data' | 'return' | 'exit-badge' | 'inner-out' | 'exit-shower' | 'ungown' | 'outer-out';
 
 export const phaseLabel: Partial<Record<PassagePhase, string>> = {
   badge: '출입증 확인', 'outer-in': '외부 문 열림', shower: '에어샤워 작동', gown: '방진복 착용',
@@ -28,6 +28,8 @@ export class AnalystPassage {
   private handlesFoup = false;
   private seatedStation = false;
   private suit = false;
+  private homePath?: THREE.Vector3[];
+  private carrying = false;
 
   private airlock: Airlock;
   private aisle: Position[];
@@ -37,19 +39,42 @@ export class AnalystPassage {
     this.aisle = aisle;
   }
 
-  place(actor: TeamCharacter, reduced: boolean, stationType?: PropType, spot?: Position, yaw = 0) {
+  place(actor: TeamCharacter, reduced: boolean, stationType?: PropType, spot?: Position, yaw = 0, legacyPickup = true) {
     this.entry.copy(actor.object.position);
     this.route = this.aisle.map(p => new THREE.Vector3(...p));
     if (spot && !this.route.at(-1)!.equals(new THREE.Vector3(...spot))) this.route.push(new THREE.Vector3(...spot));
     this.yaw = Math.PI + yaw;
     this.seatedStation = hasStationSeat(stationType);
-    this.handlesFoup = stationType === 'queryTool' && this.route.length > 1;
+    this.handlesFoup = legacyPickup && stationType === 'queryTool' && this.route.length > 1;
     this.suit = reduced;
     actor.setSuit(this.suit);
     this.seat = new Seat();
     this.point = reduced ? this.route.length - 1 : 0;
     if (reduced) actor.object.position.copy(this.route[this.point]);
     this.begin(reduced ? 'data' : 'badge');
+  }
+
+  stationary(actor: TeamCharacter, fromGate: Position[], type: PropType, yaw: number) {
+    this.route = fromGate.map(p => new THREE.Vector3(...p));
+    this.point = this.route.length - 1;
+    actor.object.position.copy(this.route[this.point]);
+    this.homePath = undefined;
+    this.suit = true;
+    this.seatedStation = hasStationSeat(type);
+    this.yaw = Math.PI + yaw;
+    this.begin('data');
+  }
+
+  /** Keep the return prefix until the next instrument is reached so a
+   * recalled operator can clear the aisle without crossing a machine. */
+  visit(leg: Position[], fromGate: Position[], type: PropType, yaw: number, carrying: boolean) {
+    this.point = this.route.length;
+    this.route.push(...leg.map(p => new THREE.Vector3(...p)));
+    this.homePath = fromGate.map(p => new THREE.Vector3(...p));
+    this.yaw = Math.PI + yaw;
+    this.seatedStation = hasStationSeat(type);
+    this.carrying = carrying;
+    this.begin('depart');
   }
 
   private begin(phase: PassagePhase) {
@@ -61,7 +86,7 @@ export class AnalystPassage {
     work: string, reaction?: string, catchingUp = false) {
     const root = actor.object;
     const center = this.airlock.root.position;
-    const rate = catchingUp ? 7.5 : fast ? 2.75 : 1.8;
+    const rate = catchingUp ? 7.5 : fast ? 4.5 : 3.1;
     const walk = fast ? 'walk_fast' : 'walk';
     if (reduced && this.phase !== 'data' && inside) {
       this.point = this.route.length - 1;
@@ -79,7 +104,7 @@ export class AnalystPassage {
     let next: PassagePhase | undefined;
     const transition = this.seat.pose(inside && this.phase === 'data' && this.seatedStation, time / 1000, reduced);
     if (!inside && !transition) {
-      if (this.phase === 'data' || this.phase === 'stocker' || this.phase === 'pickup' ||
+      if (this.phase === 'depart' || this.phase === 'data' || this.phase === 'stocker' || this.phase === 'pickup' ||
           this.phase === 'carry' || this.phase === 'to-tool') {
         if (this.phase !== 'data' && this.phase !== 'pickup') this.point = Math.max(0, this.point - 1);
         this.begin('return');
@@ -104,6 +129,10 @@ export class AnalystPassage {
     };
 
     switch (this.phase) {
+      case 'depart':
+        if (transition) clip = transition;
+        else next = this.carrying ? 'carry' : 'to-tool';
+        break;
       case 'exit-badge':
       case 'exit-shower':
       case 'badge':
@@ -148,7 +177,14 @@ export class AnalystPassage {
       case 'carry':
       case 'to-tool':
         if (move(this.route[this.point], this.phase === 'carry')) {
-          if (this.point === this.route.length - 1) next = 'data';
+          if (this.point === this.route.length - 1) {
+            next = 'data';
+            if (this.homePath) {
+              this.route = this.homePath;
+              this.homePath = undefined;
+              this.point = this.route.length - 1;
+            }
+          }
           else this.point++;
         }
         break;
@@ -169,11 +205,12 @@ export class AnalystPassage {
     if (clip !== 'carry_walk' && clip !== 'walk_fast' && clip !== 'walk') this.stride.reset();
     actor.setSuit(this.suit);
     actor.setState(clip, playback);
-    actor.setProp(clip === 'carry_box' || clip === 'carry_walk' ? 'foup' : null);
+    actor.setProp(clip === 'carry_box' || clip === 'carry_walk' ? 'foup' :
+      clip === 'think' ? 'tablet' : clip === 'take_notes' ? 'clipboard' : null);
     actor.tick(dt);
     // Door crossings follow the actual walk, including slow frames and reduced motion.
     if (this.phase.startsWith('inner') || this.phase.startsWith('outer')) progress = .5;
-    this.airlock.update(this.phase, progress, time, reduced);
+    if (phaseLabel[this.phase]) this.airlock.update(this.phase, progress, time, reduced);
     if (next) this.begin(next);
   }
 }
