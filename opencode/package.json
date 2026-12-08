@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "node --disable-warning=ExperimentalWarning --experimental-strip-types --test *.test.mjs"
+    "test": "node --disable-warning=ExperimentalWarning --experimental-strip-types --test *.test.mjs v1/*.test.mjs"
   },
   "engines": {
     "node": ">=22.12.0"

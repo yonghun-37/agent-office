@@ -23,7 +23,8 @@ export function nameRouter(routes: Record<string, string>) {
 }
 
 export function isDelegation(event: StepEvent) {
-  return event.agent_id === 'opencode' && isToolCall(event) && event.tool_name === 'task' && !event.mcp_server;
+  return event.agent_id === 'opencode' && isToolCall(event) && !event.mcp_server &&
+    (event.tool_name === 'task' || event.tool_name === 'subagent');
 }
 
 function castMatcher<T extends CastRule>(rules: T[] = []) {

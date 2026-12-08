@@ -1,5 +1,5 @@
 // Local opencode plugin. The only package import is erased by the TypeScript loader.
-import type { Plugin } from '@opencode-ai/plugin'
+import type { Plugin } from '@opencode/plugin'
 import { createHash, randomUUID } from 'node:crypto'
 
 const categories = {
@@ -13,7 +13,7 @@ type Kind = keyof typeof categories
 const builtins: Record<string, Kind> = {
   read: 'rag', webfetch: 'rag', websearch: 'rag',
   list: 'catalog', glob: 'catalog', grep: 'catalog', todowrite: 'catalog', todoread: 'catalog',
-  bash: 'sql', edit: 'structure', write: 'structure', patch: 'structure', apply_patch: 'structure', task: 'structure',
+  shell: 'sql', edit: 'structure', write: 'structure', patch: 'structure', apply_patch: 'structure', subagent: 'structure',
 }
 const flag = (value?: string) => /^(1|true|on|yes)$/i.test(value?.trim() ?? '')
 const hash = (...ids: string[]) => createHash('sha256').update(JSON.stringify(ids)).digest('hex')
@@ -66,13 +66,12 @@ function publicLabel(value: unknown, privateLabels?: Set<string>) {
   return privateLabels?.has(hash(label)) ? undefined : label
 }
 
-function fileTitle(tool: string, args: unknown, title: unknown, privateLabels: Set<string>) {
-  if (!isRecord(args) || typeof title !== 'string') return
-  const path = tool === 'glob' ? args.path : ['read', 'edit', 'write'].includes(tool) ? args.filePath : undefined
-  const prefix = tool + ' '
-  const name = title.toLowerCase().startsWith(prefix) ? title.slice(prefix.length) : title
-  if (typeof path !== 'string' || !/^[\p{L}\p{N}_.-]+(?:\/[\p{L}\p{N}_.-]+)*$/u.test(name) ||
-      name.split('/').some(part => part === '..') || !(path === name || path.endsWith('/' + name))) return
+// V2 has no public file title. Use only a plain path inside the project.
+function fileLabel(tool: string, args: unknown, directory: string, privateLabels: Set<string>) {
+  if (!['read', 'edit', 'write', 'glob'].includes(tool) || !isRecord(args) || typeof args.path !== 'string') return
+  const prefix = directory.replace(/\/+$/, '') + '/'
+  const name = args.path.startsWith(prefix) ? args.path.slice(prefix.length) : args.path
+  if (!/^[\p{L}\p{N}_.-]+(?:\/[\p{L}\p{N}_.-]+)*$/u.test(name) || name.split('/').some(part => part === '..' || part === '.')) return
   return publicLabel(name, privateLabels)
 }
 
@@ -90,37 +89,6 @@ function publicArtifact(kind: Kind | undefined, label: string, args: unknown) {
   const keys = Object.keys(args).slice(0, 6).filter(key => /^[\p{L}\p{N}_.-]{1,32}$/u.test(key))
   if (keys.length) artifact.items = ['인자 · ' + keys.join(', ').slice(0, 110)]
   return artifact
-}
-
-type End = 'succeeded' | 'failed' | 'cancelled'
-type ToolInput = { sessionID: string; tool: string; callID: string }
-type Call = {
-  session: string
-  backgroundChild?: string
-  fields: {
-    step_id: string; parent_step_id: string; tool_call_id: string; tool_name: string; tool_kind?: Kind
-    mcp_server?: string; subagent_type?: string; todo_progress?: ReturnType<typeof todoProgress>
-    artifact: ReturnType<typeof publicArtifact>
-  }
-  label: string
-  done: boolean
-}
-type Lot = {
-  session: string
-  prompt: string
-  privateLabels: Set<string>
-  id: string
-  calls: Map<string, Call>
-  taskAliases: Map<string, string>
-  assistant?: { id: string; text: boolean; tools: boolean }
-  childMessages: Map<string, string>
-  childSteps: Map<string, string>
-  idleChildren: Set<string>
-  awaitingJobs?: boolean
-  explicitTask?: string
-  queued: boolean
-  overflow?: boolean
-  answer: boolean
 }
 
 function transport(url: string) {
@@ -160,275 +128,252 @@ function transport(url: string) {
   }
 }
 
-const agentOffice: Plugin = async () => {
+type End = 'succeeded' | 'failed' | 'cancelled'
+type Call = {
+  session: string
+  fields: {
+    step_id: string; parent_step_id: string; tool_call_id: string; tool_name: string; tool_kind?: Kind
+    mcp_server?: string; subagent_type?: string; todo_progress?: ReturnType<typeof todoProgress>
+    artifact: ReturnType<typeof publicArtifact>
+  }
+  label: string
+  done: boolean
+  fileLabel?: string
+  child?: string
+}
+type Lot = {
+  id: string
+  session: string
+  privateLabels: Set<string>
+  calls: Map<string, Call>
+  names: Map<string, string>
+  outcome?: End
+}
+const eventTypes = [
+  'session.created', 'session.deleted', 'session.inbox.enqueued', 'session.inbox.delivered', 'session.inbox.cancelled',
+  'session.execution.succeeded', 'session.execution.failed', 'session.execution.interrupted',
+  'session.tool.input.started', 'session.tool.called', 'session.tool.progress', 'session.tool.success', 'session.tool.failed',
+] as const
+type StreamEvent = Extract<import('@opencode/client').OpenCodeEvent, { type: typeof eventTypes[number] }>
+const callKey = (session: string, message: string, id: string) => JSON.stringify([session, message, id])
+
+async function setup(ctx: Plugin.Context) {
   const env = process.env
-  if (env.AGENT_OFFICE_ENABLED !== undefined && !flag(env.AGENT_OFFICE_ENABLED)) return {}
+  if (env.AGENT_OFFICE_ENABLED !== undefined && !flag(env.AGENT_OFFICE_ENABLED)) return
   const sender = transport((env.AGENT_OFFICE_COLLECTOR_URL || 'http://127.0.0.1:8790').replace(/\/+$/, '') + '/events')
   const rules = parseRules(env.AGENT_OFFICE_TOOL_KIND_MAP)
-  const shareLabels = env.AGENT_OFFICE_SHARE_LABELS === undefined || flag(env.AGENT_OFFICE_SHARE_LABELS)
-  const label = displayText(env.AGENT_OFFICE_AGENT_LABEL ?? '', 80) || '사용자 질문 분석'
+  const share = env.AGENT_OFFICE_SHARE_LABELS === undefined || flag(env.AGENT_OFFICE_SHARE_LABELS)
+  const turnLabel = displayText(env.AGENT_OFFICE_AGENT_LABEL ?? '', 80) || '사용자 질문 분석'
   let servers: { id: string; prefix: string }[] = []
-  // opencode accepts another user message while a tool from the previous one is running.
-  const sessions = new Map<string, Lot[]>()
-  const children = new Map<string, Lot | undefined>()
+  const lots = new Set<Lot>()
+  const active = new Map<string, Lot>()
+  const inbox = new Map<string, Lot>()
+  const children = new Map<string, { parent: string; lot?: Lot; step?: string }>()
+  const owner = (session: string) => children.get(session)?.lot ?? active.get(session)
 
   function emit(lot: Lot, type: string, status: string, label: string, fields: Record<string, unknown> = {}) {
     sender.enqueue({ schema_version: 1, event_id: randomUUID(), run_id: lot.id, session_id: lot.session,
       agent_id: 'opencode', role: 'analyst', step_id: type, step_type: type, status, label,
       parent_step_id: type === 'turn' ? undefined : 'turn', occurred_at: new Date().toISOString(), ...fields }, type === 'turn' && status !== 'started')
   }
-  function answer(lot: Lot) {
-    if (lot.answer) return
-    lot.answer = true
-    emit(lot, 'thinking', 'succeeded', '질문 해석', { stage: 1 })
-    emit(lot, 'thinking', 'succeeded', '근거 검토', { stage: 6, step_id: 'verdict-review' })
-    emit(lot, 'answer', 'started', '답변 정리', { stage: 7 })
+  function endCall(lot: Lot, call: Call, end: End, length?: number) {
+    if (call.done) return
+    call.done = true
+    emit(lot, 'tool', end, call.label, { ...call.fields, summary: length === undefined ? undefined : '결과 텍스트 ' + length + '자' })
   }
-  function finish(lot: Lot, status: End) {
-    for (const call of lot.calls.values()) {
-      if (!call.done) emit(lot, 'tool', status === 'failed' ? 'failed' : 'cancelled', call.label, call.fields)
+  function close(lot: Lot, status: End, force = false) {
+    const end = lot.outcome && lot.outcome !== 'succeeded' ? lot.outcome : status
+    lot.outcome = end
+    if (!force && ([...lot.calls.values()].some(call => call.child && !call.done) || [...inbox.values()].includes(lot))) return
+    lots.delete(lot)
+    for (const call of lot.calls.values()) endCall(lot, call, end === 'failed' ? 'failed' : 'cancelled')
+    emit(lot, 'thinking', end, '질문 해석', { stage: 1 })
+    if (end === 'succeeded') {
+      emit(lot, 'thinking', end, '근거 검토', { stage: 6, step_id: 'verdict-review' })
+      emit(lot, 'answer', 'started', '답변 정리', { stage: 7 })
+      emit(lot, 'answer', end, '분석 결과 보고', { stage: 7 })
     }
-    if (status === 'succeeded') answer(lot)
-    if (lot.answer) emit(lot, 'answer', status, '분석 결과 보고', { stage: 7 })
-    else emit(lot, 'thinking', status, '질문 해석', { stage: 1 })
-    emit(lot, 'turn', status, status === 'succeeded' ? '답변 전달' : '분석 종료', { stage: status === 'succeeded' ? 7 : undefined })
-    for (const [child, owner] of children) if (owner === lot) {
-      if (lot.idleChildren.has(child)) children.delete(child)
-      else children.set(child, undefined)
+    emit(lot, 'turn', end, end === 'succeeded' ? '답변 전달' : '분석 종료', { stage: end === 'succeeded' ? 7 : undefined })
+    if (active.get(lot.session) === lot) active.delete(lot.session)
+    for (const [id, pending] of inbox) if (pending === lot) inbox.delete(id)
+    for (const child of children.values()) if (child.lot === lot) { child.lot = undefined; child.step = undefined }
+  }
+  function remember(lot: Lot | undefined, value: unknown) {
+    if (!share || !lot) return
+    const label = publicLabel(value)
+    if (label) lot.privateLabels.add(hash(label))
+  }
+  function prompt(session: string, id: string, text: string) {
+    if (children.has(session)) {
+      remember(owner(session), text)
+      return
     }
+    const lot: Lot = { id: 'opencode-' + hash(session, id), session, calls: new Map(), names: new Map(), privateLabels: new Set() }
+    lots.add(lot)
+    remember(lot, text)
+    inbox.set(id, lot)
+    if (!active.has(session)) active.set(session, lot)
+    emit(lot, 'turn', 'started', turnLabel, { stage: 1 })
+    emit(lot, 'thinking', 'running', '질문 해석', { stage: 1 })
   }
-  const activeJobs = (lot: Lot) => [...lot.calls.values()].some(call => call.backgroundChild && !call.done)
-  function close(lot: Lot, status: End) {
-    const turns = sessions.get(lot.session)!
-    turns.shift()
-    if (!turns.length) sessions.delete(lot.session)
-    if (status === 'succeeded' && activeJobs(lot)) lot.awaitingJobs = true
-    else finish(lot, status)
-  }
-  function mapping(name: string) {
+  function start(session: string, key: string, id: string, name: string, args: unknown) {
+    const lot = owner(session)
+    if (!lot || lot.calls.has(key)) return
     const server = servers.find(entry => name.startsWith(entry.prefix))
     const alias = server && server.id + ':' + name.slice(server.prefix.length)
-    for (const rule of rules) {
-      if (rule.test.test(name) || (alias && rule.test.test(alias))) return { server, kind: rule.kind, label: rule.label || displayText(name, 80) }
-    }
-    const kind = Object.hasOwn(builtins, name) ? builtins[name] :
+    const rule = rules.find(rule => rule.test.test(name) || (alias && rule.test.test(alias)))
+    const kind = rule ? rule.kind : Object.hasOwn(builtins, name) ? builtins[name] :
       (Object.keys(categories) as Kind[]).find(k => categories[k].some(word => name.toLowerCase().includes(word))) ??
       (server ? 'catalog' : undefined)
-    return { server, kind, label: displayText(name, 80) }
+    const task = name === 'subagent' && isRecord(args) ? args : undefined
+    remember(lot, task?.prompt)
+    const label = (share && publicLabel(task?.description, lot.privateLabels)) || rule?.label || displayText(name, 80)
+    const agent = task?.agent
+    const call: Call = { session, label, done: false, fileLabel: share ? fileLabel(name, args, ctx.location.directory, lot.privateLabels) : undefined, fields: {
+      step_id: 'tool-' + hash(lot.id, key), parent_step_id: children.get(session)?.step ?? 'turn',
+      tool_name: name.slice(0, 128), tool_call_id: id.slice(0, 128), tool_kind: kind,
+      mcp_server: server && displayText(server.id, 128),
+      subagent_type: typeof agent === 'string' && /^[\p{L}\p{N}_.\/-]{1,128}$/u.test(agent) ? agent : undefined,
+      todo_progress: name === 'todowrite' ? todoProgress(args, share, lot.privateLabels) : undefined,
+      artifact: publicArtifact(kind, label, args),
+    } }
+    lot.calls.set(key, call)
+    emit(lot, 'tool', 'started', label, { ...call.fields, summary: '도구 실행 요청' })
   }
-  const owner = (session: string) => children.get(session) ?? sessions.get(session)?.[0]
-  function tool(input: ToolInput, args: unknown, update: {
-    end?: End; textLength?: number; afterHook?: boolean; title?: unknown; childID?: unknown; background?: boolean
-  } = {}) {
-    const lot = owner(input.sessionID)
-    if (!lot || !input.callID || !input.tool?.trim()) return
-    const callID = input.tool === 'task' ? lot.taskAliases.get(input.callID) ?? input.callID : input.callID
-    if (input.sessionID === lot.session && callID !== input.callID) lot.explicitTask = callID
-    const message = input.sessionID === lot.session ? lot.assistant?.id : lot.childMessages.get(input.sessionID)
-    const key = JSON.stringify([input.sessionID, message, callID])
-    let call = lot.calls.get(key)
-    if (!call) {
-      if (update.afterHook) return // An old call may finish after cancellation.
-      if (lot.assistant && input.sessionID === lot.session) lot.assistant.tools = true
-      const { kind, label: fallback, server } = mapping(input.tool)
-      const task = input.tool === 'task' && isRecord(args) ? args : undefined
-      const description = task?.description === task?.prompt ? undefined : task?.description
-      const label = (shareLabels && (publicLabel(description, lot.privateLabels) ??
-        fileTitle(input.tool, args, update.title, lot.privateLabels))) || fallback
-      const agent = task?.subagent_type
-      call = { session: input.sessionID, label, done: false, fields: {
-        parent_step_id: lot.childSteps.get(input.sessionID) ?? 'turn',
-        mcp_server: server ? displayText(server.id, 128) || undefined : undefined,
-        subagent_type: typeof agent === 'string' && /^[\p{L}\p{N}_.\/-]{1,128}$/u.test(agent) ? agent : undefined,
-        todo_progress: input.tool === 'todowrite' ? todoProgress(args, shareLabels, lot.privateLabels) : undefined,
-        step_id: 'tool-' + hash(lot.id, key), tool_name: input.tool.slice(0, 128), tool_call_id: callID.slice(0, 128),
-        tool_kind: kind, artifact: publicArtifact(kind, label, args),
-      } }
-      lot.calls.set(key, call)
-      emit(lot, 'tool', 'started', label, { ...call.fields, summary: '도구 실행 요청' })
-    }
-    if (input.tool === 'task') {
-      if (update.background && typeof update.childID === 'string') call.backgroundChild = update.childID
-      child(update.childID ?? (isRecord(args) ? args.task_id : undefined), input.sessionID, call.fields.step_id)
-    }
-    if (!update.end || call.done || (call.backgroundChild && update.end === 'succeeded')) return
-    call.done = true
-    if (shareLabels) {
-      call.label = fileTitle(input.tool, args, update.title, lot.privateLabels) ?? call.label
+  function attach(lot: Lot, call: Call, metadata: unknown) {
+    if (call.fields.tool_name !== 'subagent' || !isRecord(metadata) || typeof metadata.sessionID !== 'string' ||
+        metadata.status !== 'running' || metadata.sessionID === call.session) return
+    call.child = metadata.sessionID
+    children.set(call.child, { parent: call.session, lot, step: call.fields.step_id })
+  }
+  function settle(session: string, key: string, status: End, metadata: unknown, content: unknown, error?: unknown) {
+    const lot = owner(session)
+    const call = lot?.calls.get(key)
+    if (!lot || !call || call.done) return
+    attach(lot, call, metadata)
+    if (status === 'succeeded' && call.child) return
+    if (isRecord(metadata) && ((call.fields.tool_name === 'shell' && (typeof metadata.exit === 'number' && metadata.exit !== 0 ||
+      metadata.timeout || metadata.signal)) || (call.fields.tool_name === 'execute' && metadata.error === true))) status = 'failed'
+    if (status === 'succeeded' && call.fileLabel) {
+      call.label = call.fileLabel
       call.fields.artifact.title = call.label
     }
-    emit(lot, 'tool', update.end, call.label, { ...call.fields, summary: '결과 텍스트 ' + (update.textLength ?? 0) + '자' })
+    const length = typeof error === 'string' ? error.length : Array.isArray(content) ? content.reduce((sum, part) =>
+      sum + (part?.type === 'text' && typeof part.text === 'string' ? part.text.length : 0), 0) : undefined
+    endCall(lot, call, status, length)
   }
-  function child(id: unknown, parent: string, step?: string) {
-    const lot = owner(parent)
-    if (typeof id !== 'string' || !id || id === parent || id === lot?.session) return
-    // session.created identifies the LOT. task metadata identifies the exact
-    // delegation, including concurrent calls to the same subagent type.
-    if (step || !children.has(id)) children.set(id, lot)
-    if (!lot) return
-    if (step) lot.childSteps.set(id, step)
-    else if (!lot.childSteps.has(id)) {
-      const tasks = [...lot.calls.values()].filter(call => !call.done && call.session === parent && call.fields.tool_name === 'task')
-      if (tasks.length === 1) lot.childSteps.set(id, tasks[0].fields.step_id)
+  function report(parent: string, id: unknown, state: unknown, inboxID?: string) {
+    if (typeof id !== 'string') return
+    const child = children.get(id)
+    if (child?.parent !== parent) return
+    const end = state === 'completed' ? 'succeeded' : state === 'error' ? 'failed' : state === 'cancelled' ? 'cancelled' : undefined
+    if (state !== 'running' && !end) return
+    // The latest follow-up owns the parent response. The same child round
+    // can also complete unfinished delegations from an earlier user prompt.
+    if (inboxID && child.lot?.session === parent) inbox.set(inboxID, child.lot)
+    if (!end) return
+    for (const lot of lots) {
+      const delegated = [...lot.calls.values()].filter(call => call.child === id && call.session === parent && !call.done)
+      if (!delegated.length) continue
+      for (const call of delegated) endCall(lot, call, end)
+      if (lot.outcome && (lot !== child.lot || !inboxID)) close(lot, lot.outcome)
     }
   }
-  function finishJob(id: string, status: End, parent?: string) {
-    const lot = children.get(id)
-    if (!lot) return
-    for (const call of lot.calls.values()) {
-      if (call.done || call.backgroundChild !== id || (parent && call.session !== parent)) continue
-      call.done = true
-      emit(lot, 'tool', status, call.label, call.fields)
+  function observe(event: StreamEvent) {
+    const session = event.data.sessionID
+    switch (event.type) {
+      case 'session.created':
+        if (event.data.parentID && !children.has(session)) children.set(session, { parent: event.data.parentID, lot: owner(event.data.parentID) })
+        break
+      case 'session.inbox.enqueued': {
+        const { inboxID, item } = event.data
+        if (item.type === 'user') prompt(session, inboxID, item.payload.text)
+        else if (item.type === 'synthetic') {
+          const meta = item.payload.metadata
+          if (meta?.source === 'subagent' && typeof meta.childID === 'string') {
+            // 2.3.2 marks an idle child 'completed' in metadata even when it
+            // owns unfinished jobs. Only the host's envelope says 'running'.
+            const partial = item.payload.text.startsWith('<subagent sessionID="' + meta.childID + '" state="running" ')
+            report(session, meta.childID, partial ? 'running' : meta.state, inboxID)
+          }
+        }
+        break
+      }
+      case 'session.inbox.delivered': {
+        const lot = inbox.get(event.data.inboxID)
+        if (!lot) break
+        inbox.delete(event.data.inboxID)
+        const previous = active.get(session)
+        if (previous && previous !== lot) close(previous, 'succeeded')
+        active.set(session, lot)
+        break
+      }
+      case 'session.inbox.cancelled': {
+        const lot = inbox.get(event.data.inboxID)
+        if (lot) { inbox.delete(event.data.inboxID); close(lot, 'cancelled') }
+        break
+      }
+      case 'session.execution.succeeded':
+      case 'session.execution.failed':
+      case 'session.execution.interrupted': {
+        const lot = active.get(session)
+        if (lot) close(lot, event.type === 'session.execution.succeeded' ? 'succeeded' :
+          event.type === 'session.execution.failed' ? 'failed' : 'cancelled')
+        break
+      }
+      case 'session.deleted': {
+        const child = children.get(session)
+        if (child) report(child.parent, session, 'cancelled')
+        children.delete(session)
+        for (const lot of lots) if (lot.session === session) close(lot, 'cancelled', true)
+        break
+      }
+      default: {
+        const { assistantMessageID, id } = event.data
+        const key = callKey(session, assistantMessageID, id)
+        const names = owner(session)?.names
+        if (event.type === 'session.tool.input.started') {
+          names?.set(key, event.data.name)
+        } else if (event.type === 'session.tool.called') {
+          const name = names?.get(key)
+          if (name) start(session, key, id, name, event.data.input)
+        } else if (event.type === 'session.tool.progress') {
+          const lot = owner(session)
+          const call = lot?.calls.get(key)
+          if (lot && call && !call.done) attach(lot, call, event.data.metadata)
+        } else {
+          names?.delete(key)
+          const error = event.type === 'session.tool.failed' ? event.data.error : undefined
+          settle(session, key, error?.type === 'aborted' ? 'cancelled' : error ? 'failed' : 'succeeded',
+            event.data.metadata, event.data.content, error?.message)
+        }
+      }
     }
-    if (lot.awaitingJobs && !activeJobs(lot)) finish(lot, 'succeeded')
   }
-  const errorEnd = (name?: string) => name === 'MessageAbortedError' ? 'cancelled' : 'failed'
-  const safe = <T extends unknown[]>(fn: (...args: T) => void) => async (...args: T) => {
-    try { fn(...args) } catch { /* Malformed observations cannot interrupt opencode. */ }
-  }
-  return {
-    config: safe(config => {
-      servers = Object.keys(config.mcp ?? {}).map(id => ({ id, prefix: id.replace(/[^a-zA-Z0-9_-]/g, '_') + '_' }))
-        .sort((a, b) => b.prefix.length - a.prefix.length)
-    }),
-    'chat.message': safe(({ sessionID }, { message, parts }) => {
-      if (parts?.length && parts.every(part => part.type === 'text' && part.synthetic)) {
-        // Only read opencode's job envelope. Never retain or serialize its body.
-        for (const part of parts) {
-          if (part.type !== 'text') continue
-          const job = /^<task id="([\w-]{1,128})" state="(completed|error)">\n/.exec(part.text.slice(0, 200))
-          if (job) finishJob(job[1], job[2] === 'completed' ? 'succeeded' : 'failed', sessionID)
-        }
-        return
-      }
-      if (!message.id) return
-      const privateLabels = children.get(sessionID)?.privateLabels ?? new Set<string>()
-      if (shareLabels) {
-        // Compare the displayed form by hash. Prompt text never enters the LOT or queue.
-        for (const part of parts ?? []) {
-          const texts = part.type === 'subtask' ? [part.description, part.prompt] : part.type === 'text' ? [part.text] : []
-          for (const text of texts) {
-            const candidate = publicLabel(text)
-            if (candidate) privateLabels.add(hash(candidate))
-          }
-        }
-      }
-      if (children.has(sessionID)) return
-      const turns = sessions.get(sessionID) ?? []
-      if (turns.some(turn => turn.prompt === message.id)) return
-      const lot: Lot = { session: sessionID, prompt: message.id, privateLabels, id: 'opencode-' + hash(sessionID, message.id),
-        calls: new Map(), taskAliases: new Map(), childMessages: new Map(), childSteps: new Map(), idleChildren: new Set(),
-        queued: turns.length > 0, answer: false }
-      turns.push(lot)
-      sessions.set(sessionID, turns)
-      emit(lot, 'turn', 'started', label, { stage: 1 })
-      emit(lot, 'thinking', 'running', '질문 해석', { stage: 1 })
-    }),
-    'tool.execute.before': safe((input, { args }) => {
-      tool(input, args)
-    }),
-    'tool.execute.after': safe((input, result) => {
-      // The V1 MCP wrapper passes the raw CallToolResult here, before text normalization.
-      if (!result) return // Failed explicit subtasks publish their error in the following part.
-      const raw = result as typeof result & { isError?: boolean; content?: { type: string; text?: string }[] }
-      const texts = typeof raw.output === 'string' ? [raw.output] :
-        (raw.content ?? []).flatMap(item => item.type === 'text' && typeof item.text === 'string' ? [item.text] : [])
-      const failed = raw.isError || (input.tool === 'bash' && typeof raw.metadata?.exit === 'number' && raw.metadata.exit !== 0)
-      tool(input, input.args, { end: failed ? 'failed' : 'succeeded', afterHook: true,
-        title: raw.title, childID: raw.metadata?.sessionId, background: raw.metadata?.background === true,
-        textLength: texts.reduce((sum, text) => sum + text.length, 0) })
-    }),
-    event: safe(({ event }) => {
-      switch (event.type) {
-        case 'session.created':
-        case 'session.updated': {
-          const { info } = event.properties
-          if (info.parentID) child(info.id, info.parentID)
-          break
-        }
-        case 'message.updated': {
-          const { info } = event.properties
-          if (info.role !== 'assistant' || info.summary) break
-          if (children.has(info.sessionID)) {
-            children.get(info.sessionID)?.childMessages.set(info.sessionID, info.id)
-            break
-          }
-          const turns = sessions.get(info.sessionID)
-          const lot = turns?.find(turn => turn.prompt === info.parentID)
-          if (!turns || !lot) break
-          // A new parentID is the boundary between queued prompts in this session.
-          while (turns[0] !== lot) close(turns[0], turns[0].answer ? 'succeeded' : 'cancelled')
-          lot.queued = false
-          if (lot.assistant?.id !== info.id) {
-            lot.assistant = { id: info.id, text: false, tools: false }
-            lot.overflow = false
-          }
-          if (info.error) close(lot, errorEnd(info.error.name))
-          else if (info.finish === 'stop' && lot.assistant.text && !lot.assistant.tools) answer(lot)
-          break
-        }
-        case 'message.part.updated': {
-          const { part } = event.properties
-          const lot = owner(part.sessionID)
-          if (!lot) break
-          if (lot.session === part.sessionID) {
-            if (!lot.assistant || lot.assistant.id !== part.messageID) break
-            // Some models write a preamble and then call tools in the same message.
-            if (part.type === 'text' && !part.synthetic) lot.assistant.text = true
-          } else if (lot.childMessages.has(part.sessionID) && lot.childMessages.get(part.sessionID) !== part.messageID) break
-          if (part.type !== 'tool') break
-          const state = part.state
-          if (state.status === 'pending') break
-          if (part.tool === 'task') {
-            lot.taskAliases.set(part.id, part.callID)
-          }
-          // handleSubtask's interrupt branch uses a literal error and no assistant.error.
-          const explicitAbort = part.sessionID === lot.session && part.tool === 'task' && lot.explicitTask === part.callID &&
-            state.status === 'error' && state.error === 'Cancelled'
-          const end = state.status === 'completed' ? 'succeeded' : state.status === 'error' ?
-            (explicitAbort || state.metadata?.interrupted ? 'cancelled' : 'failed') : undefined
-          tool({ sessionID: part.sessionID, tool: part.tool, callID: part.callID }, state.input, {
-            end, background: state.metadata?.background === true, title: state.status === 'error' ? undefined : state.title, childID: state.metadata?.sessionId,
-            textLength: state.status === 'completed' ? state.output.length : state.status === 'error' ? state.error.length : 0,
-          })
-          if (explicitAbort) close(lot, 'cancelled')
-          break
-        }
-        case 'session.error':
-        case 'session.deleted':
-        case 'session.status':
-        case 'session.idle': {
-          const session = event.type === 'session.deleted' ? event.properties.info.id : event.properties.sessionID
-          if (!session) break
-          if (children.has(session)) {
-            const lot = children.get(session)
-            if (event.type === 'session.deleted') {
-              finishJob(session, 'cancelled')
-              children.delete(session)
-            } else if (event.type === 'session.idle' || (event.type === 'session.status' && event.properties.status.type === 'idle')) {
-              if (lot) lot.idleChildren.add(session)
-              else children.delete(session)
-            } else if (event.type === 'session.status') lot?.idleChildren.delete(session)
-            break
-          }
-          const turns = sessions.get(session)
-          if (!turns?.length) break
-          const lot = turns[0]
-          if (event.type === 'session.error') {
-            const name: string | undefined = event.properties.error?.name
-            // The processor can compact and retry a context overflow before idle.
-            if (name === 'ContextOverflowError') lot.overflow = true
-            else close(lot, errorEnd(name))
-          } else if (event.type !== 'session.status' || event.properties.status.type === 'idle') {
-            close(lot, event.type === 'session.deleted' || lot.queued ? 'cancelled' : lot.overflow ? 'failed' : 'succeeded')
-            while (turns.length) close(turns[0], 'cancelled')
-          }
-          break
-        }
-      }
-    }),
-    dispose: sender.dispose,
+  const controller = new AbortController()
+  const stream = ctx.event.subscribe({ types: eventTypes, signal: controller.signal })
+  const watching = (async () => {
+    for await (const event of stream) observe(event)
+  })().catch(() => { /* Plugin unload interrupts the stream. */ })
+  await ctx.mcp.transform(editor => {
+    servers = editor.list().map(([id]) => ({ id, prefix: id.replace(/[^a-zA-Z0-9_-]/g, '_') + '_' }))
+      .sort((a, b) => b.prefix.length - a.prefix.length)
+  })
+  // Nested Code Mode MCP calls have hook IDs, but no individual session.tool events.
+  await ctx.tool.hook('execute.before', ({ sessionID, messageID, id, tool, input }) =>
+    start(sessionID, callKey(sessionID, messageID, id), id, tool, input))
+  await ctx.tool.hook('execute.after', event => {
+    const key = callKey(event.sessionID, event.messageID, event.id)
+    if (event.status === 'completed') settle(event.sessionID, key, 'succeeded', event.result.metadata, event.result.content)
+    else settle(event.sessionID, key, 'failed', undefined, undefined, event.error.message)
+  })
+  return async () => {
+    controller.abort()
+    await watching
+    await sender.dispose()
   }
 }
 
-export default agentOffice
+// Plugin.define() in 2.3.2 returns its argument unchanged. A structural
+// definition keeps this copy-installable without an npm runtime dependency.
+export default { id: 'agent-office', setup } satisfies Plugin.Plugin

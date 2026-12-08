@@ -4,13 +4,13 @@ set -euo pipefail
 umask 077
 
 repo_root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
-ask_home="${ASK_DEMO_HOME:-$HOME/.local/share/agent-office/ask}"
+ask_home="${ASK_DEMO_HOME:-$HOME/.local/share/agent-office/ask-v2}"
 log_dir="$HOME/.local/state/agent-office"
 if [[ -n ${ASK_DEMO_HOME:-} ]]; then
     log_dir="$ask_home/logs"
 fi
 python="$repo_root/poc/.venv/bin/python"
-opencode="$repo_root/poc/.tools/opencode/node_modules/.bin/opencode"
+opencode="$repo_root/poc/.tools/opencode-v2/node_modules/.bin/opencode"
 opencode_port="${ASK_DEMO_OPENCODE_PORT:-8882}"
 mcp_port="${ASK_DEMO_MCP_PORT:-8883}"
 
@@ -85,8 +85,38 @@ print_collector_env() {
     printf 'export AGENT_OFFICE_ASK_TOKEN="$(<%q)"\n' "$ask_home/ask.token"
 }
 
+check_plugins() {
+    "$python" - "$ask_home" <<'PY'
+from pathlib import Path
+import sys
+import time
+
+import httpx
+
+state = Path(sys.argv[1])
+auth = ("opencode", (state / "opencode.password").read_text().strip())
+url = (state / "opencode.url").read_text().strip() + "/api/plugin"
+with httpx.Client(auth=auth, trust_env=False, timeout=10) as client:
+    for _ in range(60):
+        response = client.get(url)
+        if response.status_code == 503:
+            time.sleep(0.5)
+            continue
+        response.raise_for_status()
+        plugins = response.json()["data"]
+        active = {p.get("id") for p in plugins if p["state"]["status"] == "active"}
+        missing = {"office-ask-guard", "agent-office"} - active
+        if not missing:
+            break
+        time.sleep(0.5)
+    else:
+        sys.exit("OpenCode did not activate the two demo plugins.")
+PY
+}
+
 if running_pid "$ask_home/mcp.pid" >/dev/null && running_pid "$ask_home/opencode.pid" >/dev/null; then
     # Keep the existing configuration and credentials on repeated starts.
+    check_plugins
     print_collector_env
     exit 0
 fi
@@ -98,6 +128,7 @@ mkdir -p -- "$log_dir"
 import json
 from pathlib import Path
 import secrets
+import shutil
 import socket
 import sys
 
@@ -125,30 +156,32 @@ for name in ("opencode.password", "ask.token"):
     path.chmod(0o600)
 
 config = json.loads((repo / "opencode/demo/opencode.template.json").read_text())
-config["provider"]["hive"]["options"]["apiKey"] = "{file:" + str(key_path.resolve()) + "}"
-config["plugin"] = [(repo / "opencode" / name).as_uri()
-                    for name in ("office-ask-guard.ts", "agent-office.ts")]
-for server in config["mcp"].values():
+config["providers"]["hive"]["settings"]["apiKey"] = "{file:" + str(key_path.resolve()) + "}"
+for server in config["mcp"]["servers"].values():
     server["url"] = server["url"].replace("__MCP_PORT__", mcp_port)
 
-# OpenCode loads Markdown permissions after the JSON agent config. Extend the
-# two read-only agent definitions in the isolated config, keeping their denial rules.
-agents = state / "config/opencode/agents"
+config_dir = state / "config/opencode"
+plugins = config_dir / "plugins"
+plugins.mkdir(parents=True, exist_ok=True)
+for name in ("office-ask-guard.ts", "agent-office.ts"):
+    shutil.copyfile(repo / "opencode" / name, plugins / name)
+
+# Keep the production agents' default denial and add the demo's three extra read-only tools.
+agents = config_dir / "agents"
 agents.mkdir(parents=True, exist_ok=True)
-demo_permissions = (
-    "  plant_catalog_catalog_search: allow\n"
-    "  plant_catalog_catalog_table: allow\n"
-    "  plant_docs_doc_search: allow\n"
+demo_rules = "".join(
+    f'  - {{ action: "{tool}", resource: "*", effect: allow }}\n'
+    for tool in ("plant_catalog_catalog_search", "plant_catalog_catalog_table", "plant_docs_doc_search")
 )
 for name in ("office-analyst.md", "office-researcher.md"):
     source = (repo / "opencode/agents" / name).read_text()
-    default_deny = 'permission:\n  "*": deny\n'
-    if default_deny not in source:
-        sys.exit(f"Cannot extend the demo permissions for {name}: expected default-deny front matter.")
-    (agents / name).write_text(source.replace(default_deny, default_deny + demo_permissions, 1))
-temp_config = state / "opencode.json.tmp"
+    front, body = source[4:].split("\n---\n", 1)
+    if not source.startswith("---\n") or '  - { action: "*", resource: "*", effect: deny }' not in front:
+        sys.exit(f"Expected default-deny permissions in {name}")
+    (agents / name).write_text("---\n" + front + "\n" + demo_rules + "---\n" + body)
+temp_config = config_dir / "opencode.json.tmp"
 temp_config.write_text(json.dumps(config, indent=2) + "\n")
-temp_config.replace(state / "opencode.json")
+temp_config.replace(config_dir / "opencode.json")
 (state / "opencode.url").write_text(f"http://127.0.0.1:{open_port}\n")
 PY
 
@@ -191,16 +224,16 @@ record_pid mcp "$!" &&
     cd -- "$repo_root/opencode/demo/project"
     export XDG_CONFIG_HOME="$ask_home/config" XDG_DATA_HOME="$ask_home/data"
     export XDG_STATE_HOME="$ask_home/state" XDG_CACHE_HOME="$ask_home/cache"
-    export OPENCODE_CONFIG="$ask_home/opencode.json"
+    unset OPENCODE_CONFIG OPENCODE_CONFIG_CONTENT
+    export OPENCODE_CONFIG_DIR="$ask_home/config/opencode"
     export OPENCODE_DISABLE_AUTOUPDATE=true OPENCODE_DISABLE_MODELS_FETCH=true
-    export OPENCODE_DISABLE_DEFAULT_PLUGINS=true
-    export OPENCODE_SERVER_USERNAME=opencode
-    export OPENCODE_SERVER_PASSWORD="$(<"$ask_home/opencode.password")"
+    export OPENCODE_PASSWORD="$(<"$ask_home/opencode.password")"
     export AGENT_OFFICE_COLLECTOR_URL="${ASK_DEMO_COLLECTOR_URL:-http://127.0.0.1:8790}"
-    exec nohup "$opencode" serve --hostname 127.0.0.1 --port "$opencode_port" --log-level ERROR
+    exec nohup "$opencode" serve --hostname 127.0.0.1 --port "$opencode_port" --log-level error
 ) </dev/null >>"$log_dir/ask-demo-opencode.log" 2>&1 9>&- &
-record_pid opencode "$!" && ready opencode 401 "$(<"$ask_home/opencode.url")/global/health" ||
+record_pid opencode "$!" && ready opencode 401 "$(<"$ask_home/opencode.url")/api/info" ||
     fail "OpenCode demo failed to start. See $log_dir/ask-demo-opencode.log."
+check_plugins
 
 trap - EXIT INT TERM
 print_collector_env

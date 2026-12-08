@@ -7,7 +7,7 @@ if [[ ! -f web/dist/index.html ]]; then
     exit 1
 fi
 if [[ ${AGENT_OFFICE_ASK_DEMO:-} == 1 ]]; then
-    ask_home="${ASK_DEMO_HOME:-$HOME/.local/share/agent-office/ask}"
+    ask_home="${ASK_DEMO_HOME:-$HOME/.local/share/agent-office/ask-v2}"
     if [[ -d $ask_home ]]; then
         set +x
         for file in opencode.url opencode.password ask.token; do

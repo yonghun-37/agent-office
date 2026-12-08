@@ -5,32 +5,50 @@ import { join } from 'node:path'
 import test from 'node:test'
 import askGuard from './office-ask-guard.ts'
 
-test('delegation starts a fresh investigation for this question', async () => {
-  const hooks = await askGuard({ directory: tmpdir() })
-  const before = args => hooks['tool.execute.before']({ tool: 'task' }, { args })
-  const task = { subagent_type: 'office-researcher', prompt: '표본 수를 확인해 주세요.' }
-  await before(task)
-  for (const extra of [{ task_id: 'existing-session' }, { background: true }, { prompt: '자료 @records.csv 확인' },
-    { prompt: '@office-analyst' }]) {
-    await assert.rejects(before({ ...task, ...extra }))
+async function beforeTool(directory) {
+  let before
+  await askGuard.setup({
+    location: { directory },
+    tool: { hook: async (name, fn) => { assert.equal(name, 'execute.before'); before = fn } },
+  })
+  return (tool, input) => before({ tool, input, sessionID: 'ses_test', agent: 'office-analyst',
+    messageID: 'msg_test', id: 'call_test' })
+}
+
+test('the dedicated Ask server denies shell and file mutation before execution', async () => {
+  const before = await beforeTool(tmpdir())
+  for (const tool of ['shell', 'write', 'edit', 'patch']) {
+    await assert.rejects(before(tool, {}), /읽기 전용/)
+  }
+  await before('plant_catalog_catalog_search', { query: 'yield' })
+})
+
+test('a v2 delegation starts a fresh background session with the approved investigator and model', async () => {
+  const before = await beforeTool(tmpdir())
+  const task = { agent: 'office-researcher', description: '표본 확인', prompt: '기간별 표본을 확인해 주세요.' }
+  await before('subagent', task)
+  await before('subagent', { ...task, model: '', sessionID: '' })
+  for (const extra of [{ sessionID: 'ses_existing' }, { model: 'external/model' },
+    { agent: 'build' }, { prompt: '자료 @records.csv 확인' }]) {
+    await assert.rejects(before('subagent', { ...task, ...extra }))
   }
 })
 
-test('file tools stay inside the approved directory, including symlink targets', async t => {
+test('v2 read, glob and grep stay inside the approved directory, including symlink targets', async t => {
   const base = await mkdtemp(join(tmpdir(), 'office-ask-test-'))
   t.after(() => rm(base, { recursive: true, force: true }))
   const directory = join(base, 'workspace')
   await mkdir(directory)
   await writeFile(join(directory, 'measurements.csv'), 'count\n3\n')
   await symlink(base, join(directory, 'external'))
-  const hooks = await askGuard({ directory })
-  const before = (tool, args) => hooks['tool.execute.before']({ tool }, { args })
-  await before('read', { filePath: 'measurements.csv' })
-  for (const tool of ['read', 'grep', 'glob', 'list']) {
-    const path = tool === 'read' ? 'filePath' : 'path'
-    for (const requested of ['external', base, '..']) {
-      await assert.rejects(before(tool, { [path]: requested }))
+  const before = await beforeTool(directory)
+  await before('read', { path: 'measurements.csv' })
+  for (const tool of ['read', 'glob', 'grep']) {
+    for (const path of ['external', base, '..', '~/elsewhere', 'skill://private/data']) {
+      await assert.rejects(before(tool, { path }))
     }
-    await before(tool, { [path]: directory })
+    await before(tool, { path: directory })
   }
+  await before('grep', { pattern: 'count' })
+  await assert.rejects(before('read', { filePath: 'measurements.csv' }))
 })

@@ -91,7 +91,7 @@ class AskService:
             return
         step = event["step_type"]
         if step == "tool":
-            label = "조사 위임" if event["tool_name"] == "task" else "자료 조사"
+            label = "조사 위임" if event["tool_name"] in ("subagent", "task") else "자료 조사"
         elif step == "thinking":
             label = "근거 검토" if event["stage"] == 6 else "질문 해석"
         elif step == "answer":
@@ -149,29 +149,18 @@ class AskService:
 
     async def session(self, client, job):
         async with asyncio.timeout(CONTROL_TIMEOUT):
-            created = await client.post("session", json={"title": "Agent Office"})
+            created = await client.post("api/session", json={"title": "Agent Office", "agent": self.agent})
             created.raise_for_status()
-            session_id = created.json()["id"]
+            session_id = created.json()["data"]["id"]
             if not isinstance(session_id, str) or not session_id:
                 raise ValueError("Invalid session ID")
-        path = "session/" + quote(session_id, safe="")
         status = "error"
         try:
             if not job.stopped:
                 self.sessions[session_id] = job
                 job.events.put_nowait(("started", {"id": job.id, "session_id": session_id}))
-                job.prompt = asyncio.create_task(client.post(path + "/message", json={
-                    "agent": self.agent, "parts": [{"type": "text", "text": job.question}],
-                }))
-                result = await job.prompt
-                result.raise_for_status()
-                message = result.json()
-                if message["info"].get("error") or message["info"].get("role") != "assistant":
-                    raise ValueError("OpenCode assistant error")
-                answer = "\n\n".join(part["text"] for part in message["parts"]
-                                      if part["type"] == "text" and not part.get("ignored") and not part.get("synthetic"))
-                if not answer.strip():
-                    raise ValueError("Empty OpenCode answer")
+                job.prompt = asyncio.create_task(self.answer(client, session_id, job.question))
+                answer = await job.prompt
                 if not job.stopped:
                     job.events.put_nowait(("answer", {"text": answer}))
                     status = "completed"
@@ -185,27 +174,111 @@ class AskService:
             job.prompt = None
             job.deadline.cancel()
             status = job.stopped or status
-            if status != "completed":
-                if not await self.cleanup(client, "POST", path + "/abort"):
-                    status = "error"
-            if not self.keep_sessions:
-                if not await self.cleanup(client, "DELETE", path):
-                    status = "error"
+            if status != "completed" and not await self.cleanup(client, session_id, interrupt=True):
+                status = "error"
+            if not self.keep_sessions and not await self.cleanup(client, session_id, interrupt=False):
+                status = "error"
         return status
 
     @staticmethod
-    async def cleanup(client, method, path):
+    def path(session_id):
+        return "api/session/" + quote(session_id, safe="")
+
+    @staticmethod
+    async def tree(client, root):
+        sessions = [root]
+        for session_id in sessions:
+            params = {"parentID": session_id}
+            while True:
+                response = await client.get("api/session", params=params)
+                response.raise_for_status()
+                page = response.json()
+                sessions.extend(child["id"] for child in page["data"])
+                cursor = page["cursor"].get("next")
+                if not page["data"] or not cursor:
+                    break
+                params = {"cursor": cursor}
+        return sessions
+
+    async def working_sessions(self, client, root):
+        # An admitted subagent job can be waiting to start its session.
+        jobs = await client.get("api/experimental/job", params={
+            "sessionID": root, "descendants": "true", "kind": "subagent",
+        })
+        jobs.raise_for_status()
+        working = {job["childSessionID"] for job in jobs.json()["data"]}
+        # Snapshot active drains before walking the tree. A child remains active until
+        # it has admitted its report and woken the parent, including nested reports.
+        snapshot = await client.get("api/session/active")
+        snapshot.raise_for_status()
+        active = snapshot.json()["data"]
+        if active:
+            working.update(sid for sid in await self.tree(client, root) if sid in active)
+        return working
+
+    async def wait(self, client, session_id):
+        result = await client.post("api/experimental/session/" + quote(session_id, safe="") + "/wait")
+        result.raise_for_status()
+
+    async def answer(self, client, session_id, question):
+        path = self.path(session_id)
+        admitted = await client.post(path + "/prompt", json={"text": question})
+        admitted.raise_for_status()
+        if admitted.json()["data"]["sessionID"] != session_id:
+            raise ValueError("Invalid prompt acknowledgement")
+        await self.wait(client, session_id)
+        while working := await self.working_sessions(client, session_id):
+            for sid in working:
+                await self.wait(client, sid)
+            # A job may still be queued or its completion notice awaiting delivery.
+            await asyncio.sleep(.1)
+
+        info = await client.get(path)
+        info.raise_for_status()
+        if info.json()["data"].get("outcome") != "succeeded":
+            raise ValueError("OpenCode execution failed")
+        response = await client.get(path + "/message", params={"type": "assistant", "order": "desc", "limit": 1})
+        response.raise_for_status()
+        messages = response.json()["data"]
+        if not messages or messages[0]["type"] != "assistant" or messages[0].get("error"):
+            raise ValueError("Missing OpenCode assistant answer")
+        answer = "\n\n".join(part["text"] for part in messages[0]["content"] if part["type"] == "text")
+        if not answer.strip():
+            raise ValueError("Empty OpenCode answer")
+        return answer
+
+    async def cleanup(self, client, session_id, *, interrupt):
         try:
             async with asyncio.timeout(CONTROL_TIMEOUT):
-                result = await client.request(method, path)
-                if result.status_code == 404:
+                if not interrupt:
+                    # v2 recursively cancels jobs and deletes descendant sessions.
+                    response = await client.delete(self.path(session_id))
+                    if response.status_code not in (204, 404):
+                        raise ValueError("OpenCode did not confirm deletion")
                     return True
-                result.raise_for_status()
-                if result.json() is not True:
-                    raise ValueError("OpenCode did not confirm cleanup")
+
+                pending = [session_id]
+                if self.keep_sessions:
+                    pending = list(reversed(await self.tree(client, session_id)))
+                while pending:
+                    for sid in pending:
+                        response = await client.post(self.path(sid) + "/interrupt")
+                        if response.status_code == 404:
+                            continue
+                        response.raise_for_status()
+                        if type(response.json()["interrupted"]) is not bool:
+                            raise ValueError("OpenCode did not confirm interruption")
+                        if self.keep_sessions:
+                            await self.wait(client, sid)
+                    if not self.keep_sessions:
+                        break
+                    # A retained child's interrupt can wake its parent with a report.
+                    pending = await self.working_sessions(client, session_id)
+                    if pending:
+                        await asyncio.sleep(.1)
                 return True
-        except (httpx.HTTPError, TimeoutError, ValueError):
-            logger.warning("OpenCode cleanup failed for %s %s", method, path)
+        except (httpx.HTTPError, TimeoutError, ValueError, TypeError, KeyError):
+            logger.warning("OpenCode cleanup failed for session %s", session_id)
             return False
 
 

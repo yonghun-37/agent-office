@@ -9,7 +9,7 @@ from uuid import uuid4
 import httpx
 import uvicorn
 from fastapi import FastAPI, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 
 from collector.app import EventStore, app
 from collector.ask import AskService
@@ -55,39 +55,104 @@ class FakeOpenCode:
             self.credentials.append(request.headers.get("authorization"))
             return await call_next(request)
 
-        @self.app.post("/session")
-        async def create():
+        self.parents = {}
+        self.active = set()
+        self.waits = asyncio.Queue()
+        self.create_payloads = []
+        self.parent_resumed = asyncio.Event()
+        self.hold_report = False
+        self.consumed = set()
+
+        @self.app.post("/api/session")
+        async def create(request: Request):
             self.next_id += 1
             session = f"ses_{self.next_id}"
+            self.create_payloads.append(await request.json())
             self.released[session] = asyncio.Event()
+            self.parents[session] = None
             self.creating.set()
             await self.allow_create.wait()
-            return {"id": session}
+            return {"data": {"id": session}}
 
-        @self.app.post("/session/{session}/message")
+        @self.app.post("/api/session/{session}/prompt")
         async def prompt(session: str, request: Request):
             await self.prompts.put((session, await request.json()))
-            await self.released[session].wait()
-            if self.prompt_error:
-                return {"info": {"error": {"message": "upstream sensitive error"}}, "parts": []}
-            return {"info": {"role": "assistant"}, "parts": [
+            self.active.add(session)
+            return {"data": {"id": "msg_in", "sessionID": session, "type": "user"}}
+
+        @self.app.get("/api/session/active")
+        async def active():
+            return {"data": {sid: {"type": "running"} for sid in self.active}}
+
+        @self.app.get("/api/session")
+        async def sessions(parentID: str):
+            return {"data": [{"id": sid} for sid, parent in self.parents.items() if parent == parentID],
+                    "cursor": {}}
+
+        @self.app.post("/api/experimental/session/{session}/wait")
+        async def wait(session: str):
+            await self.waits.put(session)
+            if session in self.active:
+                await self.released[session].wait()
+                self.active.discard(session)
+                parent = self.parents.get(session)
+                if parent and self.hold_report:
+                    self.released[parent].clear()
+                    self.active.add(parent)
+                    self.parent_resumed.set()
+            return Response(status_code=204)
+
+        @self.app.get("/api/experimental/job")
+        async def jobs(sessionID: str, descendants: bool, kind: str):
+            assert descendants and kind == "subagent"
+            def belongs_to_owner(sid):
+                parent = self.parents[sid]
+                while parent and parent != sessionID:
+                    parent = self.parents[parent]
+                return parent == sessionID
+
+            return {"data": [{"kind": kind, "status": "running", "childSessionID": sid}
+                             for sid in self.active - self.consumed if belongs_to_owner(sid)]}
+
+        @self.app.get("/api/session/{session}")
+        async def info(session: str):
+            return {"data": {"id": session, "outcome": "failed" if self.prompt_error else "succeeded"}}
+
+        @self.app.get("/api/session/{session}/message")
+        async def messages(session: str, type: str, limit: int, order: str):
+            assert (type, limit, order) == ("assistant", 1, "desc")
+            return {"data": [{"type": "assistant", "content": [
                 {"type": "reasoning", "text": "private reasoning"},
                 {"type": "text", "text": f"private answer for {session}"},
                 {"type": "tool", "text": "private tool output"},
-            ]}
+            ]}], "cursor": {}}
 
-        @self.app.post("/session/{session}/abort")
+        @self.app.post("/api/session/{session}/interrupt")
         async def abort(session: str):
             self.aborted.append(session)
+            was_active = session in self.active
+            self.active.discard(session)
             self.released[session].set()
-            return True
+            return {"interrupted": was_active}
 
-        @self.app.delete("/session/{session}")
+        @self.app.delete("/api/session/{session}")
         async def delete(session: str):
             if self.delete_error:
                 return JSONResponse({"message": "private internal error"}, status_code=500)
-            await self.deleted.put(session)
-            return True
+            pending = [session]
+            while pending:
+                sid = pending.pop()
+                pending.extend(child for child, parent in self.parents.items() if parent == sid)
+                del self.parents[sid]
+                self.active.discard(sid)
+                self.released[sid].set()
+                await self.deleted.put(sid)
+            return Response(status_code=204)
+
+    def spawn(self, session, parent):
+        self.parents[session] = parent
+        self.active.add(session)
+        self.released[session] = asyncio.Event()
 
 
 class AskTests(unittest.IsolatedAsyncioTestCase):
@@ -147,7 +212,8 @@ class AskTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.event(first, "queued"))["position"], 0)
         session = (await self.event(first, "started"))["session_id"]
         _, prompt = await asyncio.wait_for(self.fake.prompts.get(), 3)
-        self.assertEqual(prompt, {"agent": "office-analyst", "parts": [{"type": "text", "text": "first private question"}]})
+        self.assertEqual(prompt, {"text": "first private question"})
+        self.assertEqual(self.fake.create_payloads, [{"title": "Agent Office", "agent": "office-analyst"}])
         _, second = await self.ask("second")
         queued = await self.event(second, "queued")
         self.assertEqual(queued["position"], 1)
@@ -162,7 +228,7 @@ class AskTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.fake.deleted.get_nowait(), session)
         await self.event(third, "started")
         last, prompt = await asyncio.wait_for(self.fake.prompts.get(), 3)
-        self.assertEqual(prompt["parts"][0]["text"], "third")
+        self.assertEqual(prompt["text"], "third")
         self.fake.released[last].set()
         self.assertEqual((await self.event(third, "answer"))["text"], f"private answer for {last}")
         self.assertEqual((await self.event(third, "done"))["status"], "completed")
@@ -207,7 +273,7 @@ class AskTests(unittest.IsolatedAsyncioTestCase):
 
         first, second = streams
         await progress(second[0], "read", agent="different-agent")
-        await progress(second[0], "task")
+        await progress(second[0], "subagent")
         await progress(second[0], "task")
         await progress(first[0], "read")
         self.assertEqual(await self.event(first[1], "progress"), {"label": "자료 조사"})
@@ -243,6 +309,56 @@ class AskTests(unittest.IsolatedAsyncioTestCase):
         self.fake.allow_create.set()
         self.assertEqual(await asyncio.wait_for(self.fake.deleted.get(), 3), "ses_1")
         self.assertTrue(self.fake.prompts.empty())
+
+    async def test_waits_for_background_child_and_parent_report_before_answer_and_cascade(self):
+        _, lines = await self.ask("delegate privately")
+        await self.event(lines, "queued")
+        root = (await self.event(lines, "started"))["session_id"]
+        self.assertEqual(await asyncio.wait_for(self.fake.waits.get(), 2), root)
+        child = "ses_child"
+        self.fake.spawn(child, root)
+        self.fake.hold_report = True
+        self.fake.released[root].set()
+        self.assertEqual(await asyncio.wait_for(self.fake.waits.get(), 2), child)
+        self.assertTrue(self.fake.deleted.empty())
+        self.fake.released[child].set()
+        await asyncio.wait_for(self.fake.parent_resumed.wait(), 2)
+        self.assertEqual(await asyncio.wait_for(self.fake.waits.get(), 2), root)
+        self.assertTrue(self.fake.deleted.empty())
+        self.fake.released[root].set()
+        self.assertEqual(await self.event(lines, "answer"), {"text": f"private answer for {root}"})
+        self.assertEqual(await self.event(lines, "done"), {"status": "completed"})
+        self.assertEqual(set(self.fake.parents), set())
+
+    async def test_consumed_nested_job_finishes_while_unrelated_sessions_stay_active(self):
+        _, lines = await self.ask("nested reports")
+        await self.event(lines, "queued")
+        root = (await self.event(lines, "started"))["session_id"]
+        self.assertEqual(await asyncio.wait_for(self.fake.waits.get(), 2), root)
+        self.fake.parents["ses_child"] = root
+        self.fake.spawn("ses_nested", "ses_child")
+        self.fake.spawn("ses_other", None)
+        self.fake.consumed.add("ses_nested")
+        self.fake.released["ses_child"] = asyncio.Event()
+        self.fake.released[root].set()
+        self.assertEqual(await asyncio.wait_for(self.fake.waits.get(), 2), "ses_nested")
+        self.fake.released["ses_nested"].set()
+        self.assertEqual(await self.event(lines, "answer"), {"text": f"private answer for {root}"})
+        self.assertEqual(await self.event(lines, "done"), {"status": "completed"})
+        self.assertEqual(self.fake.active, {"ses_other"})
+        self.assertEqual(set(self.fake.parents), {"ses_other"})
+
+    async def test_keep_on_cancel_interrupts_linked_children_and_preserves_sessions(self):
+        self.service.keep_sessions = True
+        _, lines = await self.ask("cancel background work")
+        ask_id = (await self.event(lines, "queued"))["id"]
+        root = (await self.event(lines, "started"))["session_id"]
+        self.assertEqual(await asyncio.wait_for(self.fake.waits.get(), 2), root)
+        self.fake.spawn("ses_child", root)
+        await self.cancel(ask_id)
+        self.assertEqual(await self.event(lines, "done"), {"status": "cancelled"})
+        self.assertFalse(self.fake.active)
+        self.assertEqual(set(self.fake.parents), {root, "ses_child"})
 
     async def test_timeout_aborts_and_deletes(self):
         self.service.timeout = .3

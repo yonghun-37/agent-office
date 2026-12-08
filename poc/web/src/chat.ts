@@ -28,9 +28,9 @@ export function lotLabel(runId: string) {
 }
 
 const builtinLabels: Record<string, string> = {
-  todowrite: '할 일 목록', todoread: '할 일 목록', task: '업무 위임', read: '파일 읽기',
+  todowrite: '할 일 목록', todoread: '할 일 목록', task: '업무 위임', subagent: '업무 위임', read: '파일 읽기',
   grep: '내용 검색', glob: '파일 검색', list: '파일 목록', edit: '파일 수정', write: '파일 작성',
-  patch: '패치 적용', apply_patch: '패치 적용', bash: '터미널 명령', webfetch: '웹페이지 조회', websearch: '웹 검색',
+  patch: '패치 적용', apply_patch: '패치 적용', bash: '터미널 명령', shell: '터미널 명령', webfetch: '웹페이지 조회', websearch: '웹 검색',
 };
 export function artifactLabel(event: StepEvent) {
   const title = event.artifact?.title ?? '';
@@ -205,10 +205,11 @@ function toolMessages(event: StepEvent, team: Team, tables: readonly string[], p
 // Each stem can end in a polite request or a first-person commitment.
 const fileList = ['파일 목록을 찾아', '파일 목록을 확인했어요.'] as const;
 const fileEdit = ['파일 수정을 진행해', '파일 수정을 마쳤어요.'] as const;
+const shellWork = ['터미널에서 명령을 실행해', '명령 실행이 끝났어요.'] as const;
 const codeWork: Record<string, readonly [string, string]> = {
   glob: fileList, list: fileList, read: ['파일 내용을 살펴', '파일을 읽었어요.'],
   grep: ['파일에서 일치하는 내용을 찾아', '파일 안에서 검색을 마쳤어요.'],
-  bash: ['터미널에서 명령을 실행해', '명령 실행이 끝났어요.'],
+  bash: shellWork, shell: shellWork,
   write: ['파일을 작성해', '파일을 작성했어요.'],
   edit: fileEdit, patch: fileEdit, apply_patch: fileEdit,
   webfetch: ['웹페이지를 열어', '웹페이지를 확인했어요.'], websearch: ['웹에서 자료를 찾아', '웹 검색을 마쳤어요.'],

@@ -1,30 +1,25 @@
 ---
 description: 승인된 자료를 조회하고 후공정 지표와 데이터 품질을 교차 확인합니다.
 mode: subagent
-permission:
-  "*": deny
-  read:
-    "*": allow
-    "*.env*": deny
-    "*.pem": deny
-    "*.key": deny
-    "*.p12": deny
-    "*.pfx": deny
-    "*id_rsa*": deny
-    "*id_ed25519*": deny
-    "*.git/*": deny
-    "*.opencode/*": deny
-    "opencode.json*": deny
-    "mcp:*": deny
-  grep: allow
-  glob: allow
-  list: allow
-  todowrite: allow
-  todoread: allow
-  task: deny
-  plant_catalog_search: allow
-  plant_clickhouse_clickhouse_query: allow
-  external_directory: deny
+permissions:
+  - { action: "*", resource: "*", effect: deny }
+  - { action: "read", resource: "*", effect: allow }
+  - { action: "read", resource: "*.env*", effect: deny }
+  - { action: "read", resource: "*.pem", effect: deny }
+  - { action: "read", resource: "*.key", effect: deny }
+  - { action: "read", resource: "*.p12", effect: deny }
+  - { action: "read", resource: "*.pfx", effect: deny }
+  - { action: "read", resource: "*id_rsa*", effect: deny }
+  - { action: "read", resource: "*id_ed25519*", effect: deny }
+  - { action: "read", resource: "*.git/*", effect: deny }
+  - { action: "read", resource: "*.opencode/*", effect: deny }
+  - { action: "read", resource: "*opencode.json*", effect: deny }
+  - { action: "read", resource: "mcp:*", effect: deny }
+  - { action: "grep", resource: "*", effect: allow }
+  - { action: "glob", resource: "*", effect: allow }
+  - { action: "todowrite", resource: "*", effect: allow }
+  - { action: "plant_catalog_search", resource: "*", effect: allow }
+  - { action: "plant_clickhouse_clickhouse_query", resource: "*", effect: allow }
 ---
 
 리더가 배정한 조사 범위에서 읽기 전용 카탈로그, 생산 조회 도구 및 승인된 작업 자료를 사용한다.

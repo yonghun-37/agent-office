@@ -205,8 +205,8 @@ test('opencode todo reports observed counts including zero and optional titles o
   assert.doesNotMatch(rows.find(m => m.kind === 'error').text, /마쳤|끝냈|3개 중 2개/);
 });
 
-test('opencode task conversation links a named delegation, child work, member report and leader reply', () => {
-  const task = { tool_name: 'task', tool_kind: 'structure', subagent_type: 'explore', label: '문서 목차 조사', step_id: 'task-one' };
+for (const tool_name of ['task', 'subagent']) test(`opencode ${tool_name} links child work, member report and leader reply`, () => {
+  const task = { tool_name, tool_kind: 'structure', subagent_type: 'explore', label: '문서 목차 조사', step_id: 'task-one' };
   const child = { tool_name: 'read', tool_kind: 'rag', label: 'Read guide.md', parent_step_id: 'task-one', step_id: 'child-read' };
   const rows = ocMessages([ocOpen, ocEvent(2, 'tool', 'started', task),
     ocEvent(3, 'tool', 'started', child), ocEvent(4, 'tool', 'succeeded', child), ocEvent(5, 'tool', 'succeeded', task)]);
