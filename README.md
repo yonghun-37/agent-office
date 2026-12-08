@@ -4,6 +4,8 @@ Open WebUI에 연결된 사내 에이전트의 반도체 후공정 이상감지 
 
 ## 회사 연동
 
+opencode 터미널 세션도 같은 사무실에서 볼 수 있습니다. 프로젝트에 플러그인 한 파일을 복사하면 질문별 LOT에 내장 도구와 MCP 호출이 표시됩니다. [opencode 설치 및 확인](opencode/README.md)
+
 기존 Open WebUI 모델에 필터를 연결하고 사내 서버에서 Agent Office를 실행합니다. 폐쇄망 배포와 Workspace Python·MCP·OpenAPI 도구의 연결 및 검증은 [회사 Open WebUI 연동 가이드](poc/docs/COMPANY_GUIDE.md)를 따릅니다.
 
 ![직접 제작한 분석팀이 회의실에서 조사 결과를 발표하는 장면](screenshots/chars-5-meeting.png)

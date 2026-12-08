@@ -1,0 +1,11 @@
+{
+  "name": "agent-office-opencode",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --disable-warning=ExperimentalWarning --experimental-strip-types --test *.test.mjs"
+  },
+  "engines": {
+    "node": ">=22.12.0"
+  }
+}

@@ -94,3 +94,13 @@ test('fab access enters at the inner door and uses the aisle outside the query m
       Math.min(z,v) > mz+1.49+0.2 || Math.max(z,v) < mz-1.69-0.2);
   }
 });
+
+test('an opencode report releases its meeting when the turn ends without a verdict', () => {
+  const meeting = new Meeting();
+  const report = (type, status) => ({ ...step(type, status), agent_id: 'opencode', stage: 7 });
+  meeting.observe(leader, tasks, report('answer', 'started'));
+  assert.equal(meeting.members.size, 3);
+  meeting.observe(leader, tasks, report('answer', 'succeeded'));
+  meeting.observe(leader, tasks, report('turn', 'succeeded'));
+  assert.equal(meeting.members.size, 0);
+});

@@ -122,7 +122,8 @@ export class Meeting {
     if (!this.members.size) return;
     const interrupted = (event.step_type === 'turn' || review) &&
       (event.status === 'failed' || event.status === 'cancelled');
-    if (interrupted || (isToolCall(event) && event.status === 'started')) {
+    const reportDelivered = event.agent_id === 'opencode' && event.step_type === 'turn' && event.status === 'succeeded';
+    if (reportDelivered || interrupted || (isToolCall(event) && event.status === 'started')) {
       this.reset();
     } else if ((event.step_type === 'turn' || event.step_type === 'answer') && event.status === 'succeeded') {
       this.complete = true;

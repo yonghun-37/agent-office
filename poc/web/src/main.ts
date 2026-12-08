@@ -139,6 +139,10 @@ async function start() {
     room?.setChatSpeech([...speech].map(([memberId, text]) => ({ memberId, text })));
     element('header-question').textContent = inRun.findLast(msg => msg.kind === 'question')?.text ??
       (lot ? '질문 원문 미수신' : '질문 대기 중');
+    const source = element('lot-source');
+    source.textContent = lot?.agentId === 'opencode' ? 'opencode' :
+      lot?.agentId === 'agent_office_anomaly_analyst' ? 'Open WebUI' : '';
+    source.hidden = !source.textContent;
     element('lot-caption').textContent = !lot ? '질문을 기다리고 있습니다.' :
       (run + ' · ' + (lot.active ? '조사 중' : lot.complete ? '보고 완료' : '조사 종료'));
     showRoute(state, lot, tasks);

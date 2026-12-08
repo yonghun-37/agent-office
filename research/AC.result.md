@@ -1,0 +1,7 @@
+Implemented the single-file opencode adapter and verified it with **opencode 1.19.6**. Each prompt opens a LOT with an `opencode` badge. Subagent tools appear under the parent LOT, and ordinary answers finish at **보고 완료** without a verdict card.
+
+The requested DeepSeek model ran `glob`, `grep`, `read`, `bash`, and a remote MCP tool. The collector received **17 events over 27.558 seconds**, with the bash start and finish **4.076 seconds apart**. Separate live runs verified tool failure, cancellation, and subagent attribution. [Timeline and API research](./research/AC.result.md) · [During execution](./screenshots/opencode-during.png) · [After completion](./screenshots/opencode-after.png)
+
+**163 automated tests passed**, including the existing Open WebUI regression suite. Both TypeScript checks and the production build passed. After two final fixes for queue saturation and explicit subtask cancellation, a real CLI smoke test verified ordered HTTP delivery from the final plugin.
+
+Copy installation worked with npm offline. The company’s installed opencode version and configuration still need verification. Temporary services were stopped, and changes are uncommitted. [Installation and privacy settings](./opencode/README.md) · [Company guide](./poc/docs/COMPANY_GUIDE.md#opencode-연동)
