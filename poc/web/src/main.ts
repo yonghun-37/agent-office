@@ -168,14 +168,18 @@ async function start() {
     const runs = new Set(messages.map(m => m.event.run_id));
     chat.render(messages, model.typing.filter(t => runs.has(t.runId)), live);
   }
+  let tokenRequired = true;
   async function enableAsking() {
     try {
       const response = await fetch('/ask/config', { cache: 'no-store', redirect: 'error' });
-      if (!response.ok || (await response.json()).enabled !== true) return;
+      if (!response.ok) return;
+      const config = await response.json();
+      if (config.enabled !== true) return;
+      tokenRequired = config.token_required !== false;
     } catch { return; }
     const { AskView } = await import('./ask-view');
     element('chat-empty').querySelector('p')!.textContent = '아래에서 질문을 보내면 분석팀의 대화가 여기에 표시됩니다.';
-    ask = new AskView(() => { selectedRun = undefined; showChat(); showOffice(); });
+    ask = new AskView(() => { selectedRun = undefined; showChat(); showOffice(); }, tokenRequired);
   }
   void enableAsking();
   function render(live?: StepEvent, snapshot = false) {

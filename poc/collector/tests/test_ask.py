@@ -196,15 +196,20 @@ class AskTests(unittest.IsolatedAsyncioTestCase):
         response.raise_for_status()
 
     async def test_enablement_and_auth_before_creating_sessions(self):
-        self.assertEqual((await self.client.get("/ask/config")).json(), {"enabled": True})
+        self.assertEqual((await self.client.get("/ask/config")).json(), {"enabled": True, "token_required": True})
         for path in ["/ask", "/ask/not-an-id/cancel"]:
             response = await self.client.post(path, json={"question": "private"}, headers={"X-Ask-Token": "bad"})
             self.assertEqual(response.status_code, 401)
         self.assertEqual((await self.client.post("/ask", json={"question": "  "})).status_code, 422)
         with patch.dict("os.environ", {"AGENT_OFFICE_ASK_TOKEN": "", "AGENT_OFFICE_OPENCODE_URL": ""}):
             with patch.object(app.state, "ask", AskService()):
-                self.assertEqual((await self.client.get("/ask/config")).json(), {"enabled": False})
+                self.assertEqual((await self.client.get("/ask/config")).json(), {"enabled": False, "token_required": False})
                 self.assertEqual((await self.client.post("/ask", json={"question": "x"})).status_code, 503)
+        # Without a token the page itself is the access boundary.
+        with patch.dict("os.environ", {"AGENT_OFFICE_ASK_TOKEN": "", "AGENT_OFFICE_OPENCODE_URL": "http://127.0.0.1:1"}):
+            with patch.object(app.state, "ask", AskService()):
+                self.assertEqual((await self.client.get("/ask/config")).json(), {"enabled": True, "token_required": False})
+                app.state.ask.authorize(None)
         self.assertEqual(self.fake.next_id, 0)
 
     async def test_fifo_repositions_on_cancel_and_keeps_answers_private(self):

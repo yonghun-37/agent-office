@@ -29,10 +29,16 @@ export class AskView {
   private shownAnswer?: string;
   private changed: () => void;
 
-  constructor(changed: () => void) {
+  private tokenRequired: boolean;
+
+  constructor(changed: () => void, tokenRequired = true) {
     this.changed = changed;
-    try { this.token.value = sessionStorage.getItem(tokenKey) ?? ''; } catch { /* Private browsing. */ }
-    element('ask-token-label').hidden = !!this.token.value;
+    this.tokenRequired = tokenRequired;
+    this.token.required = tokenRequired;
+    if (tokenRequired) {
+      try { this.token.value = sessionStorage.getItem(tokenKey) ?? ''; } catch { /* Private browsing. */ }
+    }
+    element('ask-token-label').hidden = !tokenRequired || !!this.token.value;
     this.form.hidden = false;
     this.form.addEventListener('submit', event => { event.preventDefault(); void this.submit(); });
     this.form.addEventListener('input', () => this.controls());
@@ -69,7 +75,7 @@ export class AskView {
     this.question.disabled = this.token.disabled = busy;
     this.send.hidden = busy;
     this.cancel.hidden = !busy;
-    this.send.disabled = busy || !this.question.value.trim() || !this.token.value.trim();
+    this.send.disabled = busy || !this.question.value.trim() || this.tokenRequired && !this.token.value.trim();
   }
 
   private display() {
@@ -96,7 +102,7 @@ export class AskView {
   private async submit() {
     const question = this.question.value.trim();
     const token = this.token.value.trim();
-    if (this.active || !question || !token) return;
+    if (this.active || !question || this.tokenRequired && !token) return;
     const turn: AskTurn = { question, status: '새 세션을 요청하고 있습니다.' };
     this.active = turn;
     const controller = this.controller = new AbortController();
@@ -152,7 +158,7 @@ export class AskView {
       this.display();
       this.changed();
       if (document.activeElement === this.cancel || document.activeElement === document.body && !element('messenger').hidden) {
-        (this.token.value ? this.question : this.token).focus({ preventScroll: true });
+        (this.token.value || !this.tokenRequired ? this.question : this.token).focus({ preventScroll: true });
       }
     }
   }

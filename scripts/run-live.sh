@@ -20,8 +20,14 @@ if [[ ${AGENT_OFFICE_ASK_DEMO:-} == 1 || ( -f $state/opencode.url && -z ${AGENT_
     AGENT_OFFICE_OPENCODE_URL="$(<"$state/opencode.url")"
     [[ $AGENT_OFFICE_OPENCODE_URL =~ ^http://127\.0\.0\.1:[0-9]{4,5}$ ]] || { echo '질문 서버 주소를 확인하세요.' >&2; exit 1; }
     AGENT_OFFICE_OPENCODE_AUTH="opencode:$(<"$state/opencode.password")"
-    AGENT_OFFICE_ASK_TOKEN="$(<"$state/ask.token")"
-    export AGENT_OFFICE_OPENCODE_URL AGENT_OFFICE_OPENCODE_AUTH AGENT_OFFICE_ASK_TOKEN
+    export AGENT_OFFICE_OPENCODE_URL AGENT_OFFICE_OPENCODE_AUTH
+    # Asking is open to anyone on the page unless AGENT_OFFICE_ASK_USE_TOKEN=1.
+    if [[ ${AGENT_OFFICE_ASK_USE_TOKEN:-} == 1 ]]; then
+        AGENT_OFFICE_ASK_TOKEN="$(<"$state/ask.token")"
+        export AGENT_OFFICE_ASK_TOKEN
+    else
+        unset AGENT_OFFICE_ASK_TOKEN
+    fi
     export AGENT_OFFICE_TEAM_ROSTER="$state/opencode/roster.json"
 fi
 # The demo must not pick up production settings from the repo .env.

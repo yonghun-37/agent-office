@@ -48,7 +48,9 @@ class AskService:
     def __init__(self):
         self.url = os.getenv("AGENT_OFFICE_OPENCODE_URL", "").strip().rstrip("/")
         self.token = os.getenv("AGENT_OFFICE_ASK_TOKEN", "").encode()
-        self.enabled = bool(self.url and self.token)
+        # Without a token anyone who can open the page may ask (trusted internal network).
+        self.enabled = bool(self.url)
+        self.token_required = bool(self.token)
         self.agent_override = os.getenv("AGENT_OFFICE_OPENCODE_AGENT")
         self.concurrency = int(os.getenv("AGENT_OFFICE_ASK_CONCURRENCY") or 1)
         self.timeout = float(os.getenv("AGENT_OFFICE_ASK_TIMEOUT") or 600)
@@ -75,7 +77,7 @@ class AskService:
     def authorize(self, token):
         if not self.enabled:
             raise HTTPException(503, "Asking is disabled")
-        if not secrets.compare_digest(self.token, (token or "").encode()):
+        if self.token_required and not secrets.compare_digest(self.token, (token or "").encode()):
             raise HTTPException(401, "Invalid ask token")
 
     def submit(self, question):
@@ -322,7 +324,8 @@ class AskResponse(StreamingResponse):
 
 @router.get("/ask/config")
 async def config(request: Request):
-    return {"enabled": request.app.state.ask.enabled}
+    service = request.app.state.ask
+    return {"enabled": service.enabled, "token_required": service.enabled and service.token_required}
 
 
 @router.post("/ask")

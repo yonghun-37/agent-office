@@ -96,6 +96,6 @@ HIVE_KEY_FILE=/path/to/hive.key scripts/run-ask-demo.sh
 AGENT_OFFICE_ASK_DEMO=1 scripts/run-live.sh 8790
 ```
 
-브라우저에서 `http://127.0.0.1:8790`을 열고 팀 대화에 질문을 보낸다. 질문 토큰은 `.agent-office/demo/ask.token`에 있다. 예를 들어 “2026-12-08 후공정 최종 검사 수율이 기준을 충족했나요? 조사원에게 기준 확인을 위임해 주세요.”라고 질문한다. 조회 데이터는 합성이며 모델 호출은 데모 팀에 지정한 Hive 키 파일 참조를 사용한다.
+브라우저에서 `http://127.0.0.1:8790`을 열고 팀 대화에 질문을 보낸다. 토큰 없이 바로 질문할 수 있다. 토큰을 요구하려면 `AGENT_OFFICE_ASK_USE_TOKEN=1`로 수집기를 실행하고 `.agent-office/demo/ask.token` 값을 입력한다. 예를 들어 “2026-12-08 후공정 최종 검사 수율이 기준을 충족했나요? 조사원에게 기준 확인을 위임해 주세요.”라고 질문한다. 조회 데이터는 합성이며 모델 호출은 데모 팀에 지정한 Hive 키 파일 참조를 사용한다.
 
 데모의 기본 포트는 opencode 8902, MCP 8903이다. `ASK_DEMO_OPENCODE_PORT`, `ASK_DEMO_MCP_PORT`, `ASK_DEMO_COLLECTOR_URL`로 변경할 수 있다. `MCP_DEMO_LATENCY=0`으로 모의 지연을 끈다. 로그와 세션 상태는 `.agent-office/demo/`에 있으며 `scripts/run-ask-demo.sh stop`으로 데모 서비스를 종료한다.

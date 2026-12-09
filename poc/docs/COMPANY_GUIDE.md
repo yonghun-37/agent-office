@@ -529,7 +529,7 @@ scripts/run-live.sh 8790
 | 수집기 환경 변수 | 기본값 | 용도 |
 | --- | --- | --- |
 | `AGENT_OFFICE_OPENCODE_URL` | 비어 있음 | 수집기가 접근하는 opencode 기준 URL. 로컬 질문 서버는 `http://127.0.0.1:4096`. 컨테이너의 loopback은 같은 컨테이너만 가리킨다. |
-| `AGENT_OFFICE_ASK_TOKEN` | 비어 있음 | 질문 제출·취소용 공유 비밀. URL과 이 토큰을 모두 설정해야 입력창이 활성화된다. |
+| `AGENT_OFFICE_ASK_TOKEN` | 비어 있음 | 선택. 질문 제출·취소용 공유 비밀. 비워 두면 화면에 접속한 누구나 토큰 없이 질문할 수 있다(사내망 전용 배포 기준). URL만 설정해도 입력창이 활성화된다. 로컬 런처는 `AGENT_OFFICE_ASK_USE_TOKEN=1`일 때만 `ask.token`을 사용한다. |
 | `AGENT_OFFICE_OPENCODE_AGENT` | 팀 파일의 `default_agent` (명단이 없으면 `office-analyst`) | 별도 운영 중인 서버에서 명단 없이 질문할 때 지정하는 주 에이전트. |
 | `AGENT_OFFICE_OPENCODE_AUTH` | 비어 있음 | opencode 서버의 Basic 인증값 `사용자명:암호`. 2.3.2 사용자명은 `opencode`로 고정. |
 | `AGENT_OFFICE_ASK_CONCURRENCY` | `1` | 동시에 실행할 질문 수. 초과한 요청은 FIFO로 기다리며 질문한 탭에 대기 순번이 표시된다. |
