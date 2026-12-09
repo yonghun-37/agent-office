@@ -39,7 +39,7 @@ flowchart LR
 | 배포 환경 | Docker Compose □ / Python venv □ / 폐쇄망 □ / OS·CPU `<환경>` | 폐쇄망이면 반입 가능한 이미지 또는 웹 빌드·Python wheel을 확인한다. |
 | 화면 열람 범위 | `<시청자그룹>` / `<열람승인담당>` | 수집기 하나의 모든 LOT를 볼 수 있는 범위를 정한다. |
 
-메뉴 이름은 v0.13.4의 영문 UI 기준이다. `Default`는 상속을 뜻한다. 이 버전의 서버는 최종 설정값이 `legacy`일 때 프롬프트 기반 선택기를 쓰고 그 외에는 Native 경로를 쓴다. 구버전 UI가 프롬프트 기반 방식을 `Default`로 표시하는 경우도 있으므로 화면의 단어만으로 판단하지 않는다. [About 소스](https://github.com/open-webui/open-webui/blob/v0.13.4/src/lib/components/chat/Settings/About.svelte) · [API 키 안내](https://docs.openwebui.com/features/authentication-access/api-keys/) · [모델 및 호출 설정](https://docs.openwebui.com/features/extensibility/plugin/tools/development/) · [로컬 혼합 도구 실험](specs/company-integration-kit/experiment.md)
+메뉴 이름은 v0.13.4의 영문 UI 기준이다. `Default`는 상속을 뜻한다. 이 버전의 서버는 최종 설정값이 `legacy`일 때 프롬프트 기반 선택기를 쓰고 그 외에는 Native 경로를 쓴다. 구버전 UI가 프롬프트 기반 방식을 `Default`로 표시하는 경우도 있으므로 화면의 단어만으로 판단하지 않는다. [About 소스](https://github.com/open-webui/open-webui/blob/v0.13.4/src/lib/components/chat/Settings/About.svelte) · [API 키 안내](https://docs.openwebui.com/features/authentication-access/api-keys/) · [모델 및 호출 설정](https://docs.openwebui.com/features/extensibility/plugin/tools/development/)
 
 도구마다 한 줄씩 적는다. 처음에는 표시 이름과 실제 함수·작업 이름을 적고, 첫 채팅 후 수신한 `tool_name`을 채운다.
 
@@ -365,7 +365,7 @@ OpenAPI와 HTTP MCP는 **Admin Panel → Settings → Integrations → Tools →
 - [ ] **장면과 채팅 대조.** Open WebUI에는 기존 답변이 온다. Agent Office에는 공개 제목 **사용자 질문 분석**으로 LOT가 열리고, 팀 대화에서 담당자 배정과 결과 문자 수 또는 실패 상태가 보인다. 매핑된 SQL은 데이터 팹 조회 작업으로 표시된다. 한 응답의 `turn`과 `tool` 이벤트는 같은 `run_id`로 오고, 한 도구 호출의 시작·종료는 같은 `step_id`로 온다. 정상 완료 시 `turn/succeeded`를 확인한다. 기본 필터만 사용한다면 원래 질문이나 도구 결과 전문은 팀 대화에 나오지 않는다.
 - [ ] **권한 확인.** 미승인 브라우저에서는 화면과 `/stream`이 차단되고, 브라우저용 프록시의 `/events`로는 전송할 수 없는지 확인한다. 송신 서버에서만 쓰기 경로가 열려 있어야 한다.
 
-회사 모델에 바로 쓸 범용 E2E 스크립트는 없다. 위 점검 명령과 실제 채팅을 사용한다. `openwebui/e2e.py`는 고정 데모 모델과 도구, 판정 응답을 검사하며 테스트 채팅을 생성한다. `--temporary-collector`는 데모 Tool과 Filter의 Valve를 일시 변경한다. `openwebui/experiments/mixed_tools/run.py`는 로컬 3010 실험 인스턴스와 Docker 환경을 전제로 도구 서버·모델·필터와 Valve를 바꾼다. `--trace-only`도 임시 자원을 만든다. 두 스크립트는 해당 로컬 실험 환경에서만 실행한다. [데모 E2E 절차](../../openwebui/README.md#실환경-검증) · [혼합 도구 실험 재현](specs/company-integration-kit/experiment.md#재현)
+회사 모델에 바로 쓸 범용 E2E 스크립트는 없다. 위 점검 명령과 실제 채팅을 사용한다. `openwebui/e2e.py`는 고정 데모 모델과 도구, 판정 응답을 검사하며 테스트 채팅을 생성한다. `--temporary-collector`는 데모 Tool과 Filter의 Valve를 일시 변경한다. 이 스크립트는 데모 환경에서만 실행한다. [데모 E2E 절차](../../openwebui/README.md#실환경-검증)
 
 <a id="문제-해결"></a>
 
@@ -420,7 +420,7 @@ docker compose exec collector sh -c 'python -m collector.diagnose --url "http://
 | Legacy · 같은 세 유형 | 실행 후 `request`나 `outlet`의 출처 중 `tool_result: true`를 읽는다. 결과 출처가 없으면 시작·종료를 확보하지 못할 수 있다. |
 | 구버전 및 기타 경로 | v0.6.43의 경우 같은 `request` 훅이 없어 코드에 다음 `stream`의 `__body__.messages` 및 출처를 읽는 경로가 있다. 비스트리밍 및 `chat_id` 없는 API 호출은 v0.13.4 Native에서 도구가 실행되지 않는 것을 확인했으며, 기타 회사 버전·호출 모드는 별도 확인한다. |
 
-OpenAPI가 HTTP 200으로 업무 오류를 반환하거나 MCP가 오류를 정규화하면 필터가 실패로 표시할 수 있다. 오류 표시가 없는 평문이나 완료 근거가 없는 호출은 결과를 확정할 수 없다. [혼합 도구의 훅과 실패 실험](specs/company-integration-kit/experiment.md) · [관찰 위치 결정 기록](adr/ADR-001-openwebui-tool-observation.md)
+OpenAPI가 HTTP 200으로 업무 오류를 반환하거나 MCP가 오류를 정규화하면 필터가 실패로 표시할 수 있다. 오류 표시가 없는 평문이나 완료 근거가 없는 호출은 결과를 확정할 수 없다.
 
 <a id="보안과-개인정보"></a>
 
@@ -484,7 +484,7 @@ LOT는 채팅방이 아닌 assistant 응답 한 건 단위다. 같은 응답의 
 
 회사 질문 서버의 검증 버전은 **OpenCode 2.3.2**다. 저장소에서 `scripts/run-opencode.sh check`를 실행하면 팀 예제를 `.agent-office/team.json`에 준비한다. 파일을 편집하고 같은 명령으로 구성원별 모델과 허용 도구를 점검한다. 런처가 타임라인과 질문 가드 플러그인을 프로젝트 안에 설치하며 사용자 전역 opencode 설정은 그대로 유지된다. [설치와 모델 설정](../../opencode/README.md)
 
-opencode 실행 환경의 `AGENT_OFFICE_COLLECTOR_URL`에 회사 수집기 주소를 지정한다. 수집기와 웹을 먼저 갱신한 뒤 플러그인을 복사한다. 같은 질문에서 MCP 두 곳을 호출하고 하위 에이전트 두 명에게 파일 확인을 맡겨 본다. 화면에 짧은 LOT 번호, MCP 담당자의 대화, 각 위임의 보고와 리더의 답변 전달이 표시된다. 원본 이벤트의 전체 `run_id`로 실행을 식별하고 `parent_step_id`로 어떤 위임에서 나온 호출인지 추적한다.
+opencode 실행 환경의 `AGENT_OFFICE_COLLECTOR_URL`에 회사 수집기 주소를 지정한다(기본 `http://127.0.0.1:8790`). 수집기와 웹을 먼저 갱신한 뒤 `run-opencode.sh serve`로 플러그인이 포함된 질문 서버를 띄운다. 같은 질문에서 MCP 두 곳을 호출하고 하위 에이전트 두 명에게 파일 확인을 맡겨 본다. 화면에 짧은 LOT 번호, MCP 담당자의 대화, 각 위임의 보고와 리더의 답변 전달이 표시된다. 원본 이벤트의 전체 `run_id`로 실행을 식별하고 `parent_step_id`로 어떤 위임에서 나온 호출인지 추적한다.
 
 `manifest.json`의 `mcp_servers`에는 서버 이름 패턴, 담당자, 스테이션, 작업·성공·오류 동작을 지정한다. 기본 여섯 규칙은 회사에서 바꿀 수 있는 예시다. 예를 들어 `plant_clickhouse`는 쿼리 엔지니어, `plant_catalog`는 데이터 스튜어드가 맡는다. `subagents`에서 에이전트 유형에 맞는 기본 담당자를 지정하고 `spare_members`에서 예비 인력의 이름과 자리를 편집한다. 회사 MCP 배역을 바꾼 후 화면을 새로 고친다. [매니페스트](../web/public/manifest.json)
 
@@ -494,17 +494,37 @@ opencode 실행 환경의 `AGENT_OFFICE_COLLECTOR_URL`에 회사 수집기 주�
 
 ## 12. Agent Office에서 직접 질문하기 (opencode)
 
-이 기능을 켜면 팀 대화 아래에 질문 입력창이 생긴다. 질문 권한을 받은 사용자가 토큰을 입력하고 질문을 보내면 수집기가 opencode 세션 하나를 열어 분석을 요청한다. 질문한 탭은 해당 LOT의 팀 대화를 따라가며, 최종 답변을 Markdown으로 읽고 복사할 수 있다. 다른 시청자는 도구·담당자·작업 상태를 본다.
+이 기능을 켜면 팀 대화 아래에 질문 입력창이 생긴다. 사용자가 질문을 보내면(토큰을 설정한 경우 토큰도 입력) 수집기가 opencode 세션 하나를 열어 분석을 요청한다. 질문한 탭은 해당 LOT의 팀 대화를 따라가며, 최종 답변을 Markdown으로 읽고 복사할 수 있다. 다른 시청자는 도구·담당자·작업 상태를 본다.
 
 ```mermaid
 flowchart LR
-    B["질문자 탭"] -->|"POST /ask · HTTPS + 질문 토큰"| C["수집기 · FIFO 대기열"]
+    B["질문자 탭"] -->|"POST /ask · HTTPS (+ 선택 토큰)"| C["수집기 · FIFO 대기열"]
     C -->|"세션 생성 · 질문 · 종료 후 삭제"| O["전용 opencode serve"]
     O --> M["읽기 전용 카탈로그 · 생산 데이터 MCP"]
     O -->|"플러그인 · 공개 작업 이벤트"| C
     C -->|"POST의 SSE 응답 · 대기 순번, 세션 ID, 답변"| B
     C -->|"GET /stream · 공개 LOT 진행"| V["질문자와 다른 시청자"]
 ```
+
+### 회사 PC 빠른 시작
+
+회사 PC에 이미 설치된 opencode 2.3을 그대로 쓰고, 설정은 저장소의 `.agent-office/` 안에만 만든다. 사용자 전역 opencode 설정(`~/.config/opencode`)은 읽지도 수정하지도 않으므로 **회사 LLM 공급자와 MCP 서버는 팀 파일에 다시 적는다**.
+
+1. 저장소를 받고 수집기·웹을 준비한다: `git pull`, `cd poc && uv venv --python 3.12 && uv pip install -r collector/requirements.txt`, `npm --prefix poc/web ci && npm --prefix poc/web run build`.
+2. `scripts/run-opencode.sh check`로 `.agent-office/team.json`을 만든다.
+3. 팀 파일을 편집한다.
+   - `providers`: 회사 LLM 엔드포인트. 키는 `{env:변수}` 또는 `{file:/절대/경로}`로만 지정한다(예제는 `OFFICE_LLM_API_KEY`).
+   - `models`: 사용할 모델 ID를 별칭으로 등록한다(예: `strong`, `fast`).
+   - `mcp`: 회사 MCP 서버 이름·URL·인증 헤더. 예제의 `plant_catalog`, `plant_clickhouse`는 데모 이름이므로 회사 서버 이름으로 바꾼다.
+   - `agents.<이름>.tools`: 허용할 도구. MCP 도구는 `<서버이름>_<도구이름>` 형식이며 `<서버이름>_*`로 한꺼번에 허용할 수 있다.
+4. `scripts/run-opencode.sh check`로 에이전트별 모델·도구 표를 확인한다.
+5. 질문 서버와 수집기를 띄운다. 회사 opencode가 PATH에 있으면 자동으로 사용하고, 다른 경로면 `AGENT_OFFICE_OPENCODE_BIN`에 지정한다.
+   ```bash
+   export OFFICE_LLM_API_KEY=...   # 또는 팀 파일에서 {file:...} 사용
+   AGENT_OFFICE_PROJECT_DIR=/srv/office-analysis scripts/run-opencode.sh serve
+   scripts/run-live.sh 8790
+   ```
+6. 브라우저에서 `http://<서버>:8790`을 열고 팀 대화 아래 입력창으로 질문한다. `GET /ask/config`가 `{"enabled":true,...}`이면 정상이다.
 
 ### 질문 서버 설치
 
@@ -520,7 +540,7 @@ AGENT_OFFICE_PROJECT_DIR=/srv/office-analysis scripts/run-opencode.sh serve
 scripts/run-live.sh 8790
 ```
 
-`check`는 비밀을 해석하지 않고 모델과 도구 표를 출력한다. `serve`는 설정, 에이전트 Markdown, 플러그인과 공개 명단을 생성하고 기본 포트 4096에서 실행한다. 서버의 HOME, XDG 상태·설정·캐시는 저장소의 `.agent-office/` 안에 둔다. 모델과 MCP 인증값은 환경 변수 또는 키 파일을 참조한다. 저장소의 팀 파일에 원문을 넣으면 검증이 실패한다. 로컬 수집기는 같은 디렉터리의 `opencode.url`, `opencode.password`, `ask.token`을 사용한다. 질문 토큰만 질문자에게 전달한다.
+`check`는 비밀을 해석하지 않고 모델과 도구 표를 출력한다. `serve`는 설정, 에이전트 Markdown, 플러그인과 공개 명단을 생성하고 기본 포트 4096에서 실행한다. 서버의 HOME, XDG 상태·설정·캐시는 저장소의 `.agent-office/` 안에 둔다. 모델과 MCP 인증값은 환경 변수 또는 키 파일을 참조한다. 저장소의 팀 파일에 원문을 넣으면 검증이 실패한다. 로컬 수집기는 같은 디렉터리의 `opencode.url`, `opencode.password`를 사용하고, `AGENT_OFFICE_ASK_USE_TOKEN=1`일 때만 `ask.token`으로 질문을 제한한다. 토큰을 쓰는 경우 그 값만 질문자에게 전달한다.
 
 팀을 바꾸면 `scripts/run-opencode.sh stop` 후 `serve`를 다시 실행하고 웹을 새로 고친다. 구성원을 가리키거나 선택하면 모델 별칭·ID와 허용 도구가 보인다. 새 조사원은 매니페스트의 `subagents`와 `spare_members`로 배정된다. 수집기가 별도 호스트·컨테이너에 있으면 생성된 `opencode/roster.json`만 읽기 전용으로 제공하고 `AGENT_OFFICE_TEAM_ROSTER`에 그 경로를 지정한다.
 
@@ -536,9 +556,9 @@ scripts/run-live.sh 8790
 | `AGENT_OFFICE_ASK_TIMEOUT` | `600` | 대기 시간을 포함한 질문 제한(초). 초과한 실행은 중단 후 정리한다. |
 | `AGENT_OFFICE_ASK_KEEP_SESSIONS` | `0` | `1`이면 진단을 위해 세션을 보존한다. 질문·답변이 남으므로 접근 및 보존 기한을 관리한다. |
 
-Compose는 저장소의 환경 값을 수집기 서비스에 전달한다. 공유 토큰은 충분히 긴 임의 값으로 발급해서 질문 권한이 있는 사용자에게만 전달한다. 서비스 기동 후 HTTPS의 `GET /ask/config`에서 `{"enabled":true}`를 확인한다. 대기열·취소 요청과 공개 LOT 상태가 같은 프로세스에 있으므로 수집기는 단일 워커로 실행한다.
+Compose는 저장소의 환경 값을 수집기 서비스에 전달한다. 질문 권한을 제한하려면 충분히 긴 임의 값을 공유 토큰으로 발급해 해당 사용자에게만 전달한다. 서비스 기동 후 HTTPS의 `GET /ask/config`에서 `"enabled":true`를 확인한다(`token_required`가 토큰 사용 여부). 대기열·취소 요청과 공개 LOT 상태가 같은 프로세스에 있으므로 수집기는 단일 워커로 실행한다.
 
-질문자는 토큰을 해당 탭에서 한 번 입력한다. 브라우저는 토큰을 탭의 `sessionStorage`에 보관하고 제출·취소 요청의 `X-Ask-Token` 헤더에 넣는다. 질문은 JSON 본문 `{"question":"…"}`으로 보낸다. opencode 암호나 모델·MCP 자격 증명은 수집기와 서버에서만 사용한다. 공유 단말에서는 사용 후 탭을 닫는다. 브라우저 앞에 사내 인증을 유지하고 프록시에서 질문 본문, 응답 본문, 토큰 헤더를 기록하지 않는다.
+토큰을 설정한 경우 질문자는 토큰을 해당 탭에서 한 번 입력한다. 브라우저는 토큰을 탭의 `sessionStorage`에 보관하고 제출·취소 요청의 `X-Ask-Token` 헤더에 넣는다. 질문은 JSON 본문 `{"question":"…"}`으로 보낸다. opencode 암호나 모델·MCP 자격 증명은 수집기와 서버에서만 사용한다. 공유 단말에서는 사용 후 탭을 닫는다. 브라우저 앞에 사내 인증을 유지하고 프록시에서 질문 본문, 응답 본문, 토큰 헤더를 기록하지 않는다.
 
 세션 ID는 질문한 탭에서 공개 LOT를 찾는 데 쓴다. 최종 답변은 그 탭의 `POST /ask` 응답에만 실린다. 탭을 닫거나 취소하면 대기 요청은 빠지고 진행 중인 세션은 중단·정리된다. `KEEP_SESSIONS=0`이 기본이며 조사원 보고를 처리한 뒤 최종 답변을 전달하고 부모와 하위 세션을 함께 삭제한다. opencode 서버 장애로 정리에 실패하면 서비스 복구 뒤 관리자가 세션 잔존 여부를 점검한다. 모델 제공자와 MCP의 자체 로그 보존 정책도 적용된다.
 
@@ -565,7 +585,7 @@ location ~ ^/ask/[^/]+/cancel$ {
 
 | 증상 | 확인할 사항 |
 | --- | --- |
-| 입력창이 보이지 않음 | 수집기의 URL·토큰 설정 후 재시작했는지, 같은 origin의 `/ask/config`가 활성 상태를 반환하는지 확인한다. |
+| 입력창이 보이지 않음 | 수집기의 `AGENT_OFFICE_OPENCODE_URL` 설정 후 재시작했는지, 같은 origin의 `/ask/config`가 활성 상태를 반환하는지 확인한다. |
 | 제출이 401 또는 프록시 403 | 401이면 탭의 질문 토큰을 확인한다. 403이면 사내 인증과 Nginx의 POST 허용 경로를 확인한다. |
 | 대기 순번이 유지됨 또는 결과가 한꺼번에 도착함 | 앞선 질문의 진행과 동시 실행 한도, POST 응답의 `text/event-stream`, 프록시 버퍼링을 확인한다. |
 | 세션·MCP 연결 실패 | 수집기에서 opencode 주소에 접근 가능한지, Basic 사용자명과 암호가 일치하는지, 서비스 계정으로 `GET /api/mcp`에서 연결 상태를 확인할 수 있는지 확인한다. |

@@ -3,7 +3,7 @@
 | 경로 | 편집 대상 |
 | --- | --- |
 | `poc/assets/sources/<pack>/` | 실제 빌드에 쓰는 원본 GLB, 참조 PNG와 팩별 원본 라이선스 |
-| `poc/characters/authored/export2/meshopt/` | 자체 제작 의상 24벌, 공용 동작 GLB, 휴대 소품 5개 |
+| `poc/assets/sources/characters/meshopt/` | 자체 제작 의상 24벌, 공용 동작 GLB, 휴대 소품 5개 |
 | `poc/tools/assets/sources.json` | 출처 URL, 배포 파일과 사용 파일별 SHA-256 |
 | `poc/tools/assets/fab-instruments.py` | 자체 제작 분석 설비 7종의 형태, 색상, 동작 원본 |
 | `poc/tools/assets/recipes.mjs` | 부품 조합, 위치, 치수와 색상 |
@@ -48,7 +48,7 @@ node poc/tools/assets/pack-instruments.mjs "$raw"
 
 ## 캐릭터 의상과 공용 동작
 
-`characters` 빌드는 Git의 `poc/characters/authored/export2/meshopt/`에서 SHA-256을 확인한 뒤 `web/public/assets/characters/`에 파일을 그대로 복사한다. 24벌의 GLB에는 의상과 골격만 들어 있고 `animations.glb`에 34개 동작과 반복 여부가 들어 있다. GLB를 수정한 뒤에는 제작 스크립트의 검증을 실행하고 `sources.json`의 해당 체크섬을 갱신한다. [제작·검증 절차와 동작표](../characters/authored/NOTES.md)
+`characters` 빌드는 Git의 `poc/assets/sources/characters/meshopt/`에서 SHA-256을 확인한 뒤 `web/public/assets/characters/`에 파일을 그대로 복사한다. 24벌의 GLB에는 의상과 골격만 들어 있고 `animations.glb`에 34개 동작과 반복 여부가 들어 있다. GLB를 교체하면 `sources.json`의 해당 체크섬을 갱신한다. 캐릭터 제작용 Blender 스크립트는 배포 저장소에 포함하지 않는다.
 
 `team.members[].character`와 `suit`는 `characters`에 등록한 사무복·방진복 ID다. 공통 설정은 `characters.default`에서 상속한다. 배역을 생략한 멤버는 기본 모델과 공통 방진복을 사용한다. 이전 설정의 `/assets/operator.glb`는 배포 manifest의 `characters`와 팀원별 의상 ID로 교체한다. 기본 배율은 1.35이며 `animationBank`는 공유 GLB 경로다. 팀원의 `color`는 양복의 목걸이줄·방진복 패치에 적용한다. `generic`과 `generic-suit`에는 `recolor`로 상의·하의·강조색을 개별 지정할 수 있다.
 

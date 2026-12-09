@@ -96,7 +96,7 @@
     "title": "후공정 분석팀 캐릭터·공유 동작·소품",
     "author": "Agent Office",
     "credit": "Agent Office original, our own work",
-    "repositoryDirectory": "poc/characters/authored/export2/meshopt",
+    "repositoryDirectory": "poc/assets/sources/characters/meshopt",
     "files": {
       "animations.glb": "10fb8c386f799faae8ecc4297e2e0e4ea0f56f3827a2c35627d081e79025921f",
       "equipment-suit.glb": "22979d1f250db23009505e655c9e1e1b9b4547ca0be27d1a7cd02a37a984fb43",

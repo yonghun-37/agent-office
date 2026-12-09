@@ -84,7 +84,7 @@ npm --prefix web run build
 
 ## 장면 에셋과 매니페스트
 
-설비·가구 원본과 라이선스는 `assets/sources/`에, 자체 제작 캐릭터의 Meshopt 원본은 `characters/authored/export2/meshopt/`에 있다. 아래 명령은 `poc/` 기준이며 npm 의존성을 설치한 뒤에는 인터넷 연결 없이 GLB를 만들 수 있다.
+설비·가구 원본과 라이선스는 `assets/sources/`에, 자체 제작 캐릭터의 Meshopt 원본은 `assets/sources/characters/meshopt/`에 있다. 아래 명령은 `poc/` 기준이며 npm 의존성을 설치한 뒤에는 인터넷 연결 없이 GLB를 만들 수 있다.
 
 ```bash
 npm --prefix tools/assets ci
