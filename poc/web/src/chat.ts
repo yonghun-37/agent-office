@@ -165,6 +165,16 @@ function stateNotice(event: StepEvent, subject: string) {
   return phrase(event, [subject + ' 작업이 취소됐어요.', subject + ' 단계에서 취소됐어요.']);
 }
 
+function activityWork(event: StepEvent, team: Team, activity: NonNullable<ReturnType<Team['activityFor']>>, assignment?: string) {
+  const label = activity.label;
+  const performer = team.resolve(event);
+  const caller = team.delegator(event);
+  const handoff = event.status === 'started' && caller.id !== performer.id ?
+    message(event, 'assignment', caller, performer.label + '님, ‘' + label + '’ 작업을 맡아 주세요.') : undefined;
+  const work = message(event, 'work', performer, (activity.station.requires_cleanroom ? '팹에서 ' : '') + label + ' 중이에요.', handoff?.id ?? assignment);
+  return handoff ? [handoff, work] : [work];
+}
+
 function toolMessages(event: StepEvent, team: Team, tables: readonly string[], previous?: StepEvent, assignment?: string) {
   // Sparse status updates retain identity, but never inherit a prior outcome.
   const source = { ...event, tool_kind: event.tool_kind ?? previous?.tool_kind, tool_name: event.tool_name ?? previous?.tool_name ?? null };
@@ -437,12 +447,17 @@ function conversationTurn(events: StepEvent[], team: Team, tables: readonly stri
     }
     if (event.step_type === 'tool' || isToolCall(step)) {
       const assignment = assignments.get(event.step_id);
-      const rows = opencode ? opencodeToolMessages(step, team, steps, assignment ?? assignments.get(team.parentTask(step) ?? ''), previous?.label) :
-        toolMessages(event, team, tables, previous, assignment);
+      const activity = team.activityFor(step);
+      const thread = assignment ?? assignments.get(team.parentTask(step) ?? '');
+      const rows = activity && (step.status === 'started' || step.status === 'running') ?
+        activityWork(step, team, activity, thread) :
+        opencode ? opencodeToolMessages(step, team, steps, thread, previous?.label) :
+          toolMessages(step, team, tables, previous, assignment);
       const assigned = rows.find(row => row.kind === 'assignment');
       if (assigned) assignments.set(event.step_id, assigned.id);
       if (isDelegation(step) && step.status === 'succeeded' && reports.has(step.step_id)) continue;
-      messages.push(...rows.filter(row => !(isDelegation(step) && speakers.has(step.step_id) && row.kind === 'work')));
+      const spoken = !activity && isDelegation(step) && speakers.has(step.step_id);
+      messages.push(...rows.filter(row => !spoken || row.kind !== 'work'));
       if (event.artifact && terminal(event) && event.status !== 'cancelled') evidence.set(event.step_id, event);
       continue;
     }

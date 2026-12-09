@@ -126,3 +126,12 @@ test('a result received on the office approach shortens the booked tour to its m
   }
   assert.deepEqual([...stops], ['anomaly']);
 });
+
+test('the configured main-instrument working motion plays on the assigned actor', () => {
+  const { tasks, actors, tick, sync } = lab(['terminal']);
+  tasks[0].caller = tasks[0].member;
+  tasks[0].motions = {working:'point',success:'cheer',error:'error_shock'};
+  sync();
+  for (let i = 0; i < 120; i++) tick(true);
+  assert.match(actors.get(tasks[0].member.id).asset.clip, /^(seated:)?point$/);
+});

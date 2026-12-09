@@ -188,11 +188,11 @@ export class FabTours {
       }
       // A cancellation during an aisle crossing reverses that very crossing.
       if (job.recalled && passage.phase !== 'data') visit.leaving = true;
-      // MCP rules may override the wrap-up reaction; instrument poses stay tour-specific.
       const wrap = finished && visit.worked ? job.task.status === 'failed' ? job.task.motions?.error ?? 'error_shock' :
         job.task.status === 'done' ? job.task.motions?.success ?? 'cheer' : undefined : undefined;
+      const working = job.task.caller && visit.stop === visit.main && job.task.status !== 'waiting' ? job.task.motions?.working : undefined;
       passage.update(actor, !visit.leaving, true, time, dt, reduced,
-        instrumentPose(visit.stop.prop.type, visit.dwell, job.task.status === 'waiting'), wrap, compressed || visit.leaving);
+        working ?? instrumentPose(visit.stop.prop.type, visit.dwell, job.task.status === 'waiting'), wrap, compressed || visit.leaving);
       if (passage.phase === 'office') {
         this.visits.delete(id);
         this.jobs.delete(job.task.id);

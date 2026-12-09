@@ -1,6 +1,7 @@
 import { isDelegation, isToolCall, memberRouter, nameRouter } from './team.ts';
 import { tableFor } from './data-tables.ts';
 import type { Assignment } from './team.ts';
+import type { OfficeConfig } from './office-config';
 import type { Lot, Manifest, Role, Routing, Snapshot, Status, StepEvent, TeamRoster, ToolKind } from './types';
 
 type StateConfig = Routing & Pick<Partial<Manifest>, 'office' | 'mcp_servers' | 'subagents' | 'spare_members' | 'roles' | 'team' | 'cleanroom' | 'stations' | 'default_station'>;
@@ -107,16 +108,21 @@ function projectRun(run: Run) {
 export class OfficeState {
   private routing: StateConfig;
   private runs = new Map<string, Run>();
-  readonly team: ReturnType<typeof memberRouter>;
+  team: ReturnType<typeof memberRouter>;
   private lineRoute: ReturnType<typeof toolRouter>;
   private analystRoute?: ReturnType<typeof toolRouter>;
   recent: StepEvent[] = [];
 
-  constructor(routing: StateConfig, roster?: TeamRoster) {
+  constructor(routing: StateConfig, roster?: TeamRoster, config?: OfficeConfig) {
     this.routing = routing;
-    this.team = memberRouter(routing, roster);
+    this.team = memberRouter(routing, roster, config);
     this.lineRoute = toolRouter(routing);
     if (routing.roles?.analyst) this.analystRoute = toolRouter(routing.roles.analyst);
+  }
+
+  configure(roster: TeamRoster | undefined, config: OfficeConfig) {
+    this.team = memberRouter(this.routing, roster, config);
+    this.indexCast();
   }
 
   reset(snapshot: Snapshot) {
@@ -266,16 +272,19 @@ export class OfficeState {
       const destination = this.route(step);
       const station = this.team.stationFor(step);
       const parentTask = this.team.parentTask(step);
-      const atOwnDesk = isDelegation(step) || !station?.requires_cleanroom &&
-        (parentTask && !step.mcp_server || step.agent_id === 'opencode' && station?.id === this.routing.default_station);
+      const activity = this.team.activityFor(step);
+      const caller = this.team.delegator(step);
+      const atOwnDesk = !activity && isDelegation(step) || !station?.requires_cleanroom &&
+        (!activity && parentTask && !step.mcp_server ||
+          (activity || step.agent_id === 'opencode') && station?.id === this.routing.default_station);
       const zone = !station && member.id === this.team.leader.id && destination !== 'terminal' ? 'command' : destination;
       return {
         id: first.step_id, member, zone, station, event: step, result: step, status,
-        parentTask,
-        delegator: isDelegation(step) ? this.team.delegator(step) : undefined,
+        parentTask, caller: activity ? caller : undefined,
+        delegator: (isDelegation(step) || activity) && caller.id !== member.id ? caller : undefined,
         workSpot: atOwnDesk ? member.home ?? 'home-' + member.id : undefined,
-        motions: this.team.serverFor(step)?.motions,
-        title: first.label ?? first.artifact?.title ?? first.tool_name ?? '도구 실행',
+        motions: activity?.motions ?? this.team.serverFor(step)?.motions,
+        title: activity?.label ?? first.label ?? first.artifact?.title ?? first.tool_name ?? '도구 실행',
       };
     });
   }

@@ -84,6 +84,37 @@ export AGENT_OFFICE_COLLECTOR_URL=https://office.example.internal
 export AGENT_OFFICE_TOOL_KIND_MAP='[{"pattern":"warehouse:lookup","tool_kind":"catalog","label":"사내 자료 조회"}]'
 ```
 
+### 도구별 화면 활동
+
+수집기는 처음 시작할 때 저장소의 `.agent-office/activity-map.json`을 예제에서 생성한다. 다른 파일을 쓰려면 수집기 환경에 `AGENT_OFFICE_ACTIVITY_MAP=/절대/경로/activity-map.json`을 지정한다. [전체 예제](activity-map.example.json)
+
+```json
+{
+  "rules": [
+    {"match": "plant_catalog:search", "activity": "catalog"},
+    {"match": "plant_clickhouse:*", "activity": "terminal"},
+    {"match": "plant_docs:*", "activity": "library", "label": "작업 지침 검토"},
+    {"match": "*:*query*", "activity": "terminal", "motions": {"working": "typing_fast"}},
+    {"match": "read", "activity": "other"},
+    {"match": "corp_search_manual", "activity": "library"}
+  ]
+}
+```
+
+`match`는 대소문자를 구분하고 `*`는 임의 길이의 문자열에 대응한다. 위에서 처음 일치한 규칙을 쓰므로 세부 도구를 서버 전체 규칙보다 위에 둔다. 예를 들어 이벤트의 서버가 `plant_docs`, 도구가 `plant_docs_doc_search`이면 키는 `plant_docs:doc_search`다. 내장 도구와 서버 정보가 없는 Open WebUI 호출에는 공개된 `tool_name`을 그대로 쓴다. 매핑이 없으면 기존 서버·스테이션 규칙을 따른다.
+
+`activity`에는 아래 ID를 쓴다.
+
+| 사무실 활동 | 팹 활동 |
+| --- | --- |
+| 용어 확인 `glossary` | 데이터 조회 `terminal` |
+| 자료 조사 `catalog` | 검증 `validation` |
+| 문서 검토 `library` | 분포 분석 `histogram` |
+| 구조 분석 `structure` | 이상 탐지 `anomaly` |
+| 책상 작업 `other` | |
+
+`motions`로 작업·성공·오류 동작(`working`, `success`, `error`)을 개별 지정할 수 있다. **팀 구성**에서 적용된 규칙과 미매핑 도구 이름을 확인한다. 도구 실행 권한은 계속 팀 파일의 `tools`와 질문 서버 가드가 관리한다.
+
 ## 확인과 제거
 
 아래는 기존 작업 프로젝트에서 타임라인만 관찰할 때의 절차다. 해당 프로젝트의 `.opencode/plugins/`에 `agent-office.ts`를 복사한 뒤 실행한다.

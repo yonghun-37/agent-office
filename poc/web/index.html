@@ -32,10 +32,14 @@
         <section class="map" aria-labelledby="map-title">
           <header class="map-heading">
             <div><h1 id="map-title">분석 현장</h1><p id="scene-caption"><span id="lot-source" hidden></span><span id="lot-caption">질문을 기다리고 있습니다.</span><span id="playback-hint" hidden></span></p>
-              <p id="timing-debug" hidden></p></div>
-            <select id="agent-select" aria-label="팀원 정보" aria-controls="agent-card" hidden>
-              <option value="">팀원 정보</option>
-            </select>
+              <p id="timing-debug" hidden></p>
+              <p id="office-config-error" role="status" hidden></p></div>
+            <div class="team-controls">
+              <select id="agent-select" aria-label="팀원 정보" aria-controls="agent-card" hidden>
+                <option value="">팀원 정보</option>
+              </select>
+              <button id="office-open" type="button" aria-haspopup="dialog" aria-controls="office-panel" hidden>팀 구성</button>
+            </div>
           </header>
           <section id="agent-card" aria-labelledby="agent-name" hidden>
             <header>
@@ -111,6 +115,34 @@
         </form>
       </aside>
     </main>
+    <dialog id="office-panel" aria-labelledby="office-title">
+      <header>
+        <h2 id="office-title"><svg class="icon" aria-hidden="true"><use href="#icon-team"/></svg>팀 구성</h2>
+        <button id="office-close" type="button" aria-label="팀 구성 닫기">×</button>
+      </header>
+      <form id="office-form">
+        <div class="office-fields">
+          <label>에이전트<select id="office-agent" autofocus></select></label>
+          <label>캐릭터 역할 <span id="office-role-badge" aria-hidden="true"></span><select id="office-role"></select></label>
+        </div>
+        <fieldset id="office-activities">
+          <legend>수행 활동</legend>
+          <div class="office-activity-list"></div>
+        </fieldset>
+        <details class="office-reference">
+          <summary>도구 매핑</summary>
+          <ul id="office-mapping"></ul>
+        </details>
+        <details class="office-reference">
+          <summary>미매핑 도구 <span id="office-unknown-count"></span></summary>
+          <ul id="office-unmapped"></ul>
+        </details>
+        <footer>
+          <p id="office-status" role="status" aria-atomic="true"></p>
+          <button id="office-save" type="submit">변경 저장</button>
+        </footer>
+      </form>
+    </dialog>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

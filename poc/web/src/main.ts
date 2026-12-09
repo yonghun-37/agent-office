@@ -7,7 +7,10 @@ import { PlaybackDirector } from './playback';
 import { TimingDebug } from './timing';
 import { Cleanroom } from './scene';
 import { OfficeState, stageLabels, stageOf } from './state';
-import { isFinished } from './team';
+import { loadOfficeConfig } from './office-config';
+import type { OfficeConfig } from './office-config';
+import { OfficePanel } from './office-panel';
+import { isFinished, memberRouter } from './team';
 import { loadRoster, TeamCard } from './team-card';
 import { ManifestError, validateManifest } from './manifest';
 import type { Assignment } from './team';
@@ -96,23 +99,28 @@ async function start() {
       throw new ManifestError([`${path} JSON을 읽을 수 없습니다.`]);
     }
   }
-  const [config, schema, roster] = await Promise.all([
-    loadConfig('./manifest.json'), loadConfig('./manifest.schema.json'), loadRoster(),
+  const reportConfigError = (error: unknown) => {
+    const status = element('office-config-error');
+    status.textContent = error instanceof Error ? error.message : '팀 구성 설정을 읽을 수 없습니다.';
+    status.hidden = false;
+    return undefined;
+  };
+  const [config, schema, roster, initialOffice] = await Promise.all([
+    loadConfig('./manifest.json'), loadConfig('./manifest.schema.json'), loadRoster(), loadOfficeConfig().catch(reportConfigError),
   ]);
   const manifest = validateManifest(config, schema);
-  const state = new OfficeState(manifest, roster);
+  const state = new OfficeState(manifest, roster, initialOffice);
   const teamCard = new TeamCard(state.team.cards, state.team.members);
   const history = new ChatHistory();
   const tables = manifest.cleanroom.stocker.slots.map(slot => slot.table);
-  const memberIds = new Set(state.team.members.map(m => m.id));
   let model = conversation([], state.team, tables);
   let ask: AskView | undefined;
   let selectedRun: string | undefined;
   let displayedRun: string | undefined;
   let room: Cleanroom | undefined;
-  const regulars = state.team.members.filter(member => !member.home || state.team.cards.has(member.id)).map(member => member.id);
+  const regulars = () => state.team.members.filter(member => !member.home || state.team.cards.has(member.id)).map(member => member.id);
   const memberCount = element('member-count');
-  memberCount.textContent = '분석팀 ' + regulars.length + '명';
+  memberCount.textContent = '분석팀 ' + regulars().length + '명';
   try {
     room = new Cleanroom(viewport, manifest, state.team, teamCard);
     connectCamera(room, () => {
@@ -124,10 +132,10 @@ async function start() {
     for (const button of document.querySelectorAll<HTMLButtonElement>('.camera-controls button')) button.disabled = true;
     console.error(error);
   }
-  const chat = new ChatView(state.team.members, room ? msg => {
+  const chat = new ChatView(id => state.team.memberById(id), room ? msg => {
     selectedRun = msg.event.run_id;
     showOffice(undefined, msg);
-    room?.focusMember(memberIds.has(msg.memberId) ? msg.memberId : state.team.leader.id);
+    room?.focusMember(state.team.memberById(msg.memberId) ? msg.memberId : state.team.leader.id);
   } : undefined);
   function showOffice(live?: StepEvent, selected?: ChatMessage, snapshot = false) {
     const turn = ask?.selected;
@@ -139,14 +147,14 @@ async function start() {
     if (snapshot || displayedRun !== run || (live && live.run_id === run)) {
       room?.update(lot, tasks, state.leaderStep(run), live, state.staleTables(run), state.verdict(run));
     }
-    const count = room?.memberCount ?? new Set([...regulars, ...tasks.map(task => task.member.id)]).size;
+    const count = room?.memberCount ?? new Set([...regulars(), ...tasks.map(task => task.member.id)]).size;
     memberCount.textContent = '분석팀 ' + count + '명';
     displayedRun = run;
     const inRun = model.messages.filter(msg => msg.event.run_id === run);
     const freshPart = live?.run_id === run && live?.speech ? speechPartId(live.step_id) : undefined;
-    const speaking = (selected && memberIds.has(selected.memberId) ? selected : undefined) ??
+    const speaking = (selected && state.team.memberById(selected.memberId) ? selected : undefined) ??
       (freshPart && inRun.find(msg => msg.speechKind && speechPartId(msg.event.step_id) === freshPart)) ??
-      inRun.findLast(msg => memberIds.has(msg.memberId));
+      inRun.findLast(msg => state.team.memberById(msg.memberId));
     room?.setChatSpeech(speaking || (ask?.receiving ? { memberId: state.team.leader.id, text: '새 세션의 질문을 접수했어요.' } : undefined));
     element('header-question').textContent = turn?.question ?? inRun.findLast(msg => msg.kind === 'question')?.text ??
       (lot ? '질문 원문 미수신' : '질문 대기 중');
@@ -209,6 +217,35 @@ async function start() {
     if (before !== playback.pending) showPending();
     else if (before) frame = requestAnimationFrame(tick);
   }
+  let panel: OfficePanel | undefined;
+  const castingSignature = (config: OfficeConfig) => JSON.stringify([config.catalog, config.mapping, config.choices]);
+  let signature = initialOffice ? castingSignature(initialOffice) : '';
+  function applyConfig(config: OfficeConfig) {
+    const next = castingSignature(config);
+    if (next !== signature) {
+      signature = next;
+      state.configure(roster, config);
+      teamCard.update(state.team.cards, state.team.members);
+      room?.replaceTeam(state.team);
+      render(undefined, true);
+    }
+    element('office-config-error').hidden = true;
+    if (panel) panel.refresh(config);
+    else {
+      panel = new OfficePanel(config, memberRouter(manifest).members, roster, name => state.team.roleForAgent(name), applyConfig);
+      for (const event of history.events()) panel.observe(event);
+    }
+  }
+  if (initialOffice) applyConfig(initialOffice);
+  async function refreshConfig() {
+    try {
+      const previous = signature;
+      const config = await loadOfficeConfig();
+      if (config && signature === previous) applyConfig(config);
+    } catch (error) { reportConfigError(error); }
+    window.setTimeout(refreshConfig, 5000);
+  }
+  window.setTimeout(refreshConfig, 5000);
   const stream = new EventSource('/stream');
   stream.onopen = () => setConnection('live', '연결됨');
   stream.onerror = () => setConnection('retry', '재연결 중');
@@ -219,11 +256,13 @@ async function start() {
     showPending();
     state.reset(snapshot);
     history.reset(snapshot);
+    for (const run of snapshot.runs) for (const event of run.steps) panel?.observe(event);
     render(undefined, true);
   });
   stream.addEventListener('delta', (message: MessageEvent<string>) => {
     const now = performance.now();
     const delta = JSON.parse(message.data) as Delta;
+    panel?.observe(delta.event);
     timing?.observe(delta, now);
     playback.push(delta, now);
     showPending();

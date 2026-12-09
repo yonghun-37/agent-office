@@ -58,7 +58,7 @@ export class ChatView {
     for (const { target } of entries) this.updateFold(target as HTMLElement);
     if (this.pinned) this.toBottom();
   });
-  private members: Map<string, TeamMember>;
+
   private list = element('messages');
   private scroll = element('chat-scroll');
   private newButton = element<HTMLButtonElement>('new-messages');
@@ -69,8 +69,7 @@ export class ChatView {
   private selected?: HTMLElement;
   private activate?: (message: ChatMessage) => void;
 
-  constructor(members: TeamMember[], activate?: (message: ChatMessage) => void) {
-    this.members = new Map(members.map(m => [m.id, m]));
+  constructor(private memberById: (id: string) => TeamMember | undefined, activate?: (message: ChatMessage) => void) {
     this.activate = activate;
     let width = this.scroll.clientWidth;
     let height = this.scroll.clientHeight;
@@ -149,7 +148,7 @@ export class ChatView {
     row.dataset.member = msg.memberId;
     row.dataset.run = msg.event.run_id;
     row.dataset.event = msg.event.event_id;
-    const member = this.members.get(msg.memberId);
+    const member = this.memberById(msg.memberId);
     row.style.setProperty('--member', msg.color ?? member?.color ?? '#596a80');
     const meta = node('header', undefined, 'message-meta');
     const select = () => {

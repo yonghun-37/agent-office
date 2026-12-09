@@ -1,0 +1,16 @@
+{
+  "rules": [
+    {"match": "plant_clickhouse:*", "activity": "terminal"},
+    {"match": "plant_docs:*", "activity": "library"},
+    {"match": "plant_catalog:*", "activity": "catalog"},
+    {"match": "glossary_lookup", "activity": "glossary"},
+    {"match": "catalog_search", "activity": "catalog"},
+    {"match": "catalog_table", "activity": "catalog"},
+    {"match": "clickhouse_query", "activity": "terminal"},
+    {"match": "doc_search", "activity": "library"},
+    {"match": "product_structure", "activity": "structure"},
+    {"match": "mcp:mes_query", "activity": "terminal"},
+    {"match": "equipment_status", "activity": "catalog"},
+    {"match": "recipe_lookup", "activity": "library"}
+  ]
+}

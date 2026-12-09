@@ -1,5 +1,6 @@
 import asyncio
 import json
+import logging
 import os
 import re
 from collections import deque
@@ -9,7 +10,7 @@ from pathlib import Path
 from typing import Annotated, Literal
 from uuid import uuid4
 
-from fastapi import FastAPI, Header, HTTPException
+from fastapi import FastAPI, Header, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
 from fastapi.staticfiles import StaticFiles
@@ -17,6 +18,7 @@ from pydantic import (
     AwareDatetime, BaseModel, ConfigDict, Field, StringConstraints, field_validator, model_validator,
 )
 
+from . import office_config
 from .ask import AskService, router as ask_router
 from .team import router as team_router
 
@@ -382,6 +384,11 @@ class CachedStaticFiles(StaticFiles):
 @asynccontextmanager
 async def lifespan(application):
     try:
+        office_config.seed_default_map()
+    except OSError:
+        # Ingestion and SSE stay available when the display configuration needs repair.
+        logging.getLogger(__name__).warning("기본 활동 매핑 파일을 만들 수 없습니다. 경로와 쓰기 권한을 확인하세요.")
+    try:
         yield
     finally:
         await application.state.ask.shutdown()
@@ -396,7 +403,7 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=origins,
     allow_origin_regex=None if origins else r"http://(localhost|127\.0\.0\.1):\d+",
-    allow_methods=["GET", "POST"],
+    allow_methods=["GET", "POST", "PUT"],
     allow_headers=["Content-Type", "Last-Event-ID", "X-Ask-Token"],
 )
 replay_size = int(os.getenv("RING_SIZE", "512"))
@@ -415,6 +422,19 @@ async def post_event(event: Event):
     record = store.append(event)
     app.state.ask.progress(record)
     return record
+
+
+@app.get("/office/config")
+async def get_office_config():
+    return office_config.config(store.ring)
+
+
+@app.put("/office/config")
+async def put_office_config(request: Request):
+    if not office_config.editable():
+        raise HTTPException(403, "오피스 설정이 읽기 전용입니다.")
+    update = await office_config.read_update(request)
+    return office_config.config(store.ring, update)
 
 
 @app.get("/debug/runs")

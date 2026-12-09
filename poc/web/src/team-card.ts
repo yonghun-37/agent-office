@@ -17,14 +17,7 @@ export class TeamCard {
   private origin?: HTMLElement;
 
   constructor(private cards: Map<string, RosterAgent>, members: TeamMember[]) {
-    for (const member of members) {
-      const agent = cards.get(member.id);
-      if (agent) {
-        const title = member.label === agent.name ? agent.name : member.label + ' · ' + agent.name;
-        this.select.add(new Option(title, member.id));
-      }
-    }
-    this.select.hidden = !cards.size;
+    this.update(cards, members);
     this.select.addEventListener('change', () => {
       this.origin = this.select;
       this.show(this.select.value);
@@ -37,6 +30,20 @@ export class TeamCard {
     document.addEventListener('keydown', event => {
       if (event.key === 'Escape' && !this.card.hidden) close();
     });
+  }
+
+  update(cards: Map<string, RosterAgent>, members: TeamMember[]) {
+    this.cards = cards;
+    this.card.hidden = true;
+    this.select.replaceChildren(new Option('팀원 정보', ''));
+    for (const member of members) {
+      const agent = cards.get(member.id);
+      if (agent) {
+        const title = member.label === agent.name ? agent.name : member.label + ' · ' + agent.name;
+        this.select.add(new Option(title, member.id));
+      }
+    }
+    this.select.hidden = !cards.size;
   }
 
   memberButton(member: TeamMember) {

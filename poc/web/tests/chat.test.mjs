@@ -365,3 +365,45 @@ test('long answers join ordered continuation frames exactly and reconnect keeps 
   history.reset({ runs: [{ steps: [events[0], ...events.slice(2)] }], recent: events.slice(4) });
   assert.deepEqual(ocMessages(history.events()).map(m => m.text), [ocOpen.label, part + '  둘째\n\n셋째', '다른 발화']);
 });
+
+test('configured work names the activity, and actual speech keeps its caller during a hand-off', () => {
+  const state = new OfficeState(manifest, undefined, {
+    catalog: [{ id: 'check', label:'품질 점검', station:'validation', requires_cleanroom:true,
+      motions:{working:'point',success:'cheer',error:'error_shock'} }],
+    choices: {query:{role:'qa',activities:['check']}},
+    mapping:[{match:'plant:*',activity:'check',label:'공정 확인'}], unmapped:[], editable:true,
+  });
+  const events = [ocOpen, ocEvent(2,'tool','started',{step_id:'task',tool_name:'task',subagent_type:'explore'}),
+    ocEvent(3,'tool','started',{step_id:'call',tool_name:'plant_lookup',mcp_server:'plant',parent_step_id:'task'}),
+    speech(4, 'speech-a', 'say', '제가 발표합니다.', false, 'task')];
+  for (const event of events) state.apply(event);
+  const rows = conversation(events,state.team).messages;
+  const actualSpeaker = state.team.resolve(events[1]).id;
+  assert.equal(rows.find(row => row.speechKind)?.memberId,actualSpeaker);
+  const work = rows.find(row => row.kind === 'work' && row.event.seq === 3);
+  assert.match(work.text,/공정 확인/);
+  assert.equal(work.memberId,'query');
+  assert.equal(rows.find(row => row.id === work.replyTo)?.memberId,actualSpeaker);
+});
+
+test('recorded 2.3.2 speech keeps both original speakers when another agent performs the mapped operation', async t => {
+  const {fixture} = await import('../../../opencode/fixtures/plugin-harness.mjs');
+  const capture = await fixture(t);
+  const frames = readFileSync(new URL('../../../opencode/fixtures/v2.3.2-speech.jsonl', import.meta.url), 'utf8');
+  for (const frame of frames.trim().split('\n').map(JSON.parse)) await capture.replay(frame);
+  const state = new OfficeState(manifest, undefined, {
+    catalog:[{id:'check', label:'자료 검증', station:'validation', requires_cleanroom:true,
+      motions:{working:'point',success:'cheer',error:'error_shock'}}],
+    choices:{query:{role:'qa',activities:['check']}}, mapping:[{match:'subagent',activity:'check'}],
+    unmapped:[],editable:true,
+  });
+  // The collector assigns the sequence number on receipt.
+  const events = capture.events.map((event, index) => ({ ...event, seq: index + 1 }));
+  for (const event of events) state.apply(event);
+  const { messages: rows } = conversation(events,state.team);
+  assert.ok(rows.some(row => row.kind === 'work' && row.memberId === 'query' && row.text.includes('자료 검증')));
+  assert.deepEqual(rows.filter(row => row.speechKind).map(row => [row.memberId, row.text]), [
+    ['junior','기준 자료를 확인하겠습니다.'], ['leader','조사원의 보고를 기다립니다.'],
+    ['junior','기준과 표본을 확인했습니다.'], ['leader','**판정**\n\n수율은 기준을 충족했습니다.'],
+  ]);
+});

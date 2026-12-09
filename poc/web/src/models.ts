@@ -175,6 +175,8 @@ export class TeamCharacter {
   private request = 'idle';
   private rate = 1;
   private tint?: string;
+  private disposed = false;
+  private ownedResources = new Set<{ dispose(): void }>();
   private tintMaterials: THREE.MeshStandardMaterial[] = [];
   private otherHand = new THREE.Vector3();
   private stylus?: THREE.Mesh;
@@ -187,6 +189,12 @@ export class TeamCharacter {
     this.object.scale.setScalar(office.scale ?? 1.35);
     this.skin = capsule(member.color);
     this.object.add(this.skin);
+    this.skin.traverse(part => {
+      if (part instanceof THREE.Mesh) {
+        this.ownedResources.add(part.geometry);
+        this.ownedResources.add(part.material);
+      }
+    });
     const bankPath = office.animationBank ?? '/assets/characters/animations.glb';
     this.propDirectory = bankPath.slice(0, bankPath.lastIndexOf('/') + 1) + 'props/';
     const colors: Record<string, string | undefined> = {
@@ -197,6 +205,7 @@ export class TeamCharacter {
       if (!spec.asset) return;
       const [gltf, bank] = await Promise.all([loadModel(spec.asset), spec.animationBank && loadModel(spec.animationBank)]);
       const { clone } = await gltfTools!;
+      if (this.disposed) return;
       const model = clone(gltf.scene);
       const materials = new Map<THREE.Material, THREE.Material>();
       const recolor = (material: THREE.Material) => {
@@ -205,6 +214,7 @@ export class TeamCharacter {
         const cached = materials.get(material);
         if (cached) return cached;
         const result = material.clone();
+        this.ownedResources.add(result);
         if (member.id === 'generic' && (material.name === 'Accent' || material.name === 'Primary')) {
           this.tintMaterials.push(result);
         }
@@ -213,6 +223,7 @@ export class TeamCharacter {
         return result;
       };
       model.traverse(part => {
+        if (part instanceof THREE.SkinnedMesh) this.ownedResources.add(part.skeleton);
         if (part instanceof THREE.Mesh) {
           part.material = Array.isArray(part.material) ? part.material.map(recolor) : recolor(part.material);
         }
@@ -225,6 +236,13 @@ export class TeamCharacter {
     };
     this.ready = Promise.all([load(office, false), load(suit, true)]).then(() => {});
     void this.ready.catch(error => console.warn('캐릭터 GLB 로드 실패', member.id, error));
+  }
+
+  dispose() {
+    this.disposed = true;
+    this.mixer?.stopAllAction();
+    for (const resource of this.ownedResources) resource.dispose();
+    this.ownedResources.clear();
   }
 
   setTint(color: string) {
@@ -299,6 +317,7 @@ export class TeamCharacter {
     if (!prop || this.props.has(prop)) return;
     try {
       const gltf = await loadModel(this.propDirectory + prop + '.glb');
+      if (this.disposed) return;
       if (!this.props.has(prop)) {
         const object = gltf.scene.clone(true);
         object.name = 'held-' + prop;
@@ -330,6 +349,8 @@ export class TeamCharacter {
         const profile = [[0,-.067],[.011,-.039],[.013,.158],[.008,.166],[0,.166]];
         this.stylus = new THREE.Mesh(new THREE.LatheGeometry(profile.map(([r,y]) => new THREE.Vector2(r,y)), 8),
           material('#344e60'));
+        this.ownedResources.add(this.stylus.geometry);
+        if (this.stylus.material instanceof THREE.Material) this.ownedResources.add(this.stylus.material);
         this.stylus.name = 'held-stylus';
         this.stylus.quaternion.setFromUnitVectors(new THREE.Vector3(0,1,0), new THREE.Vector3(-.58,.78,.23).normalize());
       }

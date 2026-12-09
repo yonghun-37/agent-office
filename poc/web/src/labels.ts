@@ -121,8 +121,14 @@ export class MapLabels {
   }
 
   remove(label: MapLabel) {
+    label.button?.remove();
     const index = this.lots.indexOf(label);
     if (index !== -1) this.lots.splice(index, 1);
+  }
+
+  removeOverlay(overlay: MapOverlay) {
+    overlay.element.remove();
+    this.overlays = this.overlays.filter(entry => entry !== overlay);
   }
 
   overlay(element: HTMLElement, anchor: Vector3, { offsetX = 0, above = false } = {}) {

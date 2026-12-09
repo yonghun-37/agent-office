@@ -180,6 +180,12 @@ server {
         gzip off;
     }
 
+    location = /office/config {
+        limit_except GET PUT { deny all; }
+        client_max_body_size 64k;
+        proxy_pass http://127.0.0.1:8790;
+    }
+
     location / {
         limit_except GET { deny all; }
         proxy_pass http://127.0.0.1:8790;
@@ -259,6 +265,16 @@ python3 openwebui/provision.py --export /tmp/agent-office-import \
 <a id="매핑"></a>
 
 ## 4. 도구 매핑
+
+### 팀 구성과 화면 활동
+
+화면에서 **팀 구성**을 열어 에이전트를 고르고 캐릭터와 수행 활동을 선택한 뒤 저장한다. 다른 팀원이 맡은 활동은 이름과 함께 잠긴다. 활동을 옮길 때는 기존 담당자의 체크를 풀고 새 담당자에게 체크한 뒤 저장한다. 예를 들어 **데이터 조회**를 옮기면 다음 조회에서 새 담당자가 팹으로 들어간다. 담당자를 비우면 호출한 에이전트가 움직인다. 실제 발언에는 계속 말한 에이전트가 표시된다.
+
+**도구 매핑**과 미매핑 도구 목록을 보고 수집기의 `.agent-office/activity-map.json`에서 규칙을 편집한다. 서버가 있는 opencode 도구는 `plant_clickhouse:*`처럼 적고 Open WebUI 도구는 수집한 이름으로 적는다. 저장한 배역은 `.agent-office/office-config.json`에 유지된다. 열린 화면은 5초마다 설정을 다시 읽어 새 배역을 적용한다. [규칙 형식과 예제](../../opencode/README.md#도구별-화면-활동)
+
+수집기 환경의 `AGENT_OFFICE_ACTIVITY_MAP`과 `AGENT_OFFICE_OFFICE_CONFIG`로 각 파일 경로를 바꿀 수 있다. `AGENT_OFFICE_UI_EDIT=0`이면 모든 시청자가 설정을 읽기만 할 수 있다. Compose는 컨테이너 안의 `/app/.agent-office`를 이름 있는 볼륨에 보관한다. 경로를 재지정할 때는 수집기 사용자가 해당 파일을 읽고 배역 저장 폴더에 쓸 수 있도록 마운트한다.
+
+### Open WebUI 필터 분류
 
 | 유형 | 이름을 찾는 방법 | 수신 이름과 매핑 예 |
 | --- | --- | --- |

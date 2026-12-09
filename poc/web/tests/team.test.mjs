@@ -241,3 +241,136 @@ test('roster cards and live delegates share manifest characters and distinct spa
   state.apply(event);
   assert.ok(!cards.has(state.team.resolve(event).id), 'unregistered servers cannot take an assigned agent');
 });
+
+const activityConfig = {
+  catalog: [
+    { id: 'check', label: '데이터 확인', station: 'validation', requires_cleanroom: true,
+      motions: { working: 'point', success: 'cheer', error: 'error_shock' } },
+    { id: 'lookup', label: '용어 찾기', station: 'glossary', requires_cleanroom: false,
+      motions: { working: 'read_screen', success: 'cheer', error: 'error_shock' } },
+  ],
+  choices: { leader: { role: 'senior', activities: [] }, query: { role: 'junior', activities: ['check'] },
+    explore: { role: 'junior', activities: [] } },
+  mapping: [
+    { match: 'plant.v2:look*', activity: 'check', label: '품질 확인', motions: { working: 'present' } },
+    { match: 'plant.v2:*', activity: 'lookup' }, { match: 'read', activity: 'lookup' },
+    { match: 'check_quality', activity: 'check' },
+  ],
+  unmapped: [], editable: true,
+};
+
+test('configured activity dispatch follows first matching tool rule and keeps caller speech with its agent', () => {
+  const state = new OfficeState(manifest, undefined, activityConfig);
+  const events = [
+    oc(1, 'delegate', 'task', {subagent_type:'explore'}),
+    oc(2, 'owned', 'plant_v2_lookup', {mcp_server:'plant.v2', parent_step_id:'delegate'}),
+    oc(3, 'unowned', 'plant_v2_Lookup', {mcp_server:'plant.v2', parent_step_id:'delegate'}),
+    oc(4, 'text', null, {step_type:'speech', parent_step_id:'delegate', speech:{kind:'say', text:'제가 말했어요.'}}),
+    oc(5, 'builtin', 'read'), oc(6, 'other', 'plantXv2_lookup', {mcp_server:'plantXv2'}),
+  ];
+  for (const step of events) state.apply(step);
+  const [delegate, owned, unowned, builtin, other] = state.assignments('r');
+  assert.equal(owned.title, '품질 확인');
+  assert.equal(owned.station.id, 'validation');
+  assert.deepEqual(owned.motions, {working: 'present', success: 'cheer', error: 'error_shock'});
+  assert.equal(owned.member.id, 'query');
+  assert.equal(owned.member.character, 'junior');
+  assert.equal(owned.member.suit, 'junior-suit');
+  assert.notEqual(owned.member.id, delegate.member.id);
+  assert.equal(owned.delegator.id, delegate.member.id);
+  assert.equal(unowned.member.id, delegate.member.id);
+  assert.equal(unowned.station.id, 'glossary');
+  assert.equal(unowned.workSpot, undefined);
+  assert.equal(unowned.delegator, undefined);
+  assert.equal(state.team.resolve(events[3]).id, delegate.member.id);
+  assert.equal(builtin.member.id, state.team.leader.id);
+  assert.equal(builtin.member.character, 'senior');
+  assert.equal(other.station.id, 'other');
+});
+
+test('a live agent can own or perform an unowned activity and select its own costume', () => {
+  const state = new OfficeState(manifest, undefined, { ...activityConfig, choices: {
+    leader: { role: 'senior', activities:['check'] }, 'plant operator': {role:'qa', activities:[]},
+  }});
+  state.apply(event(1,'call','rag','started',{agent_id:'plant operator',tool_name:'check_quality'}));
+  state.apply(event(2,'read','rag','started',{agent_id:'plant operator',tool_name:'read'}));
+  const [handoff, directly] = state.assignments('r');
+  assert.equal(handoff.member.id, state.team.leader.id);
+  assert.equal(handoff.member.suit, 'senior-suit');
+  assert.equal(handoff.delegator.character, 'qa');
+  assert.equal(directly.member.id, handoff.delegator.id);
+  assert.equal(directly.member.character, 'qa');
+  assert.equal(directly.motions.working, 'read_screen');
+});
+
+test('a mapped delegation tool keeps the child agent as the caller of its own subsequent work', () => {
+  const state = new OfficeState(manifest, undefined, { ...activityConfig,
+    mapping:[{match:'task',activity:'check'}, ...activityConfig.mapping] });
+  const spawn = oc(1,'spawn','task',{subagent_type:'explore'});
+  const read = oc(2,'read','read',{parent_step_id:'spawn'});
+  for (const e of [spawn, read]) state.apply(e);
+  const [delegation, childWork] = state.assignments('r');
+  assert.equal(delegation.station.id, 'validation');
+  assert.equal(delegation.member.id, 'query');
+  assert.equal(childWork.member.character, 'junior');
+  assert.notEqual(childWork.member.id, delegation.member.id);
+  assert.equal(state.team.resolve({...oc(3,'say',null),step_type:'speech',parent_step_id:'spawn'}).id, childWork.member.id);
+});
+
+test('unconfigured live callers retain distinct identities on the same role, and the panel reflects discovered delegate roles', () => {
+  const state = new OfficeState(manifest, undefined, {...activityConfig, choices:{}});
+  const first = event(1,'first','rag','started',{agent_id:'inspector', tool_name:'read'});
+  const second = {...first, run_id:'other',step_id:'second', agent_id:'root'};
+  const delegate = oc(1,'delegate','task',{run_id:'third',subagent_type:'newly-seen'});
+  for (const e of [first,second,delegate]) state.apply(e);
+  const a = state.team.resolve(first);
+  const b = state.team.resolve(second);
+  assert.equal(a.character,'generic');
+  assert.equal(b.character,'generic');
+  assert.notEqual(a.id,b.id);
+  assert.notEqual(a.id,state.team.leader.id);
+  assert.equal(state.team.roleForAgent('inspector'),a.character);
+  assert.equal(state.team.roleForAgent('newly-seen'),state.team.resolve(delegate).character);
+});
+
+test('default owners in the example preserve station and character on simulator and recorded MCP tools', async t => {
+  const {fixture} = await import('../../../opencode/fixtures/plugin-harness.mjs');
+  const capture = await fixture(t);
+  const frames = readFileSync(new URL('../../../opencode/fixtures/v2.3.2-timeline.jsonl', import.meta.url), 'utf8');
+  for (const frame of frames.trim().split('\n').map(JSON.parse)) await capture.replay(frame);
+  const mapping = JSON.parse(readFileSync(new URL('../../../opencode/activity-map.example.json', import.meta.url))).rules;
+  const choices = Object.fromEntries(manifest.team.members.map(member => [member.id, {
+    role: member.id, activities: manifest.stations.filter(station => station.member === member.id).map(station => station.id),
+  }]));
+  const previous = new OfficeState(manifest);
+  const configured = new OfficeState(manifest, undefined, {
+    catalog: manifest.stations.map(station => ({ ...station, station: station.id })), mapping, choices,
+  });
+  const simulator = Object.entries({ glossary_lookup: 'glossary', catalog_search: 'catalog', catalog_table: 'catalog',
+    clickhouse_query: 'sql', doc_search: 'rag', product_structure: 'structure' })
+    .map(([name, kind], index) => event(index + 1, name, kind, 'started', { tool_name: name }));
+  const events = [...simulator, ...capture.events.map((e, i) => ({ ...e, seq: i + 1 }))];
+  for (const e of events) {
+    previous.apply(e);
+    configured.apply(e);
+    if (e.step_type === 'tool') {
+      assert.equal(configured.team.resolve(e).id, previous.team.resolve(e).id, e.tool_name);
+      assert.equal(configured.team.stationFor(e)?.id, previous.team.stationFor(e)?.id, e.tool_name);
+    }
+  }
+});
+
+test('a roster agent named query has its own casting slot alongside the query engineer', () => {
+  const roster = { default_agent: 'steward', agents: [{ name: 'steward' }, { name: 'query' }] };
+  const state = new OfficeState(manifest, roster, {...activityConfig, choices: {
+    leader: {role:'senior', activities:[]}, steward: {role:'steward', activities:[]},
+    query: {role:'query', activities:['check']}, 'agent:query': {role:'qa', activities:[]},
+  }});
+  const spawn = oc(1,'delegation','subagent',{subagent_type:'query'});
+  const child = oc(2,'lookup','plant_v2_lookup',{mcp_server:'plant.v2',parent_step_id:'delegation'});
+  for (const e of [spawn,child]) state.apply(e);
+  assert.equal(state.team.leader.character,'senior');
+  assert.equal(state.team.resolve(spawn).character,'qa');
+  assert.equal(state.team.resolve(child).character,'query');
+  assert.equal(state.team.delegator(child).character,'qa');
+});

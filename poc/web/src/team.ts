@@ -1,4 +1,5 @@
 import type { CastRule, Manifest, RosterAgent, ServerRule, Station, StepEvent, TeamMember, TeamRoster } from './types';
+import { agentChoiceKey, type OfficeConfig } from './office-config.ts';
 
 type TeamConfig = Pick<Partial<Manifest>, 'team' | 'office' | 'spare_members' | 'mcp_servers' | 'subagents' | 'stations' | 'default_station' | 'tool_routing' | 'legacy_tool_routing'>;
 
@@ -11,15 +12,29 @@ export function isToolCall(event: StepEvent) {
     (event.step_type === 'retrieval' && Boolean(event.tool_name || event.tool_kind));
 }
 
+/** Only '*' is special. Match literal segments in order without regex backtracking. */
+function globMatcher(pattern: string) {
+  const [prefix, ...segments] = pattern.split('*');
+  if (!segments.length) return (name: string) => name === prefix;
+  const suffix = segments.pop()!;
+  return (name: string) => {
+    if (!name.startsWith(prefix) || !name.endsWith(suffix)) return false;
+    let position = prefix.length;
+    for (const segment of segments) {
+      const index = name.indexOf(segment, position);
+      if (index < 0) return false;
+      position = index + segment.length;
+    }
+    return position <= name.length - suffix.length;
+  };
+}
+
 export function nameRouter(routes: Record<string, string>) {
   const patterns = Object.entries(routes)
     .filter(([pattern]) => pattern.includes('*'))
-    .map(([pattern, zone]) => {
-      const escaped = pattern.split('*').map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
-      return { pattern: new RegExp(`^${escaped.join('.*')}$`), zone };
-    });
+    .map(([pattern, zone]) => ({ matches: globMatcher(pattern), zone }));
   return (name: string) => Object.hasOwn(routes, name) ? routes[name] :
-    patterns.find(({ pattern }) => pattern.test(name))?.zone;
+    patterns.find(({ matches }) => matches(name))?.zone;
 }
 
 export function isDelegation(event: StepEvent) {
@@ -45,9 +60,9 @@ interface Cast {
   parent?: string;
 }
 
-export function memberRouter(manifest: TeamConfig, roster?: TeamRoster) {
-  const configured = manifest.team?.members ?? [];
-  const leader = configured.find((member) => member.id === 'leader') ?? defaultLeader;
+export function memberRouter(manifest: TeamConfig, roster?: TeamRoster, config?: OfficeConfig) {
+  const configured = (manifest.team?.members ?? []).map(member => ({ ...member }));
+  const leader = configured.find((member) => member.id === 'leader') ?? { ...defaultLeader };
   const spares: TeamMember[] = (manifest.spare_members ?? []).map(spare => ({
     ...spare, character: spare.id, suit: spare.id + '-suit',
     desk: manifest.office!.navigation.nodes[spare.home],
@@ -56,6 +71,9 @@ export function memberRouter(manifest: TeamConfig, roster?: TeamRoster) {
   const patterns = nameRouter(Object.fromEntries(members.flatMap((member) =>
     (member.tool_name_patterns ?? []).map((pattern) => [pattern, member.id]))));
   const ids = new Map(members.map((member) => [member.id, member]));
+  // Physical desks and actor IDs belong to the agent. Only the costume and
+  // presentation fields come from its selected role, which other agents may share.
+  const roles = new Map(members.map(member => [member.id, { ...member }]));
   const stations = manifest.stations ?? [];
   const byId = new Map(stations.map(station => [station.id, station]));
   const explicitNames = nameRouter(Object.fromEntries(stations.flatMap(station =>
@@ -67,10 +85,13 @@ export function memberRouter(manifest: TeamConfig, roster?: TeamRoster) {
   const reserved = new Set(manifest.mcp_servers?.map(rule => rule.member));
   const pool = spares.filter(member => member.id !== 'generic' && !reserved.has(member.id));
   const cards = new Map<string, RosterAgent>();
+  const permanent = new Set(configured.map(member => member.id));
+  permanent.add('leader');
+  const keyForName = (name: string) => agentChoiceKey(name, roster?.default_agent, permanent);
   const agentMembers = new Map<string, TeamMember>();
   function assign(agent: RosterAgent, member: TeamMember) {
     cards.set(member.id, agent);
-    agentMembers.set(agent.name, member);
+    agentMembers.set(keyForName(agent.name), member);
   }
   const agents = roster?.agents ?? [];
   const primary = agents.find(agent => agent.name === roster?.default_agent);
@@ -81,7 +102,7 @@ export function memberRouter(manifest: TeamConfig, roster?: TeamRoster) {
     if (agent !== primary && preferred && !cards.has(preferred.id)) assign(agent, preferred);
   }
   for (const agent of agents) {
-    if (agentMembers.has(agent.name)) continue;
+    if (agentMembers.has(keyForName(agent.name))) continue;
     let member = pool.find(candidate => !cards.has(candidate.id));
     if (!member) {
       const spare = ids.get('generic') ?? spares[0];
@@ -92,7 +113,58 @@ export function memberRouter(manifest: TeamConfig, roster?: TeamRoster) {
     }
     assign(agent, member);
   }
+  const choices = new Map(Object.entries(config?.choices ?? {}));
+  const owners = new Map<string, TeamMember>();
+  const claimed = new Set(cards.keys());
+  for (const member of configured) {
+    if (!agentMembers.has(member.id) && choices.has(member.id)) agentMembers.set(member.id, member);
+  }
+  function memberForAgent(key: string, discovered = false) {
+    const assigned = agentMembers.get(key) ?? configured.find(member => member.id === key);
+    if (assigned) return assigned;
+    if (key === 'leader') return leader;
+    const name = key.replace(/^agent:/, '');
+    const preferred = ids.get(agentRule(name)?.member ?? '');
+    let member = preferred && !claimed.has(preferred.id) ? preferred :
+      discovered ? undefined : pool.find(slot => !claimed.has(slot.id));
+    if (!member) {
+      const spare = roles.get('generic') ?? leader;
+      member = { ...spare, id: 'agent/' + key, label: name, home: spare.home ?? 'home-' + spare.id };
+      members.push(member);
+      ids.set(member.id, member);
+    }
+    claimed.add(member.id);
+    agentMembers.set(key, member);
+    return member;
+  }
+  for (const [name, choice] of choices) {
+    const member = memberForAgent(name);
+    const role = roles.get(choice.role);
+    if (role) {
+      const { label, badge, color, character, suit, recolor } = role;
+      Object.assign(member, { label, badge, color, character, suit, recolor });
+    }
+    for (const activity of choice.activities) owners.set(activity, member);
+  }
+  const catalog = new Map(config?.catalog.map(activity => [activity.id, activity]));
+  const rules = (config?.mapping ?? []).flatMap(rule => {
+    const activity = catalog.get(rule.activity);
+    const station = activity && byId.get(activity.station);
+    if (!activity || !station) return [];
+    return [{ matches: globMatcher(rule.match),
+      activity: { ...activity, station, label: rule.label ?? activity.label,
+        motions: { ...activity.motions, ...rule.motions }, owner: owners.get(activity.id) } }];
+  });
+  function activityFor(event: StepEvent) {
+    if (!rules.length || !event.tool_name || !isToolCall(event)) return;
+    const server = event.mcp_server;
+    const prefix = server && server.replace(/[^a-zA-Z0-9_-]/g, '_') + '_';
+    const name = prefix && event.tool_name.startsWith(prefix) ? event.tool_name.slice(prefix.length) : event.tool_name;
+    const key = server ? server + ':' + name : name;
+    return rules.find(rule => rule.matches(key))?.activity;
+  }
   const runs = new Map<string, Map<string, Cast>>();
+  const observedRoles = new Map<string, string>();
   function serverFor(event: StepEvent): ServerRule | undefined {
     return event.agent_id === 'opencode' ? serverRule(event.mcp_server) : undefined;
   }
@@ -105,6 +177,7 @@ export function memberRouter(manifest: TeamConfig, roster?: TeamRoster) {
   // This restores discovery order even when several LOTs were open together.
   function indexRuns(runSteps: Iterable<Iterable<StepEvent>>) {
     runs.clear();
+    observedRoles.clear();
     const events = new Map<string, Map<string, StepEvent>>();
     const ordered: StepEvent[] = [];
     for (const steps of runSteps) {
@@ -139,16 +212,16 @@ export function memberRouter(manifest: TeamConfig, roster?: TeamRoster) {
         // Resolve child rows in a second pass. Old snapshots can lack opening indexes.
         cast.set(step.step_id, { member: leader, parent });
       }
-      if (!delegation && (cast.has(step.step_id) || !step.mcp_server)) continue;
+      if (!delegation && (cast.has(step.step_id) || !step.mcp_server || activityFor(step))) continue;
       const server = step.mcp_server;
-      let member = delegation ? agentMembers.get(step.subagent_type ?? '') :
+      let member = delegation ? agentMembers.get(keyForName(step.subagent_type ?? '')) :
         server ? serverMember(step) ?? servers.get(server) : undefined;
       if (!member) {
         const key = delegation ? 'task/' + step.step_id : 'server/' + server;
         const value = hash(key);
         let busy = delegates.get(step.run_id);
         if (!busy) delegates.set(step.run_id, busy = new Map());
-        const free = (m: TeamMember) => !cards.has(m.id) && !serverSlots.has(m.id) && (busy.get(m.id) ?? -1) < (step.first_seq ?? 0);
+        const free = (m: TeamMember) => !claimed.has(m.id) && !serverSlots.has(m.id) && (busy.get(m.id) ?? -1) < (step.first_seq ?? 0);
         const preferred = delegation && ids.get(agentRule(step.subagent_type)?.member ?? '');
         if (preferred && free(preferred)) member = preferred;
         for (let i = 0; !member && i < pool.length; i++) {
@@ -169,6 +242,7 @@ export function memberRouter(manifest: TeamConfig, roster?: TeamRoster) {
         }
       }
       cast.set(step.step_id, { member, parent: cast.get(step.step_id)?.parent });
+      if (delegation && step.subagent_type) observedRoles.set(keyForName(step.subagent_type), member.character ?? member.id);
     }
     for (const step of ordered) {
       const cast = runs.get(step.run_id)!;
@@ -177,9 +251,10 @@ export function memberRouter(manifest: TeamConfig, roster?: TeamRoster) {
     }
   }
   function stationFor(event: StepEvent, allowFallback = true): Station | undefined {
-    if (!isToolCall(event) ||
-        event.tool_kind === 'handoff' || event.tool_name === 'handoff_to_engineer') return;
-    if (isDelegation(event)) return;
+    if (!isToolCall(event)) return;
+    const activity = activityFor(event);
+    if (activity) return activity.station;
+    if (isDelegation(event) || event.tool_kind === 'handoff' || event.tool_name === 'handoff_to_engineer') return;
     const server = serverFor(event);
     if (server) return byId.get(server.station);
     const name = event.tool_name;
@@ -189,16 +264,25 @@ export function memberRouter(manifest: TeamConfig, roster?: TeamRoster) {
     return explicit ?? byKind ?? byLegacyName ??
       (allowFallback ? byId.get(manifest.default_station ?? '') : undefined);
   }
+  function delegator(event: StepEvent) {
+    const cast = runs.get(event.run_id);
+    const parent = cast?.get(event.step_id)?.parent;
+    if (parent) return cast?.get(parent)?.member ?? leader;
+    return activityFor(event) ? memberForAgent(event.agent_id === 'opencode' ? 'leader' : keyForName(event.agent_id), true) : leader;
+  }
   return {
-    leader, members, cards, stationFor, serverFor, indexRuns,
-    parentTask(event: StepEvent) { return runs.get(event.run_id)?.get(event.step_id)?.parent; },
-    delegator(event: StepEvent) {
-      const cast = runs.get(event.run_id);
-      return cast?.get(cast.get(event.step_id)?.parent ?? '')?.member ?? leader;
+    leader, members, cards, stationFor, serverFor, indexRuns, activityFor, delegator,
+    memberById(id: string) { return ids.get(id); },
+    roleForAgent(key: string) {
+      return choices.get(key)?.role ?? agentMembers.get(key)?.character ??
+        observedRoles.get(key) ?? configured.find(member => member.id === key)?.character ?? agentRule(key.replace(/^agent:/, ''))?.member ?? 'generic';
     },
+    parentTask(event: StepEvent) { return runs.get(event.run_id)?.get(event.step_id)?.parent; },
     resolve(event: StepEvent): TeamMember {
       const cast = runs.get(event.run_id);
       if (event.step_type === 'speech') return cast?.get(event.parent_step_id ?? '')?.member ?? leader;
+      const activity = activityFor(event);
+      if (activity) return activity.owner ?? delegator(event);
       const assigned = cast?.get(event.step_id)?.member ?? serverMember(event);
       if (assigned) return assigned;
       const station = stationFor(event);
@@ -217,6 +301,8 @@ export interface Assignment {
   zone: string;
   station?: Station;
   motions?: ServerRule['motions'];
+  /** The caller of a configured activity, including work it performs directly. */
+  caller?: TeamMember;
   workSpot?: string;
   parentTask?: string;
   delegator?: TeamMember;
@@ -308,7 +394,7 @@ export class AssignmentQueue {
         if (finished && (reduced || performed(cue.task) && elapsed >= (compressed ? 380 : 1850))) cue.report ??= now;
         // An earlier open call can share a member with later calls. Keep the
         // pending cards in the board and render the next cue once this one ends.
-        if (cue.report != null && (!cue.task.delegator || atDelegator(cue.task))) cue.arrivedToReport ??= now;
+        if (cue.report != null && (cue.task.caller || !cue.task.delegator || atDelegator(cue.task))) cue.arrivedToReport ??= now;
         if (cue.arrivedToReport != null && now - cue.arrivedToReport >= (compressed ? 400 : 1750)) {
           queue.shift();
           continue;

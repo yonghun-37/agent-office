@@ -14,6 +14,7 @@ poc/assets-src/
 
 # Local secrets
 .env
+# Includes activity-map.json and office-config.json created by the collector.
 /.agent-office/
 
 # Offline build inputs

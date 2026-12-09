@@ -14,7 +14,7 @@ import { buildFurnitureProp, buildOfficeInterior } from './office-interior';
 import { FloorCamera } from './camera';
 import { DataFab } from './fab';
 import { buildFabFloor } from './fab-floor';
-import { ASSIGN_MS, AssignmentQueue, isFinished, memberRouter, requiresCleanroom } from './team';
+import { ASSIGN_MS, AssignmentQueue, isDelegation, isFinished, memberRouter, requiresCleanroom } from './team';
 import type { Assignment } from './team';
 import type { TeamCard } from './team-card';
 import type { Lot, Manifest, StepEvent, TeamMember } from './types';
@@ -254,6 +254,24 @@ export class Cleanroom {
     configureProp(model, spec.params);
   }
 
+  replaceTeam(team: ReturnType<typeof memberRouter>) {
+    this.team = team;
+    this.selected = undefined;
+    this.tours.reset();
+    for (const actor of this.actors.values()) {
+      this.scene.remove(actor.asset.object);
+      actor.asset.dispose();
+      this.labels.remove(actor.label);
+      this.labels.removeOverlay(actor.overlay);
+      actor.ring.geometry.dispose();
+      actor.ring.material.dispose();
+    }
+    this.actors.clear();
+    for (const member of team.members) {
+      if (!member.home || team.cards.has(member.id)) this.addActor(member);
+    }
+  }
+
   private addActor(member: TeamMember) {
     const id = member.home ? (this.team.cards.has(member.id) ? member.home : 'entry-junction') : 'home-' + member.id;
     const walker = new Walker(this.paths, id);
@@ -273,6 +291,7 @@ export class Cleanroom {
     const feedback = article('member-feedback');
     feedback.style.setProperty('--member', member.color);
     feedback.dataset.member = member.id;
+    feedback.dataset.role = member.character ?? member.id;
     const overlay = this.labels.overlay(feedback, home.clone());
     this.actors.set(member.id, { member, deck: new THREE.Vector3(...member.desk), asset, label,
       walker, stride: new Stride(), seat: new Seat(), slot: this.actors.size, arrivedAt: 0, lastBusy: performance.now(), loungeDelay: this.actors.size * 950, ring, overlay });
@@ -297,9 +316,10 @@ export class Cleanroom {
     const newTask = changed && live?.run_id === lot?.runId && live?.status === 'started'
       ? tasks.find((task) => task.event.step_id === live.step_id || task.id === live.step_id) : undefined;
     const settled = Boolean(lot && !lot.active);
-    const delegated = tasks.some(task => task.delegator);
+    const delegated = tasks.some(task => isDelegation(task.event));
     for (const task of tasks) {
       if (!this.actors.has(task.member.id)) this.addActor(task.member);
+      if (task.delegator && !this.actors.has(task.delegator.id)) this.addActor(task.delegator);
     }
 
     if (changed || !live) {
@@ -330,7 +350,9 @@ export class Cleanroom {
     if (meeting) this.queue.keepCurrent();
     this.verdict = verdict?.artifact?.title;
     if (currentEvent?.step_type === 'speech' && currentEvent.speech && currentEvent.speech.kind !== 'thinking') {
-      const actor = this.actors.get(this.team.resolve(currentEvent).id);
+      const speaker = this.team.resolve(currentEvent);
+      if (!this.actors.has(speaker.id)) this.addActor(speaker);
+      const actor = this.actors.get(speaker.id);
       if (actor) actor.talkUntil = now + 2400;
     }
     if (currentEvent) {
@@ -548,7 +570,7 @@ export class Cleanroom {
       const lounge = actor.member.lounge ?? 'lounge-' + id;
       const relax = !busy && (actor.member.lounge ? true : !reduced && Object.hasOwn(this.paths.nodes, lounge) &&
         idleSeconds > (this.lot ? 20 : 4) + actor.loungeDelay / 1000 && actor.slot % 2 === 1);
-      const recipient = frame?.phase === 'report' ? frame.task.delegator : undefined;
+      const recipient = frame?.phase === 'report' && !frame.task.caller ? frame.task.delegator : undefined;
       const reporters = recipient && reporting.filter(other => other.task.delegator?.id === recipient.id);
       const reportSpot = recipient && this.paths.reportingSpot(recipient.home ?? 'home-' + recipient.id,
         Math.max(0, reporters!.findIndex(other => other === frame)));
@@ -571,8 +593,11 @@ export class Cleanroom {
         const outcome = frame.task.status === 'failed' ? frame.task.motions.error : frame.task.motions.success;
         pose = (atDesk ? 'seated:' : '') + outcome;
       }
-      else if (actor === leader && (dispatch.length || reporting.some(item => item.task.delegator?.id === id))) {
-        pose = 'seated:' + (dispatch.length ? 'talk' : 'nod_yes');
+      else if (dispatch.some(item => (item.task.caller?.id ?? item.task.delegator?.id ?? leader.member.id) === id &&
+          item.task.member.id !== id)) {
+        pose = (atDesk ? 'seated:' : '') + 'talk';
+      } else if (reporting.some(item => item.task.delegator?.id === id)) {
+        pose = (atDesk ? 'seated:' : '') + 'nod_yes';
       }
       else if (frame?.phase === 'dispatch') pose = (atDesk ? 'seated:' : '') + (frame.elapsed > 550 ? 'nod_yes' : 'talk_listen');
       else if (atOfficeStation) {
@@ -633,7 +658,7 @@ export class Cleanroom {
 
     for (const frame of dispatch) {
       const { task, elapsed, compressed } = frame;
-      if (task.member.id === leader.member.id || reduced) continue;
+      if (task.member.id === (task.caller?.id ?? task.delegator?.id ?? leader.member.id) || reduced) continue;
       const target = this.actors.get(task.member.id);
       const sender = task.delegator && this.actors.get(task.delegator.id);
       const from = sender ? sender.asset.object.position.clone().addScaledVector(up, 1.53) : command;
