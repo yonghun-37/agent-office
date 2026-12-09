@@ -9,6 +9,7 @@ export default defineConfig(({ mode }) => {
       proxy: {
         '/stream': collector,
         '/ask': collector,
+        '/team': collector,
         '/events': collector,
         '/healthz': collector,
       },

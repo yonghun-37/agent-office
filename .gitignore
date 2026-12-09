@@ -16,6 +16,7 @@ research/logs_*.log
 
 # Local secrets
 .env
+/.agent-office/
 
 # Offline build inputs
 /offline/

@@ -16,6 +16,8 @@ from fastapi import APIRouter, Header, HTTPException, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict, StringConstraints
 
+from .team import roster
+
 router = APIRouter()
 logger = logging.getLogger(__name__)
 # Allow an in-flight create to return its server-assigned ID even after cancellation.
@@ -30,6 +32,7 @@ class Question(BaseModel):
 @dataclass
 class Ask:
     question: str
+    agent: str
     id: str = field(default_factory=lambda: secrets.token_urlsafe(24))
     events: asyncio.Queue = field(default_factory=asyncio.Queue)
     reported: set[str] = field(default_factory=set)
@@ -46,7 +49,7 @@ class AskService:
         self.url = os.getenv("AGENT_OFFICE_OPENCODE_URL", "").strip().rstrip("/")
         self.token = os.getenv("AGENT_OFFICE_ASK_TOKEN", "").encode()
         self.enabled = bool(self.url and self.token)
-        self.agent = os.getenv("AGENT_OFFICE_OPENCODE_AGENT") or "office-analyst"
+        self.agent_override = os.getenv("AGENT_OFFICE_OPENCODE_AGENT")
         self.concurrency = int(os.getenv("AGENT_OFFICE_ASK_CONCURRENCY") or 1)
         self.timeout = float(os.getenv("AGENT_OFFICE_ASK_TIMEOUT") or 600)
         if self.concurrency < 1 or not math.isfinite(self.timeout) or self.timeout <= 0:
@@ -61,6 +64,14 @@ class AskService:
         self.active = {}
         self.sessions = {}
 
+    @property
+    def agent(self):
+        # A launcher-selected roster belongs to this server. Explicit remote settings
+        # can coexist with an unrelated local team's generated files.
+        if self.agent_override and not os.getenv("AGENT_OFFICE_TEAM_ROSTER"):
+            return self.agent_override
+        return roster().default_agent or self.agent_override or "office-analyst"
+
     def authorize(self, token):
         if not self.enabled:
             raise HTTPException(503, "Asking is disabled")
@@ -68,7 +79,7 @@ class AskService:
             raise HTTPException(401, "Invalid ask token")
 
     def submit(self, question):
-        job = Ask(question)
+        job = Ask(question, self.agent)
         self.jobs[job.id] = job
         job.deadline = asyncio.get_running_loop().call_later(self.timeout, self.stop, job.id, "timeout")
         if len(self.active) < self.concurrency:
@@ -149,7 +160,7 @@ class AskService:
 
     async def session(self, client, job):
         async with asyncio.timeout(CONTROL_TIMEOUT):
-            created = await client.post("api/session", json={"title": "Agent Office", "agent": self.agent})
+            created = await client.post("api/session", json={"title": "Agent Office", "agent": job.agent})
             created.raise_for_status()
             session_id = created.json()["data"]["id"]
             if not isinstance(session_id, str) or not session_id:

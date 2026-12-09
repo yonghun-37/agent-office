@@ -1,4 +1,4 @@
-import type { CastRule, Manifest, ServerRule, Station, StepEvent, TeamMember } from './types';
+import type { CastRule, Manifest, RosterAgent, ServerRule, Station, StepEvent, TeamMember, TeamRoster } from './types';
 
 type TeamConfig = Pick<Partial<Manifest>, 'team' | 'office' | 'spare_members' | 'mcp_servers' | 'subagents' | 'stations' | 'default_station' | 'tool_routing' | 'legacy_tool_routing'>;
 
@@ -45,7 +45,7 @@ interface Cast {
   parent?: string;
 }
 
-export function memberRouter(manifest: TeamConfig) {
+export function memberRouter(manifest: TeamConfig, roster?: TeamRoster) {
   const configured = manifest.team?.members ?? [];
   const leader = configured.find((member) => member.id === 'leader') ?? defaultLeader;
   const spares: TeamMember[] = (manifest.spare_members ?? []).map(spare => ({
@@ -66,6 +66,32 @@ export function memberRouter(manifest: TeamConfig) {
   const agentRule = castMatcher(manifest.subagents);
   const reserved = new Set(manifest.mcp_servers?.map(rule => rule.member));
   const pool = spares.filter(member => member.id !== 'generic' && !reserved.has(member.id));
+  const cards = new Map<string, RosterAgent>();
+  const agentMembers = new Map<string, TeamMember>();
+  function assign(agent: RosterAgent, member: TeamMember) {
+    cards.set(member.id, agent);
+    agentMembers.set(agent.name, member);
+  }
+  const agents = roster?.agents ?? [];
+  const primary = agents.find(agent => agent.name === roster?.default_agent);
+  if (primary) assign(primary, leader);
+  // Claim named manifest matches before allocating unclaimed spares to new agents.
+  for (const agent of agents) {
+    const preferred = ids.get(agentRule(agent.name)?.member ?? '');
+    if (agent !== primary && preferred && !cards.has(preferred.id)) assign(agent, preferred);
+  }
+  for (const agent of agents) {
+    if (agentMembers.has(agent.name)) continue;
+    let member = pool.find(candidate => !cards.has(candidate.id));
+    if (!member) {
+      const spare = ids.get('generic') ?? spares[0];
+      if (!spare) continue;
+      member = { ...spare, id: 'agent/' + agent.name, label: agent.name };
+      members.push(member);
+      ids.set(member.id, member);
+    }
+    assign(agent, member);
+  }
   const runs = new Map<string, Map<string, Cast>>();
   function serverFor(event: StepEvent): ServerRule | undefined {
     return event.agent_id === 'opencode' ? serverRule(event.mcp_server) : undefined;
@@ -115,13 +141,14 @@ export function memberRouter(manifest: TeamConfig) {
       }
       if (!delegation && (cast.has(step.step_id) || !step.mcp_server)) continue;
       const server = step.mcp_server;
-      let member = !delegation && server ? serverMember(step) ?? servers.get(server) : undefined;
+      let member = delegation ? agentMembers.get(step.subagent_type ?? '') :
+        server ? serverMember(step) ?? servers.get(server) : undefined;
       if (!member) {
         const key = delegation ? 'task/' + step.step_id : 'server/' + server;
         const value = hash(key);
         let busy = delegates.get(step.run_id);
         if (!busy) delegates.set(step.run_id, busy = new Map());
-        const free = (m: TeamMember) => !serverSlots.has(m.id) && (busy.get(m.id) ?? -1) < (step.first_seq ?? 0);
+        const free = (m: TeamMember) => !cards.has(m.id) && !serverSlots.has(m.id) && (busy.get(m.id) ?? -1) < (step.first_seq ?? 0);
         const preferred = delegation && ids.get(agentRule(step.subagent_type)?.member ?? '');
         if (preferred && free(preferred)) member = preferred;
         for (let i = 0; !member && i < pool.length; i++) {
@@ -163,7 +190,7 @@ export function memberRouter(manifest: TeamConfig) {
       (allowFallback ? byId.get(manifest.default_station ?? '') : undefined);
   }
   return {
-    leader, members, stationFor, serverFor, indexRuns,
+    leader, members, cards, stationFor, serverFor, indexRuns,
     parentTask(event: StepEvent) { return runs.get(event.run_id)?.get(event.step_id)?.parent; },
     delegator(event: StepEvent) {
       const cast = runs.get(event.run_id);

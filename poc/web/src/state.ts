@@ -1,7 +1,7 @@
 import { isDelegation, isToolCall, memberRouter, nameRouter } from './team.ts';
 import { tableFor } from './data-tables.ts';
 import type { Assignment } from './team.ts';
-import type { Lot, Manifest, Role, Routing, Snapshot, Status, StepEvent, ToolKind } from './types';
+import type { Lot, Manifest, Role, Routing, Snapshot, Status, StepEvent, TeamRoster, ToolKind } from './types';
 
 type StateConfig = Routing & Pick<Partial<Manifest>, 'office' | 'mcp_servers' | 'subagents' | 'spare_members' | 'roles' | 'team' | 'cleanroom' | 'stations' | 'default_station'>;
 
@@ -112,9 +112,9 @@ export class OfficeState {
   private analystRoute?: ReturnType<typeof toolRouter>;
   recent: StepEvent[] = [];
 
-  constructor(routing: StateConfig) {
+  constructor(routing: StateConfig, roster?: TeamRoster) {
     this.routing = routing;
-    this.team = memberRouter(routing);
+    this.team = memberRouter(routing, roster);
     this.lineRoute = toolRouter(routing);
     if (routing.roles?.analyst) this.analystRoute = toolRouter(routing.roles.analyst);
   }

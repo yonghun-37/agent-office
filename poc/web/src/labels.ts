@@ -34,6 +34,7 @@ export interface MapLabel {
   text: string;
   minPixelsPerUnit?: number;
   shortText?: string;
+  button?: HTMLButtonElement;
   display: string;
   status?: 'working' | 'waiting' | 'error';
   withGlyph: boolean;
@@ -112,6 +113,11 @@ export class MapLabels {
     };
     (lot ? this.lots : this.stations).push(label);
     return label;
+  }
+
+  attachButton(label: MapLabel, button: HTMLButtonElement) {
+    label.button = button;
+    this.overlayLayer.append(button);
   }
 
   remove(label: MapLabel) {
@@ -325,6 +331,23 @@ export class MapLabels {
       for (let i = 0; i < lots.length; i++) this.place(lots[i], true);
     }
 
+    for (const label of this.lots) {
+      const button = label.button;
+      if (!button) continue;
+      const body = label.body;
+      button.hidden = body.x + body.width < 0 || body.x > this.width || body.y + body.height < 0 || body.y > this.height;
+      if (button.hidden) continue;
+      button.style.transform = `translate(${Math.round(body.x)}px, ${Math.round(body.y)}px)`;
+      button.style.width = Math.ceil(body.width) + 'px';
+      button.style.height = Math.ceil(body.height) + 'px';
+      const chip = button.firstElementChild as HTMLElement;
+      chip.hidden = !label.visible || !label.placed;
+      if (!chip.hidden) {
+        chip.style.transform = `translate(${Math.round(label.rect.x - body.x)}px, ${Math.round(label.rect.y - body.y)}px)`;
+        chip.style.width = label.rect.width + 'px';
+        chip.style.height = label.rect.height + 'px';
+      }
+    }
     ctx.lineWidth = 1;
     for (let i = 0; i < lots.length; i++) {
       const lot = lots[i];

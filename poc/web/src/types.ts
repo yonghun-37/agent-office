@@ -97,6 +97,20 @@ export interface ServerRule extends CastRule {
   motions?: { working: string; success: string; error: string };
 }
 
+export interface RosterAgent {
+  name: string;
+  role: 'leader' | 'subagent';
+  model_alias: string;
+  model_id: string;
+  tools: string[];
+  delegates_to: string[];
+}
+
+export interface TeamRoster {
+  default_agent: string | null;
+  agents: RosterAgent[];
+}
+
 export interface TeamMember {
   home?: string;
   lounge?: string;

@@ -53,7 +53,7 @@ flowchart LR
 
 ## 2. 배포
 
-명령은 별도 안내가 없으면 저장소 루트에서 실행한다. `<…>`와 `*.example.internal` 주소는 회사 값으로 바꾼다. 포트는 예제 전체에서 8790을 사용한다. 두 URL은 경로 끝에 `/events`나 `/stream`을 붙이지 않은 기준 주소다.
+명령은 별도 안내가 없으면 저장소 루트에서 실행한다. `<…>`와 `*.example.internal` 주소는 회사 값으로 바꾼다. 수집기 기본 포트는 8790이다. 두 URL은 경로 끝에 `/events`나 `/stream`을 붙이지 않은 기준 주소다.
 
 ```bash
 test -e .env || (umask 077 && cp .env.example .env)
@@ -63,7 +63,7 @@ test -e .env || (umask 077 && cp .env.example .env)
 
 | 값 | 기본값 또는 예제 | 사용처 |
 | --- | --- | --- |
-| `PORT` | `8790` | Compose의 호스트·컨테이너 포트. `scripts/run-live.sh`는 생략 시 이 값을 사용하고 포트 인자가 있으면 그 값이 우선한다. |
+| `PORT` | `8790` | Compose의 호스트·컨테이너 포트. 로컬 런처는 명시한 인자 또는 `PORT`를 사용한다. |
 | `AGENT_OFFICE_COLLECTOR_URL` | 예제 `http://127.0.0.1:8790` | 설치 스크립트가 Filter의 `COLLECTOR_URL`에 넣는 주소. 비어 있으면 `http://127.0.0.1:$PORT`를 사용한다. `--collector-url`이 우선한다. 선택 계측의 실행 환경에도 필요할 수 있다. |
 | `AGENT_OFFICE_PUBLIC_URL` | 예제 `http://127.0.0.1:8790` | 브라우저에 안내할 화면 URL이며 데모 E2E가 수집기 주소의 기본값으로 읽는다. 웹의 SSE 주소는 현재 origin의 `/stream`이다. |
 | `CORS_ORIGINS` | 빈 값 | 별도 웹 origin이 수집기를 직접 호출할 때 스킴·호스트·포트를 쉼표로 구분한다. 빈 값이면 포트가 붙은 로컬 HTTP 개발 origin을 허용한다. 같은 origin 구성에서는 비워 둔다. |
@@ -139,7 +139,7 @@ scripts/run-live.sh 8790
 poc/.venv/bin/python -m pip install --no-index --find-links=offline/wheels -r poc/collector/requirements.txt
 ```
 
-`scripts/run-live.sh`는 화면 빌드를 확인하고 **127.0.0.1**에만 바인딩한다. 외부 접근은 같은 머신의 프록시를 사용한다. 별도 호스트의 Open WebUI가 전용 사내 인터페이스로 접근해야 한다면 아래처럼 직접 실행한다. 예제 IP를 수집기 호스트의 실제 주소로 바꾸고, 접근 허용 규칙을 먼저 설정한다. 이때 필요한 `CORS_ORIGINS`와 `RING_SIZE`는 프로세스 환경에 넣는다. 아래 Nginx 예제의 upstream 주소도 같은 인터페이스에 맞춘다.
+`scripts/run-live.sh`는 화면 빌드를 확인하고 **127.0.0.1**에만 바인딩한다. 로컬 런처는 저장소의 `.env`를 읽지 않는다. 이 방식으로 실행하면 필터·프록시의 수집기 주소도 실제 포트에 맞춘다. 외부 접근은 같은 머신의 프록시를 사용한다. 별도 호스트의 Open WebUI가 전용 사내 인터페이스로 접근해야 한다면 아래처럼 직접 실행한다. 예제 IP를 수집기 호스트의 실제 주소로 바꾸고, 접근 허용 규칙을 먼저 설정한다. 이때 필요한 `CORS_ORIGINS`와 `RING_SIZE`는 프로세스 환경에 넣는다. 아래 Nginx 예제의 upstream 주소도 같은 인터페이스에 맞춘다.
 
 ```bash
 RING_SIZE=512 poc/.venv/bin/python -m uvicorn collector.app:app \
@@ -482,7 +482,7 @@ LOT는 채팅방이 아닌 assistant 응답 한 건 단위다. 같은 응답의 
 
 ## 11. opencode 연동
 
-회사 배포 기준은 실제 CLI와 질문 서버에서 검증한 **OpenCode 2.3.2**다. 2.3.0·2.3.1은 호환 예상 버전이다. 서버의 프로젝트 `.opencode/plugins/` 또는 사용자 `~/.config/opencode/plugins/` 한 곳에 `opencode/agent-office.ts`를 복사하고 서버를 다시 시작한다. V2가 이 파일을 자동 등록한다. 1.19.6 터미널 관찰을 계속할 때는 `opencode/v1/agent-office.ts`를 사용한다. 수집기의 직접 질문과 데모는 V2로 배포한다. [버전별 설치·검증](../../opencode/README.md)
+회사 질문 서버의 검증 버전은 **OpenCode 2.3.2**다. 저장소에서 `scripts/run-opencode.sh check`를 실행하면 팀 예제를 `.agent-office/team.json`에 준비한다. 파일을 편집하고 같은 명령으로 구성원별 모델과 허용 도구를 점검한다. 런처가 타임라인과 질문 가드 플러그인을 프로젝트 안에 설치하며 사용자 전역 opencode 설정은 그대로 유지된다. [설치와 모델 설정](../../opencode/README.md)
 
 opencode 실행 환경의 `AGENT_OFFICE_COLLECTOR_URL`에 회사 수집기 주소를 지정한다. 수집기와 웹을 먼저 갱신한 뒤 플러그인을 복사한다. 같은 질문에서 MCP 두 곳을 호출하고 하위 에이전트 두 명에게 파일 확인을 맡겨 본다. 화면에 짧은 LOT 번호, MCP 담당자의 대화, 각 위임의 보고와 리더의 답변 전달이 표시된다. 원본 이벤트의 전체 `run_id`로 실행을 식별하고 `parent_step_id`로 어떤 위임에서 나온 호출인지 추적한다.
 
@@ -510,38 +510,27 @@ flowchart LR
 
 질문 서버는 **@opencode/cli 2.3.2**로 실행한다. 전용 서비스 계정과 작업 디렉터리를 준비한다. 그 디렉터리에는 모든 질문자가 조회해도 되는 승인 자료만 두고 읽기 전용으로 마운트한다. 자료를 외부로 연결하는 심볼릭 링크나 마운트도 제거한다. `grep`는 검색식에 권한을 적용하므로 `read`의 비밀 파일명 차단 규칙만으로 디렉터리 전체 검색을 제한할 수 없다. 서비스 설정, DB 접속정보, opencode 상태 디렉터리와 비밀 파일은 작업 디렉터리 밖에 둔다. [V2 권한](https://opencode.ai/docs/permissions/)
 
-새 설정 디렉터리에 예제와 두 서버 플러그인을 설치한다. 아래 예시에서는 `XDG_CONFIG_HOME=/etc/agent-office`를 사용하므로 V2가 `opencode/plugins/`와 `opencode/agents/`를 자동 탐색한다.
+저장소 루트에서 다음 명령을 사용한다. 첫 `check`가 만든 `.agent-office/team.json`에서 `providers`와 `mcp`에 회사의 엔드포인트와 인증 참조를 지정한다. `models`에 모델 ID를 등록하고 각 팀원의 `model`에 해당 별칭을 지정한다. `tools`에는 허용할 조회 도구와 MCP 도구를, `delegates_to`에는 위임할 조사원 이름을 적는다. SQL 계정은 필요한 뷰만 SELECT할 수 있도록 제한한다. [팀 예제](../../opencode/team.example.json) · [설정 스키마](../../opencode/team.schema.json)
 
 ```bash
-install -d /etc/agent-office/opencode/{agents,plugins} /srv/office-analysis
-install -m 0644 opencode/agents/*.md /etc/agent-office/opencode/agents/
-install -m 0644 opencode/{agent-office,office-ask-guard}.ts /etc/agent-office/opencode/plugins/
-install -m 0644 opencode/opencode.ask.example.json /etc/agent-office/opencode/opencode.json
+scripts/run-opencode.sh check
+# 팀 파일을 편집한 뒤 검증하고 승인된 자료 디렉터리에서 기동한다.
+scripts/run-opencode.sh check
+AGENT_OFFICE_PROJECT_DIR=/srv/office-analysis scripts/run-opencode.sh serve
+scripts/run-live.sh 8790
 ```
 
-각 에이전트의 Markdown에는 순서가 있는 `permissions` 규칙이 있다. 기본 거부 뒤에 조회 도구와 승인된 MCP만 허용한다. 리더는 `subagent`로 새 `office-researcher`를 호출할 수 있다. 조사원에게는 재위임 권한이 없다. 질문 전용 가드는 파일 도구의 실제 경로, 위임 대상·모델·프롬프트를 검사하고 쓰기와 셸 도구 실행을 거부한다. 조사원이 부모에게 보고하면 리더가 그 내용을 반영해 답한다. [리더 설정](../../opencode/agents/office-analyst.md) · [조사원 설정](../../opencode/agents/office-researcher.md)
+`check`는 비밀을 해석하지 않고 모델과 도구 표를 출력한다. `serve`는 설정, 에이전트 Markdown, 플러그인과 공개 명단을 생성하고 기본 포트 4096에서 실행한다. 서버의 HOME, XDG 상태·설정·캐시는 저장소의 `.agent-office/` 안에 둔다. 모델과 MCP 인증값은 환경 변수 또는 키 파일을 참조한다. 저장소의 팀 파일에 원문을 넣으면 검증이 실패한다. 로컬 수집기는 같은 디렉터리의 `opencode.url`, `opencode.password`, `ask.token`을 사용한다. 질문 토큰만 질문자에게 전달한다.
 
-회사 설정에서 `OFFICE_MODEL`을 사용 중인 `공급자ID/모델ID`로 지정하고 필요한 모델 공급자 설정도 적용한다. 두 MCP의 URL과 조회용 토큰은 전용 opencode 서비스 환경에 주입한다. 예제에서 허용하는 이름은 `plant_catalog`의 `search`, `plant_clickhouse`의 `clickhouse_query`다. 회사 도구명이 다르면 두 에이전트의 허용 목록에서 전체 도구명을 함께 바꾼다. SQL 실행 계정은 승인한 뷰에 SELECT만 부여하고 DB에서 쓰기와 외부 데이터 소스 접근을 제한한다. 도구 인자는 모델이 결정하므로 MCP 서버에서도 쿼리와 입력을 검증한다. [설정 예제](../../opencode/opencode.ask.example.json) · [V2 MCP 설정](https://opencode.ai/docs/mcp-servers/)
-
-서비스에 `OPENCODE_PASSWORD`, 모델 자격 증명과 MCP 토큰을 주입한다. 2.3.2는 기존 `OPENCODE_SERVER_PASSWORD`도 읽으며 Basic 사용자명은 `opencode`로 고정된다. 서버 포트에는 수집기만 접근하게 하고, 호스트 간에는 전용 네트워크와 TLS를 쓴다. [공식 서버 인증 변경](https://opencode.ai/docs/migrate-v1/#server-authentication)
-
-```bash
-export XDG_CONFIG_HOME=/etc/agent-office
-export AGENT_OFFICE_COLLECTOR_URL=http://127.0.0.1:8790
-export AGENT_OFFICE_SHARE_LABELS=0
-cd /srv/office-analysis
-opencode serve --hostname 127.0.0.1 --port 4096
-```
-
-같은 인증 환경에서 `opencode api --server http://127.0.0.1:4096 GET /api/agent`로 두 에이전트를 확인한다. 같은 방법으로 `/api/plugin`의 두 플러그인과 `/api/mcp`의 연결 상태를 확인한다. `AGENT_OFFICE_SHARE_LABELS=0`이면 공개 LOT에는 고정 도구 이름과 담당자, 상태, 인자 키, 결과 길이와 할 일 개수가 남는다.
+팀을 바꾸면 `scripts/run-opencode.sh stop` 후 `serve`를 다시 실행하고 웹을 새로 고친다. 구성원을 가리키거나 선택하면 모델 별칭·ID와 허용 도구가 보인다. 새 조사원은 매니페스트의 `subagents`와 `spare_members`로 배정된다. 수집기가 별도 호스트·컨테이너에 있으면 생성된 `opencode/roster.json`만 읽기 전용으로 제공하고 `AGENT_OFFICE_TEAM_ROSTER`에 그 경로를 지정한다.
 
 ### 수집기와 브라우저 설정
 
 | 수집기 환경 변수 | 기본값 | 용도 |
 | --- | --- | --- |
-| `AGENT_OFFICE_OPENCODE_URL` | 비어 있음 | 수집기가 접근하는 opencode 기준 URL. 위 예시는 `http://127.0.0.1:4096`. 컨테이너의 loopback은 같은 컨테이너만 가리킨다. |
+| `AGENT_OFFICE_OPENCODE_URL` | 비어 있음 | 수집기가 접근하는 opencode 기준 URL. 로컬 질문 서버는 `http://127.0.0.1:4096`. 컨테이너의 loopback은 같은 컨테이너만 가리킨다. |
 | `AGENT_OFFICE_ASK_TOKEN` | 비어 있음 | 질문 제출·취소용 공유 비밀. URL과 이 토큰을 모두 설정해야 입력창이 활성화된다. |
-| `AGENT_OFFICE_OPENCODE_AGENT` | `office-analyst` | 수집기가 지정하는 주 에이전트. 다른 에이전트로 변경하면 그 권한이 적용된다. |
+| `AGENT_OFFICE_OPENCODE_AGENT` | 팀 파일의 `default_agent` (명단이 없으면 `office-analyst`) | 별도 운영 중인 서버에서 명단 없이 질문할 때 지정하는 주 에이전트. |
 | `AGENT_OFFICE_OPENCODE_AUTH` | 비어 있음 | opencode 서버의 Basic 인증값 `사용자명:암호`. 2.3.2 사용자명은 `opencode`로 고정. |
 | `AGENT_OFFICE_ASK_CONCURRENCY` | `1` | 동시에 실행할 질문 수. 초과한 요청은 FIFO로 기다리며 질문한 탭에 대기 순번이 표시된다. |
 | `AGENT_OFFICE_ASK_TIMEOUT` | `600` | 대기 시간을 포함한 질문 제한(초). 초과한 실행은 중단 후 정리한다. |

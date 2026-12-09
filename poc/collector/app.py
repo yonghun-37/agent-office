@@ -18,6 +18,7 @@ from pydantic import (
 )
 
 from .ask import AskService, router as ask_router
+from .team import router as team_router
 
 Identifier = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=128)]
 TERMINAL = {"succeeded", "failed", "cancelled"}
@@ -354,6 +355,7 @@ async def lifespan(application):
 app = FastAPI(title="Agent Office Collector", lifespan=lifespan)
 app.state.ask = AskService()
 app.include_router(ask_router)
+app.include_router(team_router)
 origins = [origin.strip() for origin in os.getenv("CORS_ORIGINS", "").split(",") if origin.strip()]
 app.add_middleware(
     CORSMiddleware,

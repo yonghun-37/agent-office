@@ -507,7 +507,7 @@
     {"id": "monitor", "match": ["*grafana*", "*metrics*"], "member": "infra", "station": "glossary", "motions": {"working": "read_screen", "success": "nod_yes", "error": "shake_no"}}
   ],
   "subagents": [
-    {"match": "explore", "member": "junior"},
+    {"match": ["explore", "office-researcher"], "member": "junior"},
     {"match": "general", "member": "senior"}
   ],
   "default_station": "other",

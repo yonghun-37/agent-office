@@ -9,7 +9,12 @@ async function beforeTool(directory) {
   let before
   await askGuard.setup({
     location: { directory },
-    tool: { hook: async (name, fn) => { assert.equal(name, 'execute.before'); before = fn } },
+    mcp: { transform: async fn => fn({ list: () => [['plant_catalog', {}]] }) },
+    agent: { get: async () => ({ data: {
+      permissions: ['office-researcher', 'quality-checker'].map(resource =>
+        ({ action: 'subagent', resource, effect: 'allow' })) } }) },
+    tool: { list: async () => [{ id: 'plant_catalog_catalog_search', options: { namespace: 'plant_catalog' } }],
+      hook: async (name, fn) => { assert.equal(name, 'execute.before'); before = fn } },
   })
   return (tool, input) => before({ tool, input, sessionID: 'ses_test', agent: 'office-analyst',
     messageID: 'msg_test', id: 'call_test' })
@@ -17,7 +22,7 @@ async function beforeTool(directory) {
 
 test('the dedicated Ask server denies shell and file mutation before execution', async () => {
   const before = await beforeTool(tmpdir())
-  for (const tool of ['shell', 'write', 'edit', 'patch']) {
+  for (const tool of ['shell', 'bash', 'write', 'edit', 'patch', 'custom_runner']) {
     await assert.rejects(before(tool, {}), /읽기 전용/)
   }
   await before('plant_catalog_catalog_search', { query: 'yield' })
@@ -27,6 +32,7 @@ test('a v2 delegation starts a fresh background session with the approved invest
   const before = await beforeTool(tmpdir())
   const task = { agent: 'office-researcher', description: '표본 확인', prompt: '기간별 표본을 확인해 주세요.' }
   await before('subagent', task)
+  await before('subagent', { ...task, agent: 'quality-checker' })
   await before('subagent', { ...task, model: '', sessionID: '' })
   for (const extra of [{ sessionID: 'ses_existing' }, { model: 'external/model' },
     { agent: 'build' }, { prompt: '자료 @records.csv 확인' }]) {

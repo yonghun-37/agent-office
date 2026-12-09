@@ -6,30 +6,35 @@ opencode에서 질문 하나를 보내면 같은 Agent Office에 LOT 하나가 �
 
 Linux에서 **OpenCode 2.3.2** (`@opencode/cli`)의 CLI와 질문 서버를 검증했다. 2.3.0과 2.3.1은 호환을 예상하며 별도로 실측하지 않았다. 터미널과 질문 서버가 서로 다른 호스트에 있으면 양쪽에서 `opencode --version`을 확인한다. [마이그레이션 가이드](https://opencode.ai/docs/migrate-v1/) · [2.3.2 검증 기록](../research/AH.result.md)
 
-데모용 CLI와 개발용 타입을 저장소 안에 설치한다. 회사에 같은 버전의 CLI가 이미 있으면 플러그인만 설치할 수 있다.
+질문 서버에는 저장소에 설치한 CLI를 사용한다. 이미 준비한 실행 파일은 `AGENT_OFFICE_OPENCODE_BIN`으로 지정할 수 있다.
 
 ```bash
-npm install --prefix poc/.tools/opencode-v2 --save-exact @opencode/cli@2.3.2 @opencode/plugin@2.3.2 @opencode/sdk@2.3.2
-poc/.tools/opencode-v2/node_modules/.bin/opencode --version
+npm install --cache "$PWD/.agent-office/cache/npm" --prefix poc/.tools/opencode-v2 --save-exact @opencode/cli@2.3.2 @opencode/plugin@2.3.2 @opencode/sdk@2.3.2
+scripts/run-opencode.sh check
 ```
 
-저장소 루트에서 적용 범위 하나를 골라 복사한다. 프로젝트 설치 예제의 경로는 실제 opencode 작업 프로젝트로 바꾼다.
+### 모델과 도구 설정
+
+첫 `check` 또는 `serve`에서 [팀 예제](team.example.json)를 `.agent-office/team.json`으로 복사한다. 이 파일이 팀을 편집하는 곳이다. `scripts/run-opencode.sh check`는 각 에이전트의 모델 별칭, 실제 ID, 도구와 위임 대상을 출력한다. 키 파일이나 MCP 연결 없이 실행할 수 있다. [팀 설정 스키마](team.schema.json)
+
+| 바꿀 항목 | 설정 방법 |
+| --- | --- |
+| 질문을 받을 리더 | `default_agent`에 `role: "leader"`인 팀원 이름을 적는다. |
+| 팀원의 모델 | `models`에 별칭과 `공급자/모델ID`를 연결한 뒤 `agents.<이름>.model`에 별칭을 적는다. |
+| 도구와 위임 | `tools`에 내장 조회 도구나 등록된 MCP의 전체 도구명을 적는다. `plant_catalog_*`는 해당 접두사의 도구를 허용한다. `delegates_to`에는 위임할 조사원의 이름을 적는다. |
+| 새 팀원 | `agents`에 이름, 역할, 모델 별칭, 도구 목록을 추가한다. 필요하면 저장소 기준 Markdown 경로를 `prompt`로 지정한다. |
+| 공급자와 인증 | `providers`의 `package`는 v2 공급자 패키지다. API 키와 인증 헤더에 `{env:변수명}` 또는 `{file:/절대/경로}`를 쓴다. 예제는 모델 키를 `OFFICE_LLM_API_KEY` 환경 변수에서 읽는다. 예제의 `OFFICE_CATALOG_MCP_URL`, `OFFICE_CLICKHOUSE_MCP_URL` 및 각 `*_READ_TOKEN`은 서버를 실행할 환경에 지정한다. |
+
+생성기는 모든 도구를 기본 거부하고 비밀 경로 읽기 거부 규칙을 마지막에 적용한다. 쓰기·실행·미등록 도구를 선언하려면 해당 팀원에 `"allow_write": true`가 필요하다. 질문 서버에서는 가드가 이 도구들의 실행을 계속 거부한다. MCP 서버에는 읽기 전용 권한을 부여한다.
 
 ```bash
-project_dir=/path/to/company-project
-mkdir -p "$project_dir/.opencode/plugins"
-cp opencode/agent-office.ts "$project_dir/.opencode/plugins/"
+AGENT_OFFICE_PROJECT_DIR=/path/to/approved-data scripts/run-opencode.sh serve
+scripts/run-live.sh 8790
 ```
 
-모든 프로젝트에 적용할 때는 사용자 설정 디렉터리를 사용한다.
+런처는 팀 설정에서 `.agent-office/opencode/`의 설정·에이전트·플러그인과 공개 명단을 생성한다. 기본 작업 디렉터리는 합성 자료만 있는 `opencode/demo/project`다. 서버의 HOME과 XDG 디렉터리, 캐시, 로그, 인증 파일은 모두 `.agent-office/`에 둔다. 전역 opencode 설정을 읽거나 수정할 필요가 없다. 설정을 바꾸면 `scripts/run-opencode.sh stop` 후 `serve`로 다시 생성한다. 서버의 기본 포트는 4096이며 `AGENT_OFFICE_OPENCODE_PORT`로 변경한다. 로컬 수집기 런처가 같은 디렉터리의 URL과 인증 파일을 읽어 연결한다. Linux의 OpenCode 2.3.2는 시스템 경로 `/etc/opencode`도 자동으로 읽는다. 해당 경로가 있으면 런처가 경고를 출력한다(수정하지는 않는다).
 
-```bash
-plugin_dir="${XDG_CONFIG_HOME:-$HOME/.config}/opencode/plugins"
-mkdir -p "$plugin_dir"
-cp opencode/agent-office.ts "$plugin_dir/"
-```
-
-V2 서버가 `plugins/` 안의 로컬 TypeScript 파일을 자동 등록한다. 이 설치 방식에는 JSON 등록이 필요 없다. `plugins` 배열로 명시적으로 등록하려면 엔트리 파일을 `index.ts`로 둔 **디렉터리**를 지정한다. 한 설치 방식만 선택한다. 원격 서버를 쓰면 서버 프로세스 쪽에 파일과 환경 변수를 적용하고 재시작한다. [공식 플러그인 설치](https://opencode.ai/docs/plugins/)
+수집기 `GET /team`에는 이름·역할·모델 별칭과 ID·도구·위임 대상이 담긴다. 웹에서 팀원을 선택하거나 가리키면 모델과 허용 도구를 볼 수 있다. [회사 운영 안내](../poc/docs/COMPANY_GUIDE.md#직접-질문)
 
 **V1 기존 사용자**는 1.19.6용 [타임라인 플러그인](v1/agent-office.ts)을 같은 자동 탐색 경로에 복사한다. V1 가드와 회귀 테스트도 `opencode/v1/`에 있다. 현재 수집기의 `/ask`, 배포용 에이전트와 데모는 V2 전용이다. 기존 V1 질문 서버를 유지하는 배포는 V1 수집기·설정과 함께 사용한다. [V1 실측](../research/AF.result.md)
 
@@ -73,6 +78,8 @@ export AGENT_OFFICE_TOOL_KIND_MAP='[{"pattern":"warehouse:lookup","tool_kind":"c
 
 ## 확인과 제거
 
+아래는 기존 작업 프로젝트에서 타임라인만 관찰할 때의 절차다. 해당 프로젝트의 `.opencode/plugins/`에 `agent-office.ts`를 복사한 뒤 실행한다.
+
 1. opencode 실행 환경에서 `curl -fsS "${AGENT_OFFICE_COLLECTOR_URL:-http://127.0.0.1:8790}/healthz"`를 실행한다. 브라우저에서 같은 수집기의 화면을 연다.
 2. 대상 프로젝트에 들어가 `opencode run 'glob으로 이 프로젝트의 파일 목록을 확인해 줘'`를 실행한다. 회사 모델을 평소와 같이 선택한다.
 3. 화면의 **opencode** 배지, 도구의 시작·완료, **보고 완료**를 확인한다. 수집기의 `/debug/runs`에서 실행별 도구 이벤트 수와 수신 간격도 확인할 수 있다.
@@ -82,15 +89,13 @@ export AGENT_OFFICE_TOOL_KIND_MAP='[{"pattern":"warehouse:lookup","tool_kind":"c
 
 ## 로컬 데모
 
-PoC 가상 환경, 저장소의 opencode 바이너리와 웹 빌드를 준비한다. 저장소 루트에서 Hive 키 파일 경로를 지정해 데모를 시작한 뒤 질문 기능을 켠 수집기를 실행한다.
+PoC 가상 환경과 웹 빌드를 준비한 뒤 저장소 루트에서 실행한다. 첫 명령은 [데모 팀](demo/team.demo.json)과 같은 생성기를 사용해 MCP 세 곳과 질문 서버를 기동한다.
 
 ```bash
 HIVE_KEY_FILE=/path/to/hive.key scripts/run-ask-demo.sh
-AGENT_OFFICE_ASK_DEMO=1 scripts/run-live.sh
+AGENT_OFFICE_ASK_DEMO=1 scripts/run-live.sh 8790
 ```
 
-`http://127.0.0.1:8790`의 팀 대화에서 질문 토큰을 입력한다. 운영자는 `~/.local/share/agent-office/ask-v2/ask.token`에 보관된 토큰을 질문자에게 전달한다. 예를 들어 “2026-12-08 후공정 최종 검사 수율은 기준을 충족했나요?”라고 질문하면 합성 표와 한국어 기준 문서로 조사한다. Hive가 답변을 생성하며 키는 opencode의 파일 참조로 전달된다.
+브라우저에서 `http://127.0.0.1:8790`을 열고 팀 대화에 질문을 보낸다. 질문 토큰은 `.agent-office/demo/ask.token`에 있다. 예를 들어 “2026-12-08 후공정 최종 검사 수율이 기준을 충족했나요? 조사원에게 기준 확인을 위임해 주세요.”라고 질문한다. 조회 데이터는 합성이며 모델 호출은 데모 팀에 지정한 Hive 키 파일 참조를 사용한다.
 
-기본 포트는 opencode 8882, MCP 8883이다. 별도 실행은 `ASK_DEMO_OPENCODE_PORT`, `ASK_DEMO_MCP_PORT`, `ASK_DEMO_COLLECTOR_URL`, `ASK_DEMO_HOME`으로 지정한다. 수집기에도 같은 `ASK_DEMO_HOME`을 전달하고 해당 포트를 `scripts/run-live.sh`의 인자로 지정한다. 도구의 기본 지연은 호출당 2~6초이며, `MCP_DEMO_LATENCY=0`처럼 초 단위의 고정 지연을 설정할 수 있다.
-
-로그는 `~/.local/state/agent-office/`에 쌓인다. `ASK_DEMO_HOME`을 지정한 실행은 그 디렉터리의 `logs/`에 기록한다. `scripts/run-ask-demo.sh stop`을 실행하면 이 데모의 MCP와 opencode를 종료한다. 별도 실행을 종료할 때는 같은 `ASK_DEMO_HOME`을 지정한다.
+데모의 기본 포트는 opencode 8902, MCP 8903이다. `ASK_DEMO_OPENCODE_PORT`, `ASK_DEMO_MCP_PORT`, `ASK_DEMO_COLLECTOR_URL`로 변경할 수 있다. `MCP_DEMO_LATENCY=0`으로 모의 지연을 끈다. 로그와 세션 상태는 `.agent-office/demo/`에 있으며 `scripts/run-ask-demo.sh stop`으로 데모 서비스를 종료한다.

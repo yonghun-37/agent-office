@@ -216,3 +216,28 @@ test('parallel delegates reading files have separate standing places while their
   assert.equal(b.workSpot, b.member.home);
   assert.notEqual(a.workSpot, b.workSpot);
 });
+
+test('roster cards and live delegates share manifest characters and distinct spares', () => {
+  const agent = (name, role = 'subagent') => ({
+    name, role, model_alias: 'fast', model_id: 'local/example-1', tools: ['read', 'plant_catalog_*'], delegates_to: [],
+  });
+  const agents = ['a-extra', 'office-researcher', 'z-extra', 'another', 'overflow'].map(name => agent(name));
+  const leader = { ...agent('office-analyst', 'leader'), delegates_to: ['office-researcher'] };
+  const state = new OfficeState(manifest, { default_agent: leader.name, agents: [...agents, leader] });
+  const cards = state.team.cards;
+  assert.ok(cards, 'the team exposes cards from the configured roster');
+  assert.deepEqual(cards.get('leader'), leader);
+  assert.deepEqual(cards.get('junior'), agents[1]);
+  assert.equal(new Set(cards.values()).size, 6);
+  for (const [id, entry] of cards) {
+    assert.ok(state.team.members.some(member => member.id === id));
+    if (entry === leader) continue;
+    assert.ok(!manifest.mcp_servers.some(server => server.member === id));
+    const task = oc(1, entry.name, 'task', { subagent_type: entry.name, run_id: entry.name });
+    state.apply(task);
+    assert.equal(state.team.resolve(task).id, id);
+  }
+  const event = oc(1, 'unregistered', 'lookup', { mcp_server: 'new_vendor', run_id: 'other' });
+  state.apply(event);
+  assert.ok(!cards.has(state.team.resolve(event).id), 'unregistered servers cannot take an assigned agent');
+});

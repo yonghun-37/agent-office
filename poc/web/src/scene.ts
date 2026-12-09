@@ -16,6 +16,7 @@ import { DataFab } from './fab';
 import { buildFabFloor } from './fab-floor';
 import { ASSIGN_MS, AssignmentQueue, isFinished, memberRouter, requiresCleanroom } from './team';
 import type { Assignment } from './team';
+import type { TeamCard } from './team-card';
 import type { Lot, Manifest, StepEvent, TeamMember } from './types';
 import { hasStationSeat, isInstrumentType } from './props/catalog';
 import type { PropSpec } from './props/catalog';
@@ -97,7 +98,6 @@ export class Cleanroom {
   private instruments: FabInstruments;
   private delivery?: string;
   private terminal: Surface;
-  private team: ReturnType<typeof memberRouter>;
   private actors = new Map<string, Actor>();
   private queue = new AssignmentQueue();
   private paths: OfficePaths;
@@ -127,7 +127,8 @@ export class Cleanroom {
   private compact = false;
   private debug?: LayoutDebug;
 
-  constructor(private viewport: HTMLElement, private manifest: Manifest) {
+  constructor(private viewport: HTMLElement, private manifest: Manifest,
+    private team: ReturnType<typeof memberRouter>, private teamCard: TeamCard) {
     this.renderer.setPixelRatio(this.nativeRatio);
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.domElement.setAttribute('aria-hidden', 'true');
@@ -156,8 +157,9 @@ export class Cleanroom {
     viewport.addEventListener('camerachange', (event) => {
       if (!(event as CustomEvent).detail.follow) this.selected = undefined;
     });
-    this.team = memberRouter(manifest);
-    for (const member of this.team.members) if (!member.home) this.addActor(member);
+    for (const member of this.team.members) {
+      if (!member.home || this.team.cards.has(member.id)) this.addActor(member);
+    }
     for (const [id, spec] of Object.entries(manifest.office.zones)) {
       if (!spec.prop) continue;
       const surface = this.surface(spec.label, at(this.scene, spec.position), 1.35);
@@ -252,7 +254,7 @@ export class Cleanroom {
   }
 
   private addActor(member: TeamMember) {
-    const id = member.home ? 'entry-junction' : 'home-' + member.id;
+    const id = member.home ? (this.team.cards.has(member.id) ? member.home : 'entry-junction') : 'home-' + member.id;
     const walker = new Walker(this.paths, id);
     const home = new THREE.Vector3(...walker.position);
     const asset = teamCharacter(this.manifest.characters, member);
@@ -262,6 +264,8 @@ export class Cleanroom {
     this.scene.add(asset.object);
     const ring = indicator(asset.object, member.color, 0.53, 0.50);
     const label = this.labels.add(member.label, home.clone(), 0, .58);
+    const button = this.teamCard.memberButton(member);
+    if (button) this.labels.attachButton(label, button);
     label.feet = asset.object.position;
     label.shortText = member.badge;
     label.color = member.color;

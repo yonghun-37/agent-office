@@ -1,0 +1,73 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Agent Office 팀 설정",
+  "type": "object",
+  "required": ["default_agent", "providers", "models", "agents"],
+  "additionalProperties": false,
+  "properties": {
+    "$schema": { "type": "string" },
+    "default_agent": { "$ref": "#/$defs/name" },
+    "providers": {
+      "type": "object",
+      "propertyNames": { "$ref": "#/$defs/name" },
+      "additionalProperties": {
+        "type": "object",
+        "required": ["package", "base_url"],
+        "additionalProperties": false,
+        "properties": {
+          "package": { "type": "string", "pattern": "^@?[A-Za-z0-9][A-Za-z0-9._/-]*$" },
+          "base_url": { "type": "string" },
+          "api_key": { "$ref": "#/$defs/reference" }
+        }
+      }
+    },
+    "models": {
+      "type": "object",
+      "propertyNames": { "$ref": "#/$defs/name" },
+      "additionalProperties": { "type": "string", "pattern": "^[a-z0-9][a-z0-9_-]*(/[A-Za-z0-9][A-Za-z0-9_.:+-]*)+$" }
+    },
+    "mcp": {
+      "type": "object",
+      "propertyNames": { "type": "string", "pattern": "^[a-z0-9][a-z0-9_]*$" },
+      "additionalProperties": {
+        "type": "object",
+        "required": ["url"],
+        "additionalProperties": false,
+        "properties": {
+          "url": { "type": "string" },
+          "headers": {
+            "type": "object",
+            "propertyNames": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]*$" },
+            "additionalProperties": { "type": "string" }
+          }
+        }
+      }
+    },
+    "agents": {
+      "type": "object",
+      "propertyNames": { "$ref": "#/$defs/name" },
+      "additionalProperties": {
+        "type": "object",
+        "required": ["role", "model", "tools"],
+        "additionalProperties": false,
+        "properties": {
+          "role": { "type": "string", "enum": ["leader", "subagent"] },
+          "description": { "type": "string" },
+          "model": { "$ref": "#/$defs/name" },
+          "tools": {
+            "type": "array",
+            "uniqueItems": true,
+            "items": { "type": "string", "pattern": "^[a-z][a-z0-9_-]*[*]?$" }
+          },
+          "delegates_to": { "type": "array", "uniqueItems": true, "items": { "$ref": "#/$defs/name" } },
+          "prompt": { "type": "string", "pattern": "[.]md$" },
+          "allow_write": { "type": "boolean" }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "name": { "type": "string", "pattern": "^[a-z0-9][a-z0-9_-]*$" },
+    "reference": { "type": "string", "pattern": "^\\{(env:[A-Za-z_][A-Za-z0-9_]*|file:/[^{}\\r\\n]+)\\}$" }
+  }
+}

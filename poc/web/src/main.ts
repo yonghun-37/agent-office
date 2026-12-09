@@ -8,6 +8,7 @@ import { TimingDebug } from './timing';
 import { Cleanroom } from './scene';
 import { OfficeState, stageLabels, stageOf } from './state';
 import { isFinished } from './team';
+import { loadRoster, TeamCard } from './team-card';
 import { ManifestError, validateManifest } from './manifest';
 import type { Assignment } from './team';
 import type { Delta, Lot, Snapshot, StepEvent } from './types';
@@ -95,9 +96,12 @@ async function start() {
       throw new ManifestError([`${path} JSON을 읽을 수 없습니다.`]);
     }
   }
-  const [config, schema] = await Promise.all([loadConfig('./manifest.json'), loadConfig('./manifest.schema.json')]);
+  const [config, schema, roster] = await Promise.all([
+    loadConfig('./manifest.json'), loadConfig('./manifest.schema.json'), loadRoster(),
+  ]);
   const manifest = validateManifest(config, schema);
-  const state = new OfficeState(manifest);
+  const state = new OfficeState(manifest, roster);
+  const teamCard = new TeamCard(state.team.cards, state.team.members);
   const history = new ChatHistory();
   const tables = manifest.cleanroom.stocker.slots.map(slot => slot.table);
   const memberIds = new Set(state.team.members.map(m => m.id));
@@ -106,11 +110,11 @@ async function start() {
   let selectedRun: string | undefined;
   let displayedRun: string | undefined;
   let room: Cleanroom | undefined;
-  const regulars = state.team.members.filter(member => !member.home).map(member => member.id);
+  const regulars = state.team.members.filter(member => !member.home || state.team.cards.has(member.id)).map(member => member.id);
   const memberCount = element('member-count');
   memberCount.textContent = '분석팀 ' + regulars.length + '명';
   try {
-    room = new Cleanroom(viewport, manifest);
+    room = new Cleanroom(viewport, manifest, state.team, teamCard);
     connectCamera(room, () => {
       if (selectedRun) { selectedRun = undefined; showOffice(); }
     });

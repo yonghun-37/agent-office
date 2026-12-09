@@ -33,7 +33,21 @@
           <header class="map-heading">
             <div><h1 id="map-title">분석 현장</h1><p id="scene-caption"><span id="lot-source" hidden></span><span id="lot-caption">질문을 기다리고 있습니다.</span><span id="playback-hint" hidden></span></p>
               <p id="timing-debug" hidden></p></div>
+            <select id="agent-select" aria-label="팀원 정보" aria-controls="agent-card" hidden>
+              <option value="">팀원 정보</option>
+            </select>
           </header>
+          <section id="agent-card" aria-labelledby="agent-name" hidden>
+            <header>
+              <div><span id="agent-role"></span><h2 id="agent-name"></h2></div>
+              <button id="agent-close" type="button" aria-label="팀원 정보 닫기">×</button>
+            </header>
+            <dl>
+              <div><dt>사용 모델</dt><dd><strong id="agent-alias"></strong><span id="agent-model"></span></dd></div>
+              <div><dt>허용 도구</dt><dd><ul id="agent-tools"></ul></dd></div>
+              <div id="agent-delegation"><dt>위임 대상</dt><dd id="agent-delegates"></dd></div>
+            </dl>
+          </section>
           <div id="viewport" tabindex="0" role="region" aria-label="사무실과 데이터 팹 지도" aria-describedby="camera-help">
             <p id="map-message" role="status">현장 지도를 불러오는 중입니다</p>
           </div>

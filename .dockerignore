@@ -12,6 +12,7 @@
 !poc/collector/
 !poc/collector/app.py
 !poc/collector/ask.py
+!poc/collector/team.py
 !poc/collector/diagnose.py
 !poc/collector/requirements.txt
 !offline/
