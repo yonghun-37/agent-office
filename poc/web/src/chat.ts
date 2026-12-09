@@ -16,6 +16,7 @@ export interface ChatMessage {
   speaker: string;
   color?: string;
   text: string;
+  speechKind?: NonNullable<StepEvent['speech']>['kind'];
   replyTo?: string;
   questionId?: string;
   reason?: string;
@@ -48,6 +49,20 @@ const idFor = (event: StepEvent, part: string) => JSON.stringify([event.session_
 export class ChatHistory {
   private records = new Map<string, StepEvent>();
   add(event: StepEvent) {
+    if (event.step_type === 'speech') {
+      // Keep the position of an utterance and its latest cumulative payload.
+      // A reconnect can supply the final step before an older recent sample.
+      const key = JSON.stringify([event.session_id, event.run_id, event.step_id]);
+      const first = this.records.get(key);
+      if (!first) { this.records.set(key, event); return true; }
+      const last = this.records.get(key + '/latest') ?? first;
+      if (event.seq < first.seq) {
+        this.records.set(key, event);
+        this.records.set(key + '/latest', last);
+      } else if (event.seq > last.seq) this.records.set(key + '/latest', event);
+      else return false;
+      return true;
+    }
     const id = idFor(event, 'event');
     if (this.records.has(id)) return false;
     this.records.set(id, event);
@@ -348,12 +363,42 @@ function leaderUpdate(event: StepEvent, subject: string) {
   return done ? `${subject} 작업을 마쳤어요.` : `${subject} 작업을 진행할게요.`;
 }
 
+// The adapter updates each text part in place and splits oversized final answers
+// into numbered frames. Keep its original position even when a say becomes a report.
+export function speechPartId(step: string) {
+  return step.replace(/-cont-\d+$/, '');
+}
+
+function collectSpeech(events: StepEvent[]) {
+  const parts = new Map<string, { first: StepEvent; chunks: Map<number, StepEvent> }>();
+  for (const event of events) {
+    if (event.agent_id !== 'opencode' || event.step_type !== 'speech' || !event.speech) continue;
+    const id = speechPartId(event.step_id);
+    const number = id === event.step_id ? 1 : Number(event.step_id.slice(id.length + '-cont-'.length));
+    let part = parts.get(id);
+    if (!part) parts.set(id, part = { first: event, chunks: new Map() });
+    part.chunks.set(number, event);
+  }
+  const utterances = new Map<StepEvent, { id: string; text: string; kind: NonNullable<StepEvent['speech']>['kind'] }>();
+  for (const [id, { first, chunks }] of parts) {
+    const ordered = [...chunks].sort(([a], [b]) => a - b);
+    utterances.set(first, { id, kind: ordered[0][1].speech!.kind,
+      text: ordered.map(([, chunk]) => chunk.speech!.text).join('') });
+  }
+  return utterances;
+}
+
 function conversationTurn(events: StepEvent[], team: Team, tables: readonly string[]) {
   const messages: ChatMessage[] = [];
   const steps = new Map<string, StepEvent>();
   const assignments = new Map<string, string>();
   const evidence = new Map<string, StepEvent>();
   const open = events.find(e => e.step_type === 'turn' && !terminal(e) && e.label);
+  const utterances = collectSpeech(events);
+  const speakers = new Set([...utterances.keys()].map(event => event.parent_step_id ?? 'turn'));
+  const reports = new Set([...utterances].filter(([, part]) => part.kind === 'report').map(([event]) => event.parent_step_id));
+  const answered = [...utterances.values()].some(part => part.kind === 'answer');
+  const showOpening = !utterances.size && events.some(e => isToolCall(e) || e.step_type === 'turn' && terminal(e));
   let verdictSeen = false;
   let closed = false;
   if (!open) messages.push(message(events[0], 'context', system, '질문 원문을 수신하지 못했어요.'));
@@ -367,6 +412,17 @@ function conversationTurn(events: StepEvent[], team: Team, tables: readonly stri
     if (event.step_type === 'turn') {
       closed = terminal(event);
       if (event === open) messages.push(message(event, 'question', questioner, (event.agent_id === 'opencode' && event.summary) || event.label!));
+    }
+    if (event.step_type === 'speech') {
+      const part = utterances.get(event);
+      if (part) {
+        const kinds = { say: 'work', thinking: 'reasoning', report: 'reply', answer: 'report' } as const;
+        const row = message(event, kinds[part.kind], team.resolve(step), part.text, assignments.get(step.parent_step_id ?? ''));
+        row.id = JSON.stringify([event.session_id, event.run_id, 'speech', part.id]);
+        row.speechKind = part.kind;
+        messages.push(row);
+      }
+      continue;
     }
     if (event.status === 'succeeded' && event.artifact?.kind === 'verdict' && ['answer', 'turn'].includes(event.step_type)) {
       if (!verdictSeen) {
@@ -385,16 +441,17 @@ function conversationTurn(events: StepEvent[], team: Team, tables: readonly stri
         toolMessages(event, team, tables, previous, assignment);
       const assigned = rows.find(row => row.kind === 'assignment');
       if (assigned) assignments.set(event.step_id, assigned.id);
-      messages.push(...rows);
+      if (isDelegation(step) && step.status === 'succeeded' && reports.has(step.step_id)) continue;
+      messages.push(...rows.filter(row => !(isDelegation(step) && speakers.has(step.step_id) && row.kind === 'work')));
       if (event.artifact && terminal(event) && event.status !== 'cancelled') evidence.set(event.step_id, event);
       continue;
     }
     if (opencode) {
       // The adapter emits several synthetic route stamps together when an answer is ready.
       // Speak once for opening and delivery while the route card still receives all stamps.
-      if (event.step_type === 'thinking' && event.status === 'running' && event.stage === 1) {
+      if (showOpening && event.step_type === 'thinking' && event.status === 'running' && event.stage === 1) {
         messages.push(message(event, 'reasoning', team.leader, '무엇을 확인해야 할지 먼저 살펴볼게요.'));
-      } else if (event.status === 'succeeded' && (event.step_type === 'answer' ||
+      } else if (!answered && event.status === 'succeeded' && (event.step_type === 'answer' ||
           event.step_type === 'turn' && !messages.some(m => m.kind === 'report'))) {
         messages.push(message(event, 'report', team.leader, '정리해서 답변드렸어요.'));
       } else if (event.step_type === 'turn' && (event.status === 'failed' || event.status === 'cancelled')) {
@@ -424,7 +481,9 @@ function conversationTurn(events: StepEvent[], team: Team, tables: readonly stri
   if (!closed) {
     for (const step of steps.values()) {
       if (step.step_type === 'turn' || !['running', 'started'].includes(step.status)) continue;
-      const member = isToolCall(step) ? team.resolve(step) : team.leader;
+      if (step.step_type === 'speech' && !step.speech?.streaming ||
+          step.step_type === 'thinking' && step.agent_id === 'opencode' && utterances.size) continue;
+      const member = isToolCall(step) || step.step_type === 'speech' ? team.resolve(step) : team.leader;
       typing.push({ memberId: member.id, speaker: member.label, runId: step.run_id });
     }
   }

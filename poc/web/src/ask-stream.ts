@@ -1,6 +1,6 @@
 import MarkdownIt from 'markdown-it';
 
-// No embedded HTML or passive network requests when opening a private answer.
+// No embedded HTML or passive network requests in either public speech or a private answer.
 const markdown = new MarkdownIt({ html: false, breaks: true }).disable('image');
 export function answerMarkup(text: string) { return markdown.render(text); }
 

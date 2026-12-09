@@ -297,3 +297,139 @@ test('disabled plugin creates no subscriptions or registrations', async () => {
     else process.env.AGENT_OFFICE_ENABLED = previous;
   }
 });
+
+const speech = f => f.events.filter(e => e.step_type === 'speech');
+const part = (assistantMessageID, ordinal = 0, sessionID = root) => ({ sessionID, assistantMessageID, ordinal });
+
+test('streams accumulated snapshots at most every 1.5 seconds and finalizes from the authoritative text', async t => {
+  const f = await fixture(t);
+  await f.prompt();
+  let now = 10000;
+  t.mock.method(Date, 'now', () => now);
+  const id = part('msg_a');
+  await f.event('session.text.started', id);
+  for (const delta of ['처음', ' 초안', '입니다.', ' 확인', ' 중']) {
+    await f.event('session.text.delta', { ...id, delta });
+    now += 750;
+  }
+  const updates = speech(f).filter(e => e.speech.streaming);
+  assert.ok(updates.length >= 2 && updates.length <= 3);
+  assert.ok(updates.at(-1).speech.text.startsWith('처음 초안입니다.'));
+  assert.equal(new Set(updates.map(e => e.step_id)).size, 1);
+  await f.event('session.text.ended', { ...id, text: '**최종**\r\n- 첫 항목\x00' });
+  await f.event('session.step.ended', { ...id, finish: 'stop' });
+  await f.execution(root, 'succeeded');
+  const final = speech(f).at(-1);
+  assert.equal(final.speech.kind, 'answer');
+  assert.equal(final.step_id, updates[0].step_id);
+  assert.equal(final.status, 'succeeded');
+  assert.ok(!final.speech.streaming);
+  assert.equal(final.speech.text, '**최종**\n- 첫 항목');
+  assert.equal(final.parent_step_id, 'turn');
+});
+
+test('tool-bound narration, child report and long root answer retain distinct roles and exact Markdown', async t => {
+  const f = await fixture(t);
+  await f.prompt();
+  const say = part('msg_plan');
+  await f.event('session.text.ended', { ...say, text: '연구원에게 맡기겠습니다.' });
+  await f.event('session.step.ended', { ...say, finish: 'tool-calls' });
+  const spawn = f.invoked('subagent', { agent: 'office-researcher', prompt: secret });
+  await f.hooks['execute.before'](spawn);
+  await f.hooks['execute.after']({ ...spawn, status: 'completed', result: { ...output, metadata: { sessionID: child, status: 'running' } } });
+  const waiting = part('msg_wait');
+  await f.event('session.text.ended', { ...waiting, text: '보고를 기다립니다.' });
+  await f.event('session.step.ended', { ...waiting, finish: 'stop' });
+  await f.execution(root, 'succeeded');
+  const childPart = part('msg_report', 0, child);
+  await f.event('session.text.ended', { ...childPart, text: '기준은 98%입니다.' });
+  await f.event('session.step.ended', { ...childPart, finish: 'stop' });
+  const inboxID = 'msg_notice';
+  await f.event('session.inbox.enqueued', { sessionID: root, inboxID, item: { type: 'synthetic', delivery: 'steer',
+    payload: { text: secret, metadata: { source: 'subagent', state: 'completed', childID: child } } } });
+  await f.event('session.inbox.delivered', { sessionID: root, inboxID });
+  const answer = '가'.repeat(1499) + '🔎\n  ' + '나'.repeat(1510) + '  ';
+  const final = part('msg_answer');
+  await f.event('session.text.ended', { ...final, text: answer });
+  await f.event('session.step.ended', { ...final, finish: 'stop' });
+  await f.execution(root, 'succeeded');
+
+  const messages = [...new Map(speech(f).map(e => [e.step_id, e])).values()];
+  assert.deepEqual(messages.map(e => e.speech.kind), ['say', 'say', 'report', 'answer', 'answer', 'answer']);
+  assert.equal(messages[2].parent_step_id, tools(f)[0].step_id);
+  const [first, second, third] = messages.slice(3);
+  assert.deepEqual([second.step_id, third.step_id], [first.step_id + '-cont-2', first.step_id + '-cont-3']);
+  assert.equal([first, second, third].map(e => e.speech.text).join(''), answer);
+  assert.ok(speech(f).every(e => Array.from(e.speech.text).length <= 1500));
+  assert.doesNotMatch(JSON.stringify(f.events), /private fixture/);
+});
+
+for (const [name, env] of Object.entries({
+  labels: { AGENT_OFFICE_SHARE_LABELS: '0', AGENT_OFFICE_SHARE_SPEECH: '1', AGENT_OFFICE_SHARE_THINKING: '1' },
+  speech: { AGENT_OFFICE_SHARE_SPEECH: '0', AGENT_OFFICE_SHARE_THINKING: '1' },
+  defaults: {},
+  optIn: { AGENT_OFFICE_SHARE_THINKING: '1' },
+})) {
+  test('privacy switches and provider-designated reasoning summaries: ' + name, async t => {
+    const f = await fixture(t, env);
+    await f.prompt();
+    const id = part('msg_public');
+    await f.event('session.reasoning.delta', { ...id, delta: secret });
+    await f.event('session.reasoning.ended', { ...id, text: secret });
+    await f.event('session.reasoning.ended', { ...id, ordinal: 1, text: secret, native: {
+      reasoningDetails: [{ type: 'reasoning.text', text: secret }, { type: 'reasoning.summary', summary: '공'.repeat(210) }],
+    } });
+    await f.event('session.text.ended', { ...id, text: '공개 답변' });
+    await f.event('session.step.ended', { ...id, finish: 'stop' });
+    await f.execution(root, 'succeeded');
+    assert.doesNotMatch(JSON.stringify(f.events), /private fixture/);
+    if (name === 'labels' || name === 'speech') return assert.equal(speech(f).length, 0);
+    const summaries = speech(f).filter(e => e.speech.kind === 'thinking');
+    assert.deepEqual(summaries.map(e => e.speech.text), name === 'optIn' ? ['공'.repeat(199) + '…'] : []);
+    assert.ok(speech(f).some(e => e.speech.kind === 'answer'));
+  });
+}
+
+test('replays interleaved 2.3.2 text from a waiting leader and the delegated researcher', async t => {
+  const f = await fixture(t, { AGENT_OFFICE_SHARE_THINKING: '1' });
+  const capture = await readFile(new URL('./fixtures/v2.3.2-speech.jsonl', import.meta.url), 'utf8');
+  const clock = t.mock.method(Date, 'now');
+  for (const frame of capture.trim().split('\n').map(JSON.parse)) {
+    clock.mock.mockImplementation(() => frame.created);
+    await f.replay(frame);
+  }
+  const task = tools(f).find(e => e.tool_name === 'subagent');
+  const latest = [...new Map(speech(f).map(e => [e.step_id, e])).values()];
+  assert.deepEqual(latest.map(e => [e.speech.kind, e.parent_step_id, e.speech.text]), [
+    ['say', task.step_id, '기준 자료를 확인하겠습니다.'],
+    ['say', 'turn', '조사원의 보고를 기다립니다.'],
+    ['report', task.step_id, '기준과 표본을 확인했습니다.'],
+    ['answer', 'turn', '**판정**\n\n수율은 기준을 충족했습니다.'],
+  ]);
+  assert.deepEqual(turns(f), ['started', 'succeeded']);
+  assert.doesNotMatch(JSON.stringify(f.events), /private fixture/);
+});
+
+for (const [event, status] of [['session.step.failed', 'failed'], ['session.execution.interrupted', 'cancelled']]) {
+  test(event + ' closes a live child speech preview when its durable text end is missing', async t => {
+    const f = await fixture(t);
+    await f.prompt();
+    const spawn = f.invoked('subagent', { agent: 'office-researcher', prompt: secret });
+    await f.hooks['execute.before'](spawn);
+    await f.hooks['execute.after']({ ...spawn, status: 'completed', result: { ...output, metadata: { sessionID: child, status: 'running' } } });
+    const id = part('msg_partial', 0, child);
+    let now = 10000;
+    t.mock.method(Date, 'now', () => now);
+    await f.event('session.text.started', id);
+    now += 2000;
+    await f.event('session.text.delta', { ...id, delta: '부분 기록' });
+    assert.equal(speech(f).at(-1).speech.streaming, true);
+    await f.event(event, id);
+    const last = speech(f).at(-1);
+    assert.equal(last.speech.streaming, false);
+    assert.equal(last.speech.text, '부분 기록');
+    assert.equal(last.speech.kind, 'say');
+    assert.equal(last.status, status);
+    assert.equal(last.parent_step_id, tools(f)[0].step_id);
+  });
+}

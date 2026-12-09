@@ -24,6 +24,18 @@ function displayText(value: string, limit: number) {
   return Array.from(clean).slice(0, limit).join('')
 }
 
+const speechLimit = 1500
+const streamInterval = 1500
+
+// Keep Markdown whitespace and emoji joiners. Remove control bytes and bidi overrides.
+function speechText(value: string) {
+  return value.replace(/\r\n?/g, '\n').replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, '')
+}
+function excerpt(text: string, limit: number) {
+  const chars = Array.from(text.slice(0, limit * 2 + 2))
+  return chars.length > limit ? chars.slice(0, limit - 1).join('') + '…' : text
+}
+
 function glob(pattern: string) {
   // Filter valves use shell globs including ?, [abc] and [!abc].
   return '^' + (pattern.match(/\[(?:!|\^)?\]?[^\]]*\]|\*|\?|[\s\S]/g) ?? []).map(token => {
@@ -129,6 +141,8 @@ function transport(url: string) {
 }
 
 type End = 'succeeded' | 'failed' | 'cancelled'
+type SpeechKind = 'say' | 'report' | 'answer' | 'thinking'
+type TextPart = { session: string; message: string; text: string; lastUpdate: number; preview?: string; ended: boolean }
 type Call = {
   session: string
   fields: {
@@ -147,6 +161,7 @@ type Lot = {
   privateLabels: Set<string>
   calls: Map<string, Call>
   names: Map<string, string>
+  parts: Map<string, TextPart>
   outcome?: End
 }
 const eventTypes = [
@@ -154,7 +169,9 @@ const eventTypes = [
   'session.execution.succeeded', 'session.execution.failed', 'session.execution.interrupted',
   'session.tool.input.started', 'session.tool.called', 'session.tool.progress', 'session.tool.success', 'session.tool.failed',
 ] as const
-type StreamEvent = Extract<import('@opencode/client').OpenCodeEvent, { type: typeof eventTypes[number] }>
+const textTypes = ['session.text.started', 'session.text.delta', 'session.text.ended'] as const
+const speechTypes = [...textTypes, 'session.step.ended', 'session.step.failed'] as const
+type StreamEvent = Extract<import('@opencode/client').OpenCodeEvent, { type: typeof eventTypes[number] | typeof speechTypes[number] | 'session.reasoning.ended' }>
 const callKey = (session: string, message: string, id: string) => JSON.stringify([session, message, id])
 
 async function setup(ctx: Plugin.Context) {
@@ -163,6 +180,8 @@ async function setup(ctx: Plugin.Context) {
   const sender = transport((env.AGENT_OFFICE_COLLECTOR_URL || 'http://127.0.0.1:8790').replace(/\/+$/, '') + '/events')
   const rules = parseRules(env.AGENT_OFFICE_TOOL_KIND_MAP)
   const share = env.AGENT_OFFICE_SHARE_LABELS === undefined || flag(env.AGENT_OFFICE_SHARE_LABELS)
+  const shareSpeech = share && (env.AGENT_OFFICE_SHARE_SPEECH === undefined || flag(env.AGENT_OFFICE_SHARE_SPEECH))
+  const shareThinking = shareSpeech && flag(env.AGENT_OFFICE_SHARE_THINKING)
   const turnLabel = displayText(env.AGENT_OFFICE_AGENT_LABEL ?? '', 80) || '사용자 질문 분석'
   // The question itself is shown in the team chat unless the deployment opts out.
   const shareQuestion = env.AGENT_OFFICE_SHARE_QUESTION === undefined || flag(env.AGENT_OFFICE_SHARE_QUESTION)
@@ -177,6 +196,56 @@ async function setup(ctx: Plugin.Context) {
     sender.enqueue({ schema_version: 1, event_id: randomUUID(), run_id: lot.id, session_id: lot.session,
       agent_id: 'opencode', role: 'analyst', step_id: type, step_type: type, status, label,
       parent_step_id: type === 'turn' ? undefined : 'turn', occurred_at: new Date().toISOString(), ...fields }, type === 'turn' && status !== 'started')
+  }
+  function speak(lot: Lot, session: string, step: string, kind: SpeechKind, text: string, status: End | 'running' = 'succeeded') {
+    const parent = session === lot.session ? 'turn' : children.get(session)?.step
+    if (!parent) return
+    const labels = { say: '발언', report: '조사 보고', answer: '최종 답변', thinking: '생각 요약' }
+    emit(lot, 'speech', status, labels[kind], {
+      step_id: step, parent_step_id: parent, speech: { kind, text, streaming: status === 'running' },
+    })
+  }
+  function observeText(lot: Lot, event: Extract<StreamEvent, { type: typeof textTypes[number] }>) {
+    const { sessionID, assistantMessageID, ordinal } = event.data
+    const step = 'speech-' + hash(lot.id, sessionID, assistantMessageID, String(ordinal))
+    const part = lot.parts.get(step) ?? { session: sessionID, message: assistantMessageID, text: '', lastUpdate: Date.now(), ended: false }
+    if (part.ended) return
+    lot.parts.set(step, part)
+    if (event.type === 'session.text.ended') {
+      part.ended = true
+      part.text = speechText(event.data.text)
+      if (part.text.trim()) speak(lot, sessionID, step, 'say', excerpt(part.text, speechLimit))
+    } else if (event.type === 'session.text.delta') {
+      // The durable end supplies the complete text even if the live stream skips deltas.
+      const remaining = (speechLimit + 1) * 2 - part.text.length
+      if (remaining > 0) part.text += event.data.delta.slice(0, remaining)
+      if (Date.now() - part.lastUpdate < streamInterval) return
+      const preview = excerpt(speechText(part.text), speechLimit)
+      if (!preview.trim() || part.preview === preview) return
+      part.preview = preview
+      part.lastUpdate = Date.now()
+      speak(lot, sessionID, step, 'say', preview, 'running')
+    }
+  }
+  function finishSpeech(lot: Lot, session: string, message: string | undefined, status: End, stopped = false) {
+    const final = stopped && ![...lot.calls.values()].some(call => call.session === session && call.child && !call.done)
+    for (const [step, part] of lot.parts) {
+      if (part.session !== session || (message !== undefined && part.message !== message)) continue
+      lot.parts.delete(step)
+      if (!part.ended && part.preview) {
+        speak(lot, session, step, 'say', excerpt(speechText(part.text), speechLimit), status)
+      }
+      if (!part.ended || !final || !part.text.trim()) continue
+      if (session !== lot.session) {
+        speak(lot, session, step, 'report', excerpt(part.text, speechLimit))
+        continue
+      }
+      const chars = Array.from(part.text)
+      for (let i = 0; i < chars.length; i += speechLimit) {
+        const id = i === 0 ? step : step + '-cont-' + (i / speechLimit + 1)
+        speak(lot, session, id, 'answer', chars.slice(i, i + speechLimit).join(''))
+      }
+    }
   }
   function endCall(lot: Lot, call: Call, end: End, length?: number) {
     if (call.done) return
@@ -210,7 +279,7 @@ async function setup(ctx: Plugin.Context) {
       remember(owner(session), text)
       return
     }
-    const lot: Lot = { id: 'opencode-' + hash(session, id), session, calls: new Map(), names: new Map(), privateLabels: new Set() }
+    const lot: Lot = { id: 'opencode-' + hash(session, id), session, calls: new Map(), names: new Map(), parts: new Map(), privateLabels: new Set() }
     lots.add(lot)
     remember(lot, text)
     inbox.set(id, lot)
@@ -286,6 +355,35 @@ async function setup(ctx: Plugin.Context) {
   function observe(event: StreamEvent) {
     const session = event.data.sessionID
     switch (event.type) {
+      case 'session.text.started':
+      case 'session.text.delta':
+      case 'session.text.ended': {
+        const lot = owner(session)
+        if (shareSpeech && lot) observeText(lot, event)
+        break
+      }
+      case 'session.reasoning.ended': {
+        const lot = owner(session)
+        const { native, assistantMessageID, ordinal } = event.data
+        if (!shareThinking || !lot || !Array.isArray(native?.reasoningDetails)) break
+        // The OpenAI Chat adapter preserves explicitly typed provider summaries here.
+        // event.data.text, reasoning.text, encrypted blobs and tool metadata remain private.
+        const summary = native.reasoningDetails.filter(isRecord)
+          .filter(detail => (detail.type === 'reasoning.summary' || detail.type === 'summary') && typeof detail.summary === 'string')
+          .map(detail => detail.summary).join('\n')
+        const text = speechText(summary)
+        if (text.trim()) speak(lot, session, 'speech-' + hash(lot.id, session, assistantMessageID, 'thinking', String(ordinal)), 'thinking', excerpt(text, 200))
+        break
+      }
+      case 'session.step.ended':
+      case 'session.step.failed': {
+        const lot = owner(session)
+        if (lot) {
+          const failed = event.type === 'session.step.failed'
+          finishSpeech(lot, session, event.data.assistantMessageID, failed ? 'failed' : 'succeeded', !failed && event.data.finish === 'stop')
+        }
+        break
+      }
       case 'session.created':
         if (event.data.parentID && !children.has(session)) children.set(session, { parent: event.data.parentID, lot: owner(event.data.parentID) })
         break
@@ -320,12 +418,17 @@ async function setup(ctx: Plugin.Context) {
       case 'session.execution.succeeded':
       case 'session.execution.failed':
       case 'session.execution.interrupted': {
+        const end = event.type === 'session.execution.succeeded' ? 'succeeded' :
+          event.type === 'session.execution.failed' ? 'failed' : 'cancelled'
+        const ownerLot = owner(session)
+        if (ownerLot) finishSpeech(ownerLot, session, undefined, end)
         const lot = active.get(session)
-        if (lot) close(lot, event.type === 'session.execution.succeeded' ? 'succeeded' :
-          event.type === 'session.execution.failed' ? 'failed' : 'cancelled')
+        if (lot) close(lot, end)
         break
       }
       case 'session.deleted': {
+        const lot = owner(session)
+        if (lot) finishSpeech(lot, session, undefined, 'cancelled')
         const child = children.get(session)
         if (child) report(child.parent, session, 'cancelled')
         children.delete(session)
@@ -355,7 +458,10 @@ async function setup(ctx: Plugin.Context) {
     }
   }
   const controller = new AbortController()
-  const stream = ctx.event.subscribe({ types: eventTypes, signal: controller.signal })
+  const types: StreamEvent['type'][] = [...eventTypes]
+  if (shareSpeech) types.push(...speechTypes)
+  if (shareThinking) types.push('session.reasoning.ended')
+  const stream = ctx.event.subscribe({ types, signal: controller.signal })
   const watching = (async () => {
     for await (const event of stream) observe(event)
   })().catch(() => { /* Plugin unload interrupts the stream. */ })

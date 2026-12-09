@@ -2,15 +2,15 @@
   "$schema": "../opencode/team.schema.json",
   "default_agent": "office-analyst",
   "providers": {
-    "hive": {
+    "llm": {
       "package": "@opencode/ai/providers/openai-compatible",
-      "base_url": "https://api-sf1-cdn.deploy.com/api/v1",
+      "base_url": "{env:OFFICE_LLM_BASE_URL}",
       "api_key": "{env:OFFICE_LLM_API_KEY}"
     }
   },
   "models": {
-    "strong": "hive/deepseek-ai/deepseek-v4.1-flash-1017",
-    "fast": "hive/zai-org/glm-5.3-flash"
+    "strong": "llm/{env:OFFICE_LLM_MODEL}",
+    "fast": "llm/{env:OFFICE_LLM_MODEL_FAST}"
   },
   "mcp": {
     "plant_catalog": {

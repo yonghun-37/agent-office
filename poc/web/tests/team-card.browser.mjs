@@ -12,7 +12,7 @@ const roster = { default_agent: 'office-analyst', agents: [
 
 test('office characters and keyboard roster show the configured agent card', { timeout: 60000 }, async t => {
   const web = await createServer({ configFile: false, envDir: false,
-    server: { host: '127.0.0.1', port: 8907, strictPort: true, hmr: false } });
+    server: { host: '127.0.0.1', port: 0, hmr: false } });
   await web.listen();
   t.after(() => web.close());
   const browser = await chromium.launch({ args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });

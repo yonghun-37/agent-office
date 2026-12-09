@@ -142,3 +142,82 @@ test('a rejected token can be corrected and a queued question cancelled before w
   await page.locator('#ask-status').filter({ hasText: '세션 종료' }).waitFor();
   assert.equal(await scroll.evaluate(el => el.scrollTop), 0, 'a reader reviewing the question stays in place');
 });
+
+test('public speech streams safely into one foldable bubble and briefly animates its speaker', { timeout: 60000 }, async t => {
+  const web = await createServer({ configFile: false, server: { host: '127.0.0.1', port: 0 } });
+  await web.listen();
+  t.after(() => web.close());
+  const browser = await chromium.launch({ args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1280, height: 930 }, reducedMotion: 'reduce' });
+  await page.route('**/ask/config', route => route.fulfill({ json: { enabled: false } }));
+  await page.addInitScript(() => {
+    window.EventSource = class extends EventTarget {
+      constructor() { super(); window.testFeed = this; }
+    };
+  });
+  await page.goto(web.resolvedUrls.local[0]);
+  await page.waitForFunction(() => window.testFeed);
+  const turn = { schema_version: 1, event_id: 't1', session_id: 'ses', run_id: 'lot', seq: 1,
+    occurred_at: '2026-12-08T00:00:00Z', agent_id: 'opencode', step_id: 'turn', parent_step_id: null,
+    step_type: 'turn', status: 'started', label: '답변을 보여주세요.' };
+  const feed = (type, data) => page.evaluate(([type, data]) => window.testFeed.dispatchEvent(new MessageEvent(type, {
+    data: JSON.stringify(data),
+  })), [type, data]);
+  await feed('snapshot', { runs: [{ run_id: 'lot', steps: [turn] }], recent: [turn] });
+  const fragment = { ...turn, step_id: 'speech-a', parent_step_id: 'turn', step_type: 'speech' };
+  const delta = (seq, text, streaming) => feed('delta', { replay: false, event: {
+    ...fragment, seq, event_id: 's' + seq, occurred_at: new Date(Date.parse(turn.occurred_at) + seq * 25).toISOString(),
+    status: streaming ? 'running' : 'succeeded', speech: { text, streaming, kind: streaming ? 'say' : 'answer' },
+  } });
+  const long = '**요약**\n\n' + '수율 **확인**\n'.repeat(18) +
+    '\n<img src=x onerror=alert(1)> ![사진](https://external.invalid/pixel)';
+  await delta(2, long, true);
+  const speaker = page.locator('.member-feedback[data-member=leader]');
+  await page.waitForFunction(() => document.querySelector('.member-feedback[data-member=leader]')?.dataset.clip?.includes('talk'), null, { timeout: 4500 });
+  assert.match(await speaker.textContent(), /요약/);
+  const row = page.locator('#messages .message[data-member=leader]');
+  await row.locator('.bubble strong').filter({ hasText: '요약' }).waitFor({ timeout: 3000 });
+  const more = row.getByRole('button', { name: '더 보기', exact: true });
+  await more.waitFor({ timeout: 3000 });
+  assert.equal(await more.getAttribute('aria-expanded'), 'false');
+  assert.match(await page.locator('#typing').textContent(), /리더 입력 중/);
+  const height = await row.locator('.bubble').evaluate(el => el.clientHeight);
+  await more.click();
+  assert.ok(await row.locator('.bubble').evaluate(el => el.clientHeight) > height * 2);
+  await delta(3, long + '\n\n최종 답변', false);
+  assert.equal(await row.count(), 1);
+  assert.equal(await row.locator('img').count(), 0);
+  await row.getByRole('button', { name: '접기', exact: true }).waitFor();
+  assert.match(await row.locator('.bubble').textContent(), /최종 답변/);
+  assert.doesNotMatch(await page.locator('#typing').textContent(), /입력 중/);
+  await page.waitForFunction(() => !document.querySelector('.member-feedback[data-member=leader]')?.dataset.clip?.includes('talk'), null, { timeout: 6500 });
+});
+
+test('asker sees one copy when the public team thread carries the same question and answer', async t => {
+  const web = await createServer({ configFile: false, server: { host: '127.0.0.1', port: 0 } });
+  await web.listen();
+  t.after(() => web.close());
+  const browser = await chromium.launch({ args: ['--enable-unsafe-swiftshader'] });
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1280, height: 930 }, reducedMotion: 'reduce' });
+  const question = '안녕?', reply = '**안녕하세요!**';
+  const turn = { schema_version: 1, run_id: 'greeting-lot', session_id: 'greeting-session', agent_id: 'opencode',
+    event_id: 'greeting-question', seq: 1, step_id: 'turn', step_type: 'turn', status: 'started',
+    label: question, occurred_at: '2026-12-08T00:00:00Z' };
+  const spoken = { ...turn, event_id: 'greeting-reply', seq: 2, step_id: 'speech-1', parent_step_id: 'turn',
+    step_type: 'speech', status: 'succeeded', speech: { kind: 'answer', text: reply } };
+  await page.route('**/stream', route => route.fulfill({ contentType: 'text/event-stream', body:
+    event('snapshot', { runs: [{ run_id: turn.run_id, session_id: turn.session_id, steps: [turn, spoken] }], recent: [] }) }));
+  await page.route('**/ask/config', route => route.fulfill({ json: { enabled: true, token_required: false } }));
+  await page.route('**/ask', route => route.fulfill({ contentType: 'text/event-stream', body:
+    event('started', { id: 'job', session_id: turn.session_id }) + event('answer', { text: reply }) + event('done', { status: 'completed' }) }));
+  await page.goto(web.resolvedUrls.local[0]);
+  await page.locator('#ask-question').fill(question);
+  await page.locator('#ask-send').click();
+  await page.locator('#ask-copy').waitFor();
+  await page.locator('#messages .speech-body').waitFor();
+  assert.equal(await page.locator('#chat-scroll').getByText(question, { exact: true }).filter({ visible: true }).count(), 1);
+  assert.equal(await page.locator('#chat-scroll').getByText('안녕하세요!', { exact: true }).filter({ visible: true }).count(), 1);
+  assert.equal(await page.locator('#ask-copy').isEnabled(), true);
+});

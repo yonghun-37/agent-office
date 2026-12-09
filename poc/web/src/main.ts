@@ -1,5 +1,5 @@
 import './style.css';
-import { ChatHistory, conversation, lotLabel } from './chat';
+import { ChatHistory, conversation, lotLabel, speechPartId } from './chat';
 import type { ChatMessage } from './chat';
 import { ChatView, element, node, timeFormat } from './chat-view';
 import type { AskView } from './ask-view';
@@ -142,15 +142,12 @@ async function start() {
     const count = room?.memberCount ?? new Set([...regulars, ...tasks.map(task => task.member.id)]).size;
     memberCount.textContent = '분석팀 ' + count + '명';
     displayedRun = run;
-    const speech = new Map<string, string>();
     const inRun = model.messages.filter(msg => msg.event.run_id === run);
-    for (const msg of selected ? [...inRun, selected] : inRun) {
-      if (!memberIds.has(msg.memberId)) continue;
-      speech.delete(msg.memberId);
-      speech.set(msg.memberId, msg.text);
-    }
-    if (ask?.receiving && !speech.size) speech.set(state.team.leader.id, '새 세션의 질문을 접수했어요.');
-    room?.setChatSpeech([...speech].map(([memberId, text]) => ({ memberId, text })));
+    const freshPart = live?.run_id === run && live?.speech ? speechPartId(live.step_id) : undefined;
+    const speaking = (selected && memberIds.has(selected.memberId) ? selected : undefined) ??
+      (freshPart && inRun.find(msg => msg.speechKind && speechPartId(msg.event.step_id) === freshPart)) ??
+      inRun.findLast(msg => memberIds.has(msg.memberId));
+    room?.setChatSpeech(speaking || (ask?.receiving ? { memberId: state.team.leader.id, text: '새 세션의 질문을 접수했어요.' } : undefined));
     element('header-question').textContent = turn?.question ?? inRun.findLast(msg => msg.kind === 'question')?.text ??
       (lot ? '질문 원문 미수신' : '질문 대기 중');
     const source = element('lot-source');
@@ -166,6 +163,7 @@ async function start() {
     if (!turn) { chat.render(model.messages, model.typing, live); return; }
     const messages = model.messages.filter(m => m.event.session_id === turn.session);
     const runs = new Set(messages.map(m => m.event.run_id));
+    ask?.syncSharedText(messages);
     chat.render(messages, model.typing.filter(t => runs.has(t.runId)), live);
   }
   let tokenRequired = true;

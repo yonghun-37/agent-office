@@ -43,6 +43,7 @@ type Actor = {
   seat: Seat;
   slot: number;
   arrivedAt: number;
+  talkUntil?: number;
   location?: string;
   reaction?: { clip: string; until: number };
   label: MapLabel;
@@ -316,6 +317,7 @@ export class Cleanroom {
       this.fab.reset();
       for (const actor of this.actors.values()) {
         actor.lastBusy = now;
+        actor.talkUntil = undefined;
         actor.reaction = undefined;
       }
     }
@@ -327,6 +329,10 @@ export class Cleanroom {
     this.queue.sync(tasks, now, changed || !live || (settled && !meeting && !delegated), newTask?.id);
     if (meeting) this.queue.keepCurrent();
     this.verdict = verdict?.artifact?.title;
+    if (currentEvent?.step_type === 'speech' && currentEvent.speech && currentEvent.speech.kind !== 'thinking') {
+      const actor = this.actors.get(this.team.resolve(currentEvent).id);
+      if (actor) actor.talkUntil = now + 2400;
+    }
     if (currentEvent) {
       const task = tasks.find(task => task.id === currentEvent.step_id);
       const clip = (currentEvent.status === 'failed' ? task?.motions?.error : undefined) ?? reactionClip(currentEvent, task?.title);
@@ -358,8 +364,7 @@ export class Cleanroom {
     this.view.setFollow(true);
   }
 
-  setChatSpeech(messages: ReadonlyArray<{ memberId: string; text: string }>) {
-    const latest = messages.at(-1);
+  setChatSpeech(latest?: { memberId: string; text: string }) {
     if (latest?.memberId !== this.speech?.memberId || latest?.text !== this.speech?.text || this.selected) {
       this.speechUntil = performance.now() + 6000;
     }
@@ -556,7 +561,8 @@ export class Cleanroom {
       const atDesk = (home && !actor.member.home) || !!atOfficeStation && !reviewing && !goingInside &&
         !frame?.task.workSpot && hasStationSeat(frame?.task.station?.prop.type);
       let pose: string;
-      if (reviewing) {
+      if (time < (actor.talkUntil ?? 0) && !actor.reaction) pose = (atDesk ? 'seated:' : '') + 'talk';
+      else if (reviewing) {
         pose = this.gatheredAt === undefined ? 'talk_listen' :
           meetingClip(actor === leader, (time - this.gatheredAt) / 1000, this.verdict, reduced);
       } else if (actor.reaction) pose = (atDesk ? 'seated:' : '') + actor.reaction.clip;

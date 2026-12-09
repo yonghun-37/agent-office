@@ -17,11 +17,7 @@ fail() { printf '%s\n' "$*" >&2; exit 1; }
 if [[ $demo == 1 ]]; then
     state=$(realpath -m -- "${ASK_DEMO_HOME:-$state/demo}")
     case "$state/" in "$repo_root/.agent-office/demo/"*) ;; *) fail 'ASK_DEMO_HOME은 .agent-office/demo 아래에 지정하세요.' ;; esac
-    if [[ $action != stop ]]; then
-        [[ -n ${HIVE_KEY_FILE:-} && -f $HIVE_KEY_FILE ]] || fail '데모에는 HIVE_KEY_FILE(키 파일 경로)이 필요합니다.'
-        hive_key_file=$(realpath -- "$HIVE_KEY_FILE")
-    fi
-    team="$state/team.demo.json"
+    team="$repo_root/opencode/demo/team.demo.json"
     project="$repo_root/opencode/demo/project"
     port="${ASK_DEMO_OPENCODE_PORT:-8902}"
     mcp_port="${ASK_DEMO_MCP_PORT:-8903}"
@@ -81,15 +77,18 @@ stop_services() {
 
 if [[ $action == stop ]]; then stop_services; exit; fi
 if [[ $demo != 1 && ! -e $team ]]; then cp -- "$repo_root/opencode/team.example.json" "$team"; fi
-if [[ $demo == 1 ]]; then
-    # The key file path is machine-specific, so the demo team file names it by placeholder.
-    python3 -I - "$repo_root/opencode/demo/team.demo.json" "$team" "$hive_key_file" <<'PY'
-import sys
-from pathlib import Path
-source, target, key = sys.argv[1:]
-Path(target).write_text(Path(source).read_text().replace("{file:HIVE_KEY_FILE}", "{file:" + key + "}"))
-PY
+# OpenAI-compatible LLM settings come from the repo .env (OFFICE_* only); the process
+# environment wins. The file is parsed, never sourced.
+if [[ -f $repo_root/.env ]]; then
+    while IFS= read -r line || [[ -n $line ]]; do
+        [[ $line =~ ^[[:space:]]*(export[[:space:]]+)?(OFFICE_[A-Z0-9_]+)=(.*)$ ]] || continue
+        name=${BASH_REMATCH[2]} value=${BASH_REMATCH[3]}
+        value=${value%$'\r'}
+        if [[ $value =~ ^\"(.*)\"$ || $value =~ ^\'(.*)\'$ ]]; then value=${BASH_REMATCH[1]}; fi
+        [[ -n ${!name+x} ]] || export "$name=$value"
+    done < "$repo_root/.env"
 fi
+export OFFICE_LLM_MODEL_FAST="${OFFICE_LLM_MODEL_FAST:-${OFFICE_LLM_MODEL:-}}"
 unset NODE_OPTIONS NODE_PATH NODE_COMPILE_CACHE
 build=(node "$repo_root/opencode/build-team-config.mjs" "$team" "$state/opencode")
 if [[ $action == check ]]; then exec "${build[@]}" --check; fi

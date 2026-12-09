@@ -1,5 +1,6 @@
 import { element, node } from './chat-view';
 import { answerMarkup, readAskEvents } from './ask-stream';
+import type { ChatMessage } from './chat';
 
 interface AskTurn {
   question: string;
@@ -55,11 +56,19 @@ export class AskView {
       if (!text) return;
       try { await navigator.clipboard.writeText(text); this.copy.textContent = '복사됨'; }
       catch {
+        // A plain HTTP deployment may lack the Clipboard API. The private answer
+        // can be folded away when the same reply is visible in the team chat.
+        const answer = element('ask-answer');
+        const wasHidden = answer.hidden;
+        answer.hidden = false;
         const range = document.createRange();
-        range.selectNodeContents(element('ask-answer'));
+        range.selectNodeContents(answer);
         const selection = getSelection();
         selection?.removeAllRanges(); selection?.addRange(range);
-        this.copy.textContent = document.execCommand('copy') ? '복사됨' : '선택한 답변을 복사하세요';
+        if (document.execCommand('copy')) {
+          this.copy.textContent = '복사됨';
+          answer.hidden = wasHidden;
+        } else this.copy.textContent = '선택한 답변을 복사하세요';
       }
     });
     window.addEventListener('pagehide', () => this.controller?.abort());
@@ -69,6 +78,14 @@ export class AskView {
   get selected() { return this.thread.value ? this.turns[Number(this.thread.value) - 1] : undefined; }
 
   get receiving() { return this.selected === this.active && !!this.active?.session && !this.active.answer; }
+
+  syncSharedText(messages: ChatMessage[]) {
+    const turn = this.selected;
+    if (!turn) return;
+    element('ask-intro').hidden = messages.some(msg => msg.kind === 'question' && msg.text === turn.question);
+    const sharedAnswer = messages.filter(msg => msg.speechKind === 'answer').map(msg => msg.text).join('\n\n');
+    element('ask-answer').hidden = !!turn.answer && sharedAnswer === turn.answer;
+  }
 
   private controls() {
     const busy = !!this.active;

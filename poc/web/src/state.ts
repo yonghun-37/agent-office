@@ -33,7 +33,7 @@ function isChild(run: Run) {
 }
 
 function workSteps(run: Run) {
-  return isChild(run) ? [] : [...run.steps.values()].filter((event) => !isLegacyEvent(event));
+  return isChild(run) ? [] : [...run.steps.values()].filter(event => event.step_type !== 'speech' && !isLegacyEvent(event));
 }
 
 export function stageOf(event: StepEvent, zone?: string): number | undefined {

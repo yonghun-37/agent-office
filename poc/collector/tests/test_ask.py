@@ -258,6 +258,26 @@ class AskTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(await asyncio.wait_for(self.fake.deleted.get(), 3), session)
                 self.assertIn(session, self.fake.aborted)
 
+    async def test_shared_speech_does_not_replace_the_private_final_answer(self):
+        _, lines = await self.ask("private question")
+        await self.event(lines, "queued")
+        session = (await self.event(lines, "started"))["session_id"]
+        preview = {"kind": "answer", "text": "💡" * 1500}
+        response = await self.client.post("/events", json={
+            "schema_version": 1, "event_id": uuid4().hex, "session_id": session,
+            "run_id": session, "agent_id": "opencode", "step_id": "speech-a",
+            "step_type": "speech", "status": "succeeded", "speech": preview,
+            "occurred_at": "2026-01-01T00:00:00Z",
+        })
+        self.assertEqual(response.status_code, 200)
+        self.fake.released[session].set()
+        self.assertEqual(await self.event(lines, "answer"), {"text": f"private answer for {session}"})
+        self.assertEqual(await self.event(lines, "done"), {"status": "completed"})
+        async with self.client.stream("GET", "/stream") as public:
+            snapshot = await self.event(public.aiter_lines(), "snapshot")
+            self.assertEqual(snapshot["runs"][0]["steps"][0]["speech"], preview)
+            self.assertNotIn("private", json.dumps(snapshot))
+
     async def test_private_progress_routes_by_session_and_coalesces_repeated_steps(self):
         self.service.concurrency = 2
         streams = []

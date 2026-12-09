@@ -488,13 +488,13 @@ opencode 실행 환경의 `AGENT_OFFICE_COLLECTOR_URL`에 회사 수집기 주�
 
 `manifest.json`의 `mcp_servers`에는 서버 이름 패턴, 담당자, 스테이션, 작업·성공·오류 동작을 지정한다. 기본 여섯 규칙은 회사에서 바꿀 수 있는 예시다. 예를 들어 `plant_clickhouse`는 쿼리 엔지니어, `plant_catalog`는 데이터 스튜어드가 맡는다. `subagents`에서 에이전트 유형에 맞는 기본 담당자를 지정하고 `spare_members`에서 예비 인력의 이름과 자리를 편집한다. 회사 MCP 배역을 바꾼 후 화면을 새로 고친다. [매니페스트](../web/public/manifest.json)
 
-기본 설정은 도구 이름과 분류, 인자 키, 결과 길이, 허용된 작업 설명·제목과 할 일 진행률을 전송한다. 작업 제목에는 업무명이나 파일명이 들어갈 수 있다. 사용자 질문 원문도 팀 대화에 표시한다(최대 280자). 질문을 숨기려면 `AGENT_OFFICE_SHARE_QUESTION=0`을 설정한다. 회사 정책상 제목 공유를 끄려면 opencode 실행 환경에 `AGENT_OFFICE_SHARE_LABELS=0`을 설정하고 재시작한다. [항목별 전송 범위](../../opencode/README.md)
+기본 설정은 도구 이름과 분류, 인자 키, 결과 길이, 허용된 작업 설명·제목과 할 일 진행률을 전송한다. 팀 대화에는 리더가 작성한 중간 발언·최종 답변과 위임받은 조사원의 보고가 Markdown으로 표시된다. 모델이 인용한 사내 문서나 조회 결과도 모든 시청자가 읽을 수 있다. 긴 말풍선은 **더 보기**로 펼친다. 사용자 질문 원문도 팀 대화에 표시한다(최대 280자). 질문을 숨기려면 `AGENT_OFFICE_SHARE_QUESTION=0`을 설정한다. 모델 발언 공유만 끄려면 `AGENT_OFFICE_SHARE_SPEECH=0`을 설정한다. `AGENT_OFFICE_SHARE_LABELS=0`은 작업 제목과 모델 발언을 함께 숨긴다. 두 경우 모두 기존 작업 문구를 사용한다. 공급자가 제공하는 추론 요약은 기본으로 끄며, 발언 공유 중에 `AGENT_OFFICE_SHARE_THINKING=1`로 최대 200자까지 표시할 수 있다. 설정 변경 후 질문 서버를 재시작한다. [항목별 전송 범위](../../opencode/README.md)
 
 <a id="직접-질문"></a>
 
 ## 12. Agent Office에서 직접 질문하기 (opencode)
 
-이 기능을 켜면 팀 대화 아래에 질문 입력창이 생긴다. 사용자가 질문을 보내면(토큰을 설정한 경우 토큰도 입력) 수집기가 opencode 세션 하나를 열어 분석을 요청한다. 질문한 탭은 해당 LOT의 팀 대화를 따라가며, 최종 답변을 Markdown으로 읽고 복사할 수 있다. 다른 시청자는 도구·담당자·작업 상태를 본다.
+이 기능을 켜면 팀 대화 아래에 질문 입력창이 생긴다. 사용자가 질문을 보내면(토큰을 설정한 경우 토큰도 입력) 수집기가 opencode 세션 하나를 열어 분석을 요청한다. 질문한 탭은 해당 LOT의 팀 대화를 따라가며, 최종 답변을 Markdown으로 읽고 복사할 수 있다. 다른 시청자도 팀 대화에서 공개된 발언·답변과 도구·담당자·작업 상태를 본다.
 
 ```mermaid
 flowchart LR
@@ -503,24 +503,31 @@ flowchart LR
     O --> M["읽기 전용 카탈로그 · 생산 데이터 MCP"]
     O -->|"플러그인 · 공개 작업 이벤트"| C
     C -->|"POST의 SSE 응답 · 대기 순번, 세션 ID, 답변"| B
-    C -->|"GET /stream · 공개 LOT 진행"| V["질문자와 다른 시청자"]
+    C -->|"GET /stream · 공개 LOT 진행 및 팀 대화"| V["질문자와 다른 시청자"]
 ```
 
 ### 회사 PC 빠른 시작
 
-회사 PC에 이미 설치된 opencode 2.3을 그대로 쓰고, 설정은 저장소의 `.agent-office/` 안에만 만든다. 사용자 전역 opencode 설정(`~/.config/opencode`)은 읽지도 수정하지도 않으므로 **회사 LLM 공급자와 MCP 서버는 팀 파일에 다시 적는다**.
+회사 PC에 이미 설치된 opencode 2.3을 그대로 쓰고, 설정은 저장소의 `.agent-office/` 안에만 만든다. 사용자 전역 opencode 설정(`~/.config/opencode`)은 읽지도 수정하지도 않는다.
+
+**LLM은 OpenAI 호환 API 하나를 저장소 `.env`의 네 변수로 지정한다.** 사내에서는 이 값만 바꾸면 리더와 조사원이 회사 LLM을 쓴다. `.env`는 git에 올라가지 않는다. 같은 이름의 프로세스 환경 변수가 있으면 그 값이 우선한다.
+
+| 변수 | 예 | 용도 |
+| --- | --- | --- |
+| `OFFICE_LLM_BASE_URL` | `https://llm.example.internal/v1` | OpenAI 호환 API 기준 주소(`/chat/completions` 앞까지) |
+| `OFFICE_LLM_API_KEY` | `sk-...` | API 키 |
+| `OFFICE_LLM_MODEL` | `deepseek-ai/deepseek-v4.1-flash-1017` | 리더 모델 ID (`strong`) |
+| `OFFICE_LLM_MODEL_FAST` | `zai-org/glm-5.3-flash` | 조사원 모델 ID (`fast`). 비우면 `OFFICE_LLM_MODEL`을 쓴다. |
 
 1. 저장소를 받고 수집기·웹을 준비한다: `git pull`, `cd poc && uv venv --python 3.12 && uv pip install -r collector/requirements.txt`, `npm --prefix poc/web ci && npm --prefix poc/web run build`.
-2. `scripts/run-opencode.sh check`로 `.agent-office/team.json`을 만든다.
+2. `cp .env.example .env` 후 `OFFICE_LLM_*` 네 값을 회사 LLM으로 채우고, `scripts/run-opencode.sh check`로 `.agent-office/team.json`을 만든다.
 3. 팀 파일을 편집한다.
-   - `providers`: 회사 LLM 엔드포인트. 키는 `{env:변수}` 또는 `{file:/절대/경로}`로만 지정한다(예제는 `OFFICE_LLM_API_KEY`).
-   - `models`: 사용할 모델 ID를 별칭으로 등록한다(예: `strong`, `fast`).
+   - `providers`·`models`: 기본값이 위 `OFFICE_LLM_*` 변수를 가리키므로 보통 고칠 필요가 없다. 공급자를 여러 개 쓸 때만 추가한다.
    - `mcp`: 회사 MCP 서버 이름·URL·인증 헤더. 예제의 `plant_catalog`, `plant_clickhouse`는 데모 이름이므로 회사 서버 이름으로 바꾼다.
    - `agents.<이름>.tools`: 허용할 도구. MCP 도구는 `<서버이름>_<도구이름>` 형식이며 `<서버이름>_*`로 한꺼번에 허용할 수 있다.
 4. `scripts/run-opencode.sh check`로 에이전트별 모델·도구 표를 확인한다.
 5. 질문 서버와 수집기를 띄운다. 회사 opencode가 PATH에 있으면 자동으로 사용하고, 다른 경로면 `AGENT_OFFICE_OPENCODE_BIN`에 지정한다.
    ```bash
-   export OFFICE_LLM_API_KEY=...   # 또는 팀 파일에서 {file:...} 사용
    AGENT_OFFICE_PROJECT_DIR=/srv/office-analysis scripts/run-opencode.sh serve
    scripts/run-live.sh 8790
    ```
@@ -560,7 +567,7 @@ Compose는 저장소의 환경 값을 수집기 서비스에 전달한다. 질�
 
 토큰을 설정한 경우 질문자는 토큰을 해당 탭에서 한 번 입력한다. 브라우저는 토큰을 탭의 `sessionStorage`에 보관하고 제출·취소 요청의 `X-Ask-Token` 헤더에 넣는다. 질문은 JSON 본문 `{"question":"…"}`으로 보낸다. opencode 암호나 모델·MCP 자격 증명은 수집기와 서버에서만 사용한다. 공유 단말에서는 사용 후 탭을 닫는다. 브라우저 앞에 사내 인증을 유지하고 프록시에서 질문 본문, 응답 본문, 토큰 헤더를 기록하지 않는다.
 
-세션 ID는 질문한 탭에서 공개 LOT를 찾는 데 쓴다. 최종 답변은 그 탭의 `POST /ask` 응답에만 실린다. 탭을 닫거나 취소하면 대기 요청은 빠지고 진행 중인 세션은 중단·정리된다. `KEEP_SESSIONS=0`이 기본이며 조사원 보고를 처리한 뒤 최종 답변을 전달하고 부모와 하위 세션을 함께 삭제한다. opencode 서버 장애로 정리에 실패하면 서비스 복구 뒤 관리자가 세션 잔존 여부를 점검한다. 모델 제공자와 MCP의 자체 로그 보존 정책도 적용된다.
+세션 ID는 질문한 탭에서 공개 LOT를 찾는 데 쓴다. 질문한 탭은 `POST /ask` 응답으로 최종 답변 전문을 받는다. 플러그인의 발언 공유가 켜져 있으면 같은 답변이 공개 `GET /stream`에도 실린다. 탭을 닫거나 취소하면 대기 요청은 빠지고 진행 중인 세션은 중단·정리된다. `KEEP_SESSIONS=0`이 기본이며 조사원 보고를 처리한 뒤 최종 답변을 전달하고 부모와 하위 세션을 함께 삭제한다. opencode 서버 장애로 정리에 실패하면 서비스 복구 뒤 관리자가 세션 잔존 여부를 점검한다. 모델 제공자와 MCP의 자체 로그 보존 정책도 적용된다.
 
 ### Nginx와 운영 점검
 

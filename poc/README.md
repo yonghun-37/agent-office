@@ -65,11 +65,12 @@ npm --prefix web run build
 | `step_id`, `parent_step_id` | 단계 식별자와 선택적인 부모 단계 식별자. `parent_step_id`는 생략하거나 `null`을 보낼 수 있다. |
 | `seq` | 전송 시 생략 가능. 수집기가 `run_id`별로 1부터 부여하고 응답과 SSE에 포함한다. |
 | `agent_id` | 에이전트 식별자 |
-| `step_type` | `turn`, `thinking`, `retrieval`, `tool`, `answer`, `verify`, `user_input`. 레거시 `handoff`와 `report`도 지원한다. |
+| `step_type` | `turn`, `thinking`, `retrieval`, `tool`, `speech`, `answer`, `verify`, `user_input`. 레거시 `handoff`와 `report`도 지원한다. |
 | `parent_run_id` | 선택. 이전 자식 실행을 부모 `run_id`에 연결한다. |
 | `target_zone` | 선택. 레거시 기록의 공정 ID다. 현재 제작하는 이벤트에는 공정명을 근거의 텍스트로 넣는다. |
 | `role` | 선택. 새 분석 실행은 `analyst`를 사용한다. 레거시 `engineer` 실행은 이전 기록으로 표시한다. |
 | `summary` | 선택. 최대 280자의 비민감 일반 텍스트. `thinking`은 리더의 소견, `answer`는 최종 판정 근거로 표시한다. |
+| `speech` | `speech` 단계의 공개 발언 객체. `kind`는 `say`(중간 발언), `report`(조사원 보고), `answer`(최종 답변), `thinking`(공급자 요약)이다. `text`는 Markdown을 포함해 최대 1,500자, 요약은 최대 200자다. 선택적인 `streaming: true`는 같은 `step_id`에 대한 작성 중 누적 본문이다. 조사원 발언의 `parent_step_id`는 해당 위임 단계를 가리킨다. |
 | `status` | `started`, `running`, `waiting`, `succeeded`, `failed`, `cancelled` |
 | `tool_name`, `tool_call_id` | 선택적인 도구 이름과 호출 식별자. 예를 들어 `mcp:mes_query`와 `call-42`를 사용한다. |
 | `tool_kind` | 선택. `glossary`, `catalog`, `sql`, `rag`, `structure`를 사용한다. 레거시 `handoff`도 수집한다. |
@@ -77,6 +78,8 @@ npm --prefix web run build
 | `stage` | 선택. 1 질문 해석, 2 데이터 탐색, 3 조회, 4 맥락 확인, 5 구조 연결, 6 판정, 7 보고. 생략 시 도구 종류 또는 단계 유형으로 추론한다. 레거시 보고 단계 8은 7로 표시한다. |
 | `label` | 선택적인 표시용 짧은 제목. 최대 160자. |
 | `occurred_at` | 시간대가 포함된 ISO 8601 타임스탬프. 예를 들어 `2026-12-07T05:00:00Z`를 사용한다. |
+
+opencode는 같은 발언의 `step_id`로 본문과 종류를 갱신한다. 최종 답변이 길면 첫 조각에 원래 ID를 쓰고 다음 조각부터 `-cont-2`, `-cont-3`을 붙인다. 숫자 순서대로 각 조각의 최신 본문을 공백 추가 없이 이어 붙이면 원래 Markdown이 된다.
 
 공개 아티팩트에는 식별자와 요약만 담고 프롬프트, 문서 본문, 실제 도구 원본, 원본 예외는 제외한다. 정해진 필드 외의 키는 422로 거절한다. `event_id`가 이미 처리됐다면 기존 이벤트와 순번을 반환한다. 이전 인계·보고·자식 실행도 원본 이벤트에서 확인할 수 있다.
 

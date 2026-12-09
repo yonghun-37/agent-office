@@ -207,6 +207,17 @@ try {
   } catch {
     throw new Error('팀 설정 파일을 읽을 수 없습니다. 파일 경로와 JSON 문법을 확인하세요.')
   }
+  // Model IDs are not secrets, so {env:NAME} inside them is resolved here; opencode needs literal IDs.
+  if (team && typeof team.models === 'object' && team.models) {
+    for (const [alias, value] of Object.entries(team.models)) {
+      if (typeof value !== 'string') continue
+      team.models[alias] = value.replace(/\{env:([A-Za-z_][A-Za-z0-9_]*)\}/g, (_, name) => {
+        const resolved = process.env[name]?.trim()
+        if (!resolved) invalid(`models.${alias}`, `환경 변수 ${name}에 모델 ID를 지정하세요(.env 참고).`)
+        return resolved
+      })
+    }
+  }
   const compiled = compile(team)
   if (check) {
     console.log('에이전트\t역할\t모델 별칭\t모델 ID\t허용 도구\t위임 대상')

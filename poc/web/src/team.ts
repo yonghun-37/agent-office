@@ -197,7 +197,9 @@ export function memberRouter(manifest: TeamConfig, roster?: TeamRoster) {
       return cast?.get(cast.get(event.step_id)?.parent ?? '')?.member ?? leader;
     },
     resolve(event: StepEvent): TeamMember {
-      const assigned = runs.get(event.run_id)?.get(event.step_id)?.member ?? serverMember(event);
+      const cast = runs.get(event.run_id);
+      if (event.step_type === 'speech') return cast?.get(event.parent_step_id ?? '')?.member ?? leader;
+      const assigned = cast?.get(event.step_id)?.member ?? serverMember(event);
       if (assigned) return assigned;
       const station = stationFor(event);
       if (station) return ids.get(station.member) ?? leader;

@@ -82,6 +82,30 @@ class TodoProgress(BaseModel):
         return self
 
 
+class Speech(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    kind: Literal["say", "report", "answer", "thinking"]
+    text: Annotated[str, StringConstraints(min_length=1, max_length=1500)]
+    streaming: bool = False
+
+    @field_validator("text")
+    @classmethod
+    def clean_text(cls, text):
+        # Preserve Markdown whitespace, including spaces at continuation boundaries.
+        text = text.replace("\r\n", "\n").replace("\r", "\n")
+        text = re.sub(r"[\x00-\x08\x0b-\x1f\x7f-\x9f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]", "", text)
+        if not text:
+            raise ValueError("speech text is empty")
+        return text
+
+    @model_validator(mode="after")
+    def limit_thinking_text(self):
+        if self.kind == "thinking" and len(self.text) > 200:
+            raise ValueError("thinking text exceeds 200 characters")
+        return self
+
+
 class Event(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
@@ -97,7 +121,7 @@ class Event(BaseModel):
     seq: Annotated[int, Field(ge=0)] | None = None
     agent_id: Identifier
     step_type: Literal["turn", "thinking", "retrieval", "tool", "answer", "verify", "user_input",
-                       "handoff", "report"]
+                       "handoff", "report", "speech"]
     status: Literal["started", "running", "waiting", "succeeded", "failed", "cancelled"]
     tool_name: Identifier | None = None
     tool_call_id: Identifier | None = None
@@ -105,6 +129,7 @@ class Event(BaseModel):
     mcp_server: Identifier | None = None
     subagent_type: Identifier | None = None
     todo_progress: TodoProgress | None = None
+    speech: Speech | None = None
     artifact: Artifact | None = None
     stage: Annotated[int, Field(ge=1, le=8)] | None = None
     label: Label | None = None
@@ -126,6 +151,12 @@ class Event(BaseModel):
         if isinstance(value, str):
             return datetime.fromisoformat(value)
         raise ValueError("occurred_at must be an ISO 8601 timestamp")
+
+    @model_validator(mode="after")
+    def validate_speech_step(self):
+        if (self.step_type == "speech") != (self.speech is not None):
+            raise ValueError("speech payload belongs on a speech step and is required there")
+        return self
 
 
 def frame(kind, payload, cursor=None):
@@ -212,10 +243,14 @@ class EventStore:
         run["seq"] += 1
         record = event.model_dump(mode="json")
         record["seq"] = run["seq"]
-        if event.agent_id == "opencode" and event.step_type == "tool":
-            # Snapshots retain only the latest state. Preserve the start order for parallel casting.
+        if event.step_type == "speech" or (event.agent_id == "opencode" and event.step_type == "tool"):
+            # Snapshots retain only the latest state. Keep the order in which steps began.
             record["first_seq"] = previous.get("first_seq", run["seq"])
             record["first_index"] = previous.get("first_index", self.index + 1)
+        if event.speech is None:
+            del record["speech"]
+        else:
+            record["speech"] = event.speech.model_dump(exclude_unset=True)
         if event.artifact is not None:
             record["artifact"] = event.artifact.model_dump(mode="json", exclude_none=True)
         for key in ("mcp_server", "subagent_type", "todo_progress"):

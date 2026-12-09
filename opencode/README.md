@@ -23,7 +23,7 @@ scripts/run-opencode.sh check
 | 팀원의 모델 | `models`에 별칭과 `공급자/모델ID`를 연결한 뒤 `agents.<이름>.model`에 별칭을 적는다. |
 | 도구와 위임 | `tools`에 내장 조회 도구나 등록된 MCP의 전체 도구명을 적는다. `plant_catalog_*`는 해당 접두사의 도구를 허용한다. `delegates_to`에는 위임할 조사원의 이름을 적는다. |
 | 새 팀원 | `agents`에 이름, 역할, 모델 별칭, 도구 목록을 추가한다. 필요하면 저장소 기준 Markdown 경로를 `prompt`로 지정한다. |
-| 공급자와 인증 | `providers`의 `package`는 v2 공급자 패키지다. API 키와 인증 헤더에 `{env:변수명}` 또는 `{file:/절대/경로}`를 쓴다. 예제는 모델 키를 `OFFICE_LLM_API_KEY` 환경 변수에서 읽는다. 예제의 `OFFICE_CATALOG_MCP_URL`, `OFFICE_CLICKHOUSE_MCP_URL` 및 각 `*_READ_TOKEN`은 서버를 실행할 환경에 지정한다. |
+| 공급자와 인증 | `providers`의 `package`는 v2 공급자 패키지다. API 키와 인증 헤더에 `{env:변수명}` 또는 `{file:/절대/경로}`를 쓴다. 예제와 데모 팀은 OpenAI 호환 공급자 `llm` 하나를 쓰고, 주소·키·모델 ID를 저장소 `.env`의 `OFFICE_LLM_BASE_URL`, `OFFICE_LLM_API_KEY`, `OFFICE_LLM_MODEL`, `OFFICE_LLM_MODEL_FAST`에서 읽는다. 모델 ID 안의 `{env:...}`는 설정 생성 시 해석한다. 예제의 `OFFICE_CATALOG_MCP_URL`, `OFFICE_CLICKHOUSE_MCP_URL` 및 각 `*_READ_TOKEN`은 서버를 실행할 환경에 지정한다. |
 
 생성기는 모든 도구를 기본 거부하고 비밀 경로 읽기 거부 규칙을 마지막에 적용한다. 쓰기·실행·미등록 도구를 선언하려면 해당 팀원에 `"allow_write": true`가 필요하다. 질문 서버에서는 가드가 이 도구들의 실행을 계속 거부한다. MCP 서버에는 읽기 전용 권한을 부여한다.
 
@@ -47,7 +47,9 @@ opencode를 시작할 셸이나 서비스에 설정한다. 참 값은 대소문�
 | `AGENT_OFFICE_COLLECTOR_URL` | `http://127.0.0.1:8790` | opencode에서 도달할 수 있는 수집기 기준 주소. 플러그인이 끝에 `/events`를 붙인다. |
 | `AGENT_OFFICE_ENABLED` | `true` | `false`로 설정하고 재시작하면 송신을 끈다. |
 | `AGENT_OFFICE_TOOL_KIND_MAP` | `[]` | Open WebUI 필터와 같은 순서의 JSON 규칙 배열. 첫 일치 규칙을 사용한다. |
-| `AGENT_OFFICE_SHARE_LABELS` | `true` | `0`으로 끄면 에이전트가 쓴 설명·할 일 제목·파일 도구 제목을 생략한다. 팀 대화에는 도구별 기본 문구나 회사 표시명을 쓴다. |
+| `AGENT_OFFICE_SHARE_LABELS` | `true` | `0`으로 끄면 에이전트의 발언·설명·할 일 제목·파일 도구 제목을 생략한다. 팀 대화에는 도구별 기본 문구나 회사 표시명을 쓴다. |
+| `AGENT_OFFICE_SHARE_SPEECH` | `true` | 리더의 중간 발언·최종 답변과 조사원의 보고를 팀 대화에 공유한다. `0`이면 기존 작업 문구를 표시한다. `AGENT_OFFICE_SHARE_LABELS=0`이면 이 설정과 관계없이 발언 공유를 끈다. |
+| `AGENT_OFFICE_SHARE_THINKING` | `false` | 발언 공유가 켜져 있고 공급자가 명시적인 추론 요약을 제공할 때만 그 요약을 최대 200자까지 공유한다. |
 | `AGENT_OFFICE_SHARE_QUESTION` | `true` | 사용자 질문 원문(최대 280자)을 팀 대화에 그대로 표시한다. `0`으로 끄면 `AGENT_OFFICE_AGENT_LABEL` 표시명만 보낸다. |
 | `AGENT_OFFICE_AGENT_LABEL` | `사용자 질문 분석` | 질문 공유를 끈 경우 질문 원문 자리에 쓸 공개 표시명. 출처 식별자는 항상 `opencode`다. |
 
@@ -60,7 +62,12 @@ opencode를 시작할 셸이나 서비스에 설정한다. 참 값은 대소문�
 | 상위 인자 **키** 최대 6개, 결과 또는 오류 **텍스트 길이** | 전송 | 전송 |
 | 모델이 작성한 위임의 `description`과 `todowrite`의 앞 6개 항목 제목 | 허용한 제목만 전송 | 생략 |
 | 내장 `read`·`edit`·`write`·`glob`의 파일 표시명 | 성공한 호출에서만 `input.path`의 프로젝트 내부 경로를 상대 경로로 표시 | 생략 |
-| 사용자 질문·위임 프롬프트·조사원 보고 본문, 답변·추론, 파일 본문, 셸 명령, SQL, 검색 패턴, 도구 출력·오류 본문, 기타 도구가 반환한 제목 | 생략 | 생략 |
+| 사용자 질문 (최대 280자) | `SHARE_QUESTION`에 따라 전송 | 동일 |
+| 모델의 대화 본문 (리더 발언·답변, 조사원 보고) | 전송 | 생략 |
+| 공급자가 별도로 제공하는 추론 요약 | `SHARE_THINKING=1`일 때만 전송 | 생략 |
+| 위임 프롬프트, 추론 원문, 파일 본문, 셸 명령, SQL, 검색 패턴, 도구 출력·오류 본문, 기타 도구가 반환한 제목 | 직접 전송하지 않음 | 동일 |
+
+모델이 대화에서 인용한 질문, 문서 또는 도구 결과도 발언 본문의 일부로 모든 시청자에게 보인다. 플러그인은 제어 문자를 정리하고 Markdown과 줄바꿈을 보존한다. 중간 발언과 조사원 보고는 말줄임표를 포함해 1,500자까지 전송한다. 리더의 긴 최종 답변은 이벤트당 1,500자씩 나눠 보내 화면에서 이어 붙인다. 작성 중에는 같은 단계의 누적 본문을 약 1.5초 간격으로 갱신한다. 도구 없이 끝난 인사에는 질문과 리더의 실제 답변이 표시된다. 질문한 탭은 기존 `POST /ask` 응답으로도 최종 답변 전문을 받는다.
 
 에이전트가 쓴 제목은 제어 문자와 중복 공백을 정리하고 최대 80자로 줄인다. 플러그인은 명령·쿼리·자격 증명 형태를 걸러내고, 관찰한 질문이나 위임 프롬프트와 표시 문구가 일치하면 해당 제목을 생략한다. 에이전트가 새로 쓴 자연어 설명에는 프로젝트명이나 업무 정보가 들어갈 수 있다. `AGENT_OFFICE_SHARE_LABELS=0`은 이 설명과 상대 경로도 함께 숨긴다. 예전 opencode 옵션 `AGENT_OFFICE_INCLUDE_SQL_TEXT`와 `AGENT_OFFICE_INCLUDE_RESULT_PREVIEW`는 값을 지정해도 효과가 없다.
 
@@ -68,7 +75,7 @@ opencode를 시작할 셸이나 서비스에 설정한다. 참 값은 대소문�
 
 플러그인은 opencode에 등록된 MCP 서버 목록에서 호출 이름 앞부분과 일치하는 가장 긴 서버 이름을 찾는다. 예를 들어 `warehouse`와 `warehouse_eu.v2`가 함께 있으면 `warehouse_eu_v2_lookup`은 두 번째 서버로 표시한다. 서버 내부의 밑줄도 유지한다. 회사별 캐릭터·스테이션·동작은 매니페스트의 `mcp_servers`에서, 하위 에이전트 유형별 담당자는 `subagents`에서 설정한다. [매니페스트](../poc/web/public/manifest.json)
 
-각 하위 세션의 도구에는 자신을 생성한 `subagent`의 단계 ID가 붙는다. 하위 에이전트가 다시 위임하면 그 위임 단계에 연결한다. 병렬 호출도 같은 LOT 안에서 각각의 담당자에게 연결된다. 2.3에서는 위임이 즉시 반환된다. 담당자 배정은 시작 시 표시하고 조사원 보고는 부모 받은편지함에 실제 종료 알림이 도착할 때 표시한다. 진행 중인 위임이 있으면 부모의 실행 종료만으로 LOT를 닫지 않는다. 프로세스 강제 종료나 이벤트 유실 시 보고가 누락될 수 있다. 할 일 도구를 쓰려면 서버 설정에 `"experimental": {"todo": true}`를 넣는다. [2.3.0 릴리스](https://opencode.ai/changelog/v2.3.0)
+각 하위 세션의 도구에는 자신을 생성한 `subagent`의 단계 ID가 붙는다. 하위 에이전트가 다시 위임하면 그 위임 단계에 연결한다. 병렬 호출도 같은 LOT 안에서 각각의 담당자에게 연결된다. 2.3에서는 위임이 즉시 반환된다. 위임이 시작되면 담당자를 배정한다. 발언 공유가 켜져 있으면 조사원이 마지막 메시지를 마칠 때 그 본문을 보고로 표시한다. 위임 단계 자체는 부모 받은편지함에 종료 알림이 도착할 때 완료된다. 진행 중인 위임이 있으면 부모의 실행 종료만으로 LOT를 닫지 않는다. 프로세스 강제 종료나 이벤트 유실 시 보고가 누락될 수 있다. 할 일 도구를 쓰려면 서버 설정에 `"experimental": {"todo": true}`를 넣는다. [2.3.0 릴리스](https://opencode.ai/changelog/v2.3.0)
 
 아래 예제는 MCP 서버 `warehouse`의 `lookup` 호출을 데이터 카탈로그로 보낸다. 규칙은 대소문자를 무시하고 호출 이름 또는 구성된 MCP 별칭 `서버:도구`와 비교한다. 셸 글로브와 `re:` 정규식을 지원한다. 회사 전용 분류를 쓰면 공개 이름과 레이블을 보내고, 매니페스트에서 `tool_name_patterns`로 분기한다. [스테이션 추가 방법](../poc/docs/ADD_A_TOOL.md)
 
@@ -93,7 +100,7 @@ export AGENT_OFFICE_TOOL_KIND_MAP='[{"pattern":"warehouse:lookup","tool_kind":"c
 PoC 가상 환경과 웹 빌드를 준비한 뒤 저장소 루트에서 실행한다. 첫 명령은 [데모 팀](demo/team.demo.json)과 같은 생성기를 사용해 MCP 세 곳과 질문 서버를 기동한다.
 
 ```bash
-HIVE_KEY_FILE=/path/to/hive.key scripts/run-ask-demo.sh
+scripts/run-ask-demo.sh   # .env의 OFFICE_LLM_* 사용
 AGENT_OFFICE_ASK_DEMO=1 scripts/run-live.sh 8790
 ```
 

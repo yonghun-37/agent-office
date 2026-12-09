@@ -126,6 +126,50 @@ class CollectorTests(unittest.IsolatedAsyncioTestCase):
             with self.subTest(fields=fields), self.assertRaises(ValidationError):
                 event("b", **fields)
 
+    def test_speech_preserves_markdown_and_enforces_public_text_limits(self):
+        for kind, text in (("say", "💡" * 1500), ("answer", "답" * 1500),
+                           ("report", "  \n\t  "), ("thinking", "검" * 200)):
+            with self.subTest(kind=kind):
+                record = self.store.append(event(kind, step_id=kind, step_type="speech",
+                                                 speech={"kind": kind, "text": text}))
+                self.assertEqual(record["speech"], {"kind": kind, "text": text})
+        cleaned = event("clean", step_type="speech", speech={"kind": "say",
+                        "text": "  본문\x00\x7f\u0085\u202e\r\n  다음\t  "})
+        self.assertEqual(cleaned.speech.text, "  본문\n  다음\t  ")
+        self.assertNotIn("speech", self.store.append(event("legacy")))
+        for fields in ({"step_type": "speech"}, {"step_type": "tool", "speech": {"kind": "say", "text": "발언"}}):
+            with self.subTest(fields=fields), self.assertRaises(ValidationError):
+                event("unpaired", **fields)
+        for value in ({"kind": "say", "text": "💡" * 1501}, {"kind": "thinking", "text": "검" * 201},
+                      {"kind": "answer", "text": 123}, {"kind": "report", "text": ""},
+                      {"kind": "say", "text": "\x00"}, {"kind": "tool", "text": "output"},
+                      {"kind": "say", "text": "x", "streaming": 1}, {"kind": "say", "text": "x", "raw": 1}):
+            with self.subTest(kind=value["kind"]), self.assertRaises(ValidationError):
+                event("invalid", step_type="speech", speech=value)
+
+    async def test_speech_updates_one_step_and_replays_original_frames(self):
+        fields = dict(step_id="speech-a", parent_step_id="delegation", step_type="speech", agent_id="opencode")
+        draft = self.store.append(event("draft", **fields, status="running",
+                                        speech={"kind": "say", "text": "공개", "streaming": True}))
+        stream = self.store.stream(None)
+        self.assertEqual(data(await anext(stream))["runs"][0]["steps"], [draft])
+        cursor = self.store.cursor
+        done = self.store.append(event("done", **fields, status="succeeded",
+                                       speech={"kind": "say", "text": "공개 발언", "streaming": False}))
+        self.assertEqual(done["first_seq"], draft["seq"])
+        self.assertEqual(done["first_index"], 1)
+        self.assertEqual(done["parent_step_id"], "delegation")
+        self.assertEqual(data(await anext(stream))["event"]["speech"], done["speech"])
+        await stream.aclose()
+        reconnected = self.store.stream(cursor)
+        snapshot = data(await anext(reconnected))
+        self.assertEqual(snapshot["runs"][0]["steps"], [done])
+        self.assertEqual(snapshot["recent"], [draft, done])
+        replay = data(await anext(reconnected))
+        self.assertTrue(replay["replay"])
+        self.assertEqual(replay["event"], done)
+        await reconnected.aclose()
+
     def test_new_analyst_steps_can_omit_role_while_legacy_runs_remain_unmarked(self):
         self.assertIsNone(self.store.append(event("legacy"))["role"])
         finding = self.store.append(event(

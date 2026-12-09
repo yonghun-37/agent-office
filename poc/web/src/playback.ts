@@ -69,6 +69,18 @@ export class PlaybackDirector {
       (previous?.event.step_type !== 'turn' || event.status === 'started' || event.status === 'running');
     this.last = { event, arrived: now, streaming: !!streamedStep };
 
+    // Cumulative text already has a reading pace. Retire same-run scene cues in
+    // order so a synthetic hold never turns one utterance into a long backlog.
+    if (event.step_type === 'speech') {
+      this.queue = this.queue.filter(item => {
+        if (item.delta.event.run_id !== event.run_id) return true;
+        this.play(item.delta);
+        return false;
+      });
+      this.playedAt = now;
+      this.play(delta);
+      return;
+    }
     if (!previous || (!this.pending && !burst)) {
       this.playedAt = now;
       this.play(delta);

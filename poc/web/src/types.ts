@@ -1,7 +1,7 @@
 import type { Bounds, OfficeLayout, OfficeNavigation } from './office-layout';
 import type { PropSpec } from './props/catalog';
 export type StepType = 'turn' | 'thinking' | 'retrieval' | 'tool' | 'answer' | 'verify' |
-  'user_input' | 'handoff' | 'report';
+  'user_input' | 'handoff' | 'report' | 'speech';
 export type Status = 'started' | 'running' | 'waiting' | 'succeeded' | 'failed' | 'cancelled';
 export type Role = 'analyst' | 'engineer';
 export type Position = [number, number, number];
@@ -35,6 +35,7 @@ export interface StepEvent {
   mcp_server?: string;
   subagent_type?: string;
   todo_progress?: { total: number; completed: number; titles?: string[] };
+  speech?: { kind: 'say' | 'report' | 'answer' | 'thinking'; text: string; streaming?: boolean };
   artifact?: Artifact | null;
   stage?: number | null;
   label: string | null;

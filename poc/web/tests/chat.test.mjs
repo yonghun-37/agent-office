@@ -314,3 +314,54 @@ test('subagent reports count completed read operations even with labels disabled
     ocEvent(6, 'tool', 'succeeded', task)]);
   assert.match(rows.find(m => m.event.seq === 6 && m.kind === 'reply').text, /파일 읽기 2회/);
 });
+
+const speech = (seq, step_id, kind, text, streaming = false, parent_step_id = 'turn') =>
+  ocEvent(seq, 'speech', streaming ? 'running' : 'succeeded', { step_id, parent_step_id, speech: { kind, text, streaming } });
+
+test('a greeting renders only the question and one evolving leader reply', () => {
+  const start = [ocEvent(1, 'turn', 'started', { label: '안녕?' }), ocEvent(2, 'thinking', 'running', { stage: 1 })];
+  assert.deepEqual(ocMessages(start).map(m => m.text), ['안녕?']);
+  const partial = speech(3, 'speech-a', 'say', '반가', true);
+  const final = speech(4, 'speech-a', 'answer', '반가워요! **좋은 하루** 보내세요.');
+  const first = ocMessages([...start, partial]);
+  assert.deepEqual(first.map(m => m.text), ['안녕?', '반가']);
+  const all = [...start, partial, final, ocEvent(5, 'answer', 'succeeded'), ocEvent(6, 'turn', 'succeeded')];
+  const rows = ocMessages(all);
+  assert.deepEqual(rows.map(m => m.text), ['안녕?', final.speech.text]);
+  assert.equal(rows[1].id, first[1].id);
+  assert.equal(rows[1].memberId, 'leader');
+  assert.deepEqual(ocMessages([...start, speech(3, 'speech-t', 'thinking', '공개 검토 메모')]).map(m => m.text), ['안녕?', '공개 검토 메모']);
+});
+
+test('parallel child speech uses its assigned actor, reports replace completion templates, and typing follows the speaker', () => {
+  const task = { step_id: 'task-one', tool_name: 'subagent', subagent_type: 'explore', label: '기준 확인' };
+  const other = { ...task, step_id: 'task-two', subagent_type: 'general' };
+  const events = [ocOpen, ocEvent(2, 'tool', 'started', task), ocEvent(3, 'tool', 'started', other),
+    speech(4, 'speech-a', 'say', '기준을', true, 'task-one'), speech(5, 'speech-b', 'say', '수율 확인', true, 'task-two')];
+  const state = new OfficeState(manifest);
+  for (const e of events) state.apply(e);
+  const { messages: rows, typing } = conversation(events, state.team);
+  const actor = state.team.resolve(events[1]).id;
+  const actor2 = state.team.resolve(events[2]).id;
+  assert.notEqual(actor, actor2);
+  assert.equal(rows.find(m => m.text === '기준을')?.memberId, actor);
+  assert.equal(rows.find(m => m.text === '수율 확인')?.memberId, actor2);
+  assert.deepEqual(new Set(typing.map(m => m.memberId)), new Set([actor, actor2]));
+  const done = [...events, speech(6, 'speech-a', 'report', '기준은 92%입니다.', false, 'task-one'), ocEvent(7, 'tool', 'succeeded', task)];
+  for (const e of done.slice(events.length)) state.apply(e);
+  const finished = conversation(done, state.team);
+  const report = finished.messages.find(m => m.text === '기준은 92%입니다.');
+  assert.equal(report.replyTo, finished.messages.find(m => m.kind === 'assignment' && m.event.step_id === 'task-one').id);
+  assert.ok(!finished.messages.some(m => m.event.seq === 7));
+  assert.deepEqual(finished.typing.map(m => m.memberId), [actor2]);
+});
+
+test('long answers join ordered continuation frames exactly and reconnect keeps one message at its first position', () => {
+  const part = '가'.repeat(1500);
+  const events = [ocOpen, speech(2, 'speech-a', 'say', '가…', true), speech(3, 'speech-b', 'say', '다른 발화'),
+    speech(4, 'speech-a', 'answer', part), speech(5, 'speech-a-cont-2', 'answer', '  둘째\n'), speech(6, 'speech-a-cont-3', 'answer', '\n셋째')];
+  const history = new ChatHistory();
+  for (const e of events) history.add(e);
+  history.reset({ runs: [{ steps: [events[0], ...events.slice(2)] }], recent: events.slice(4) });
+  assert.deepEqual(ocMessages(history.events()).map(m => m.text), [ocOpen.label, part + '  둘째\n\n셋째', '다른 발화']);
+});

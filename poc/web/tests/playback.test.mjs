@@ -171,3 +171,27 @@ test('parallel cleanroom tool openings share the presentation window while their
   director.advance(25000);
   assert.equal(played.length, 3);
 });
+
+test('cumulative speech plays at wire speed without skipping preceding events', () => {
+  const { director, played } = setup();
+  const start = delta(1, 0, { step_type: 'turn', status: 'started' });
+  const thinking = delta(2, 1, { step_type: 'thinking', status: 'running' });
+  const first = delta(3, 4, { step_type: 'speech', status: 'running' });
+  const next = delta(4, 100, { step_type: 'speech', status: 'succeeded' });
+  for (const [i, entry] of [start, thinking, first, next].entries()) director.push(entry, i * 10);
+  assert.deepEqual(played, [start, thinking, first, next]);
+  assert.equal(director.pending, 0);
+});
+
+test('live speech stays current while a different LOT plays back buffered tool activity', () => {
+  const { director, played } = setup();
+  const job = delta(1, 0, { run_id: 'B', step_type: 'tool', status: 'started' });
+  const result = delta(2, 20, { run_id: 'B', step_type: 'tool', status: 'succeeded' });
+  const speech = delta(1, 35, { run_id: 'A', step_type: 'speech', status: 'running' });
+  director.push(job, 0);
+  director.push(result, 20);
+  director.push(speech, 35);
+  assert.deepEqual(played, [job, speech]);
+  director.advance(25000);
+  assert.deepEqual(played, [job, speech, result]);
+});
