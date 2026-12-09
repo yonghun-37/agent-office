@@ -20,8 +20,7 @@ opencode 터미널 세션도 같은 사무실에서 볼 수 있습니다. 프로
 | [`openwebui/`](openwebui/README.md) | Open WebUI 네이티브 이상감지 모델 설치와 실제 채팅 실행 |
 | [`poc/docs/INTEGRATION_GUIDE.md`](poc/docs/INTEGRATION_GUIDE.md) | 사내 에이전트 서버 SDK 연결 가이드 |
 | [`poc/THIRD_PARTY_ASSETS.md`](poc/THIRD_PARTY_ASSETS.md) | 자체 제작 캐릭터와 CC0 설비·가구의 출처 |
-| [`research/`](research/) | 사전 조사 결과(유사 프로젝트, Open WebUI 연동, 후공정 테마, glTF 에셋)와 작업 지시 프롬프트 |
-| [`screenshots/`](screenshots/) | 개선 전후 화면 |
+| [`screenshots/`](screenshots/) | 문서에 쓰이는 대표 화면 |
 
 ## 빠른 실행
 

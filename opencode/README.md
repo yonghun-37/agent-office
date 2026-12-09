@@ -4,7 +4,7 @@ opencode에서 질문 하나를 보내면 같은 Agent Office에 LOT 하나가 �
 
 ## 설치
 
-Linux에서 **OpenCode 2.3.2** (`@opencode/cli`)의 CLI와 질문 서버를 검증했다. 2.3.0과 2.3.1은 호환을 예상하며 별도로 실측하지 않았다. 터미널과 질문 서버가 서로 다른 호스트에 있으면 양쪽에서 `opencode --version`을 확인한다. [마이그레이션 가이드](https://opencode.ai/docs/migrate-v1/) · [2.3.2 검증 기록](../research/AH.result.md)
+Linux에서 **OpenCode 2.3.2** (`@opencode/cli`)의 CLI와 질문 서버를 검증했다. 2.3.0과 2.3.1은 호환을 예상하며 별도로 실측하지 않았다. 터미널과 질문 서버가 서로 다른 호스트에 있으면 양쪽에서 `opencode --version`을 확인한다. [마이그레이션 가이드](https://opencode.ai/docs/migrate-v1/)
 
 질문 서버에는 저장소에 설치한 CLI를 사용한다. 이미 준비한 실행 파일은 `AGENT_OFFICE_OPENCODE_BIN`으로 지정할 수 있다.
 
@@ -36,7 +36,7 @@ scripts/run-live.sh 8790
 
 수집기 `GET /team`에는 이름·역할·모델 별칭과 ID·도구·위임 대상이 담긴다. 웹에서 팀원을 선택하거나 가리키면 모델과 허용 도구를 볼 수 있다. [회사 운영 안내](../poc/docs/COMPANY_GUIDE.md#직접-질문)
 
-**V1 기존 사용자**는 1.19.6용 [타임라인 플러그인](v1/agent-office.ts)을 같은 자동 탐색 경로에 복사한다. V1 가드와 회귀 테스트도 `opencode/v1/`에 있다. 현재 수집기의 `/ask`, 배포용 에이전트와 데모는 V2 전용이다. 기존 V1 질문 서버를 유지하는 배포는 V1 수집기·설정과 함께 사용한다. [V1 실측](../research/AF.result.md)
+**V1 기존 사용자**는 1.19.6용 [타임라인 플러그인](v1/agent-office.ts)을 같은 자동 탐색 경로에 복사한다. V1 가드와 회귀 테스트도 `opencode/v1/`에 있다. 현재 수집기의 `/ask`, 배포용 에이전트와 데모는 V2 전용이다. 기존 V1 질문 서버를 유지하는 배포는 V1 수집기·설정과 함께 사용한다.
 
 ## 환경 변수
 
