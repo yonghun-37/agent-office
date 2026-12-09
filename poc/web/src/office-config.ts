@@ -1,4 +1,4 @@
-import type { ServerRule } from './types';
+import type { RosterAgent, ServerRule, TeamMember } from './types';
 
 type Motions = NonNullable<ServerRule['motions']>;
 
@@ -20,6 +20,7 @@ export interface ActivityRule {
 export interface AgentChoice {
   role: string;
   activities: string[];
+  name?: string;
 }
 
 export interface OfficeConfig {
@@ -35,6 +36,25 @@ export interface OfficeConfig {
 export function agentChoiceKey(name: string, primary: string | null | undefined, officeIds: ReadonlySet<string>) {
   if (name === primary) return 'leader';
   return officeIds.has(name) || name.startsWith('agent:') ? 'agent:' + name : name;
+}
+
+export function teamCardNames(cards: ReadonlyMap<string, RosterAgent>, members: readonly TeamMember[]) {
+  const names = new Map<string, string>();
+  for (const member of members) {
+    const agent = cards.get(member.id);
+    if (agent) names.set(agent.name, member.displayName ?? agent.name);
+  }
+  return names;
+}
+
+export function agentOptionLabels(options: { label: string; id: string }[]) {
+  const seen = new Set<string>();
+  const duplicates = new Set<string>();
+  for (const { label } of options) {
+    if (seen.has(label)) duplicates.add(label);
+    seen.add(label);
+  }
+  return options.map(({ label, id }) => duplicates.has(label) ? label + ' · ' + id : label);
 }
 
 export async function loadOfficeConfig(): Promise<OfficeConfig | undefined> {

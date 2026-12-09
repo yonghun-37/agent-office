@@ -1,9 +1,9 @@
-import { agentChoiceKey, type AgentChoice, type OfficeConfig } from './office-config.ts';
+import { agentChoiceKey, agentOptionLabels, type AgentChoice, type OfficeConfig } from './office-config.ts';
 import type { StepEvent, TeamMember, TeamRoster } from './types';
 
 const defaultAgents = ['leader', 'query', 'steward', 'research', 'structure'];
 
-function sameChoice(a: AgentChoice, b: AgentChoice) {
+function sameRoleAndActivities(a: AgentChoice, b: AgentChoice) {
   return a.role === b.role && a.activities.length === b.activities.length &&
     a.activities.every(id => b.activities.includes(id));
 }
@@ -11,7 +11,7 @@ function sameChoice(a: AgentChoice, b: AgentChoice) {
 export class PanelChoices {
   private officeIds: Set<string>;
   private observed = new Set<string>();
-  private pending = new Map<string, AgentChoice>();
+  private pending = new Map<string, { choice: AgentChoice; baseline: AgentChoice }>();
   private saved = new Map<string, AgentChoice>();
   private roster?: TeamRoster;
   private roleForAgent: (name: string) => string;
@@ -45,18 +45,24 @@ export class PanelChoices {
 
   refresh(config: OfficeConfig) {
     this.saved = new Map(Object.entries(config.choices));
-    for (const [name, choice] of this.pending) this.set(name, choice);
+    for (const [key, { choice, baseline }] of this.pending) {
+      const saved = this.baseline(key);
+      const { role, activities } = sameRoleAndActivities(choice, baseline) ? saved : choice;
+      const name = choice.name === baseline.name ? saved.name : choice.name;
+      this.set(key, { role, activities, ...(name === undefined ? {} : { name }) });
+    }
   }
 
   private baseline(name: string): AgentChoice {
     return this.saved.get(name) ?? { role: this.roleForAgent(name), activities: [] };
   }
 
-  get(name: string) { return this.pending.get(name) ?? this.baseline(name); }
+  get(name: string) { return this.pending.get(name)?.choice ?? this.baseline(name); }
 
   set(name: string, choice: AgentChoice) {
-    if (sameChoice(choice, this.baseline(name))) this.pending.delete(name);
-    else this.pending.set(name, choice);
+    const baseline = this.baseline(name);
+    if (choice.name === baseline.name && sameRoleAndActivities(choice, baseline)) this.pending.delete(name);
+    else this.pending.set(name, { choice, baseline });
   }
 
   owner(activity: string, except?: string) {
@@ -65,7 +71,11 @@ export class PanelChoices {
 
   get dirty() { return this.pending.size > 0; }
 
-  payload(): Record<string, AgentChoice> { return Object.fromEntries([...this.saved, ...this.pending]); }
+  payload(): Record<string, AgentChoice> {
+    const choices = new Map(this.saved);
+    for (const [name, { choice }] of this.pending) choices.set(name, choice);
+    return Object.fromEntries(choices);
+  }
 }
 
 function element<T extends HTMLElement>(id: string) {
@@ -89,6 +99,8 @@ export class OfficePanel {
   private dialog = element<HTMLDialogElement>('office-panel');
   private agent = element<HTMLSelectElement>('office-agent');
   private role = element<HTMLSelectElement>('office-role');
+  private nameField = element<HTMLInputElement>('office-name');
+  private resetName = element<HTMLButtonElement>('office-name-reset');
   private activities = element<HTMLFieldSetElement>('office-activities');
   private saveButton = element<HTMLButtonElement>('office-save');
   private status = element('office-status');
@@ -116,9 +128,16 @@ export class OfficePanel {
     open.addEventListener('click', () => this.dialog.showModal());
     element('office-close').addEventListener('click', () => this.dialog.close());
     this.dialog.addEventListener('close', () => open.focus());
-    this.agent.addEventListener('change', () => this.renderChoice());
+    this.agent.addEventListener('change', () => this.renderChoice(true));
     this.role.addEventListener('change', () => this.edit());
     this.activities.addEventListener('change', () => this.edit());
+    this.nameField.addEventListener('input', () => {
+      this.editName(this.nameField.value.replace(/^\p{Z}+|\p{Z}+$/gu, '') || undefined);
+    });
+    this.resetName.addEventListener('click', () => {
+      this.nameField.value = this.nameField.placeholder;
+      this.editName(undefined);
+    });
     element('office-form').addEventListener('submit', event => {
       event.preventDefault();
       void this.save();
@@ -126,7 +145,7 @@ export class OfficePanel {
     this.renderAgents();
     this.renderActivities();
     this.renderReferences();
-    this.renderChoice();
+    this.renderChoice(true);
     this.showStatus();
   }
 
@@ -137,17 +156,21 @@ export class OfficePanel {
   refresh(config: OfficeConfig) {
     const previous = this.config;
     const wasDirty = this.choices.dirty;
+    const selected = this.agent.value;
+    const previousName = this.choices.get(selected).name;
     this.config = config;
     this.choices.refresh(config);
     this.renderAgents();
     if (JSON.stringify(config.catalog) !== JSON.stringify(previous.catalog)) this.renderActivities();
     if (JSON.stringify([config.mapping, config.unmapped, config.catalog]) !==
         JSON.stringify([previous.mapping, previous.unmapped, previous.catalog])) this.renderReferences();
-    this.renderChoice();
+    this.renderChoice(selected !== this.agent.value || previousName !== this.choices.get(this.agent.value).name);
     if (config.editable !== previous.editable || wasDirty !== this.choices.dirty) this.showStatus();
   }
 
   private agentLabel(name: string) {
+    const displayName = this.choices.get(name).name;
+    if (displayName) return displayName;
     if (name === 'leader' && this.roster?.default_agent) return '리더 · ' + this.roster.default_agent;
     const label = this.members.get(name)?.label;
     return label ? label + ' · ' + name : name.replace(/^agent:/, '');
@@ -155,9 +178,15 @@ export class OfficePanel {
 
   private renderAgents() {
     const names = this.choices.names;
-    if (names.length === this.agent.options.length && names.every((name, i) => this.agent.options[i].value === name)) return;
+    const labels = agentOptionLabels(names.map(id => ({ id, label: this.agentLabel(id) })));
+    if (names.length === this.agent.options.length && names.every((name, i) => this.agent.options[i].value === name)) {
+      for (const [i, option] of Array.from(this.agent.options).entries()) {
+        if (option.text !== labels[i]) option.text = labels[i];
+      }
+      return;
+    }
     const selected = this.agent.value;
-    this.agent.replaceChildren(...names.map(name => new Option(this.agentLabel(name), name)));
+    this.agent.replaceChildren(...names.map((name, i) => new Option(labels[i], name)));
     this.agent.value = names.includes(selected) ? selected : 'leader';
   }
 
@@ -201,14 +230,23 @@ export class OfficePanel {
     }
   }
 
-  private renderChoice() {
+  private renderChoice(updateName = false) {
     const choice = this.choices.get(this.agent.value);
     this.role.value = choice.role;
     const member = this.members.get(choice.role);
+    const defaultName = member?.label ?? this.agent.value.replace(/^agent:/, '');
+    if (updateName || (!choice.name && this.nameField.value === this.nameField.placeholder)) {
+      this.nameField.value = choice.name ?? defaultName;
+    }
+    this.nameField.placeholder = defaultName;
+    const invalidName = /\p{Cc}/u.test(this.nameField.value) || Array.from(choice.name ?? '').length > 40;
+    this.nameField.setCustomValidity(invalidName ? '표시 이름을 제어 문자 없이 40자 이내로 입력하세요.' : '');
     const badge = element('office-role-badge');
     badge.textContent = member?.badge ?? '';
     badge.style.setProperty('--member', member?.color ?? 'transparent');
-    this.role.disabled = this.activities.disabled = !this.config.editable || this.saving;
+    const locked = !this.config.editable || this.saving;
+    this.nameField.readOnly = this.role.disabled = this.activities.disabled = locked;
+    this.resetName.disabled = locked || (!choice.name && this.nameField.value === defaultName);
     for (const box of this.activities.querySelectorAll('input')) {
       box.checked = choice.activities.includes(box.value);
       const owner = this.choices.owner(box.value, this.agent.value);
@@ -221,9 +259,17 @@ export class OfficePanel {
 
   private edit() {
     this.choices.set(this.agent.value, {
+      ...this.choices.get(this.agent.value),
       role: this.role.value,
       activities: Array.from(this.activities.querySelectorAll<HTMLInputElement>('input:checked'), box => box.value),
     });
+    this.renderChoice();
+    this.showStatus();
+  }
+
+  private editName(name: string | undefined) {
+    this.choices.set(this.agent.value, { ...this.choices.get(this.agent.value), name });
+    this.renderAgents();
     this.renderChoice();
     this.showStatus();
   }
@@ -250,6 +296,7 @@ export class OfficePanel {
       }
       const saved: OfficeConfig = await response.json();
       this.refresh(saved);
+      this.renderChoice(true);
       this.showStatus('팀 구성을 저장했습니다.');
       this.onSaved(saved);
     } catch {

@@ -2,9 +2,28 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { OfficeState } from '../src/state.ts';
+import { agentOptionLabels, teamCardNames } from '../src/office-config.ts';
 import { AssignmentQueue, memberRouter } from '../src/team.ts';
 
 const manifest = JSON.parse(readFileSync(new URL('../public/manifest.json', import.meta.url)));
+
+test('team card labels resolve names by roster ID and allow duplicate display names', () => {
+  const roster = { default_agent: 'office-analyst', agents: [
+    { name: 'office-analyst', delegates_to: ['office-researcher', 'general'] },
+    { name: 'office-researcher' }, { name: 'general' },
+  ] };
+  const config = { catalog: [], mapping: [], choices: {
+    leader: { role: 'leader', activities: [], name: '지민' },
+    'office-researcher': { role: 'senior', activities: [], name: '지민' },
+    general: { role: 'senior', activities: [] },
+  } };
+  const { cards, members } = memberRouter(manifest, roster, config);
+  const names = teamCardNames(cards, members);
+  assert.deepEqual([...names], [['office-analyst', '지민'], ['office-researcher', '지민'], ['general', 'general']]);
+  assert.deepEqual(agentOptionLabels([...names].map(([id, label]) => ({ id, label }))),
+    ['지민 · office-analyst', '지민 · office-researcher', 'general']);
+  assert.equal(members.find(member => member.id === 'senior').label, '선임 분석가');
+});
 const event = (seq, step_id, tool_kind, status = 'started', fields = {}) => ({
   schema_version: 1, event_id: String(seq), session_id: 's', run_id: 'r', agent_id: 'agent',
   role: 'analyst', seq, step_id, step_type: 'tool', status, tool_kind,

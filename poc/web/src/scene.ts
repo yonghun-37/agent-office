@@ -69,7 +69,7 @@ function article(className: string) {
 
 function text(root: HTMLElement, tag: string, value: string) {
   const node = document.createElement(tag);
-  node.textContent = value.replace(/\s+·\s+/g, ', ');
+  node.textContent = tag === 'small' ? value : value.replace(/\s+·\s+/g, ', ');
   root.append(node);
 }
 
@@ -286,7 +286,7 @@ export class Cleanroom {
     const button = this.teamCard.memberButton(member);
     if (button) this.labels.attachButton(label, button);
     label.feet = asset.object.position;
-    label.shortText = member.badge;
+    label.shortText = member.displayName ?? member.badge;
     label.color = member.color;
     const feedback = article('member-feedback');
     feedback.style.setProperty('--member', member.color);

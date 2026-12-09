@@ -1,4 +1,5 @@
 import { element, node } from './chat-view';
+import { agentOptionLabels, teamCardNames } from './office-config';
 import type { RosterAgent, TeamMember, TeamRoster } from './types';
 
 export async function loadRoster(): Promise<TeamRoster | undefined> {
@@ -15,6 +16,7 @@ export class TeamCard {
   private card = element('agent-card');
   private select = element<HTMLSelectElement>('agent-select');
   private origin?: HTMLElement;
+  private names = new Map<string, string>();
 
   constructor(private cards: Map<string, RosterAgent>, members: TeamMember[]) {
     this.update(cards, members);
@@ -23,7 +25,7 @@ export class TeamCard {
       this.show(this.select.value);
     });
     const close = () => {
-      this.origin?.focus({ preventScroll: true });
+      (this.origin?.isConnected ? this.origin : this.select).focus({ preventScroll: true });
       this.show('');
     };
     element('agent-close').addEventListener('click', close);
@@ -33,17 +35,20 @@ export class TeamCard {
   }
 
   update(cards: Map<string, RosterAgent>, members: TeamMember[]) {
+    const selected = this.card.hidden ? '' : this.select.value;
     this.cards = cards;
-    this.card.hidden = true;
-    this.select.replaceChildren(new Option('팀원 정보', ''));
-    for (const member of members) {
+    this.names = teamCardNames(cards, members);
+    const options = members.flatMap(member => {
       const agent = cards.get(member.id);
-      if (agent) {
-        const title = member.label === agent.name ? agent.name : member.label + ' · ' + agent.name;
-        this.select.add(new Option(title, member.id));
-      }
-    }
+      if (!agent) return [];
+      const label = member.displayName ?? (member.label === agent.name ? agent.name : member.label + ' · ' + agent.name);
+      return [{ label, id: agent.name, memberId: member.id }];
+    });
+    const labels = agentOptionLabels(options);
+    this.select.replaceChildren(new Option('팀원 정보', ''));
+    options.forEach((option, i) => this.select.add(new Option(labels[i], option.memberId)));
     this.select.hidden = !cards.size;
+    this.show(cards.has(selected) ? selected : '');
   }
 
   memberButton(member: TeamMember) {
@@ -51,7 +56,7 @@ export class TeamCard {
     if (!agent) return;
     const button = node('button', undefined, 'agent-hit');
     button.type = 'button';
-    button.setAttribute('aria-label', agent.name + ' 팀원 정보');
+    button.setAttribute('aria-label', (member.displayName ?? agent.name) + ' 팀원 정보');
     button.setAttribute('aria-controls', this.card.id);
     button.append(node('span'));
     const preview = () => { this.origin = button; this.show(member.id); };
@@ -66,12 +71,12 @@ export class TeamCard {
     this.select.value = id;
     this.card.hidden = !agent;
     if (!agent) return;
-    element('agent-name').textContent = agent.name;
+    element('agent-name').textContent = this.names.get(agent.name) ?? agent.name;
     element('agent-role').textContent = agent.role === 'leader' ? '리더' : '서브에이전트';
     element('agent-alias').textContent = agent.model_alias;
     element('agent-model').textContent = agent.model_id;
     element('agent-tools').replaceChildren(...(agent.tools.length ? agent.tools : ['없음']).map(tool => node('li', tool)));
-    element('agent-delegates').textContent = agent.delegates_to.join(', ');
+    element('agent-delegates').textContent = agent.delegates_to.map(name => this.names.get(name) ?? name).join(', ');
     element('agent-delegation').hidden = !agent.delegates_to.length;
   }
 }

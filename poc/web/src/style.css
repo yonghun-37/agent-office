@@ -103,7 +103,7 @@ summary::-webkit-details-marker { display: none; }
   color: var(--ink); background: #fffefaef; box-shadow: 0 2px 5px #243f431c; line-height: 1.3;
 }
 .floor-card small, .floor-card strong { display: block; }
-.floor-card small { color: #425557; font-size: 11px; font-weight: 500; }
+.floor-card small { color: #425557; font-size: 11px; font-weight: 500; overflow-wrap: anywhere; }
 .floor-card strong { font-weight: 600; font-size: 13px; overflow-wrap: anywhere; }
 .floor-card p { font-size: 12px; color: #39494b; margin-top: 2px; overflow-wrap: anywhere; }
 .floor-card[data-tone="error"] { border-left-color: var(--alarm); background: #fff6f1; }
@@ -193,7 +193,7 @@ summary::-webkit-details-marker { display: none; }
 .message-content { display: flex; flex-direction: column; align-items: start; min-width: 0; max-width: calc(100% - 37px); }
 .message-meta { display: flex; align-items: center; min-width: 0; max-width: 100%; gap: 6px; margin-bottom: 3px; }
 .speaker-follow { border: 0; padding: 0; background: transparent; color: inherit; }
-.message-meta strong, .speaker-follow { font-size: 12px; font-weight: 600; white-space: nowrap; }
+.message-meta strong, .speaker-follow { min-width: 0; font-size: 12px; font-weight: 600; overflow-wrap: anywhere; text-align: start; }
 .message-meta time { font-size: 10px; color: #51616a; white-space: nowrap; }
 #messages:not(.multiple-runs) :is(.run-tag, .thread-link) { display: none; }
 .message[data-kind=question], .message[data-kind=context] { border-top: 1px solid #ccd7da; padding-top: 10px; }
@@ -247,7 +247,7 @@ button.bubble:hover, .message.selected .bubble { border-color: #5e7d91; }
 .error-text { color: #93332a; }
 .no-evidence { color: var(--secondary); font-size: 12px; padding: 3px 8px 8px; }
 #new-messages { position: absolute; bottom: 10px; left: 50%; transform: translateX(-50%); white-space: nowrap; padding: 7px 12px; background: #274e57; color: white; border: 1px solid #274e57; border-radius: 22px; font-size: 12px; box-shadow: 0 2px 6px #1e414b30; }
-#chat-status { display: flex; align-items: center; gap: 8px; min-height: 34px; padding: 7px 17px; border-top: 1px solid #d8e1e2; color: #485d63; font-size: 12px; }
+#chat-status { display: flex; align-items: center; gap: 8px; min-height: 34px; padding: 7px 17px; border-top: 1px solid #d8e1e2; color: #485d63; font-size: 12px; overflow-wrap: anywhere; }
 .status-mark { width: 6px; height: 6px; border-radius: 50%; background: #899a9f; }
 .typing .status-mark { width: 4px; height: 4px; background: #376f61; box-shadow: -5px 0 #6a988e, 5px 0 #9ebbb4; margin-inline: 5px; animation: typing 1.3s ease-in-out infinite alternate; }
 @keyframes typing { to { opacity: .5; } }
@@ -383,7 +383,7 @@ button.bubble:hover, .message.selected .bubble { border-color: #5e7d91; }
 }
 #agent-card header { display: flex; align-items: start; justify-content: space-between; gap: 8px; }
 #agent-role { color: #345e60; font-size: 12px; font-weight: 600; }
-#agent-name { font-size: 18px; line-height: 1.35; }
+#agent-name { font-size: 18px; line-height: 1.35; overflow-wrap: anywhere; }
 #agent-close { width: 32px; height: 32px; flex: none; background: none; border: 0; border-radius: 4px; font-size: 21px; }
 #agent-close:hover { background: #e6ecea; }
 #agent-card dl > div { border-top: 1px solid var(--rule); margin-top: 10px; padding-top: 8px; }
@@ -420,10 +420,13 @@ button.bubble:hover, .message.selected .bubble { border-color: #5e7d91; }
 #office-form { padding: 14px 20px 16px; }
 .office-fields { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 10px; }
 .office-fields label, #office-activities legend { font-size: 13px; font-weight: 600; color: var(--secondary); }
-.office-fields select {
+.office-fields :is(select, input) {
   display: block; width: 100%; min-height: 44px; margin-top: 4px; padding: 6px;
   color: var(--ink); border: 1px solid #aabcb9; border-radius: 4px; background: white; font: inherit; font-size: 15px;
 }
+.office-name-field { display: grid; grid-column: 1 / -1; grid-template-columns: minmax(0, 1fr) auto; align-items: end; column-gap: 8px; }
+.office-name-field label { grid-column: 1 / -1; }
+#office-name-reset { min-height: 44px; padding-inline: 10px; font-size: 13px; }
 #office-role-badge {
   display: inline-block; padding: 0 5px; border-radius: 3px; margin-left: 2px; font-size: 11px;
   background: color-mix(in srgb, var(--member) 17%, white); color: color-mix(in srgb, var(--member) 40%, var(--ink));

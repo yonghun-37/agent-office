@@ -238,7 +238,7 @@ export class ChatView {
       wrap.append(evidenceRow(msg.event, false));
     }
     if (member) {
-      const badge = node('span', member.label.slice(0, 1), 'member-badge');
+      const badge = node('span', Array.from(member.label)[0], 'member-badge');
       badge.setAttribute('aria-hidden', 'true');
       row.append(badge);
     }

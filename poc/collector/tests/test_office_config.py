@@ -81,6 +81,36 @@ class OfficeConfigTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn(response.status_code, (400, 422))
         self.assertEqual(before, self.choices.read_bytes())
 
+    async def test_display_names_trim_allow_duplicates_and_reset_to_legacy_choices(self):
+        legacy = {"role": "junior", "activities": []}
+        self.choices.parent.mkdir()
+        self.choices.write_text(json.dumps({"choices": {"office-researcher": legacy}}))
+        self.assertEqual((await self.client.get("/office/config")).json()["choices"], {"office-researcher": legacy})
+
+        name = "🔎" * 40
+        choices = {"office-researcher": dict(legacy, name=f"  {name}  "), "reviewer": dict(legacy, name=name)}
+        response = await self.client.put("/office/config", json={"choices": choices})
+        self.assertEqual(response.status_code, 200)
+        expected = {agent: dict(legacy, name=name) for agent in choices}
+        self.assertEqual(response.json()["choices"], expected)
+        self.assertEqual((await self.client.get("/office/config")).json()["choices"], expected)
+        self.assertEqual(json.loads(self.choices.read_text())["choices"], expected)
+
+        choices = {"office-researcher": dict(legacy, name="  "), "reviewer": legacy}
+        response = await self.client.put("/office/config", json={"choices": choices})
+        self.assertEqual(response.json()["choices"], {agent: legacy for agent in choices})
+
+    async def test_invalid_display_names_preserve_the_last_save(self):
+        choice = {"role": "junior", "activities": [], "name": "리서처"}
+        payload = {"choices": {"office-researcher": choice}}
+        self.assertEqual((await self.client.put("/office/config", json=payload)).status_code, 200)
+        before = self.choices.read_bytes()
+        for name in ("가" * 41, "가\x00나", "가\x7f나", "가\x85나", "\t가", 20):
+            with self.subTest(name=name):
+                response = await self.client.put("/office/config", json={"choices": {"office-researcher": dict(choice, name=name)}})
+                self.assertEqual(response.status_code, 422)
+                self.assertEqual(self.choices.read_bytes(), before)
+
     async def test_readonly_and_streamed_body_limit(self):
         async def large():
             for _ in range(5):

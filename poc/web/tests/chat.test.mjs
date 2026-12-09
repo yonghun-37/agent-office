@@ -14,6 +14,34 @@ const event = (seq, step_type, status, extra = {}) => ({
 const messages = events => conversation(events, team).messages;
 const open = event(1, 'turn', 'started', { label: '어제 어떤 이상이 있었나요?' });
 
+test('display names follow the actual opencode speaker and the configured activity owner', () => {
+  const roster = { default_agent: 'office-analyst', agents: [{name: 'office-analyst'}, {name: 'office-researcher'}] };
+  const config = {
+    choices: {
+      leader: { role: 'leader', activities: [], name: '민지' },
+      'office-researcher': { role: 'junior', activities: [], name: '지민' },
+      research: { role: 'research', activities: ['library'], name: '문서팀' },
+    },
+    catalog: [{ id: 'library', station: 'library', label: '문서 검토', motions: {} }],
+    mapping: [{ match: 'docs:search', activity: 'library' }],
+  };
+  const delegation = event(2, 'tool', 'started', { agent_id: 'opencode', step_id: 'delegate', tool_name: 'subagent', subagent_type: 'office-researcher' });
+  const work = event(3, 'tool', 'started', { agent_id: 'opencode', step_id: 'lookup', parent_step_id: 'delegate', mcp_server: 'docs', tool_name: 'search' });
+  const speech = event(4, 'speech', 'running', { agent_id: 'opencode', parent_step_id: 'delegate', speech: { kind: 'say', text: '원본 문서입니다.', streaming: true } });
+  const answer = event(5, 'speech', 'succeeded', { agent_id: 'opencode', step_id: 'answer', parent_step_id: 'turn', speech: { kind: 'answer', text: '확인했습니다.' } });
+  const renamed = memberRouter(manifest, roster, config);
+  renamed.indexRuns([[delegation, work, speech, answer]]);
+  const model = conversation([{ ...open, agent_id: 'opencode' }, delegation, work, speech, answer], renamed);
+  assert.deepEqual(model.messages.filter(row => row.speechKind).map(row => [row.memberId, row.speaker, row.text]), [
+    ['junior', '지민', '원본 문서입니다.'], ['leader', '민지', '확인했습니다.'],
+  ]);
+  assert.ok(model.messages.some(row => row.memberId === 'research' && row.speaker === '문서팀'));
+  assert.ok(model.messages.some(row => row.text.startsWith('문서팀님,')));
+  assert.ok(model.typing.some(row => row.memberId === 'junior' && row.speaker === '지민'));
+  assert.equal(renamed.cards.get('junior').name, 'office-researcher');
+  assert.equal(memberRouter(manifest, roster).memberById('junior').label, '탐색 담당자');
+});
+
 test('stable assignment/acknowledgment/reply relationships and concrete reports for every specialty', () => {
   for (const [kind, member] of Object.entries({ glossary: 'steward', catalog: 'steward', sql: 'query', rag: 'research', structure: 'structure' })) {
     const start = event(2, 'tool', 'started', { tool_kind: kind, label: '조사 요청' });

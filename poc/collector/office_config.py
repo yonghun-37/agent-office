@@ -1,4 +1,4 @@
-"""Office display settings. Only role and activity choices are writable by the UI."""
+"""Office display settings. The UI writes names, roles, and activity choices."""
 
 import json
 import os
@@ -7,14 +7,16 @@ import tempfile
 from fnmatch import fnmatchcase
 from pathlib import Path
 from typing import Annotated, Literal
+from unicodedata import category
 
 from fastapi import HTTPException, Request
-from pydantic import BaseModel, ConfigDict, StringConstraints, ValidationError
+from pydantic import BaseModel, ConfigDict, StringConstraints, ValidationError, field_validator
 
 ROOT = Path(__file__).resolve().parents[2]
 DATA = ROOT / ".agent-office"
 EXAMPLE = ROOT / "opencode/activity-map.example.json"
 MAX_BODY = 64 * 1024
+DISPLAY_NAME_ERROR = "표시 이름은 제어 문자 없이 40자 이내의 문자열로 입력하세요."
 ACTIVITY_LABELS = {
     "glossary": "용어 확인", "catalog": "자료 조사", "library": "문서 검토",
     "structure": "구조 분석", "terminal": "데이터 조회", "validation": "검증",
@@ -48,6 +50,17 @@ class AdminMap(StrictModel):
 class Choice(StrictModel):
     role: Text
     activities: list[Text]
+    name: str | None = None
+
+    @field_validator("name")
+    @classmethod
+    def display_name(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        name = value.strip()
+        if len(name) > 40 or any(category(char) == "Cc" for char in value):
+            raise ValueError(DISPLAY_NAME_ERROR)
+        return name or None
 
 
 class Choices(StrictModel):
@@ -191,7 +204,9 @@ async def read_update(request: Request):
         data.extend(chunk)
     try:
         return Choices.model_validate_json(data)
-    except ValidationError:
+    except ValidationError as exc:
+        if any(error["loc"][-1:] == ("name",) for error in exc.errors(include_input=False)):
+            raise HTTPException(422, DISPLAY_NAME_ERROR) from None
         raise HTTPException(422, "에이전트별 역할과 활동 목록을 JSON 형식으로 보내세요.") from None
 
 
@@ -209,18 +224,18 @@ def config(ring, update=None):
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from None
         try:
-            write_file(path, (update.model_dump_json(indent=2) + "\n").encode("utf-8"))
+            write_file(path, (update.model_dump_json(indent=2, exclude_none=True) + "\n").encode("utf-8"))
         except OSError:
             raise HTTPException(503, "오피스 설정 저장 경로와 쓰기 권한을 확인하세요.") from None
-        choices = update.model_dump()["choices"]
+        choices = update.model_dump(exclude_none=True)["choices"]
     else:
         try:
             saved = Choices.model_validate_json(path.read_bytes())
             validate_choices(saved, roles, ids)
-            choices = saved.model_dump()["choices"]
+            choices = saved.model_dump(exclude_none=True)["choices"]
         except FileNotFoundError:
             pass
         except (OSError, ValueError):
-            raise HTTPException(503, "저장된 오피스 설정의 경로, 역할과 활동을 확인하세요.") from None
+            raise HTTPException(503, "저장된 오피스 설정의 경로, 이름, 역할과 활동을 확인하세요.") from None
     return {"catalog": catalog, "mapping": mapping, "choices": choices, "editable": editable(),
             "unmapped": unmatched_tools(ring, mapping)}

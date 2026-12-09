@@ -49,3 +49,32 @@ test('specialists and agents with matching names remain separately selectable', 
   assert.ok(model.names.includes('agent:structure'));
   assert.equal(model.get('query').role,'query');
 });
+
+test('renaming and resetting an agent participate in the save and refresh flow', () => {
+  const original = choice('research', 'library');
+  const renamed = { ...original, name: '지민' };
+  const model = new PanelChoices(config({ research: original }), roster, roleForAgent);
+  model.set('research', renamed);
+  assert.equal(model.dirty, true);
+  assert.deepEqual(model.payload(), { research: renamed });
+  model.refresh(config({ research: renamed }));
+  assert.equal(model.dirty, false);
+  model.set('research', original);
+  assert.equal(model.dirty, true);
+  assert.deepEqual(model.payload(), { research: original });
+});
+
+test('refresh preserves changes to the other settings while a name or role is being edited', () => {
+  const original = { ...choice('research', 'library'), name: '지민' };
+  const remoteRole = { ...choice('senior', 'library'), name: '지민' };
+  const remoteRename = { ...choice('senior', 'library'), name: '민지' };
+  const model = new PanelChoices(config({ research: original }), roster, roleForAgent);
+  model.set('research', choice('research', 'library'));
+  model.refresh(config({ research: remoteRole }));
+  assert.deepEqual(model.payload().research, choice('senior', 'library'));
+
+  model.refresh(config({ research: choice('senior', 'library') }));
+  model.set('research', choice('junior', 'library'));
+  model.refresh(config({ research: remoteRename }));
+  assert.deepEqual(model.payload().research, { ...choice('junior', 'library'), name: '민지' });
+});

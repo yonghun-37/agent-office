@@ -117,6 +117,7 @@ export interface TeamMember {
   lounge?: string;
   id: string;
   label: string;
+  displayName?: string;
   color: string;
   badge: string;
   desk: Position;

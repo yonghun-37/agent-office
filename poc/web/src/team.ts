@@ -144,6 +144,10 @@ export function memberRouter(manifest: TeamConfig, roster?: TeamRoster, config?:
       const { label, badge, color, character, suit, recolor } = role;
       Object.assign(member, { label, badge, color, character, suit, recolor });
     }
+    if (choice.name) {
+      member.displayName = choice.name;
+      member.label = choice.name;
+    }
     for (const activity of choice.activities) owners.set(activity, member);
   }
   const catalog = new Map(config?.catalog.map(activity => [activity.id, activity]));
