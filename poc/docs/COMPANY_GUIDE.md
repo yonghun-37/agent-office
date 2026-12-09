@@ -488,7 +488,7 @@ opencode 실행 환경의 `AGENT_OFFICE_COLLECTOR_URL`에 회사 수집기 주�
 
 `manifest.json`의 `mcp_servers`에는 서버 이름 패턴, 담당자, 스테이션, 작업·성공·오류 동작을 지정한다. 기본 여섯 규칙은 회사에서 바꿀 수 있는 예시다. 예를 들어 `plant_clickhouse`는 쿼리 엔지니어, `plant_catalog`는 데이터 스튜어드가 맡는다. `subagents`에서 에이전트 유형에 맞는 기본 담당자를 지정하고 `spare_members`에서 예비 인력의 이름과 자리를 편집한다. 회사 MCP 배역을 바꾼 후 화면을 새로 고친다. [매니페스트](../web/public/manifest.json)
 
-기본 설정은 도구 이름과 분류, 인자 키, 결과 길이, 허용된 작업 설명·제목과 할 일 진행률을 전송한다. 작업 제목에는 업무명이나 파일명이 들어갈 수 있다. 회사 정책상 제목 공유를 끄려면 opencode 실행 환경에 `AGENT_OFFICE_SHARE_LABELS=0`을 설정하고 재시작한다. [항목별 전송 범위](../../opencode/README.md) · [실제 MCP·위임 검증](../../research/AD.result.md)
+기본 설정은 도구 이름과 분류, 인자 키, 결과 길이, 허용된 작업 설명·제목과 할 일 진행률을 전송한다. 작업 제목에는 업무명이나 파일명이 들어갈 수 있다. 사용자 질문 원문도 팀 대화에 표시한다(최대 280자). 질문을 숨기려면 `AGENT_OFFICE_SHARE_QUESTION=0`을 설정한다. 회사 정책상 제목 공유를 끄려면 opencode 실행 환경에 `AGENT_OFFICE_SHARE_LABELS=0`을 설정하고 재시작한다. [항목별 전송 범위](../../opencode/README.md) · [실제 MCP·위임 검증](../../research/AD.result.md)
 
 <a id="직접-질문"></a>
 

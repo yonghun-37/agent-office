@@ -48,7 +48,8 @@ opencode를 시작할 셸이나 서비스에 설정한다. 참 값은 대소문�
 | `AGENT_OFFICE_ENABLED` | `true` | `false`로 설정하고 재시작하면 송신을 끈다. |
 | `AGENT_OFFICE_TOOL_KIND_MAP` | `[]` | Open WebUI 필터와 같은 순서의 JSON 규칙 배열. 첫 일치 규칙을 사용한다. |
 | `AGENT_OFFICE_SHARE_LABELS` | `true` | `0`으로 끄면 에이전트가 쓴 설명·할 일 제목·파일 도구 제목을 생략한다. 팀 대화에는 도구별 기본 문구나 회사 표시명을 쓴다. |
-| `AGENT_OFFICE_AGENT_LABEL` | `사용자 질문 분석` | 질문 원문 자리에 쓸 공개 표시명. 출처 식별자는 항상 `opencode`다. |
+| `AGENT_OFFICE_SHARE_QUESTION` | `true` | 사용자 질문 원문(최대 280자)을 팀 대화에 그대로 표시한다. `0`으로 끄면 `AGENT_OFFICE_AGENT_LABEL` 표시명만 보낸다. |
+| `AGENT_OFFICE_AGENT_LABEL` | `사용자 질문 분석` | 질문 공유를 끈 경우 질문 원문 자리에 쓸 공개 표시명. 출처 식별자는 항상 `opencode`다. |
 
 ### 수집기에 전송되는 정보
 

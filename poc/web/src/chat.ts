@@ -366,7 +366,7 @@ function conversationTurn(events: StepEvent[], team: Team, tables: readonly stri
     steps.set(event.step_id, step);
     if (event.step_type === 'turn') {
       closed = terminal(event);
-      if (event === open) messages.push(message(event, 'question', questioner, event.label!));
+      if (event === open) messages.push(message(event, 'question', questioner, (event.agent_id === 'opencode' && event.summary) || event.label!));
     }
     if (event.status === 'succeeded' && event.artifact?.kind === 'verdict' && ['answer', 'turn'].includes(event.step_type)) {
       if (!verdictSeen) {

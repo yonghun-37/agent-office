@@ -13,6 +13,8 @@ const output = { content: [{ type: 'text', text: secret }] };
 async function fixture(t, env = {}) {
   const config = Object.fromEntries(Object.entries(process.env).filter(([k]) => k.startsWith('AGENT_OFFICE_')));
   for (const k of Object.keys(config)) delete process.env[k];
+  // Most cases check that private text never leaves; question sharing has its own test.
+  env = { AGENT_OFFICE_SHARE_QUESTION: '0', ...env };
   Object.assign(process.env, env);
   t.after(() => {
     for (const k of Object.keys(env)) delete process.env[k];
@@ -125,6 +127,14 @@ test('Code Mode nested MCP calls and durable direct calls keep their names and e
   assert.equal(starts[0].label, '조회');
   assert.equal(tools(f).length, 6);
   assert.doesNotMatch(JSON.stringify(f.events), /private fixture/);
+});
+
+test('the question is shared in plain text when AGENT_OFFICE_SHARE_QUESTION is on', async t => {
+  const f = await fixture(t, { AGENT_OFFICE_SHARE_QUESTION: '1' });
+  await f.prompt();
+  const start = f.events.find(e => e.step_type === 'turn' && e.status === 'started');
+  assert.equal(start.label, secret);
+  assert.equal(start.summary, undefined);
 });
 
 test('tool denial, interruption and privacy switch', async t => {

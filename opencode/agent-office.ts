@@ -164,6 +164,8 @@ async function setup(ctx: Plugin.Context) {
   const rules = parseRules(env.AGENT_OFFICE_TOOL_KIND_MAP)
   const share = env.AGENT_OFFICE_SHARE_LABELS === undefined || flag(env.AGENT_OFFICE_SHARE_LABELS)
   const turnLabel = displayText(env.AGENT_OFFICE_AGENT_LABEL ?? '', 80) || '사용자 질문 분석'
+  // The question itself is shown in the team chat unless the deployment opts out.
+  const shareQuestion = env.AGENT_OFFICE_SHARE_QUESTION === undefined || flag(env.AGENT_OFFICE_SHARE_QUESTION)
   let servers: { id: string; prefix: string }[] = []
   const lots = new Set<Lot>()
   const active = new Map<string, Lot>()
@@ -213,7 +215,9 @@ async function setup(ctx: Plugin.Context) {
     remember(lot, text)
     inbox.set(id, lot)
     if (!active.has(session)) active.set(session, lot)
-    emit(lot, 'turn', 'started', turnLabel, { stage: 1 })
+    const question = shareQuestion ? displayText(text, 280) : ''
+    emit(lot, 'turn', 'started', Array.from(question).slice(0, 160).join('') || turnLabel,
+      { stage: 1, summary: Array.from(question).length > 160 ? question : undefined })
     emit(lot, 'thinking', 'running', '질문 해석', { stage: 1 })
   }
   function start(session: string, key: string, id: string, name: string, args: unknown) {
