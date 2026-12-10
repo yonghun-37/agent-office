@@ -232,6 +232,10 @@ async function start() {
     applyConfig, reportConfigError, () => history.events(), () => room?.currentManifest ?? manifest,
   );
   const castingSignature = (config: OfficeConfig) => JSON.stringify([config.catalog, config.mapping, config.choices, config.roster, config.tool_descriptions]);
+  // An appearance-only edit must preserve live routes, held props and animation time.
+  const teamSignature = (config: OfficeConfig) => castingSignature({...config, choices:
+    Object.fromEntries(Object.entries(config.choices).map(([id, {avatar, ...choice}]) => [id, choice]))});
+  let teamKey = initialOffice ? teamSignature(initialOffice) : '';
   let signature = initialOffice ? castingSignature(initialOffice) : '';
   function applyConfig(config: OfficeConfig) {
     const next = castingSignature(config);
@@ -239,8 +243,12 @@ async function start() {
       signature = next;
       state.configure(roster, config);
       teamCard.update(state.team.cards, state.team.members);
-      room?.replaceTeam(state.team);
-      render(undefined, true);
+      const nextTeamKey = teamSignature(config);
+      if (nextTeamKey !== teamKey || !room?.updateAvatars(state.team)) {
+        room?.replaceTeam(state.team);
+        render(undefined, true);
+      }
+      teamKey = nextTeamKey;
     }
     element('office-config-error').hidden = true;
     panel.refresh(config);

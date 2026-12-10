@@ -50,7 +50,14 @@ export class PanelChoices {
       const saved = this.baseline(key);
       const { role, activities } = sameRoleAndActivities(choice, baseline) ? saved : choice;
       const name = choice.name === baseline.name ? saved.name : choice.name;
-      this.set(key, { role, activities, ...(name === undefined ? {} : { name }) });
+      const merged: AgentChoice = {...saved, role, activities, name};
+      for (const field of ['suit', 'recolor', 'avatar'] as const) {
+        if (JSON.stringify(choice[field]) === JSON.stringify(baseline[field])) continue;
+        if (choice[field] === undefined) delete merged[field];
+        else Object.assign(merged, {[field]: choice[field]});
+      }
+      if (name === undefined) delete merged.name;
+      this.set(key, merged);
     }
   }
 
@@ -62,7 +69,10 @@ export class PanelChoices {
 
   set(name: string, choice: AgentChoice) {
     const baseline = this.baseline(name);
-    if (choice.name === baseline.name && sameRoleAndActivities(choice, baseline)) this.pending.delete(name);
+    const sameLook = choice.suit === baseline.suit &&
+      JSON.stringify(choice.avatar) === JSON.stringify(baseline.avatar) &&
+      JSON.stringify(choice.recolor) === JSON.stringify(baseline.recolor);
+    if (sameLook && choice.name === baseline.name && sameRoleAndActivities(choice, baseline)) this.pending.delete(name);
     else this.pending.set(name, { choice, baseline });
   }
 
@@ -100,6 +110,7 @@ export class OfficePanel {
   private dialog = element<HTMLDialogElement>('office-panel');
   private agent = element<HTMLSelectElement>('office-agent');
   private role = element<HTMLSelectElement>('office-role');
+  private customize = element<HTMLButtonElement>('office-customize');
   private nameField = element<HTMLInputElement>('office-name');
   private resetName = element<HTMLButtonElement>('office-name-reset');
   private activities = element<HTMLFieldSetElement>('office-activities');
@@ -133,7 +144,30 @@ export class OfficePanel {
     element('office-close').addEventListener('click', () => this.dialog.close());
     this.dialog.addEventListener('close', () => open.focus());
     this.agent.addEventListener('change', () => this.renderChoice(true));
-    this.role.addEventListener('change', () => this.edit());
+    this.role.addEventListener('change', () => {
+      const {avatar, suit, recolor, ...choice} = this.choices.get(this.agent.value);
+      this.choices.set(this.agent.value, {...choice, role: this.role.value});
+      this.edit();
+    });
+    this.customize.addEventListener('click', async () => {
+      const name = this.agent.value;
+      const choice = this.choices.get(name);
+      const role = this.roles.get(choice.role);
+      try {
+        const {editAvatar} = await import('./studio/avatar-editor');
+        await editAvatar({
+          name: this.agentLabel(name), role: role?.character ?? choice.role,
+          roles: [...this.roles.values()], recolor: {accent: role?.color, ...role?.recolor, ...choice.recolor},
+          saved: choice.avatar, actionLabel: '외형 적용',
+          onApply: avatar => {
+            if (!this.config.editable) throw new Error('읽기 전용입니다.');
+            this.choices.set(name, {...this.choices.get(name), avatar});
+            this.renderChoice();
+            this.showStatus();
+          },
+        });
+      } catch { this.showStatus('외형 편집기를 열 수 없습니다. 다시 시도하세요.'); }
+    });
     this.activities.addEventListener('change', () => this.edit());
     this.nameField.addEventListener('input', () => {
       this.editName(this.nameField.value.replace(/^\p{Z}+|\p{Z}+$/gu, '') || undefined);
@@ -249,6 +283,7 @@ export class OfficePanel {
     badge.textContent = member?.badge ?? '';
     badge.style.setProperty('--member', member?.color ?? 'transparent');
     const locked = !this.config.editable || this.saving;
+    this.customize.disabled = locked;
     this.nameField.readOnly = this.role.disabled = this.activities.disabled = locked;
     this.resetName.disabled = locked || (!choice.name && this.nameField.value === defaultName);
     for (const box of this.activities.querySelectorAll('input')) {
@@ -333,7 +368,7 @@ export function mountTeamPanel(createLegacy: (config: OfficeConfig) => OfficePan
       const saved = await loadOfficeConfig();
       if (saved) onSaved(saved);
     } catch (error) { onError(error); }
-  }, world)).catch(() => false).then(installed => {
+  }, world, () => current)).catch(() => false).then(installed => {
     useLegacy = !installed;
     if (useLegacy && current) refresh(current);
   });

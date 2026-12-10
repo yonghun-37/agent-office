@@ -1,0 +1,719 @@
+{
+  "parts": {
+    "body": [
+      "slim",
+      "regular",
+      "broad"
+    ],
+    "eyes": [
+      "bright",
+      "narrow",
+      "wide",
+      "soft",
+      "round"
+    ],
+    "brows": [
+      "arched",
+      "low",
+      "raised",
+      "gentle",
+      "straight"
+    ],
+    "mouth": [
+      "smile",
+      "calm",
+      "grin"
+    ],
+    "hair": [
+      "bob",
+      "side-part",
+      "pixie",
+      "combed",
+      "ponytail",
+      "swept",
+      "buzz",
+      "low-ties",
+      "fringe",
+      "grey-bun",
+      "undercut",
+      "short",
+      "cropped",
+      "blunt-bob",
+      "curly",
+      "bun",
+      "pigtails",
+      "long-straight",
+      "crew-cut",
+      "silver-part",
+      "braids",
+      "bald"
+    ],
+    "top": [
+      "blazer",
+      "overshirt",
+      "shirt",
+      "cardigan",
+      "knit",
+      "v-neck",
+      "vest",
+      "work-shirt",
+      "zip-hoodie",
+      "button-cardigan",
+      "mockneck",
+      "jacket",
+      "rolled-shirt",
+      "esd-smock",
+      "hoodie",
+      "scarf-blazer",
+      "crewneck",
+      "lab-coat",
+      "coveralls",
+      "suit-jacket"
+    ],
+    "bottom": [
+      "slacks",
+      "straight",
+      "wide",
+      "tapered"
+    ],
+    "shoes": [
+      "loafers",
+      "sneakers",
+      "boots"
+    ],
+    "accessories": [
+      "square-glasses",
+      "round-glasses",
+      "safety-glasses",
+      "tablet-holster",
+      "headset",
+      "headphones",
+      "clean-cap",
+      "backpack",
+      "tool-belt",
+      "cap",
+      "beanie",
+      "lanyard"
+    ]
+  },
+  "presets": {
+    "leader": {
+      "body": "regular",
+      "eyes": "bright",
+      "brows": "arched",
+      "mouth": "smile",
+      "hair": "bob",
+      "top": "blazer",
+      "bottom": "slacks",
+      "shoes": "loafers",
+      "accessories": [
+        "lanyard"
+      ],
+      "colors": {
+        "skin": "#EDB99B",
+        "hair": "#302A2D",
+        "top": "#29394E",
+        "topAccent": "#2E6FD0",
+        "bottom": "#BCAF98",
+        "shoes": "#403C3B",
+        "accessory": "#2E6FD0"
+      }
+    },
+    "steward": {
+      "body": "regular",
+      "eyes": "narrow",
+      "brows": "low",
+      "mouth": "smile",
+      "hair": "side-part",
+      "top": "overshirt",
+      "bottom": "straight",
+      "shoes": "loafers",
+      "accessories": [
+        "square-glasses",
+        "lanyard"
+      ],
+      "colors": {
+        "skin": "#D6A482",
+        "hair": "#797975",
+        "top": "#879584",
+        "topAccent": "#368367",
+        "bottom": "#45494B",
+        "shoes": "#54483E",
+        "accessory": "#68675E"
+      }
+    },
+    "query": {
+      "body": "regular",
+      "eyes": "wide",
+      "brows": "raised",
+      "mouth": "smile",
+      "hair": "pixie",
+      "top": "shirt",
+      "bottom": "wide",
+      "shoes": "sneakers",
+      "accessories": [
+        "lanyard"
+      ],
+      "colors": {
+        "skin": "#EDB599",
+        "hair": "#262831",
+        "top": "#8396AC",
+        "topAccent": "#477E9D",
+        "bottom": "#343F53",
+        "shoes": "#F2F0E7",
+        "accessory": "#477E9D"
+      }
+    },
+    "research": {
+      "body": "regular",
+      "eyes": "soft",
+      "brows": "gentle",
+      "mouth": "smile",
+      "hair": "combed",
+      "top": "cardigan",
+      "bottom": "straight",
+      "shoes": "loafers",
+      "accessories": [
+        "round-glasses",
+        "lanyard"
+      ],
+      "colors": {
+        "skin": "#E5B196",
+        "hair": "#3B2E2D",
+        "top": "#917961",
+        "topAccent": "#A66F58",
+        "bottom": "#818189",
+        "shoes": "#403B3D",
+        "accessory": "#534949"
+      }
+    },
+    "structure": {
+      "body": "regular",
+      "eyes": "round",
+      "brows": "straight",
+      "mouth": "smile",
+      "hair": "ponytail",
+      "top": "knit",
+      "bottom": "wide",
+      "shoes": "loafers",
+      "accessories": [
+        "lanyard"
+      ],
+      "colors": {
+        "skin": "#E7AE91",
+        "hair": "#403335",
+        "top": "#B7A4C7",
+        "topAccent": "#816BAB",
+        "bottom": "#72765D",
+        "shoes": "#E8E3D7",
+        "accessory": "#816BAB"
+      }
+    },
+    "spc": {
+      "body": "regular",
+      "eyes": "soft",
+      "brows": "gentle",
+      "mouth": "smile",
+      "hair": "swept",
+      "top": "v-neck",
+      "bottom": "straight",
+      "shoes": "loafers",
+      "accessories": [
+        "round-glasses",
+        "lanyard"
+      ],
+      "colors": {
+        "skin": "#CE9B79",
+        "hair": "#372A29",
+        "top": "#537D79",
+        "topAccent": "#E4A95B",
+        "bottom": "#53565F",
+        "shoes": "#564D45",
+        "accessory": "#534949"
+      }
+    },
+    "equipment": {
+      "body": "regular",
+      "eyes": "narrow",
+      "brows": "low",
+      "mouth": "smile",
+      "hair": "buzz",
+      "top": "vest",
+      "bottom": "straight",
+      "shoes": "loafers",
+      "accessories": [
+        "square-glasses",
+        "lanyard"
+      ],
+      "colors": {
+        "skin": "#CB987C",
+        "hair": "#392E2B",
+        "top": "#817863",
+        "topAccent": "#CC7049",
+        "bottom": "#414B50",
+        "shoes": "#534541",
+        "accessory": "#68675E"
+      }
+    },
+    "qa": {
+      "body": "regular",
+      "eyes": "round",
+      "brows": "straight",
+      "mouth": "smile",
+      "hair": "low-ties",
+      "top": "work-shirt",
+      "bottom": "straight",
+      "shoes": "loafers",
+      "accessories": [
+        "tablet-holster",
+        "lanyard"
+      ],
+      "colors": {
+        "skin": "#F0BEA4",
+        "hair": "#473235",
+        "top": "#A9C6D9",
+        "topAccent": "#4C88AC",
+        "bottom": "#626B78",
+        "shoes": "#ECE6DA",
+        "accessory": "#485865"
+      }
+    },
+    "junior": {
+      "body": "regular",
+      "eyes": "wide",
+      "brows": "raised",
+      "mouth": "smile",
+      "hair": "fringe",
+      "top": "zip-hoodie",
+      "bottom": "straight",
+      "shoes": "loafers",
+      "accessories": [
+        "lanyard"
+      ],
+      "colors": {
+        "skin": "#E2B097",
+        "hair": "#4B3833",
+        "top": "#82978E",
+        "topAccent": "#D99260",
+        "bottom": "#687587",
+        "shoes": "#EDE8DD",
+        "accessory": "#D99260"
+      }
+    },
+    "senior": {
+      "body": "regular",
+      "eyes": "soft",
+      "brows": "gentle",
+      "mouth": "smile",
+      "hair": "grey-bun",
+      "top": "button-cardigan",
+      "bottom": "straight",
+      "shoes": "loafers",
+      "accessories": [
+        "round-glasses",
+        "lanyard"
+      ],
+      "colors": {
+        "skin": "#DFB299",
+        "hair": "#817A78",
+        "top": "#AA8179",
+        "topAccent": "#765880",
+        "bottom": "#5B5963",
+        "shoes": "#514341",
+        "accessory": "#534949"
+      }
+    },
+    "infra": {
+      "body": "regular",
+      "eyes": "wide",
+      "brows": "raised",
+      "mouth": "smile",
+      "hair": "undercut",
+      "top": "mockneck",
+      "bottom": "straight",
+      "shoes": "loafers",
+      "accessories": [
+        "headset",
+        "lanyard"
+      ],
+      "colors": {
+        "skin": "#D7A381",
+        "hair": "#292831",
+        "top": "#3D4857",
+        "topAccent": "#6CB5A8",
+        "bottom": "#58655F",
+        "shoes": "#474448",
+        "accessory": "#596671"
+      }
+    },
+    "generic": {
+      "body": "regular",
+      "eyes": "round",
+      "brows": "straight",
+      "mouth": "smile",
+      "hair": "short",
+      "top": "jacket",
+      "bottom": "straight",
+      "shoes": "loafers",
+      "accessories": [
+        "lanyard"
+      ],
+      "colors": {
+        "skin": "#E4B294",
+        "hair": "#403534",
+        "top": "#8D999E",
+        "topAccent": "#AD7557",
+        "bottom": "#4B5462",
+        "shoes": "#645C59",
+        "accessory": "#AD7557"
+      }
+    },
+    "process": {
+      "body": "broad",
+      "eyes": "wide",
+      "brows": "raised",
+      "mouth": "smile",
+      "hair": "cropped",
+      "top": "rolled-shirt",
+      "bottom": "wide",
+      "shoes": "sneakers",
+      "accessories": [
+        "safety-glasses",
+        "lanyard"
+      ],
+      "colors": {
+        "skin": "#AF7656",
+        "hair": "#332C29",
+        "top": "#BC754E",
+        "topAccent": "#CC803F",
+        "bottom": "#455866",
+        "shoes": "#60514A",
+        "accessory": "#527C81"
+      }
+    },
+    "packaging": {
+      "body": "regular",
+      "eyes": "round",
+      "brows": "straight",
+      "mouth": "smile",
+      "hair": "blunt-bob",
+      "top": "esd-smock",
+      "bottom": "straight",
+      "shoes": "loafers",
+      "accessories": [
+        "clean-cap",
+        "lanyard"
+      ],
+      "colors": {
+        "skin": "#EAC4AA",
+        "hair": "#352C37",
+        "top": "#82B6AF",
+        "topAccent": "#438C89",
+        "bottom": "#596D79",
+        "shoes": "#CEE0D9",
+        "accessory": "#D6E9E0"
+      }
+    },
+    "data-scientist": {
+      "body": "broad",
+      "eyes": "wide",
+      "brows": "raised",
+      "mouth": "smile",
+      "hair": "curly",
+      "top": "hoodie",
+      "bottom": "straight",
+      "shoes": "loafers",
+      "accessories": [
+        "headphones"
+      ],
+      "colors": {
+        "skin": "#845840",
+        "hair": "#342A2C",
+        "top": "#9A758D",
+        "topAccent": "#BF849E",
+        "bottom": "#424B60",
+        "shoes": "#D6C9BB",
+        "accessory": "#CEAA78"
+      }
+    },
+    "manager": {
+      "body": "regular",
+      "eyes": "bright",
+      "brows": "arched",
+      "mouth": "smile",
+      "hair": "bun",
+      "top": "scarf-blazer",
+      "bottom": "straight",
+      "shoes": "loafers",
+      "accessories": [
+        "lanyard"
+      ],
+      "colors": {
+        "skin": "#C28A6B",
+        "hair": "#4C3D3D",
+        "top": "#693F53",
+        "topAccent": "#AF904E",
+        "bottom": "#B9A992",
+        "shoes": "#51434A",
+        "accessory": "#AF904E"
+      }
+    },
+    "intern": {
+      "body": "slim",
+      "eyes": "wide",
+      "brows": "raised",
+      "mouth": "smile",
+      "hair": "pigtails",
+      "top": "crewneck",
+      "bottom": "straight",
+      "shoes": "loafers",
+      "accessories": [
+        "backpack",
+        "lanyard"
+      ],
+      "colors": {
+        "skin": "#EDC29F",
+        "hair": "#724533",
+        "top": "#E0AF66",
+        "topAccent": "#D68A56",
+        "bottom": "#687F91",
+        "shoes": "#EEE4CE",
+        "accessory": "#A95D47"
+      }
+    },
+    "reliability": {
+      "body": "slim",
+      "eyes": "soft",
+      "brows": "gentle",
+      "mouth": "smile",
+      "hair": "long-straight",
+      "top": "lab-coat",
+      "bottom": "straight",
+      "shoes": "loafers",
+      "accessories": [
+        "round-glasses",
+        "lanyard"
+      ],
+      "colors": {
+        "skin": "#AF846A",
+        "hair": "#342F37",
+        "top": "#E0E3DD",
+        "topAccent": "#4F88A5",
+        "bottom": "#50737C",
+        "shoes": "#65706D",
+        "accessory": "#534949"
+      }
+    },
+    "maintenance": {
+      "body": "broad",
+      "eyes": "bright",
+      "brows": "arched",
+      "mouth": "smile",
+      "hair": "crew-cut",
+      "top": "coveralls",
+      "bottom": "straight",
+      "shoes": "boots",
+      "accessories": [
+        "tool-belt",
+        "cap",
+        "lanyard"
+      ],
+      "colors": {
+        "skin": "#C99B74",
+        "hair": "#4B4540",
+        "top": "#61745D",
+        "topAccent": "#C5944C",
+        "bottom": "#61745D",
+        "shoes": "#5A5147",
+        "accessory": "#645247"
+      }
+    },
+    "customer-quality": {
+      "body": "regular",
+      "eyes": "narrow",
+      "brows": "low",
+      "mouth": "smile",
+      "hair": "silver-part",
+      "top": "suit-jacket",
+      "bottom": "straight",
+      "shoes": "loafers",
+      "accessories": [
+        "square-glasses"
+      ],
+      "colors": {
+        "skin": "#DCB29B",
+        "hair": "#898079",
+        "top": "#3E4D65",
+        "topAccent": "#9D596D",
+        "bottom": "#454F61",
+        "shoes": "#473D40",
+        "accessory": "#68675E"
+      }
+    }
+  },
+  "thumbnails": {
+    "columns": 9,
+    "rows": 9,
+    "order": [
+      "body/slim",
+      "body/regular",
+      "body/broad",
+      "eyes/bright",
+      "eyes/narrow",
+      "eyes/wide",
+      "eyes/soft",
+      "eyes/round",
+      "brows/arched",
+      "brows/low",
+      "brows/raised",
+      "brows/gentle",
+      "brows/straight",
+      "mouth/smile",
+      "mouth/calm",
+      "mouth/grin",
+      "hair/bob",
+      "hair/side-part",
+      "hair/pixie",
+      "hair/combed",
+      "hair/ponytail",
+      "hair/swept",
+      "hair/buzz",
+      "hair/low-ties",
+      "hair/fringe",
+      "hair/grey-bun",
+      "hair/undercut",
+      "hair/short",
+      "hair/cropped",
+      "hair/blunt-bob",
+      "hair/curly",
+      "hair/bun",
+      "hair/pigtails",
+      "hair/long-straight",
+      "hair/crew-cut",
+      "hair/silver-part",
+      "hair/braids",
+      "hair/bald",
+      "top/blazer",
+      "top/overshirt",
+      "top/shirt",
+      "top/cardigan",
+      "top/knit",
+      "top/v-neck",
+      "top/vest",
+      "top/work-shirt",
+      "top/zip-hoodie",
+      "top/button-cardigan",
+      "top/mockneck",
+      "top/jacket",
+      "top/rolled-shirt",
+      "top/esd-smock",
+      "top/hoodie",
+      "top/scarf-blazer",
+      "top/crewneck",
+      "top/lab-coat",
+      "top/coveralls",
+      "top/suit-jacket",
+      "bottom/slacks",
+      "bottom/straight",
+      "bottom/wide",
+      "bottom/tapered",
+      "shoes/loafers",
+      "shoes/sneakers",
+      "shoes/boots",
+      "accessories/square-glasses",
+      "accessories/round-glasses",
+      "accessories/safety-glasses",
+      "accessories/tablet-holster",
+      "accessories/headset",
+      "accessories/headphones",
+      "accessories/clean-cap",
+      "accessories/backpack",
+      "accessories/tool-belt",
+      "accessories/cap",
+      "accessories/beanie",
+      "accessories/lanyard"
+    ]
+  },
+  "suits": {
+    "blazer": {
+      "overlay": "blazer",
+      "shell": "#E6ECEA"
+    },
+    "overshirt": {
+      "overlay": "overshirt",
+      "shell": "#E6ECEA"
+    },
+    "shirt": {
+      "overlay": "shirt",
+      "shell": "#E6ECEA"
+    },
+    "cardigan": {
+      "overlay": "cardigan",
+      "shell": "#E6ECEA"
+    },
+    "knit": {
+      "overlay": "knit",
+      "shell": "#E6ECEA"
+    },
+    "v-neck": {
+      "overlay": "v-neck",
+      "shell": "#E6ECEA"
+    },
+    "vest": {
+      "overlay": "vest",
+      "shell": "#E6ECEA"
+    },
+    "work-shirt": {
+      "overlay": "work-shirt",
+      "shell": "#E6ECEA"
+    },
+    "zip-hoodie": {
+      "overlay": "zip-hoodie",
+      "shell": "#E6ECEA"
+    },
+    "button-cardigan": {
+      "overlay": "button-cardigan",
+      "shell": "#E6ECEA"
+    },
+    "mockneck": {
+      "overlay": "mockneck",
+      "shell": "#E6ECEA"
+    },
+    "jacket": {
+      "overlay": "jacket",
+      "shell": "#E6ECEA"
+    },
+    "rolled-shirt": {
+      "overlay": "rolled-shirt",
+      "shell": "#E7DED0"
+    },
+    "esd-smock": {
+      "overlay": "esd-smock",
+      "shell": "#D2E3DD"
+    },
+    "hoodie": {
+      "overlay": "hoodie",
+      "shell": "#DFD7E5"
+    },
+    "scarf-blazer": {
+      "overlay": "scarf-blazer",
+      "shell": "#E4DCDB"
+    },
+    "crewneck": {
+      "overlay": "crewneck",
+      "shell": "#EDE2CC"
+    },
+    "lab-coat": {
+      "overlay": "lab-coat",
+      "shell": "#DFE9E8"
+    },
+    "coveralls": {
+      "overlay": "coveralls",
+      "shell": "#D6DFCD"
+    },
+    "suit-jacket": {
+      "overlay": "suit-jacket",
+      "shell": "#D8E0E8"
+    }
+  }
+}

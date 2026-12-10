@@ -43,6 +43,7 @@ type Surface = { activityOnly?: boolean; group: THREE.Group; label: MapLabel; na
 type PropAnimation = (task: Assignment | undefined, dt: number, reduced: boolean) => void;
 type Actor = {
   member: TeamMember;
+  renderedLook?: TeamMember['avatar'];
   deck: THREE.Vector3;
   asset: TeamCharacter;
   stride: Stride;
@@ -387,6 +388,22 @@ export class Cleanroom {
         return;
     }
     configureProp(model, spec.params);
+  }
+
+  updateAvatars(team: ReturnType<typeof memberRouter>) {
+    // Dropping a custom look may restore an independently authored legacy suit.
+    const changes = [...this.actors.values()].flatMap(actor => {
+      const member = team.memberById(actor.member.id);
+      return member && JSON.stringify(member.avatar) !== JSON.stringify(actor.member.avatar) ? [{actor, member}] : [];
+    });
+    if (changes.some(({actor, member}) => !member.avatar && !actor.asset.usesPresetByDefault)) return false;
+    this.team = team;
+    for (const {actor, member} of changes) {
+      actor.member = member;
+      const update = member.avatar ? actor.asset.setAvatar(member.avatar) : actor.asset.resetAvatar(member);
+      void update.catch(error => console.warn('캐릭터 파츠 로드 실패', member.id, error));
+    }
+    return true;
   }
 
   replaceTeam(team: ReturnType<typeof memberRouter>) {
@@ -775,6 +792,12 @@ export class Cleanroom {
       actor.asset.headPosition(actor.label.anchor);
       actor.overlay.element.dataset.clip = actor.asset.object.userData.clip ?? '';
       actor.overlay.element.dataset.suit = String(actor.asset.object.userData.suit ?? false);
+      const look = actor.asset.appearance;
+      if (look && look !== actor.renderedLook) {
+        actor.overlay.element.dataset.avatarHair = look.hair;
+        actor.overlay.element.dataset.avatarTopColor = look.colors.top;
+        actor.renderedLook = look;
+      }
       if (invited && (!reviewing || !arrived)) gathered = false;
       if (relax && arrived) loungers.push(id);
       if (atFab ? visit.passage.phase === 'data' : atOfficeStation && arrived) workingMembers++;

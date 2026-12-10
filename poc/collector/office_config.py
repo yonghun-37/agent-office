@@ -5,12 +5,13 @@ import os
 import re
 import tempfile
 from fnmatch import fnmatchcase
+from functools import lru_cache
 from pathlib import Path
 from typing import Annotated, Literal
 from unicodedata import category
 
 from fastapi import HTTPException, Request
-from pydantic import BaseModel, ConfigDict, StringConstraints, ValidationError, field_validator
+from pydantic import AliasChoices, BaseModel, ConfigDict, Field, StringConstraints, TypeAdapter, ValidationError, field_validator, model_validator
 
 ROOT = Path(__file__).resolve().parents[2]
 DATA = ROOT / ".agent-office"
@@ -28,6 +29,64 @@ Text = Annotated[str, StringConstraints(min_length=1, max_length=128, pattern=r"
 
 class StrictModel(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
+
+
+HexColor = Annotated[str, StringConstraints(pattern=r"^#[0-9a-fA-F]{6}$", max_length=7)]
+Part = Annotated[str, StringConstraints(pattern=r"^[a-z0-9][a-z0-9_-]*$", max_length=48)]
+AgentKey = Annotated[str, StringConstraints(min_length=1, max_length=134, pattern=r"^[^\p{C}]+$")]
+
+
+@lru_cache(maxsize=1)
+def avatar_parts():
+    web = ROOT / "poc/web"
+    relative = Path("assets/characters/avatar-catalog.json")
+    path = web / "public" / relative
+    if not path.is_file():
+        path = web / "dist" / relative
+    try:
+        return {k: frozenset(ids) for k, ids in json.loads(path.read_bytes())["parts"].items()}
+    except (OSError, ValueError, TypeError, KeyError):
+        raise HTTPException(503, "캐릭터 파츠 카탈로그를 확인하세요.") from None
+
+
+class AvatarColors(StrictModel):
+    skin: HexColor
+    hair: HexColor
+    top: HexColor
+    topAccent: HexColor
+    bottom: HexColor
+    shoes: HexColor
+    accessory: HexColor
+
+
+class Avatar(StrictModel):
+    body: Part
+    eyes: Part
+    brows: Part
+    mouth: Part
+    hair: Part
+    top: Part
+    bottom: Part
+    shoes: Part
+    accessories: list[Part] = Field(max_length=16)
+    colors: AvatarColors
+
+    @model_validator(mode="after")
+    def known_parts(self):
+        catalog = avatar_parts()
+        for slot in ("body", "eyes", "brows", "mouth", "hair", "top", "bottom", "shoes"):
+            if getattr(self, slot) not in catalog[slot]:
+                raise ValueError("카탈로그에 없는 파츠입니다.")
+        ids = set(self.accessories)
+        if len(ids) != len(self.accessories) or not ids <= catalog["accessories"]:
+            raise ValueError("액세서리를 확인하세요.")
+        return self
+
+
+class Recolor(StrictModel):
+    primary: HexColor | None = None
+    secondary: HexColor | None = None
+    accent: HexColor | None = None
 
 
 class MotionOverrides(StrictModel):
@@ -48,9 +107,12 @@ class AdminMap(StrictModel):
 
 
 class Choice(StrictModel):
-    role: Text
+    role: Text = Field(validation_alias=AliasChoices("role", "character"))
     activities: list[Text]
     name: str | None = None
+    suit: Text | None = None
+    recolor: Recolor | None = None
+    avatar: Avatar | None = None
 
     @field_validator("name")
     @classmethod
@@ -65,7 +127,16 @@ class Choice(StrictModel):
 
 class Choices(StrictModel):
     # Agent names may include the visual namespace prefix used for office-role name collisions.
-    choices: dict[Annotated[str, StringConstraints(min_length=1, max_length=134, pattern=r"^[^\p{C}]+$")], Choice]
+    choices: dict[AgentKey, Choice]
+
+
+class AvatarUpdate(StrictModel):
+    agent: AgentKey
+    avatar: Avatar | None
+    role: Text | None = None
+
+
+update_schema = TypeAdapter(Choices | AvatarUpdate)
 
 
 def chosen_path(env, name):
@@ -169,6 +240,8 @@ def validate_choices(payload, roles, ids):
             raise ValueError("에이전트 식별자를 확인하세요.")
         if choice.role not in roles:
             raise ValueError("카탈로그에 없는 역할입니다.")
+        if choice.suit and (not choice.suit.endswith("-suit") or choice.suit[:-5] not in roles):
+            raise ValueError("카탈로그에 없는 방진복입니다.")
         for key in choice.activities:
             if key not in ids:
                 raise ValueError("카탈로그에 없는 활동입니다.")
@@ -209,14 +282,23 @@ async def read_update(request: Request):
             raise HTTPException(413, "설정 요청은 64 KiB 이하여야 합니다.")
         data.extend(chunk)
     try:
-        return Choices.model_validate_json(data)
+        return update_schema.validate_json(data)
     except ValidationError as exc:
         if any(error["loc"][-1:] == ("name",) for error in exc.errors(include_input=False)):
             raise HTTPException(422, DISPLAY_NAME_ERROR) from None
+        if any("avatar" in error["loc"] and error["type"] != "missing" for error in exc.errors(include_input=False)):
+            raise HTTPException(422, "목록에서 외형 파츠를 선택하고 #RRGGBB 색상을 입력하세요.") from None
         raise HTTPException(422, "에이전트별 역할과 활동 목록을 JSON 형식으로 보내세요.") from None
 
 
 def config(ring, update=None):
+    from .studio_store import team_lock
+    # Appearance edits share a file with the legacy panel's full choice list.
+    with team_lock:
+        return _config(ring, update)
+
+
+def _config(ring, update):
     from . import studio_mapping
     from .studio_agents import office_team
     from .studio_store import data_dir, load_team
@@ -228,27 +310,50 @@ def config(ring, update=None):
     if path.resolve() == map_path.resolve():
         raise HTTPException(503, "관리자 활동 매핑과 오피스 배역은 서로 다른 파일 경로를 지정하세요.")
     mapping = load_rules(map_path, ids)
-    if update is not None:
-        if (data_dir() / "team.json").exists() and any(isinstance(a, str) for a in load_team().get("agents", {}).values()):
+    sources = load_team()["agents"] if (data_dir() / "team.json").exists() else {}
+    # In a published studio team the agent documents own activities and roles.
+    # An older panel snapshot may still mention activities the studio has removed.
+    studio_team = bool(sources) and all(isinstance(ref, str) for ref in sources.values())
+    if isinstance(update, Choices):
+        if any(isinstance(ref, str) for ref in sources.values()):
             raise HTTPException(409, "설정의 에이전트에서 편집하세요.")
-        try:
-            validate_choices(update, roles, ids)
-        except ValueError as exc:
-            raise HTTPException(422, str(exc)) from None
-        try:
-            write_file(path, (update.model_dump_json(indent=2, exclude_none=True) + "\n").encode("utf-8"))
-        except OSError:
-            raise HTTPException(503, "오피스 설정 저장 경로와 쓰기 권한을 확인하세요.") from None
-        choices = update.model_dump(exclude_none=True)["choices"]
     else:
         try:
             saved = Choices.model_validate_json(path.read_bytes())
-            validate_choices(saved, roles, ids)
+            if not studio_team:
+                validate_choices(saved, roles, ids)
             choices = saved.model_dump(exclude_none=True)["choices"]
         except FileNotFoundError:
-            pass
+            if studio_team:
+                choices = {}
         except (OSError, ValueError):
             raise HTTPException(503, "저장된 오피스 설정의 경로, 이름, 역할과 활동을 확인하세요.") from None
+    if isinstance(update, AvatarUpdate):
+        projection, roster = office_team(choices)
+        if roster is not None and update.agent not in projection:
+            raise HTTPException(422, "팀에 등록된 에이전트를 선택하세요.")
+        role = projection.get(update.agent, {}).get("role", update.role or "generic")
+        choice = dict(choices.get(update.agent) or {"role": role, "activities": []})
+        if update.avatar is None:
+            choice.pop("avatar", None)
+        else:
+            choice["avatar"] = update.avatar.model_dump()
+        choices[update.agent] = choice
+        update = Choices(choices=choices)
+    if update is not None:
+        try:
+            if not studio_team:
+                validate_choices(update, roles, ids)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from None
+        document = (update.model_dump_json(indent=2, exclude_none=True) + "\n").encode("utf-8")
+        if len(document) > MAX_BODY:
+            raise HTTPException(413, "오피스 설정은 64 KiB 이하여야 합니다.")
+        try:
+            write_file(path, document)
+        except OSError:
+            raise HTTPException(503, "오피스 설정 저장 경로와 쓰기 권한을 확인하세요.") from None
+        choices = update.model_dump(exclude_none=True)["choices"]
     choices, roster = office_team(choices)
     descriptions = studio_mapping.tool_descriptions() if any(r["match"].startswith("keyword:") for r in mapping) else {}
     return {"catalog": catalog, "mapping": mapping, "choices": choices, "editable": editable(),

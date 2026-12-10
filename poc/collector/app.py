@@ -470,7 +470,7 @@ async def put_office_config(request: Request):
     if not office_config.editable():
         raise HTTPException(403, "오피스 설정이 읽기 전용입니다.")
     update = await office_config.read_update(request)
-    return office_config.config(store.ring, update)
+    return await asyncio.to_thread(office_config.config, list(store.ring), update)
 
 
 @app.get("/debug/runs")

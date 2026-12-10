@@ -1,5 +1,7 @@
 import MarkdownIt from 'markdown-it';
-import { agentOptionLabels } from '../office-config';
+import { agentChoiceKey, agentOptionLabels, loadOfficeConfig, type OfficeConfig } from '../office-config';
+import type { AvatarLook } from '../avatar';
+import type { Manifest } from '../types';
 import { AgentDraft, type StudioAgent } from './agent-state';
 import { api, button, el, field, input, message, restartMessage, select, status } from './forms';
 
@@ -49,9 +51,24 @@ function setValue(agent: StudioAgent, key: 'tools' | 'activities' | 'delegates_t
   agent[key] = active ? [...new Set([...agent[key], value])] : agent[key].filter(id => id !== value);
 }
 
-export async function mountAgents(host: HTMLElement, onSaved: () => void) {
+export async function mountAgents(host: HTMLElement, onSaved: () => void, world: Manifest, officeConfig: () => OfficeConfig | undefined) {
   let [team, discovered] = await Promise.all([api<StudioTeam>('agents'), api<Discovery>('tools')]);
   let draft = new AgentDraft(team.agents, team.models);
+  const permanent = new Set(world.team?.members.map(m => m.id));
+  const choiceKey = (a: StudioAgent) => agentChoiceKey(a.id, a.role === 'leader' ? a.id : null, permanent);
+  const identities = () => new Map(draft.agents.map(a => [a, {id:a.id, key:choiceKey(a), character:a.character}]));
+  let original = identities();
+  const pendingAvatars = new Map<StudioAgent, AvatarLook | undefined>();
+  async function writeAvatar(a: StudioAgent, avatar?: AvatarLook) {
+    const response = await fetch('/office/config', {
+      method:'PUT', headers:{'Content-Type':'application/json'}, redirect:'error',
+      body: JSON.stringify({agent:choiceKey(a), role:a.character, avatar:avatar ?? null}),
+    });
+    if (!response.ok) {
+      const error = await response.json().catch(() => undefined);
+      throw new Error(typeof error?.detail === 'string' ? error.detail : '외형을 저장하지 못했습니다.');
+    }
+  }
   let busy = false;
   const notice = status();
   function render() {
@@ -98,19 +115,61 @@ export async function mountAgents(host: HTMLElement, onSaved: () => void) {
     model.addEventListener('change', () => { a.model = model.value; });
     const character = choose(team.characters.map(c => ({value:c.id,label:c.label})), a.character);
     const suit = choose(team.characters.map(c => ({value:c.suit,label:c.label})), a.suit);
+    const suitField = field('방진복', suit);
+    function showSuitMode(custom: boolean) {
+      suit.disabled = custom;
+      suitField.firstChild!.textContent = custom ? '방진복 · 외형에서 자동 적용' : '방진복';
+    }
+    const existing = original.get(a);
+    showSuitMode(Boolean(pendingAvatars.has(a) ? pendingAvatars.get(a) : existing && officeConfig()?.choices[existing.key]?.avatar));
     character.addEventListener('change', () => {
+      showSuitMode(false);
+      pendingAvatars.set(a, undefined);
       a.character = character.value;
       a.suit = team.characters.find(c => c.id === a.character)!.suit;
       suit.value = a.suit;
     });
     suit.addEventListener('change', () => { a.suit = suit.value; });
+    const customize = button('외형 꾸미기', async () => {
+      customize.disabled = true;
+      try {
+        const [office, {editAvatar}] = await Promise.all([loadOfficeConfig(), import('./avatar-editor')]);
+        if (!office?.editable) throw new Error('외형 설정이 읽기 전용입니다.');
+        const origin = original.get(a);
+        const saved = origin ? office.choices[origin.key] : undefined;
+        const template = world.team?.members.find(m => (m.character ?? m.id) === a.character);
+        const accent = template?.color ?? world.spare_members?.find(m => m.id === a.character)?.color
+          ?? world.characters?.[a.character]?.color;
+        const immediate = origin?.id === a.id && origin.key === choiceKey(a) && origin.character === a.character;
+        await editAvatar({
+          role:a.character, roles:team.characters, name:a.name || a.id,
+          saved:pendingAvatars.has(a) ? pendingAvatars.get(a) : saved?.avatar,
+          recolor:{accent, ...template?.recolor, ...saved?.recolor}, actionLabel: immediate ? '외형 저장' : '외형 적용',
+          onApply: async avatar => {
+            if (immediate) {
+              await writeAvatar(a, avatar);
+              pendingAvatars.delete(a);
+              notice.textContent = '외형을 저장했습니다.';
+              onSaved();
+            } else {
+              pendingAvatars.set(a, avatar);
+              notice.textContent = '팀을 저장하면 외형이 적용됩니다.';
+            }
+            showSuitMode(Boolean(avatar));
+          },
+        });
+      } catch (e) { notice.textContent = message(e); }
+      finally { customize.disabled = false; }
+    });
+    customize.setAttribute('aria-haspopup','dialog');
     grid.append(field('ID', id), field('표시 이름', display), field('역할', role), field('모델 별칭', model),
-      field('캐릭터', character), field('방진복', suit));
+      field('캐릭터', character), suitField);
+    controls.append(grid, customize);
     const description = el('textarea');
     description.rows = 2;
     description.value = a.description;
     description.addEventListener('input', () => { a.description = description.value; });
-    controls.append(grid, field('설명', description));
+    controls.append(field('설명', description));
     const tuning = el('details');
     tuning.append(el('summary','생성 매개변수'));
     const tuningGrid = el('div','','studio-grid');
@@ -223,15 +282,37 @@ export async function mountAgents(host: HTMLElement, onSaved: () => void) {
       if (busy || !team.editable) return;
       busy = true;
       render();
+      let teamSaved = false;
       try {
+        const renamed = draft.agents.filter(agent => original.has(agent) &&
+          original.get(agent)!.id !== agent.id && !pendingAvatars.has(agent));
+        if (renamed.length) {
+          const office = await loadOfficeConfig();
+          if (!office) throw new Error('현재 팀 외형을 읽을 수 없습니다.');
+          for (const agent of renamed) {
+            const avatar = office.choices[original.get(agent)!.key]?.avatar;
+            if (avatar) pendingAvatars.set(agent, avatar);
+          }
+        }
         team = await api<StudioTeam>('agents','PUT',{agents:draft.agents,revision:team.revision});
+        teamSaved = true;
+        original = identities();
+        for (const agent of draft.agents) {
+          if (!pendingAvatars.has(agent)) continue;
+          await writeAvatar(agent, pendingAvatars.get(agent));
+          pendingAvatars.delete(agent);
+        }
         const selected = draft.index;
         draft = new AgentDraft(team.agents, team.models);
         draft.index = Math.min(selected, draft.agents.length - 1);
+        original = identities();
+        pendingAvatars.clear();
         notice.textContent = restartMessage;
         onSaved();
-      } catch (error) { notice.textContent = message(error); }
-      finally { busy = false; render(); }
+      } catch (error) {
+        notice.textContent = teamSaved ? '팀은 저장했습니다. ' + message(error) + ' 팀 저장을 눌러 다시 시도하세요.' : message(error);
+        if (teamSaved) onSaved();
+      } finally { busy = false; render(); }
     });
   }
   render();

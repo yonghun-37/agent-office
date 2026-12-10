@@ -23,6 +23,8 @@ export interface ActivityRule {
 }
 
 export interface AgentChoice {
+  avatar?: TeamMember['avatar'];
+  recolor?: TeamMember['recolor'];
   suit?: string;
   role: string;
   activities: string[];

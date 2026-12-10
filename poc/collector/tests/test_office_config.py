@@ -131,6 +131,45 @@ class OfficeConfigTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(response.status_code, 403)
         self.assertFalse(self.choices.exists())
 
+    async def test_reset_one_appearance_preserves_the_other_choices(self):
+        before = (await self.client.get("/office/config")).json()["choices"]
+        res = await self.client.put("/office/config", json={"agent": "query", "avatar": None})
+        self.assertEqual(res.status_code, 200, res.text)
+        self.assertEqual(res.json()["choices"], before)
+
+    async def test_legacy_character_suit_and_recolor_survive_a_focused_edit(self):
+        choice = {"character": "generic", "suit": "qa-suit", "activities": [],
+                  "recolor": {"primary": "#112233", "accent": "#aabbcc"}}
+        self.choices.parent.mkdir()
+        self.choices.write_text(json.dumps({"choices": {"planner": choice}}))
+        res = await self.client.put("/office/config", json={"agent": "planner", "avatar": None})
+        self.assertEqual(res.status_code, 200, res.text)
+        actual = res.json()["choices"]["planner"]
+        self.assertEqual((actual["role"], actual["suit"], actual["recolor"]),
+                         ("generic", "qa-suit", choice["recolor"]))
+
+    async def test_avatar_parts_colors_and_size_are_checked_before_saving(self):
+        catalog = json.loads((office_config.ROOT / "poc/web/public/assets/characters/avatar-catalog.json").read_bytes())
+        avatar = catalog["presets"]["query"]
+        res = await self.client.put("/office/config", json={"agent": "query", "avatar": avatar})
+        self.assertEqual(res.status_code, 200, res.text)
+        saved = self.choices.read_bytes()
+        self.assertEqual(json.loads(saved)["choices"]["query"]["avatar"], avatar)
+        for invalid in [
+            dict(avatar, hair="../query"), dict(avatar, top="unlisted"),
+            dict(avatar, colors=dict(avatar["colors"], top="#abcd")),
+            dict(avatar, accessories=["unlisted"]), dict(avatar, accessories=["cap", "cap"]),
+            dict(avatar, hint="x" * 3000),
+        ]:
+            with self.subTest(invalid=invalid):
+                res = await self.client.put("/office/config", json={"agent": "query", "avatar": invalid})
+                self.assertEqual(res.status_code, 422)
+                self.assertEqual(self.choices.read_bytes(), saved)
+        with patch.dict(os.environ, {"AGENT_OFFICE_UI_EDIT": "0"}):
+            res = await self.client.put("/office/config", json={"agent": "query", "avatar": None})
+            self.assertEqual(res.status_code, 403)
+        self.assertEqual(self.choices.read_bytes(), saved)
+
     async def test_unmapped_tools_are_normalized_recent_unique_and_public(self):
         for index, (server, name) in enumerate([
             ("fab.data", "fab_data_query"), (None, "read"), ("fab.data", "fab_data_Query"),
