@@ -23,6 +23,7 @@ class OfficeConfigTests(unittest.IsolatedAsyncioTestCase):
                      "motions": {"working": "typing_fast"}}
         self.mapping.write_text(json.dumps({"rules": [self.rule]}))
         self.enterContext(patch.dict(os.environ, {
+            "AGENT_OFFICE_DATA_DIR": str(self.directory),
             "AGENT_OFFICE_ACTIVITY_MAP": str(self.mapping),
             "AGENT_OFFICE_OFFICE_CONFIG": str(self.choices),
             "AGENT_OFFICE_UI_EDIT": "1",

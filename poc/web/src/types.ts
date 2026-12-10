@@ -171,7 +171,7 @@ export interface Manifest extends Routing {
   stations: Station[];
   default_station: string;
   team?: { members: TeamMember[] };
-  office: { label: string; zones: Record<string, Place>; layout: OfficeLayout; navigation: OfficeNavigation };
+  office: { label: string; bounds?: Bounds; zones: Record<string, Place>; layout: OfficeLayout; navigation: OfficeNavigation };
   airlock: AssetSpec & { label: string; position: Position };
   cleanroom: {
     bounds?: Bounds;
@@ -191,6 +191,7 @@ export interface Manifest extends Routing {
 }
 
 interface Place {
+  yaw?: number;
   label: string;
   position: Position;
   prop?: PropSpec;

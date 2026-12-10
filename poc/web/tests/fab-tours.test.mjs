@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import { Group } from 'three';
 import { OfficePaths } from '../src/office-motion.ts';
 import { validateManifest } from '../src/manifest.ts';
+import { mergeLayout } from '../src/editor/model.ts';
 import { FabTours } from '../src/fab-tours.ts';
 
 const manifest = JSON.parse(readFileSync(new URL('../public/manifest.json', import.meta.url)));
@@ -385,4 +386,60 @@ test('an HBM activity pool visits a tagged tool under its placement ID', () => {
   config.stations.find(s => s.id === 'terminal').fab_pool = ['tag:hbm'];
   const env = lab(['terminal'], config);
   assert.deepEqual(complete(env, env.tasks[0]).map(stop => stop.id), [machine.id, 'terminal']);
+});
+
+test('moving an active station reuses its visit, suit, and completed work at the edited operator spot', () => {
+  const { tours, tasks, actors, tick } = lab(['terminal']);
+  tick(true);
+  const actor = actors.get('query');
+  const visit = tours.visits.get('query');
+  assert.equal(visit.passage.phase, 'data');
+  const revised = structuredClone(manifest);
+  const point = revised.office.navigation.nodes['fab-terminal'];
+  point[0] += 3;
+  const gate = { root:new Group(), update() {} };
+  tours.configure(revised,new OfficePaths(revised.office.navigation),gate);
+  tours.rebind(tasks,actors,true);
+  assert.equal(tours.visits.get('query'),visit);
+  assert.equal(visit.worked,true);
+  assert.equal(actor.asset.suit,true);
+  assert.deepEqual(actor.asset.object.position.toArray(),point);
+  tick(true);
+  assert.deepEqual(actor.asset.object.position.toArray(),point);
+});
+
+test('rebinding a running activity to the office sends the operator back through the same gate', () => {
+  const { tours, tasks, actors, tick } = lab(['terminal']);
+  tick(true);
+  const actor = actors.get('query');
+  const visit = tours.visits.get('query');
+  const task = { ...tasks[0], station: manifest.stations.find(s => s.id === 'library') };
+  tours.rebind([task], actors);
+  assert.equal(tours.visits.get('query'), visit);
+  assert.equal(visit.leaving, true);
+  assert.equal(actor.asset.suit, true);
+  const phases = new Set();
+  for (let i = 0; i < 1500 && tours.visits.has('query'); i++) {
+    phases.add(visit.passage.phase);
+    tick();
+  }
+  assert.ok(phases.has('exit-shower'));
+  assert.equal(tours.visits.has('query'), false);
+  assert.equal(actor.asset.suit, false);
+});
+
+test('an already queued tagged tour visits the added placement after its previous machine is removed', () => {
+  const base = structuredClone(manifest);
+  base.stations.find(s => s.id === 'terminal').fab_pool = ['tag:hbm'];
+  for (const m of base.cleanroom.equipment) m.visitable = m.id === 'hbm-tc-bonder';
+  const env = lab(['terminal'], base);
+  const edited = mergeLayout(base, { version: 1, items: {
+    'hbm-tc-bonder': null,
+    'new-bonder': { type: 'hbm-tc-bonder', x: 10, z: 32, visitable: true },
+  } });
+  const paths = new OfficePaths(edited.office.navigation);
+  env.nodes = paths.nodes;
+  env.tours.configure(edited, paths, {root: new Group(), update() {}});
+  env.tours.rebind(env.tasks, env.actors, true);
+  assert.deepEqual(complete(env, env.tasks[0]).map(s => s.id), ['new-bonder', 'terminal']);
 });

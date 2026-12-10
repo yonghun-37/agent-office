@@ -17,7 +17,7 @@ export function buildFabFloor(scene: THREE.Scene, manifest: Manifest) {
     transform.updateMatrix();
     pieces.push({ matrix: transform.matrix.clone(), color: new THREE.Color(color) });
   }
-  for (const [left, top, right, bottom] of [officeFloor, fab]) {
+  for (const [left, top, right, bottom] of [manifest.office.bounds ?? officeFloor, fab]) {
     piece('#a7b9bf', [right - left, .44, bottom - top], [(left + right) / 2, -.40, (top + bottom) / 2]);
   }
   piece('#d3e1e4', [width, .20, depth - .20], [midX, -.105, midZ]);

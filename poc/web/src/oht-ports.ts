@@ -19,18 +19,34 @@ export function portApproach([x, y, z]: Position, nx: number, nz: number, bounds
   return [x + reach * nx, y, z + reach * nz];
 }
 
+/** Shelf coordinates follow the edited stocker, including its quarter turns. */
+export function stockerFrame(stocker: Manifest['cleanroom']['stocker']) {
+  const yaw = stocker.yaw ?? 0;
+  const cos = Math.round(Math.cos(yaw) * 1e12) / 1e12;
+  const sin = Math.round(Math.sin(yaw) * 1e12) / 1e12;
+  const [x, y, z] = stocker.position;
+  const bays = [...stocker.slots.map(slot => slot.position), stocker.generic_position];
+  const along = bays.map(p => (p[0] - x) * cos - (p[2] - z) * sin);
+  const lip = Math.max(...bays.map(p => (p[0] - x) * sin + (p[2] - z) * cos)) + 2.325;
+  // Remove rotation round-off so quarter turns share exact routing grid coordinates.
+  const snap = (coordinate: number) => Math.round(coordinate * 1e12) / 1e12;
+  const point = (u: number, h: number, v: number): Position =>
+    [snap(x + u*cos + v*sin), y + h, snap(z - u*sin + v*cos)];
+  return { left: Math.min(...along), right: Math.max(...along), lip, point };
+}
+
 export function processPorts(spec: Manifest['cleanroom']): ProcessPort[] {
   const ports: ProcessPort[] = [];
   const stocker = spec.stocker;
   const record = spec.instruments?.find(item => item.prop.type === 'stocker');
   if (fabPropCatalog.stocker.oht && record?.oht_port !== false) {
     // The physical shelf is built from the world-space slot span, then scaled at its mount.
-    const [x,y,z] = stocker.position;
+    const { left, point } = stockerFrame(stocker);
     const [sx,sy] = propScale(stocker.prop.params?.scale);
-    const left = Math.min(...stocker.slots.map(slot => slot.position[0]));
-    const position: Position = [x + (left - x - 1.20) * sx, y + 1.68 * sy, z];
-    ports.push({id: 'instrument-' + (record?.id ?? 'stocker'), position, approach: [position[0] - .9, position[1], z],
-      carrier: 'magazine', yaw: 0});
+    const u = (left - 1.20) * sx;
+    const position = point(u, 1.68 * sy, 0);
+    ports.push({id: 'instrument-' + (record?.id ?? 'stocker'), position, approach: point(u - .9, 1.68 * sy, 0),
+      carrier: 'magazine', yaw: stocker.yaw ?? 0});
   }
   for (const item of spec.equipment ?? []) {
     const oht = equipmentLoadPort(item.prop.type);

@@ -8,10 +8,10 @@ import { createServer } from 'vite';
 
 const poc = fileURLToPath(new URL('../../', import.meta.url));
 const python = `${poc}.venv/bin/python`;
-const collector = 'http://127.0.0.1:8897';
+const collector = 'http://127.0.0.1:8907';
 
 test('a complete bond_lift run fits the chat, seven stages, and verdict card', { timeout: 90_000 }, async t => {
-  const service = spawn(python, ['-m', 'uvicorn', 'collector.app:app', '--host', '127.0.0.1', '--port', '8897'], {
+  const service = spawn(python, ['-m', 'uvicorn', 'collector.app:app', '--host', '127.0.0.1', '--port', '8907'], {
     cwd: poc, stdio: ['ignore', 'ignore', 'pipe'],
   });
   const exited = new Promise(resolve => service.once('close', resolve));
@@ -38,7 +38,7 @@ test('a complete bond_lift run fits the chat, seven stages, and verdict card', {
 
   web = await createServer({
     configFile: false,
-    server: { host: '127.0.0.1', port: 8898, strictPort: true, proxy: { '/stream': collector } },
+    server: { host: '127.0.0.1', port: 8908, strictPort: true, proxy: { '/stream': collector } },
   });
   await web.listen();
   browser = await chromium.launch({ args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });

@@ -34,6 +34,11 @@ export function isHbmEquipment(type: string): type is HbmEquipmentType {
   return Object.hasOwn(hbmEquipment, type);
 }
 
+export function equipmentTag(type: string) {
+  if (isHbmEquipment(type)) return hbmEquipment[type].tag;
+  if (type.startsWith('pkg-') && Object.hasOwn(fabPropCatalog, type)) return 'tag:pkg';
+}
+
 export function equipmentAsset(type: ProcessEquipmentType) {
   const separator = type.indexOf('-');
   return '/assets/' + type.slice(0, separator) + '/' + type.slice(separator + 1) + '.glb';
@@ -55,7 +60,7 @@ export type PropType = InstrumentType | ProcessEquipmentType | FurnitureModelTyp
   'structureTable' | 'wallMonitor' | 'desk' | 'glb' | 'stocker' | 'queryTool' | 'oht' | 'existing';
 
 export function hasStationSeat(type: PropType | undefined) {
-  return type === 'queryTool' || type === 'kiosk' || type === 'catalogShelf' || type === 'libraryShelf' || type === 'desk';
+  return type === 'queryTool' || type === 'workstation' || type === 'kiosk' || type === 'catalogShelf' || type === 'libraryShelf' || type === 'desk';
 }
 
 export interface PropParams {

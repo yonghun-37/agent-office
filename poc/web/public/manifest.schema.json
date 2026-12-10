@@ -8,6 +8,7 @@
       "type": "object",
       "properties": {
         "label": {"type": "string", "minLength": 1},
+        "bounds": {"$ref": "#/definitions/bounds"},
         "zones": {
           "type": "object",
           "propertyNames": {"minLength": 1},
@@ -16,6 +17,7 @@
             "properties": {
               "label": {"type": "string", "minLength": 1},
               "position": {"$ref": "#/definitions/position"},
+              "yaw": {"type": "number"},
               "prop": {
                 "type": "object",
                 "properties": {
@@ -35,7 +37,6 @@
           "properties": {
             "rooms": {
               "type": "object",
-              "required": ["work", "meeting", "lounge", "archive"],
               "propertyNames": {"minLength": 1},
               "additionalProperties": {
                 "type": "object",
@@ -141,6 +142,7 @@
           "properties": {
             "label": {"type": "string", "minLength": 1},
             "position": {"$ref": "#/definitions/position"},
+            "yaw": {"type": "number"},
             "generic_position": {"$ref": "#/definitions/position"},
             "prop": {
               "type": "object",
@@ -452,7 +454,7 @@
     },
     "furnitureType": {
       "enum": [
-        "sofa", "tea", "coffeeTable", "meetingTable", "screen", "plant", "reception", "wallMonitor", "desk", "glb",
+        "sofa", "tea", "coffeeTable", "meetingTable", "screen", "plant", "reception", "wallMonitor", "desk", "workstation", "glb",
         "binderBookcase", "chartBoard", "waterPurifier", "officeCopier", "staffLockers", "fileCabinet", "pinPartition",
         "coatRack", "wallClock", "tallPalm", "floorLamp", "loungeChair", "serverRack", "vendingMachine",
         "umbrellaStand", "recycleBins", "waferPrint"

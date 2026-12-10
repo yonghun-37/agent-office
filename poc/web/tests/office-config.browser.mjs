@@ -30,7 +30,8 @@ test('saved casting and display names apply to the office and replayed chat', { 
     { name: agentId, role: 'subagent', model_alias: 'research', model_id: 'test/research', tools: [], delegates_to: [] },
   ] }));
   const service = spawn(python, ['-m', 'uvicorn', 'collector.app:app', '--host', '127.0.0.1', '--port', '8900'], {
-    cwd: join(repo, 'poc'), env: { ...process.env, AGENT_OFFICE_ACTIVITY_MAP: mapFile,
+    cwd: join(repo, 'poc'), env: { ...process.env, AGENT_OFFICE_DATA_DIR: scratch, AGENT_OFFICE_DISABLE_DOTENV: '1',
+      AGENT_OFFICE_ACTIVITY_MAP: mapFile,
       AGENT_OFFICE_OFFICE_CONFIG: join(scratch, 'config.json'), AGENT_OFFICE_UI_EDIT: '1',
       AGENT_OFFICE_TEAM_ROSTER: rosterFile }, stdio: ['ignore', 'ignore', 'pipe'],
   });

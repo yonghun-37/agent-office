@@ -55,7 +55,7 @@ test('configure a workspace, model and two MCP tools, then seat the new agent', 
         res.end(JSON.stringify({data:[{id:'fab-small'}]}));
       });
     }}], server:{host:'127.0.0.1', port:8901, strictPort:true, hmr:false,
-      proxy:Object.fromEntries(['/studio','/team','/office','/stream','/ask'].map(path => [path,url]))}});
+      proxy:Object.fromEntries(['/studio','/team','/office','/stream','/ask'].map(path => [path,{target:url, changeOrigin:false}]))}});
   await web.listen();
   browser = await chromium.launch({args:['--use-angle=swiftshader','--enable-unsafe-swiftshader']});
   const page = await browser.newPage({viewport:{width:1400,height:900},reducedMotion:'reduce'});

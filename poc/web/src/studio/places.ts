@@ -1,4 +1,5 @@
 import type { Manifest, Position, Station } from '../types';
+import { equipmentTag, isInstrumentType } from '../props/catalog.ts';
 import type { PropSpec } from '../props/catalog';
 
 type World = Partial<Pick<Manifest, 'stations'|'office'|'cleanroom'>>;
@@ -8,13 +9,14 @@ type Item = {id: string; prop: PropSpec; position?: Position; spot?: Station['sp
 interface PlaceOption { clean: boolean; selectors: Set<string>; station: Station }
 
 function tagsFor(type: string) {
-  if (type.startsWith('pkg-')) return ['pkg'];
-  if (['anomaly', 'histogram', 'validation', 'correlation', 'timeseries', 'visualization', 'queryTool'].includes(type)) return ['analysis'];
+  const tag = equipmentTag(type);
+  if (tag) return [tag.slice(4)];
+  if (isInstrumentType(type) || type === 'queryTool') return ['analysis'];
   return [];
 }
 
 export function placeMotion(type: string) {
-  if (type.startsWith('pkg-')) return 'operate_panel';
+  if (equipmentTag(type)) return 'operate_panel';
   if (/board|visualization/i.test(type)) return 'write_whiteboard';
   if (/bookshelf|libraryShelf|catalogShelf/i.test(type)) return 'read_screen';
   if (type === 'queryTool') return 'typing';
@@ -43,7 +45,7 @@ export function activityPlaces(world: World) {
     if (!fallback) return;
     const type = item.prop.type;
     const selectors = new Set([item.id, 'type:' + type, ...[...tagsFor(type), ...(item.tags ?? [])].map(t => 'tag:' + t)]);
-    if (/libraryShelf|catalogShelf/i.test(type)) selectors.add('type:bookshelf');
+    if (/libraryShelf|catalogShelf|binderBookcase/i.test(type)) selectors.add('type:bookshelf');
     const station = base ?? {...fallback, id: item.id, label: item.label ?? item.id, spot, prop: item.prop, yaw: item.yaw};
     found.set(item.id, {clean, selectors, station});
   }

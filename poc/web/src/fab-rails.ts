@@ -1,7 +1,7 @@
 import { originalFabFloor, type OfficeNavigation, type Bounds } from './office-layout.ts';
 import { buildOhtNetwork, OHT_HEIGHT, OHT_CLEARANCE, type OhtPort, type OhtNetwork } from './oht-network.ts';
 import { ohtRoute } from './oht-fleet.ts';
-import { portApproach, processPorts, type ProcessPort } from './oht-ports.ts';
+import { portApproach, processPorts, stockerFrame, type ProcessPort } from './oht-ports.ts';
 import { propScale } from './props/catalog.ts';
 import type { Manifest, Position, Station } from './types';
 
@@ -36,17 +36,18 @@ export function planFabRails(fab: Manifest['cleanroom'], station: Station,
   if (fab.oht_path && !fab.oht_auto) return { delivery: fab.oht_path, ports: [], dock };
 
   const bounds = fab.bounds ?? originalFabFloor;
-  const bays = [...fab.stocker.slots.map(slot => slot.position), fab.stocker.generic_position];
-  const west = Math.min(...bays.map(bay => bay[0])), east = Math.max(...bays.map(bay => bay[0]));
-  const lip = Math.max(...bays.map(bay => bay[2])) + 2.325;
+  const { left, right, lip, point } = stockerFrame(fab.stocker);
+  const start = point(left, 0, lip), end = point(right, 0, lip);
+  const west = Math.min(start[0], end[0]), east = Math.max(start[0], end[0]);
+  const north = Math.min(start[2], end[2]), south = Math.max(start[2], end[2]);
   const c = OHT_CLEARANCE;
-  if (west - c < bounds[0] || east + c > bounds[2] || lip - c < bounds[1] || lip + c > bounds[3]) {
+  if (west - c < bounds[0] || east + c > bounds[2] || north - c < bounds[1] || south + c > bounds[3]) {
     throw new Error('Stocker pickup lane extends outside the cleanroom');
   }
   const obstruction = obstacles.find(({ bounds: [l,t,r,b] }) =>
-    west - c <= r && east + c >= l && lip - c <= b && lip + c >= t);
+    west - c <= r && east + c >= l && north - c <= b && south + c >= t);
   if (obstruction) throw new Error('Stocker pickup lane blocked by ' + obstruction.id);
-  const shelf: OhtPort = { id: 'query-pickup', position: [east, 0, lip], approach: [east, 0, lip + .9] };
+  const shelf: OhtPort = { id: 'query-pickup', position: end, approach: point(right, 0, lip + .9) };
   const terminalId = 'instrument-' + (terminal?.id ?? station.id);
   const pad = obstacles.find(o => o.id === terminalId);
   const approach = pad ? portApproach(dock, Math.sin(yaw), Math.cos(yaw), pad.bounds) : front(3.25);
@@ -54,11 +55,11 @@ export function planFabRails(fab: Manifest['cleanroom'], station: Station,
   const service = buildOhtNetwork([shelf, consolePort], bounds, obstacles);
   const path = ohtRoute(service, shelf.id, consolePort.id);
   if (!path.length) throw new Error('No clear OHT route from stocker to query terminal');
-  const delivery: Position[] = [[west, QUERY_RAIL_HEIGHT, lip],
+  const delivery: Position[] = [[start[0], QUERY_RAIL_HEIGHT, start[2]],
     ...path.map(([x,,z]): Position => [x, QUERY_RAIL_HEIGHT, z])];
 
   // At the two lifts the query carrier passes through the process rail height.
-  const lifts: Bounds[] = [[west - .6, lip - .6, east + .6, lip + .6],
+  const lifts: Bounds[] = [[west - .6, north - .6, east + .6, south + .6],
     [dock[0] - .6, dock[2] - .6, dock[0] + .6, dock[2] + .6]];
   const ports = processPorts(fab);
   const network = buildOhtNetwork(ports, bounds, [

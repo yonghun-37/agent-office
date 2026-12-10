@@ -6,7 +6,7 @@ import { hash, isFinished, requiresCleanroom } from './team.ts';
 import type { Assignment } from './team';
 import type { Manifest, Position, Station } from './types';
 import { tableFor } from './data-tables.ts';
-import { hbmEquipment, isHbmEquipment } from './props/catalog.ts';
+import { equipmentTag } from './props/catalog.ts';
 import { instrumentPose } from './character-motion.ts';
 
 interface Stop {
@@ -45,24 +45,78 @@ export class FabTours {
   readonly visits = new Map<string, Visit>();
   private jobs = new Map<string, Job>();
   private seen = new Set<string>();
-  private instruments: Map<string, Stop>;
+  private instruments = new Map<string, Stop>();
   private allocations = new Map<string, number>();
-  private tables: string[];
-  private manifest: Manifest;
-  private paths: OfficePaths;
-  private gate: Airlock;
+  private tables: string[] = [];
+  private manifest!: Manifest;
+  private paths!: OfficePaths;
+  private gate!: Airlock;
   private appointment?: Pick<Visit, 'job' | 'main' | 'stop' | 'remaining'>;
   get admission() { return this.appointment?.job.task.member.id; }
 
   constructor(manifest: Manifest, paths: OfficePaths, gate: Airlock) {
+    this.configure(manifest, paths, gate);
+  }
+
+  configure(manifest: Manifest, paths: OfficePaths, gate: Airlock) {
     this.manifest = manifest;
     this.gate = gate;
     this.paths = paths;
-    this.instruments = new Map();
+    this.instruments.clear();
     for (const item of [...(manifest.cleanroom.instruments ?? []), ...(manifest.cleanroom.equipment ?? [])]) {
       if (item.spot) this.instruments.set(item.id, { ...item, spot: item.spot });
     }
     this.tables = manifest.cleanroom.stocker.slots.map(slot => slot.table);
+  }
+
+  /** Retain completed IDs, accepted visits and admission order across an editor save. */
+  rebind(tasks: Assignment[], actors: ReadonlyMap<string, { asset: TeamCharacter; walker: Walker }>, geometryChanged = false) {
+    const current = new Map(tasks.filter(requiresCleanroom).map(task => [task.id, task]));
+    for (const [id, job] of this.jobs) {
+      const member = job.task.member.id;
+      const task = current.get(id);
+      const visit = this.visits.get(member);
+      const actor = actors.get(member);
+      if (!task || task.member.id !== member) {
+        if (visit?.job === job && actor) {
+          job.recalled = visit.leaving = true;
+          if (geometryChanged) {
+            // A removed destination may no longer have a spur. Exit via the closest remaining fab waypoint.
+            const spot = visit.stop.spot;
+            const position = actor.asset.object.position;
+            const distance = (p: Position) => Math.hypot(position.x - p[0], position.z - p[2]);
+            const fallback = Object.keys(this.paths.nodes).filter(id => id.startsWith('fab-'))
+              .reduce((best, id) => distance(this.paths.nodes[id]) < distance(this.paths.nodes[best]) ? id : best, 'fab-entry');
+            const exit = typeof spot === 'string' && !this.paths.nodes[spot] ? { ...visit.stop, spot: fallback } : visit.stop;
+            visit.passage.relayout(this.gate, actor.asset, this.fromGate(exit), exit.prop.type, exit.yaw ?? 0);
+          }
+        }
+        if (this.appointment?.job === job) this.appointment = undefined;
+        this.jobs.delete(id);
+        this.seen.delete(id);
+        continue;
+      }
+      if (!geometryChanged && JSON.stringify(task.station) === JSON.stringify(job.task.station)) {
+        job.task = task;
+        continue;
+      }
+      const next = this.allocate(task, false);
+      next.table = job.table;
+      next.recalled ||= job.recalled;
+      this.jobs.set(id, next);
+      if (this.appointment?.job === job) this.appointment = undefined;
+      if (visit?.job !== job || !actor) continue;
+      const choices = new Map([next.main, ...next.candidates].map(stop => [stop.id, stop]));
+      const stop = choices.get(visit.stop.id) ?? next.main;
+      visit.worked = visit.worked && visit.main.id === next.main.id;
+      visit.job = next;
+      visit.main = next.main;
+      visit.stop = stop;
+      visit.remaining = visit.remaining.flatMap(old => old.id === stop.id ? [] : choices.get(old.id) ?? []);
+      if (stop !== next.main && !visit.worked && !visit.remaining.includes(next.main)) visit.remaining.push(next.main);
+      visit.passage.relayout(this.gate, actor.asset, this.fromGate(stop), stop.prop.type, stop.yaw ?? 0);
+    }
+    this.sync(tasks, true, false);
   }
 
   reset() {
@@ -111,13 +165,17 @@ export class FabTours {
     return path.at(-1)!.every((v, i) => v === stop.spot[i]) ? path : [...path, stop.spot];
   }
 
-  private allocate(task: Assignment): Job {
+  private allocate(task: Assignment, count = true): Job {
     const station = task.station!;
-    const main = [...this.instruments.values()].find(stop => stop.spot === station.spot) ?? station;
+    const instruments = [...this.instruments.values()];
+    const configured = instruments.find(stop => stop.spot === station.spot);
+    const enabled = instruments.filter(stop => stop.visitable !== false && (!station.fab_pool ||
+      station.fab_pool.some(selector => selector === stop.id || selector === equipmentTag(stop.prop.type))));
+    const main = configured?.visitable === false ? enabled.find(stop => !station.fab_route || station.fab_route.includes(stop.id)) :
+      configured ?? station;
+    if (!main) return { task, main: station, candidates: [], tourLength: 0, recalled: true };
     const seed = task.event.run_id + '/' + task.id;
-    const pool = [...this.instruments.values()].filter(stop => stop.id !== main.id && stop.visitable !== false &&
-      (!station.fab_pool || station.fab_pool.includes(stop.id) ||
-        isHbmEquipment(stop.prop.type) && station.fab_pool.includes(hbmEquipment[stop.prop.type].tag)));
+    const pool = enabled.filter(stop => stop.id !== main.id);
     let candidates: Stop[], length: number;
     if (station.fab_route || typeof main.spot !== 'string') {
       candidates = (station.fab_route ?? [main.id]).flatMap(id =>
@@ -131,12 +189,13 @@ export class FabTours {
       length = Math.min(1 + pool.length, draw === 0 ? 2 : draw < 3 ? 3 : 4);
     }
     const preferred = station.fab_route ? candidates : [main, ...candidates.slice(0, length - 1)];
-    for (const stop of preferred) this.allocations.set(stop.id, (this.allocations.get(stop.id) ?? 0) + 1);
+    if (count) for (const stop of preferred) this.allocations.set(stop.id, (this.allocations.get(stop.id) ?? 0) + 1);
     return { task, main, candidates, tourLength: length, recalled: false };
   }
 
   private plan(job: Job, reduced: boolean, compressed: boolean) {
     const { main, candidates, tourLength } = job;
+    if (tourLength === 0 || job.recalled) return;
     const available = (item: Stop) => !this.occupied(item) && !this.reservedMain(item);
     let stops = [main];
     if (!reduced && typeof main.spot === 'string') {
@@ -239,12 +298,13 @@ export class FabTours {
       if (job.recalled && passage.phase !== 'data') visit.leaving = true;
       const wrap = visit.wrap > 0 ? job.task.status === 'failed' ? job.task.motions?.error ?? 'error_shock' :
         job.task.status === 'done' ? job.task.motions?.success ?? 'cheer' : undefined : undefined;
-      const working = job.task.caller && visit.stop === visit.main && job.task.status !== 'waiting' ? job.task.motions?.working : undefined;
+      const working = (job.task.caller || job.task.station?.id.startsWith('place/')) &&
+        visit.stop === visit.main && job.task.status !== 'waiting' ? job.task.motions?.working : undefined;
       passage.update(actor, !visit.leaving, true, time, dt, reduced,
         working ?? instrumentPose(visit.stop.prop.type, visit.dwell, job.task.status === 'waiting', reduced), wrap, compressed || visit.leaving);
       if (passage.phase === 'office') {
         this.visits.delete(id);
-        this.jobs.delete(job.task.id);
+        if (this.jobs.get(job.task.id) === job) this.jobs.delete(job.task.id);
       }
     }
   }

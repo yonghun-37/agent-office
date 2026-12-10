@@ -4,9 +4,10 @@ import { Asset, box } from './models.ts';
 import { at, configureProp, desk, propPalette, sign } from './office-props.ts';
 import { deskAccessories, hasStationSeat, isFurnitureModel, propScale } from './props/catalog.ts';
 import type { OfficeFurnitureModels } from './props/furniture-models';
+import { itemSpotId } from './editor/catalog.ts';
 import { buildWaferPrint } from './props/wafer-print.ts';
 import type { PropParams, PropSpec } from './props/catalog';
-import type { Bounds, OfficeLayout } from './office-layout';
+import { officeFloor, type Bounds, type OfficeLayout } from './office-layout.ts';
 import type { Manifest, Position, TeamMember } from './types';
 
 const ink = '#263e49';
@@ -110,10 +111,8 @@ function floorTexture(finish: string) {
   return tex;
 }
 
-function floor(scene: THREE.Scene, layout: OfficeLayout) {
-  const bounds = Object.values(layout.rooms).map(room => room.bounds);
-  const left = Math.min(...bounds.map(b => b[0])) - .12, right = 0;
-  const top = Math.min(...bounds.map(b => b[1])) - .11, bottom = Math.max(...bounds.map(b => b[3])) + .12;
+function floor(scene: THREE.Scene, layout: OfficeLayout, bounds: Bounds) {
+  const [left, top, right, bottom] = bounds;
   const base = box(scene, '#abb6af', [right - left, .19, bottom - top], [(left + right) / 2, -.10, (top + bottom) / 2]);
   base.receiveShadow = true;
   for (const [id, room] of Object.entries(layout.rooms)) {
@@ -131,7 +130,7 @@ function floor(scene: THREE.Scene, layout: OfficeLayout) {
   }
 }
 
-function loungeRug(scene: THREE.Scene, sofaPosition: Position) {
+function loungeRug(scene: THREE.Scene, sofaPosition: Position, yaw: number) {
   const canvas = document.createElement('canvas');
   canvas.width = 256;
   canvas.height = 384;
@@ -155,12 +154,14 @@ function loungeRug(scene: THREE.Scene, sofaPosition: Position) {
   }
   const map = new THREE.CanvasTexture(canvas);
   map.colorSpace = THREE.SRGBColorSpace;
-  const rug = new THREE.Mesh(new THREE.PlaneGeometry(5.50, 8.30),
+  const root = at(scene, sofaPosition);
+  root.rotation.y = yaw;
+  const rug = new THREE.Mesh(new THREE.PlaneGeometry(8.30, 5.50),
     new THREE.MeshStandardMaterial({ map, roughness: 1 }));
   rug.rotation.x = -Math.PI / 2;
-  rug.position.set(sofaPosition[0] + 2.17, .035, sofaPosition[2]);
+  rug.position.set(0, .035, 2.17);
   rug.receiveShadow = true;
-  scene.add(rug);
+  root.add(rug);
 }
 
 function glazing(scene: THREE.Scene, b: FurnitureBatch, bounds: Bounds, kind: string) {
@@ -509,6 +510,9 @@ function furniture(parent: THREE.Object3D, b: FurnitureBatch, models: OfficeFurn
     case 'meetingTable': meetingTable(b); break;
     case 'reception': reception(b); break;
     case 'screen': return meetingScreen(parent, b, position, yaw, params);
+    case 'workstation':
+      workstation(b, { id: 'workstation', label, badge: label, desk: position, color: params?.accent ?? teal }, false);
+      break;
     case 'desk':
     case 'wallMonitor':
     case 'glb': {
@@ -552,26 +556,30 @@ function floorSign(scene: THREE.Scene, label: string, x: number, z: number, widt
 export function buildOfficeInterior(scene: THREE.Scene, manifest: Manifest, models: OfficeFurnitureModels) {
   const { layout, navigation } = manifest.office;
   const b = new FurnitureBatch();
-  floor(scene, layout);
+  floor(scene, layout, manifest.office.bounds ?? officeFloor);
   officeLights(scene, layout);
   for (const wall of layout.walls) glazing(scene, b, wall.bounds, wall.kind);
   const opening = navigation.nodes['meeting-door'];
-  b.place(opening);
-  // The door frame bridges two glass panels above head height; the floor stays clear.
-  const jambs = ['meeting-east-north', 'meeting-east-south'].map((id, i) => {
-    const wall = layout.walls.find(wall => wall.id === id)!;
-    return wall.bounds[i === 0 ? 3 : 1] - opening[2];
-  });
-  for (const z of jambs) b.piece('box', '#547773', [.16, 2.99, .10], [0, 1.495, z]);
-  b.piece('box', '#506965', [.16, .12, jambs[1] - jambs[0]], [0, 3.0, (jambs[0] + jambs[1]) / 2]);
-  b.piece('round', '#d1b078', [.21, .34, .08], [0, 1.01, jambs[1]]);
+  const northJamb = layout.walls.find(wall => wall.id === 'meeting-east-north');
+  const southJamb = layout.walls.find(wall => wall.id === 'meeting-east-south');
+  if (opening && northJamb && southJamb) {
+    b.place(opening);
+    const jambs = [northJamb.bounds[3] - opening[2], southJamb.bounds[1] - opening[2]];
+    for (const z of jambs) b.piece('box', '#547773', [.16, 2.99, .10], [0, 1.495, z]);
+    b.piece('box', '#506965', [.16, .12, jambs[1] - jambs[0]], [0, 3.0, (jambs[0] + jambs[1]) / 2]);
+    b.piece('round', '#d1b078', [.21, .34, .08], [0, 1.01, jambs[1]]);
+  }
   let setVerdict: (message: string, tone?: string) => void = () => {};
+  const seats: Seat[] = [];
   for (const item of layout.furniture) {
     const update = furniture(scene, b, models, item.prop, item.position, item.yaw);
-    if (item.prop.type === 'sofa') loungeRug(scene, item.position);
+    if (item.prop.type === 'sofa') loungeRug(scene, item.position, item.yaw);
     if (update) setVerdict = update;
+    if (item.prop.type === 'workstation' || item.prop.type === 'desk') {
+      const spot = itemSpotId(item.id);
+      if (navigation.nodes[spot]) seats.push({ pose: navigation.nodes[spot], yaw: navigation.facing[spot] ?? Math.PI + item.yaw });
+    }
   }
-  const seats: Seat[] = [];
   for (const member of manifest.team?.members ?? []) {
     const yaw = layout.deskYaw[member.id] ?? 0;
     const params = member.desk_prop?.params;
@@ -618,13 +626,12 @@ export function buildOfficeInterior(scene: THREE.Scene, manifest: Manifest, mode
   }
   chairs(scene, layout.chairAsset, seats);
   // Room nameplates occupy the open front edge of their finish.
-  for (const [id, color, w] of [['lounge', '#385f58', 3.45], ['work', '#3f5958', 4.2]] as const) {
-    const room = layout.rooms[id];
-    const [l, , r, bottom] = room.bounds;
-    floorSign(scene, room.label, (l + r) / 2, bottom - .63, w, color);
+  for (const [id, room] of Object.entries(layout.rooms)) {
+    const [left, , right, bottom] = room.bounds;
+    const width = Math.min(right - left, id === 'archive' ? 2.94 : id === 'lounge' ? 3.45 : 4.2);
+    const x = id === 'archive' ? right - width / 2 - .54 : (left + right) / 2;
+    floorSign(scene, room.label, x, bottom - .63, width, id === 'lounge' ? '#385f58' : '#3f5958');
   }
-  const archive = layout.rooms.archive;
-  floorSign(scene, archive.label, archive.bounds[2] - 2.01, archive.bounds[3] + .55, 2.94, '#596866');
   b.finish(scene);
   return { setVerdict };
 }
