@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
-import { AnimationMixer, Box3, Triangle, Vector3 } from 'three';
+import { AnimationMixer, Box3, Matrix4, Triangle, Vector3 } from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { isFurnitureModel } from '../dist/props/catalog.js';
@@ -10,21 +10,34 @@ import { createDefaultOffice } from '@agent-office/world';
 import { equipmentDock, itemBounds, OHT_HEIGHT } from '@agent-office/world/scene';
 const office = createDefaultOffice();
 const runtime = new URL('../../../assets/runtime/', import.meta.url);
-const pack = JSON.parse(readFileSync(new URL('../../../assets/tools/sources.json', import.meta.url))).reltest;
-test('each shipped work clip drives named parts and each compressed file matches its pinned hash', () => {
-  for (const file of Object.keys(pack.files)) {
-    const slug = file.slice(0, -4);
-    const path = 'reltest/' + file;
-    const data = readFileSync(new URL(path, runtime));
-    assert.ok(data.length < 70000, slug);
-    assert.equal(createHash('sha256').update(data).digest('hex'), pack.files[slug + '.glb'], slug);
-    const gltf = JSON.parse(data.toString('utf8', 20, 20 + data.readUInt32LE(12)));
-    assert.ok(gltf.extensionsRequired.includes('EXT_meshopt_compression'), slug);
-    assert.ok(gltf.materials.some(m => m.name === 'pkg-signal'), slug);
-    const clip = gltf.animations.find(a => a.name === 'Work');
-    assert.ok(clip?.channels.length, slug);
-    for (const { target } of clip.channels) {
-      assert.ok(gltf.nodes[target.node].name && gltf.nodes[target.node].name !== 'Body', slug);
+const sources = JSON.parse(readFileSync(new URL('../../../assets/tools/sources.json', import.meta.url)));
+test('equipment exposes the mechanism, directional housing and glass separately in the shipped GLBs', () => {
+  for (const group of ['pkg', 'hbm', 'reltest', 'metrology']) {
+    for (const [file, hash] of Object.entries(sources[group].files)) {
+      const path = group + '/' + file;
+      const data = readFileSync(new URL(path, runtime));
+      assert.ok(data.length <= 90000, path);
+      assert.equal(createHash('sha256').update(data).digest('hex'), hash, path);
+      const gltf = JSON.parse(data.toString('utf8', 20, 20 + data.readUInt32LE(12)));
+      assert.ok(gltf.extensionsRequired.includes('EXT_meshopt_compression'), path);
+      assert.ok(gltf.materials.some(m => m.name === 'pkg-signal'), path);
+      const names = gltf.nodes.map(n => n.name);
+      for (const prefix of ['housing_frame_', 'housing_panel_', 'mechanism_'])
+        assert.ok(names.some(n => n?.startsWith(prefix)), path + ' ' + prefix);
+      for (const face of ['front', 'roof']) {
+        const pane = gltf.nodes.find(n => n.name === 'housing_glass_' + face);
+        assert.ok(pane, path + ' lacks a ' + face + ' viewing window');
+        for (const primitive of gltf.meshes[pane.mesh].primitives) {
+          const material = gltf.materials[primitive.material];
+          assert.equal(material.alphaMode, 'BLEND', path);
+          const alpha = material.pbrMetallicRoughness.baseColorFactor[3];
+          assert.ok(alpha > 0 && alpha < 0.4, path + ' viewing window tint');
+        }
+      }
+      const clip = gltf.animations.find(a => a.name === 'Work');
+      assert.ok(clip?.channels.length, path);
+      for (const { target } of clip.channels)
+        assert.ok(gltf.nodes[target.node].name?.startsWith('mechanism_'), path + ' animated mechanism');
     }
   }
 });
@@ -42,15 +55,20 @@ test('working equipment leaves the lowering path clear for its destination carri
   }
   let checked = 0;
   for (const [id, machine] of Object.entries(office.world.items)) {
-    if (!machine.type.startsWith('rt-')) continue;
+    const equipment = /^(pkg|hbm|rt)-(.+)$/.exec(machine.type);
+    if (!equipment) continue;
     const port = equipmentDock(id, { ...machine, pose: [0, 0, 0, 0] });
     if (!port) continue;
     checked++;
-    const kind = ['rt-wafer-prober', 'rt-laser-repair'].includes(machine.type) ? 'wafer-frame-cassette' : 'magazine';
-    const shaft = carriers.get(kind).clone().translate(new Vector3(...port.position));
+    const wafer = equipment[1] === 'hbm' || ['pkg-back-grinder', 'pkg-wafer-mounter', 'pkg-dicing-saw',
+      'rt-wafer-prober', 'rt-laser-repair'].includes(machine.type);
+    const shaft = carriers.get(wafer ? 'wafer-frame-cassette' : 'magazine').clone();
+    const yaw = Math.atan2(port.approach[0] - port.position[0], port.approach[2] - port.position[2]);
+    shaft.applyMatrix4(new Matrix4().makeRotationY(yaw)).translate(new Vector3(...port.position));
     shaft.min.y += .005; // Allow contact with the loading deck and GLB quantization.
     shaft.max.y = OHT_HEIGHT;
-    const { scene, animations } = await load('reltest/' + machine.type.slice(3) + '.glb');
+    const group = equipment[1] === 'rt' ? 'reltest' : equipment[1];
+    const { scene, animations } = await load(group + '/' + equipment[2] + '.glb');
     const clip = animations.find(animation => animation.name === 'Work');
     const mixer = new AnimationMixer(scene);
     mixer.clipAction(clip).play();
@@ -76,7 +94,7 @@ test('working equipment leaves the lowering path clear for its destination carri
       });
     }
   }
-  assert.equal(checked, 12);
+  assert.equal(checked, 33);
 });
 
 test('the shipped TC bonder deposits eight individual layers under the shared busy animation', async () => {
@@ -85,7 +103,7 @@ test('the shipped TC bonder deposits eight individual layers under the shared bu
     .parseAsync(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength), '');
   const mixer = new AnimationMixer(gltf.scene);
   mixer.clipAction(gltf.animations.find(clip => clip.name === 'Work')).play();
-  const dies = gltf.scene.children.filter(node => node.name.startsWith('Stack_die_'))
+  const dies = gltf.scene.children.filter(node => node.name.startsWith('mechanism_Stack_die_'))
     .sort((a, b) => a.name.localeCompare(b.name));
   assert.equal(dies.length, 8);
   const layers = () => dies.filter(die => die.position.x > 0);
@@ -111,10 +129,10 @@ test('deployed furnishings and working machines stay inside their default naviga
   const furniture = new Set();
   for (const [id, item] of Object.entries(office.world.items)) {
     const fixture = isFurnitureModel(item.type);
-    const equipment = /^(pkg|hbm|rt)-(.+)$/.exec(item.type);
+    const equipment = /^(pkg|hbm|rt|met)-(.+)$/.exec(item.type);
     if (!fixture && !equipment) continue;
     const file = fixture ? 'furniture/' + item.type :
-      (equipment[1] === 'rt' ? 'reltest' : equipment[1]) + '/' + equipment[2];
+      ({ rt: 'reltest', met: 'metrology' }[equipment[1]] ?? equipment[1]) + '/' + equipment[2];
     const bytes = readFileSync(new URL(file + '.glb', runtime));
     const { scene, animations } = await loader.parseAsync(
       bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength), '');
@@ -141,6 +159,6 @@ test('deployed furnishings and working machines stay inside their default naviga
     assert.ok(sweep.min.x >= west - mm && sweep.max.x <= east + mm &&
       sweep.min.z >= north - mm && sweep.max.z <= south + mm, id + ' exceeds its pad');
   }
-  assert.equal(machines, 40);
+  assert.equal(machines, 52);
   assert.equal(furniture.size, 16);
 });

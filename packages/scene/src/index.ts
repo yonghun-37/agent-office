@@ -136,10 +136,43 @@ export function createScene(
   let start: T.Vector2 | undefined,
     drag = false
   const ray = new T.Raycaster(),
-    projected = new T.Vector3()
+    projected = new T.Vector3(),
+    towardCamera = new T.Vector3(),
+    pointer = new T.Vector2(),
+    pickRoots = [...site.entities.values(), people.group]
+  let hovered = '', pointerOver = false, hoverDirty = false, lastPick = 0
+
+  function aimPointer(x: number, y: number) {
+    const r = canvas.getBoundingClientRect()
+    pointer.set(((x - r.left) / r.width) * 2 - 1, 1 - ((y - r.top) / r.height) * 2)
+  }
+  function pick(hover: boolean) {
+    ray.setFromCamera(pointer, camera)
+    let roots = pickRoots
+    if (hover) {
+      let nearHousing = false
+      roots = pickRoots.filter((root) => {
+        const bounds = site.housingBounds.get(root)
+        if (!bounds) return true
+        if (!ray.ray.intersectsBox(bounds)) return false
+        nearHousing = true
+        return true
+      })
+      if (!nearHousing) return ''
+    }
+    const hit = ray.intersectObjects(roots, true)[0]
+    return hit ? pickedEntity(hit.object) ?? '' : ''
+  }
+  function clearHover() {
+    hovered = ''
+    pointerOver = hoverDirty = false
+  }
+  canvas.addEventListener('pointerleave', clearHover, opts)
+  controls.addEventListener('change', () => { hoverDirty = pointerOver })
   canvas.addEventListener(
     'pointerdown',
     (e) => {
+      clearHover()
       if (start || e.button !== 0) {
         drag = true
         return
@@ -157,6 +190,10 @@ export function createScene(
     'pointermove',
     (e) => {
       if (start && Math.hypot(start.x - e.clientX, start.y - e.clientY) > 5) drag = true
+      if (!e.buttons && e.pointerType !== 'touch' && (office.display.housingCutaway ?? 'working') === 'working') {
+        aimPointer(e.clientX, e.clientY)
+        pointerOver = hoverDirty = true
+      }
     },
     opts,
   )
@@ -172,13 +209,8 @@ export function createScene(
     'pointerup',
     (e) => {
       if (start && !drag && e.button === 0) {
-        const r = canvas.getBoundingClientRect()
-        ray.setFromCamera(
-          new T.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, 1 - ((e.clientY - r.top) / r.height) * 2),
-          camera,
-        )
-        const hits = ray.intersectObjects([...site.entities.values(), ...people.group.children], true)
-        const id = hits.length && pickedEntity(hits[0].object)
+        aimPointer(e.clientX, e.clientY)
+        const id = pick(false)
         if (id) onPick(id)
       }
       start = undefined
@@ -237,6 +269,9 @@ export function createScene(
     },
     opts,
   )
+  const attending = (id: string) => people.attending(id)
+  const focusedHousing = (id: string) =>
+    id === selected || id === hovered || state.lights[id] === 'run' || people.workingPlaces.has(id)
   renderer.setAnimationLoop((time) => {
     if (!host.clientWidth || !host.clientHeight) {
       lastTime = time
@@ -247,7 +282,7 @@ export function createScene(
     const passage = people.update(dt, reduced.matches)
     for (const [id, lock] of site.locks)
       lock.update(id === passage.place ? passage.phase : 'office', passage.progress, time, reduced.matches)
-    site.update(dt, reduced.matches, state.lights, (id) => people.attending(id))
+    site.update(dt, reduced.matches, state.lights, attending)
     const entity = object(selected)
     ring.visible = !!entity
     if (entity) {
@@ -297,6 +332,12 @@ export function createScene(
       onStatus(status)
     }
     controls.update()
+    if (hoverDirty && time - lastPick >= 80) {
+      hovered = pick(true)
+      hoverDirty = false
+      lastPick = time
+    }
+    site.updateHousing(towardCamera.subVectors(camera.position, controls.target).normalize(), focusedHousing)
     if (entity) {
       projected.copy(entity.position)
       projected.y += 2.2
@@ -333,6 +374,7 @@ export function createScene(
       controls.dispose()
       renderer.setAnimationLoop(null)
       people.dispose()
+      site.dispose()
       renderer.dispose()
       renderer.forceContextLoss()
       canvas.remove()

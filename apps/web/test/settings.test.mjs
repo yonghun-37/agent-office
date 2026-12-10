@@ -51,11 +51,12 @@ test('preview uses the same ordered rule, owner and destination as the world int
   assert.ok(value.places.includes(value.place))
   assert.equal(value.matched, true)
 })
-test('restoring names and light keeps added objects, geometry and privacy', async () => {
+test('restoring names, light and housing keeps added objects, geometry and privacy', async () => {
   const { restoreDisplay, ruleError, placeChoices } = await import('../src/office-settings.ts')
   const original = createDefaultOffice(),
     draft = structuredClone(original)
   draft.display.shareText = false
+  draft.display.housingCutaway = 'off'
   draft.display.titles.product = '편집'
   draft.world.rooms.office.label = '편집'
   draft.world.rooms.extra = { ...draft.world.rooms.office, label: '추가' }
@@ -63,6 +64,7 @@ test('restoring names and light keeps added objects, geometry and privacy', asyn
   assert.equal(draft.world.rooms.office.label, original.world.rooms.office.label)
   assert.equal(draft.world.rooms.extra.label, '추가')
   assert.equal(draft.display.shareText, false)
+  assert.equal(draft.display.housingCutaway, 'working')
   assert.deepEqual(draft.display.titles, original.display.titles)
   assert.ok(ruleError('keyword: '))
   assert.equal(ruleError('server:*'), '')

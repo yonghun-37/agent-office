@@ -16,6 +16,7 @@ BODY = 'pkg-body'
 ACCENT = 'pkg-accent'
 SIGNAL = 'pkg-signal'
 HEAT = 'pkg-heat'
+GLASS = 'housing-safety-glass'
 INK = '#263e50'
 STEEL = '#60808c'
 FOG = '#acc1c8'
@@ -62,6 +63,14 @@ def palette():
     tint.layer_name = 'Finish'
     metal.node_tree.links.new(tint.outputs['Color'], metal.node_tree.nodes['Principled BSDF'].inputs['Base Color'])
     mats['detail'] = metal
+    pane = material(GLASS, '#a2dada')
+    shader = pane.node_tree.nodes['Principled BSDF']
+    pane.diffuse_color = (*pane.diffuse_color[:3], .145)
+    shader.inputs['Alpha'].default_value = .145
+    shader.inputs['Roughness'].default_value = .29
+    pane.use_backface_culling = False
+    pane.surface_render_method = 'BLENDED'
+    mats[GLASS] = pane
     return mats
 
 
@@ -98,6 +107,11 @@ class Part:
                    (-a+r, -b), (-a, -b+r), (-a, b-r), (-a+r, b)]
             rows.append([(x + dx, y + dy, z + dz) for dx, dz in rim])
         self.rings(rows, finish)
+
+    def sheet(self, x, y, z, w, h, d, finish):
+        # Folded sheet stock and glazing beads have square edges.
+        rim = [(w/2, d/2), (w/2, -d/2), (-w/2, -d/2), (-w/2, d/2)]
+        self.rings([[(x+dx, y+dy, z+dz) for dx, dz in rim] for dy in (-h/2, h/2)], finish)
 
     def barrel(self, start, end, radius, finish, tip=None, bore=0, n=16):
         """Solid, tapered, or hollow cylinder around an arbitrary axis."""
@@ -138,11 +152,26 @@ class Part:
         return obj
 
 
+class SheetMetalPart(Part):
+    """Keep the small flat details on instrument chassis square-cut."""
+    def box(self, x, y, z, w, h, d, finish, bevel=.035):
+        if min(w, h, d) <= .115:
+            self.sheet(x, y, z, w, h, d, finish)
+        else:
+            super().box(x, y, z, w, h, d, finish, bevel)
+
+
 class Machine:
     def __init__(self, mats):
-        self.body, self.mats = Part(), mats
+        self.body, self.tooling, self.mats = SheetMetalPart(), SheetMetalPart(), mats
+        self.housing = {}
+        self.hood = {}
+
+    def surface(self, category, side):
+        return self.housing.setdefault(f'housing_{category}_{side}', SheetMetalPart())
 
     def motion(self, name, part, pivot, channel, keys, axis=None):
+        name = 'mechanism_' + name.replace(' ', '_')
         obj = part.mesh(name, self.mats, pivot)
         for frame, value in keys:
             if channel == 'location':
@@ -167,15 +196,17 @@ def spin(m, name, part, pivot, axis):
               (37, math.pi*1.5), (49, math.tau)], axis)
 
 
-def cabinet(m, w, d, h=.69):
+def cabinet(m, w, d, h=.69, *, side_feed=False):
     s = m.body
     # Leave a service chase behind the tooling and a loading apron in front of it.
     w, d = max(2.60, w + .16), d + .71
+    m.deck = (w, d, h)
     s.box(0, .08, 0, w-.13, .16, d-.10, INK, .055)
     s.box(0, .12+(h-.12)/2, 0, w-.025, h-.12, d-.025, BODY, .07)
     s.box(0, h-.08, 0, w, .105, d, ACCENT)
     s.box(0, h+.012, 0, w, .09, d, STEEL)
     front = d/2
+    s = m.surface('panel', 'front')
     s.box(-w*.22, .37, front-.004, w*.40, .32, .025, FOG)
     s.box(-w*.22, .38, front+.010, w*.37, .28, .025, BODY)
     for i in range(3):
@@ -184,12 +215,14 @@ def cabinet(m, w, d, h=.69):
     s.box(w*.235,.38,front+.010,w*.36,.28,.025,BODY)
     s.box(w*.11,.39,front+.029,.026,.11,.017,STEEL)
     # The cassette nest projects beyond the cabinet, with a pair of retaining guides.
-    load_x = -w * .20
-    s.box(load_x, h-.10, front+.02, .68, .20, .24, BODY)
-    s.box(load_x, h+.015, front+.005, .92, .10, .44, STEEL)
-    s.box(load_x, h+.079, front+.012, .78, .046, .39, WINDOW)
-    for side in [-1, 1]:
-        s.box(load_x+side*.37, h+.122, front+.016, .044, .065, .35, FOG)
+    s = m.body
+    if not side_feed:
+        load_x = -w * .20
+        s.box(load_x, h-.10, front+.02, .68, .20, .24, BODY)
+        s.box(load_x, h+.015, front+.005, .92, .10, .44, STEEL)
+        s.box(load_x, h+.079, front+.012, .78, .046, .39, WINDOW)
+        for side in [-1, 1]:
+            s.box(load_x+side*.37, h+.122, front+.016, .044, .065, .35, FOG)
     s.box(0, h+.12, -front+.12, w-.18, .19, .22, BODY)
     for i in range(5):
         s.box(-w*.30+i*.15, h+.222, -front+.12, .08, .018, .13, STEEL)
@@ -211,26 +244,104 @@ def cabinet(m, w, d, h=.69):
         s.points[i] = (px,y+dy*math.cos(angle)+dz*math.sin(angle),
                        z+dz*math.cos(angle)-dy*math.sin(angle))
     # Side service door and hinge blocks remain visible in the oblique floor view.
+    s = m.surface('panel', 'right')
     side = w/2-.030
     s.box(side,.39,0,.028,.34,d*.68,FOG)
     s.box(side+.014,.39,0,.021,.30,d*.64,BODY)
     for dz in [-.24,.24]:
         s.box(side+.020,.40,dz,.018,.115,.033,STEEL)
-    return s
+    return m.tooling
+
+
+def enclosure(m, *, top=None, left=None, right=None, back=None, front=None):
+    """Set custom guard bounds in workshop units (X, height, front)."""
+    m.hood = {k: v for k, v in dict(top=top, left=left, right=right, back=back, front=front).items()
+              if v is not None}
 
 
 def tower(s, x, y, z):
-    # On open worktops the signal stands above the reels, hopper and operator display.
-    base = max(y, 1.77)
-    if base > y:
-        s.disc(x, (base+y)/2, z, .043, base-y, STEEL)
-    y = base
-    s.disc(x, y+.095, z, .031, .19, STEEL)
-    s.disc(x, y+.205, z, .078, .06, INK)
-    s.disc(x, y+.277, z, .079, .10, SIGNAL)
-    s.disc(x, y+.345, z, .078, .038, INK)
-    s.disc(x, y+.393, z, .067, .061, FOG)
-    s.disc(x, y+.438, z, .069, .034, INK)
+    # Reserve the beacon's mounting side. The enclosure sets its final roof elevation.
+    s.beacon = (x, y, z)
+
+
+def close_machine(m):
+    w, d, deck = m.deck
+    x_light, original_top, _ = m.tooling.beacon
+    # The original tower elevations and fixed tooling distinguish tall presses from low wet benches.
+    top = m.hood.get('top', max(1.81, original_top + .08, max(y for _, y, _ in m.tooling.points) + .067))
+    left = m.hood.get('left', -w/2+.045)
+    right = m.hood.get('right', w/2-.045)
+    back = m.hood.get('back', -d/2+.048)
+    # Leave the cassette's complete vertical prism clear at the front apron.
+    front = m.hood.get('front', d/2-.355)
+    base = deck+.055
+    span, depth = right-left, front-back
+    mid, center = (left+right)/2, (front+back)/2
+    steel = '#b0c0c2'
+    seal = '#455963'
+    white = '#e0e9e7'
+    mats = m.mats
+
+
+    # One glass sheet per face. The rear extraction plenum occupies a narrow strip
+    # at the back of the skylight, leaving a direct view down onto moving tooling.
+    brow, sill, plenum = .070, .074, min(.24, depth*.16)
+    low, high = base+sill, top-brow
+    def glass(side, points):
+        m.surface('glass', side).solid(points, [(0, 1, 2, 3)], GLASS)
+    glass('front', [(left,low,front),(right,low,front),(right,high,front),(left,high,front)])
+    glass('back', [(right,low,back),(left,low,back),(left,high,back),(right,high,back)])
+    for side, x in [('left',left),('right',right)]:
+        points = [(x,low,back),(x,low,front),(x,high,front),(x,high,back)]
+        glass(side, points if side == 'left' else points[::-1])
+    glass('roof', [(left,top,back+plenum),(left,top,front),(right,top,front),(right,top,back+plenum)])
+
+    for side, z in [('front',front), ('back',back)]:
+        frame = m.surface('frame', side)
+        frame.sheet(mid, low, z, span, .026, .038, seal)
+        frame.sheet(mid, high, z, span, .027, .042, seal)
+        for x in (left, right):
+            frame.sheet(x, (high+low)/2, z, .045, high-low, .049, steel)
+        panel = m.surface('panel', side)
+        panel.sheet(mid, top-brow/2, z, span+.045, brow, .055, white)
+        panel.sheet(mid, base+sill/2, z, span+.045, sill, .049, white)
+    # Recessed dark handle and hinge pins identify the interlocked operator door.
+    frame = m.surface('frame', 'front')
+    frame.sheet(right-.082, low+(high-low)*.39, front+.022, .043, .19, .04, seal)
+    for y in (low+.13, high-.13):
+        frame.sheet(left+.019, y, front+.019, .073, .068, .033, steel)
+    for side, x in [('left',left),('right',right)]:
+        frame = m.surface('frame', side)
+        frame.sheet(x, low, center, .038, .028, depth, seal)
+        frame.sheet(x, high, center, .038, .028, depth, seal)
+        panel = m.surface('panel', side)
+        panel.sheet(x, top-brow/2, center, .047, brow, depth, white)
+        panel.sheet(x, base+sill/2, center, .047, sill, depth, white)
+        panel.sheet(x, (high+low)/2, back+.077, .050, high-low, .155, white)
+    roof = m.surface('panel', 'roof')
+    roof.sheet(mid, top, back+plenum/2, span+.046, .057, plenum, white)
+    for i in range(6):
+        roof.sheet(mid+(i-2.5)*.102, top+.032, back+plenum/2, .041, .010, plenum*.64, seal)
+    frame = m.surface('frame', 'roof')
+    for x in (left, right):
+        frame.sheet(x, top, center, .033, .026, depth, steel)
+    for z in (back+plenum, front):
+        frame.sheet(mid, top, z, span, .026, .031, steel)
+
+    x = left+.14 if x_light < 0 else right-.14
+    z = back+plenum/2
+    # A rear cable riser supports the process beacon even when the skin is removed.
+    m.tooling.sheet(x, (top+base)/2, z, .080, top-base, .082, steel)
+    beacon_scale = min(1, (2.68-top)/.347)
+    for y, radius, height, finish in [
+        (.04,.073,.056,seal), (.101,.034,.09,steel), (.158,.060,.035,seal),
+        (.198,.058,.050,'#77bda2'), (.253,.058,.054,SIGNAL), (.304,.057,.043,'#c5776f'),
+        (.336,.061,.021,seal)]:
+        m.tooling.disc(x, top+y*beacon_scale, z, radius, height*beacon_scale, finish, n=12)
+    m.body.mesh('Body', mats)
+    m.tooling.mesh('mechanism_fixed', mats)
+    for name, part in m.housing.items():
+        part.mesh(name, mats)
 
 
 def wafer(s, x, y, z, r, ring=False):
@@ -373,9 +484,15 @@ def wire_bonder(m):
 
 
 def oven(m):
-    s = cabinet(m,2.78,1.38,.63)
+    s = cabinet(m,2.78,1.38,.63,side_feed=True)
+    # The inline conveyor is served through its left end rather than the front apron.
+    enclosure(m, left=-.798, right=1.04, back=-.72, front=.56, top=1.86)
     track(s,0,.78,.06,2.73,.70)
-    for x in [-.62,0,.62]:
+    # A flush side-loading nest remains stationary while the downstream belt indexes.
+    s.sheet(-1.17,.847,.14,.56,.114,.64,STEEL)
+    for z in [-.23,.51]:
+        s.sheet(-1.17,.902,z,.55,.068,.041,FOG)
+    for x in [-.54,.075,.69]:
         # Each oven zone hangs from its own hood, with a front inspection slit.
         s.box(x,1.10,-.32,.60,.78,.42,BODY)
         s.box(x,1.43,-.05,.60,.28,.91,BODY,.085)
@@ -388,12 +505,12 @@ def oven(m):
         s.disc(x,1.74,-.24,.135,.055,INK)
     belt = Part()
     # A walking-beam conveyor lifts on its feed stroke and retracts below the rails.
-    for x in [-1.17,-.57,.03,.63]:
+    for x in [-.57,.03,.63]:
         strip(belt,x,.89,.14,.42,2)
     m.motion('Conveyor pallets',belt,(0,0,0),'location',[(1,(0,0,0)),(6,(0,.023,0)),
              (29,(.36,.023,0)),(34,(.36,-.09,0)),(44,(0,-.09,0)),(49,(0,0,0))])
     glow = Part()
-    for x in [-.62,0,.62]:
+    for x in [-.54,.075,.69]:
         glow.box(x,1.218,.28,.49,.078,.31,HEAT)
     m.motion('Heater banks',glow,(0,1.26,.23),'scale',[(1,(1,1,.5)),(25,(1,1,1.7)),(49,(1,1,.5))])
     tower(s,-.84,1.58,-.40)
@@ -503,11 +620,15 @@ def ball_attach(m):
 
 def inspection(m):
     s = cabinet(m,2.36,1.50)
-    for x in [-.96,.96]:
-        s.box(x,1.32,-.08,.33,1.18,1.21,BODY,.08)
+    for side, x in [('left',-.96),('right',.96)]:
+        shell = m.surface('panel', side)
+        shell.box(x,1.32,-.48,.33,1.18,.40,BODY,.08)
+        shell.box(x,1.32,.46,.21,1.18,.12,BODY)
     s.box(0,1.29,-.61,1.82,1.09,.16,WINDOW)
-    s.box(0,1.94,-.055,2.20,.23,1.27,BODY,.08)
-    s.box(.12,1.94,.598,1.11,.075,.044,ACCENT)
+    roof = m.surface('panel','roof')
+    roof.box(0,1.94,-.48,2.20,.23,.39,BODY,.08)
+    roof.box(0,1.94,.49,2.20,.13,.17,BODY)
+    roof.box(.12,1.94,.578,1.11,.075,.044,ACCENT)
     s.box(0,.88,.15,1.78,.18,.79,STEEL)
     strip(s,.20,.987,.21,1.17)
     # The yoke rotates about the board, with the X-ray source opposite its flat detector.
@@ -520,8 +641,11 @@ def inspection(m):
     yoke.barrel((x-.35,y,.33),(x-.19,y,.33),.115,GOLD,tip=.065)
     spin(m,'Detector yoke',yoke,(x,y,.02),1)
     door = Part()
-    door.box(-.48,1.40,.53,.71,.87,.095,FOG)
-    door.box(-.48,1.43,.586,.55,.54,.034,WINDOW)
+    for x in [-.80,-.16]:
+        door.box(x,1.40,.53,.07,.87,.095,FOG)
+    for y in [1.00,1.80]:
+        door.box(-.48,y,.53,.58,.07,.095,FOG)
+    door.solid([(-.765,1.03,.53),(-.195,1.03,.53),(-.195,1.77,.53),(-.765,1.77,.53)],[(0,1,2,3)],GLASS)
     door.box(-.22,1.24,.618,.043,.20,.056,INK)
     stroke(m,'Shield door',door,(.78,0,0))
     tower(s,-.88,2.055,-.43)
@@ -576,7 +700,7 @@ def export(directory, models=MODELS):
         bpy.context.preferences.edit.keyframe_new_interpolation_type = 'LINEAR'
         model = Machine(palette())
         build(model)
-        model.body.mesh('Body', model.mats)
+        close_machine(model)
         scene.frame_set(1)
         bpy.ops.export_scene.gltf(filepath=str(directory / (name + '.glb')), export_format='GLB',
             export_animation_mode='ACTIVE_ACTIONS', export_nla_strips_merged_animation_name='Work',

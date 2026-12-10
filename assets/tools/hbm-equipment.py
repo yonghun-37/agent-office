@@ -240,11 +240,12 @@ def hybrid(m):
         s.box(x,1.38,-.03,.17,1.24,1.26,BODY)
         s.box(x,1.38,.63,.13,1.22,.055,FOG)
     s.box(0,1.39,-.66,1.87,1.24,.11,WINDOW)
-    s.box(0,1.99,-.24,2.19,.20,1.00,BODY,.08)
+    roof = m.surface('panel','roof')
+    roof.box(0,1.99,-.52,2.19,.20,.44,BODY,.08)
     for x in [-.50,.48]:
-        s.box(x,2.105,-.28,.80,.07,.65,FOG)
+        roof.box(x,2.105,-.52,.80,.07,.37,FOG)
         for dz in [-.17,-.06,.06,.17]:
-            s.box(x,2.146,-.28+dz,.66,.02,.036,STEEL)
+            roof.box(x,2.146,-.52+dz*.78,.66,.02,.030,STEEL)
     s.box(0,1.95,.28,2.10,.077,.045,ACCENT)
     s.disc(0,.96,.10,.47,.29,STEEL)
     wafer(s,0,1.13,.10,.41)
@@ -324,7 +325,7 @@ def xray_sat(m):
     # Shielded CT gantry section with opposed source/detector and a SAT immersion bath.
     s.box(.42,1.35,-.56,1.35,1.19,.22,BODY,.09)
     s.box(.42,1.39,-.43,1.14,.88,.05,WINDOW)
-    s.box(.42,1.97,-.22,1.53,.19,.95,BODY,.08)
+    m.surface('panel','roof').box(.42,1.97,-.52,1.53,.19,.35,BODY,.08)
     for x in [-.25,1.11]:
         s.box(x,1.36,-.17,.14,1.21,.81,FOG)
     g = Part()

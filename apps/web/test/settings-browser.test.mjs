@@ -90,6 +90,9 @@ test('R3 settings on real opencode, stub provider and demo MCP', { timeout: 3300
     'display and avatar edits persist and a second viewer receives the new product name',
     async () => {
       await visit(page, 'display')
+      const cutaway = page.getByLabel('설비 내부 보기')
+      assert.equal(await cutaway.inputValue(), 'working')
+      await cutaway.selectOption('off')
       await page.getByLabel('제품명').fill('공정 조사실')
       await save()
       await viewer.locator('.brand strong').filter({ hasText: '공정 조사실' }).waitFor()
@@ -99,6 +102,8 @@ test('R3 settings on real opencode, stub provider and demo MCP', { timeout: 3300
       await page.getByRole('button', { name: '착용 미리보기' }).click()
       await save()
       await visit(page, 'display')
+      assert.equal(await cutaway.inputValue(), 'off')
+      assert.equal((await office()).display.housingCutaway, 'off')
       await visit(page, 'avatars')
       assert.equal(await page.getByLabel('머리', { exact: true }).inputValue(), 'mohawk')
       assert.equal((await office()).avatars['cast/leader'].parts.facialHair, 'goatee')

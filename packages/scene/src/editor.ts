@@ -30,6 +30,9 @@ export function createEditorView(host: HTMLElement, changed: () => void, onFailu
   let floorPlan = false,
     dirty = true
   const sky = new T.Color()
+  const towardCamera = new T.Vector3()
+  const selected = new Set<string>()
+  const isSelected = (id: string) => selected.has(id)
   const ray = new T.Raycaster(),
     plane = new T.Plane(new T.Vector3(0, 1, 0))
   const marks = new T.Group()
@@ -129,6 +132,7 @@ export function createEditorView(host: HTMLElement, changed: () => void, onFailu
         sky.set(getComputedStyle(host).getPropertyValue('--scene').trim() || '#e4ecf0'),
         1,
       )
+      site?.updateHousing(towardCamera.subVectors(camera.position, controls.target).normalize(), isSelected)
       renderer.render(scene, camera)
       dirty = false
     }
@@ -139,6 +143,7 @@ export function createEditorView(host: HTMLElement, changed: () => void, onFailu
     setWorld(next: Office) {
       if (world?.world === next.world) return
       world = next
+      site?.dispose()
       if (content) release(content)
       content = new T.Scene()
       site = buildSite(content, next, invalidate)
@@ -148,8 +153,11 @@ export function createEditorView(host: HTMLElement, changed: () => void, onFailu
     },
     highlight(ids: string[], preview: Bounds[] = [], invalid = false) {
       clearMarks()
-      for (const id of ids)
+      selected.clear()
+      for (const id of ids) {
+        selected.add(id)
         if (world?.world.items[id]) mark(itemBounds(world.world.items[id]), '#c36b38', 0.09)
+      }
       for (const b of preview) mark(b, invalid ? '#d24f49' : '#188c69', 0.13)
       invalidate()
     },
@@ -209,6 +217,7 @@ export function createEditorView(host: HTMLElement, changed: () => void, onFailu
       canvas.removeEventListener('webglcontextlost', lost)
       renderer.setAnimationLoop(null)
       clearMarks()
+      site?.dispose()
       if (content) release(content)
       thumbRenderer?.dispose()
       thumbRenderer?.forceContextLoss()

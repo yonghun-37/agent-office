@@ -192,6 +192,9 @@
           "required": [],
           "additionalProperties": false
         },
+        "housingCutaway": {
+          "enum": ["working", "always", "off"]
+        },
         "cameraPreset": {
           "enum": [
             "front",

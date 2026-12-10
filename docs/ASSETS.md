@@ -1,10 +1,10 @@
 # 3D 에셋 관리
 
-브리지가 `assets/runtime/`을 `/assets/`에서 제공한다. 현장에서 사용하는 URL은 예를 들어 `/assets/hbm/tc-bonder.glb`다. 저장소에는 GLB 246개, 아바타 카탈로그 JSON 1개, 썸네일·방진복 동작 미리보기 WebP 6개가 있다. 서비스 실행과 기본 에셋 검증에는 Blender가 필요하지 않다.
+브리지가 `assets/runtime/`을 `/assets/`에서 제공한다. 현장에서 사용하는 URL은 예를 들어 `/assets/hbm/tc-bonder.glb`다. 저장소에는 GLB 258개, 아바타 카탈로그 JSON 1개, 썸네일·방진복 동작 미리보기 WebP 6개가 있다. 서비스 실행과 기본 에셋 검증에는 Blender가 필요하지 않다.
 
 | 경로 | 용도 |
 | --- | --- |
-| `assets/runtime/` | 실제 배포 파일. `characters/`, `furniture/`, `instruments/`, `pkg/`, `hbm/`, `reltest/` 하위 디렉터리 |
+| `assets/runtime/` | 실제 배포 파일. `characters/`, `furniture/`, `instruments/`, `pkg/`, `hbm/`, `reltest/`, `metrology/` 하위 디렉터리 |
 | `assets/sources/` | 빌드에 쓰는 원본 GLB와 텍스처. 외부 팩마다 원문 `License.txt` 보관 |
 | `assets/tools/sources.json` | 외부 출처, 파일별 SHA-256, 제작 프로그램과 배포 경로 |
 | `assets/tools/` | 조합 레시피, Blender Python 스크립트, Meshopt 패커와 독립 npm 잠금 파일 |
@@ -13,7 +13,7 @@
 
 ## 배포 파일 검증
 
-저장소 루트에서 다음 명령을 실행한다. Node.js 기본 모듈만으로 원본 79개와 배포 파일 253개의 SHA-256을 검사한다. 파일 누락, 체크섬 변경, 명세에 없는 배포 파일이 있으면 실패한다.
+저장소 루트에서 다음 명령을 실행한다. Node.js 기본 모듈만으로 원본 79개와 배포 파일 265개의 SHA-256을 검사한다. 파일 누락, 체크섬 변경, 명세에 없는 배포 파일이 있으면 실패한다.
 
 ```sh
 node assets/tools/verify.mjs
@@ -50,9 +50,20 @@ node assets/tools/verify.mjs
 | 매거진과 웨이퍼 프레임 카세트 | `pkg-carriers.py` | `pack-instruments.mjs RAW carriers` |
 | HBM 장비 11종 | `hbm-equipment.py` | `pack-instruments.mjs RAW hbm` |
 | 메모리 테스트·신뢰성 장비 17종 | `reltest-equipment.py` | `pack-instruments.mjs RAW reltest` |
+| 후공정 · HBM 계측 장비 12종 | `metrology-equipment.py` | `pack-instruments.mjs RAW metrology` |
 | 사무실 가구 16종 | `office-furniture.py` | `pack-furniture.mjs RAW` |
 
-여기서 `RAW`는 해당 팩만 내보낸 폴더다. 장비의 고정 외장은 `Body`, 동작 클립은 `Work`, 신호탑 재질은 `pkg-signal`이다. 캐리어는 `Payload01`부터 `Payload08`까지의 노드를 보존한다. 에어샤워 모델은 문 노드 `door_front`, `door_back`을 사용한다.
+여기서 `RAW`는 해당 팩만 내보낸 폴더다. 캐리어는 `Payload01`부터 `Payload08`까지의 노드를 보존한다. 에어샤워 모델은 문 노드 `door_front`, `door_back`을 사용한다.
+
+## 장비의 외장과 작업 위치
+
+PKG, HBM, 테스트·신뢰성 장비 40대와 계측 장비 12대는 `pkg-equipment.py`의 공통 캐비닛을 사용한다. 각 GLB의 상한은 90,000바이트다. `Body`는 받침대·조작반을, `mechanism_*`는 고정·가동 기구를 담는다. `Work` 클립은 가동 기구를 구동한다. 신호탑의 상태등 재질은 `pkg-signal`이다.
+
+패널·유리·프레임 노드 이름은 각각 `housing_panel_`, `housing_glass_`, `housing_frame_`으로 시작한다. 뒤에 붙는 `front`는 작업자 쪽 로컬 +Z, `right`는 +X, `roof`는 +Y다. 반대 면에는 `back`, `left`를 쓴다. 가벼운 색의 유리 지붕과 측면 창은 위에서 내려다봐도 기구를 식별할 수 있게 한다.
+
+화면 설정의 **설비 내부 보기**는 `office.json`의 `display.housingCutaway`에 저장한다. 기본값 `working`은 카메라 쪽 면을 흐리게 하고, 선택·호버·작업 중인 장비의 외장을 약 20% 불투명도로 표시한다. `always`는 모든 장비에서 내부를 보이고, `off`는 GLB의 원래 재질을 표시한다. 이전 현장 파일에서 이 값이 생략되면 기본값을 적용한다.
+
+현장 꾸미기의 **계측** 그룹에는 3D 범프 광학 검사기, 섀도 모아레, C-SAM, 백색광 간섭계, 접촉식 좌표 측정기, 박막 타원편광계, 다이 전단 및 와이어 인장 시험기, SEM·EDX, 단면 연마기, X선 라미노그래피, TSV 적외선 투과 계측기가 있다. 이 장비들은 작업자 방문 위치와 `metrology` 태그를 가지며 `oht: false`다. 기본 활동 규칙은 휨·두께·초음파·X선·접합 강도 작업을 해당 계측기에 배정한다. 공정 장비의 OHT 적재부를 수정할 때는 운반구가 선회한 방향까지 고려해 전체 하강 공간을 확보한다. 장면 패키지의 `equipment-assets.test.mjs`가 실제 압축 모델과 가동 동작으로 간섭을 검사한다.
 
 ## 캐릭터와 방진복
 
