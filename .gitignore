@@ -7,3 +7,7 @@ __pycache__/
 .env
 .agent-office/
 /.dev-archive/
+
+# Written by the demo migration on first start
+opencode/demo/project/opencode.json
+opencode/demo/project/.opencode/
