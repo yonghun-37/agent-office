@@ -2,14 +2,18 @@ import type { Channel, Settings } from './settings.js'
 import { sendMail } from './smtp.js'
 
 export interface Notice {
-  kind: 'test' | 'run-error' | 'tool-failure' | 'finished' | 'daily-report'
+  kind: 'test' | 'run-error' | 'finished' | 'daily-report'
   title: string
   body: string
   created: number
   sessionID?: string
   lot?: string
-  tool?: string
-  server?: string
+  question?: string
+  partId?: string
+  agent?: string
+  durationMs?: number
+  deliverables?: number
+  link?: string
   date?: string
 }
 export async function deliver(channel: Exclude<Channel, 'browser'>, config: Settings, notice: Notice) {

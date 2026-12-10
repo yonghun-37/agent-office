@@ -1,9 +1,11 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
-import { ProjectFiles } from '@agent-office/opencode-adapter/files'
+import { parseConfig, ProjectFiles } from '@agent-office/opencode-adapter/files'
 import type { Step } from '@agent-office/opencode-adapter'
-import { body, HttpError, json } from '../transport.js'
+import { body, HttpError, isObject, json } from '../transport.js'
 import { channels, defaults, publicSettings, updateSettings, type Channel } from './settings.js'
 import { deliver, type Notice } from './delivery.js'
+import { randomUUID } from 'node:crypto'
+import { answerEnded, answerNotice } from './answer.js'
 import { ScheduledReports } from './archive.js'
 import { markdownReport } from '../reports/markdown.js'
 import type { Report } from '../reports/aggregate.js'
@@ -33,7 +35,9 @@ export class ProjectNotifications {
   private closed = false
   private viewers = new Set<ServerResponse>()
   private sent = new Map<Channel, number[]>()
-  private errors = new Map<string, number>()
+  private answered = new Map<string, number>()
+  private origin = ''
+  private recent: (Notice & { id: string })[] = []
 
   constructor(
     root: string,
@@ -52,7 +56,14 @@ export class ProjectNotifications {
     this.timer.unref()
   }
   refreshPrivacy(now = new Date()) {
-    this.archive.maintain(now, this.source.retentionDays(), this.source.shareText())
+    const shared = this.source.shareText()
+    this.archive.maintain(now, this.source.retentionDays(), shared)
+    if (!shared && this.recent.some((n) => n.question && n.question !== '대화 1건')) {
+      this.recent = this.recent.map((n) =>
+        n.question ? { ...n, question: '대화 1건', body: '대화 1건' + n.body.slice(n.question.length) } : n,
+      )
+      this.pushHistory()
+    }
   }
   settings() {
     this.refreshPrivacy()
@@ -65,12 +76,16 @@ export class ProjectNotifications {
     return markdownReport(report, this.source.projectId)
   }
   threshold() {
-    return this.config.rules.failurePercent / 100
+    return 0.2 // Existing statistics-route default.
   }
   configure(value: unknown, expected = this.etag) {
     const next = updateSettings(value, this.config)
     this.etag = this.files.write(configFile, expected, JSON.stringify(next)).etag
     this.config = next
+    if (!next.channels.browser.enabled && this.recent.length) {
+      this.recent = []
+      this.pushHistory()
+    }
     return this.settings()
   }
 
@@ -85,11 +100,9 @@ export class ProjectNotifications {
       // details are read through the normal project-scoped, privacy-aware route.
       const summary =
         notice.kind === 'daily-report' ? { ...notice, body: '예약한 일일 리포트를 생성했습니다.' } : notice
-      const message = 'event: notification\ndata: ' + JSON.stringify(summary) + '\n\n'
-      for (const viewer of this.viewers) {
-        if (viewer.writableLength >= 65536) viewer.destroy()
-        else viewer.write(message)
-      }
+      const entry = { ...summary, id: randomUUID() }
+      this.recent = [entry, ...this.recent].slice(0, 40)
+      this.push('notification', entry)
       return
     }
     try {
@@ -115,78 +128,38 @@ export class ProjectNotifications {
     })
   }
   async observe(step: Step) {
-    if (this.closed || !channels.some((c) => this.config.channels[c].enabled)) return
-    const rules = this.config.rules,
-      failed = ['failed', 'cancelled'].includes(step.status ?? '')
-    const base = { created: step.created, sessionID: step.rootSessionID ?? step.sessionID, lot: step.lot }
-    if (
-      rules.runError &&
-      (step.kind === 'error' || (failed && ['execution', 'prompt'].includes(step.timelineKind ?? '')))
-    ) {
-      const now = Date.now()
-      for (const [key, time] of this.errors) if (now - time >= 60000) this.errors.delete(key)
-      const key = JSON.stringify([step.sessionID, step.lot ?? step.id.split('/')[0]])
-      if (this.errors.has(key)) return
-      this.errors.set(key, now)
-      await this.broadcast({
-        ...base,
-        kind: 'run-error',
-        title: '조사 실행 오류',
-        body: step.status === 'cancelled' ? '조사가 중단되었습니다.' : '조사를 완료하지 못했습니다.',
-      })
-    } else if (rules.toolFailure && step.kind === 'tool.end' && step.status === 'failed' && step.tool) {
-      // Count only terminal calls in the same rolling window used for equipment warnings.
-      const calls = this.source
-        .steps()
-        .filter(
-          (s) =>
-            s.kind === 'tool.end' &&
-            s.server === step.server &&
-            s.tool === step.tool &&
-            s.created >= step.created - day &&
-            s.created <= step.created &&
-            s.id !== step.id,
-        )
-      const failures = calls.filter((s) => s.status === 'failed').length
-      const rate = (failures + 1) / (calls.length + 1)
-      if (rate > this.threshold() && (!calls.length || failures / calls.length <= this.threshold()))
-        await this.broadcast({
-          ...base,
-          tool: step.tool,
-          server: step.server,
-          kind: 'tool-failure',
-          title: '도구 실패율 초과',
-          body:
-            (step.server ? step.server + ' / ' : '') +
-            step.tool +
-            ' · 최근 24시간 실패율 ' +
-            Math.round(rate * 100) +
-            '%',
-        })
-    } else if (
-      rules.finished &&
-      step.timelineKind === 'execution' &&
-      step.status === 'succeeded' &&
-      !step.parentSessionID &&
-      (!step.rootSessionID || step.rootSessionID === step.sessionID)
-    ) {
-      const steps = this.source.steps()
-      const start = steps.find(
-        (s) =>
-          s.sessionID === step.sessionID &&
-          (step.lot
-            ? s.lot === step.lot && s.timelineKind === 'prompt'
-            : s.stepId === step.stepId && s.timelineKind === 'execution') &&
-          s.status === 'started',
-      )
-      if (start && step.created - start.created > rules.minutes * 60000)
-        await this.broadcast({
-          ...base,
-          kind: 'finished',
-          title: '조사 완료',
-          body: Math.floor((step.created - start.created) / 60000) + '분 동안 진행한 조사가 끝났습니다.',
-        })
+    if (this.closed || !answerEnded(step)) return
+    const key = JSON.stringify([step.sessionID, step.lot])
+    const expired = Date.now() - this.source.retentionDays() * day
+    for (const [id, time] of this.answered) {
+      if (time >= expired) break
+      this.answered.delete(id)
     }
+    if (this.answered.has(key)) return
+    this.answered.set(key, Date.now())
+    if (!channels.some((c) => this.config.channels[c].enabled)) return
+    if (step.status === 'succeeded' && this.config.rules.finished) {
+      // The existing report reader awaits native message capture, including attachments
+      // absent from the live event stream. Read turn records after that checkpoint.
+      await this.source.report(localDate(new Date(step.created)))
+    }
+    if (this.closed) return
+    const turn = this.source
+      .steps()
+      .filter((s) => (s.rootSessionID ?? s.sessionID) === step.sessionID && s.lot === step.lot)
+    // A repeated native terminal event after a bridge restart is still the same answer.
+    const first = turn.find(answerEnded)
+    if (first && first.id !== step.id) return
+    const prefix =
+      this.source.projectId === 'default' ? '' : '/p/' + encodeURIComponent(this.source.projectId)
+    const link = (this.config.linkBase || this.origin) + prefix + '/c/' + encodeURIComponent(step.sessionID)
+    const notice = answerNotice(step, turn, this.config, this.source.shareText(), link, (id) => {
+      const office = this.files.read('.agent-office/office.json').text
+      const parts = office && parseConfig(office).parts
+      const part = Array.isArray(parts) && parts.find((p) => isObject(p) && p.id === id)
+      return typeof part?.name === 'string' ? part.name : id
+    })
+    if (notice) await this.broadcast(notice)
   }
   async scheduled(now = new Date()) {
     if (this.closed || this.generating) return
@@ -217,13 +190,23 @@ export class ProjectNotifications {
       this.generating = false
     }
   }
+  private push(event: string, data: unknown) {
+    const frame = 'event: ' + event + '\ndata: ' + JSON.stringify(data) + '\n\n'
+    for (const viewer of this.viewers) {
+      if (viewer.writableLength >= 65536) viewer.destroy()
+      else viewer.write(frame)
+    }
+  }
+  private pushHistory() {
+    this.push('notification-history', this.recent)
+  }
   private attach(res: ServerResponse) {
     res.writeHead(200, {
       'content-type': 'text/event-stream',
       'cache-control': 'no-store',
       'x-accel-buffering': 'no',
     })
-    res.write(': ready\n\n')
+    res.write('event: notification-history\ndata: ' + JSON.stringify(this.recent) + '\n\n')
     this.viewers.add(res)
     const timer = setInterval(() => res.write(': heartbeat\n\n'), 20000)
     timer.unref()
@@ -233,6 +216,18 @@ export class ProjectNotifications {
     })
   }
   async route(req: IncomingMessage, res: ServerResponse, url: URL, admin: boolean) {
+    // Prefer the origin observed on authenticated browser requests. Public viewers
+    // cannot redirect outgoing links by supplying a Host or proxy header.
+    const origin = req.headers?.origin
+    if (admin && origin && URL.canParse(origin)) {
+      const browser = new URL(origin)
+      if (['https:', 'http:'].includes(browser.protocol) && browser.host === req.headers.host)
+        this.origin = browser.origin
+    }
+    if (!this.origin && req.socket?.localAddress && req.socket.localPort) {
+      const host = req.socket.localAddress
+      this.origin = 'http://' + (host.includes(':') ? '[' + host + ']' : host) + ':' + req.socket.localPort
+    }
     const path = url.pathname
     const archive = /^\/api\/notifications\/reports\/(\d{4}-\d{2}-\d{2})$/.exec(path)
     if (archive && req.method === 'GET') {

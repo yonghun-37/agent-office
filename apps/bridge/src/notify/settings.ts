@@ -18,13 +18,15 @@ export interface Settings {
   channels: Record<Webhook, { enabled: boolean; url: string }> & { smtp: Smtp; browser: { enabled: boolean } }
   rules: {
     runError: boolean
-    toolFailure: boolean
-    failurePercent: number
+    minimumDuration: boolean
+    finishedParts: string[]
+    runErrorParts: string[]
     finished: boolean
     minutes: number
     dailyReport: boolean
   }
   schedule: { enabled: boolean; time: string }
+  linkBase: string
   perMinute: number
 }
 export function defaults(): Settings {
@@ -43,17 +45,19 @@ export function defaults(): Settings {
         from: '',
         to: '',
       },
-      browser: { enabled: false },
+      browser: { enabled: true },
     },
     rules: {
       runError: true,
-      toolFailure: true,
-      failurePercent: 20,
-      finished: false,
+      finished: true,
+      minimumDuration: false,
+      finishedParts: [],
+      runErrorParts: [],
       minutes: 10,
       dailyReport: false,
     },
     schedule: { enabled: false, time: '18:00' },
+    linkBase: '',
     perMinute: 6,
   }
 }
@@ -150,9 +154,32 @@ export function updateSettings(value: unknown, prior: Settings): Settings {
     )
       throw new HttpError(422, 'SMTP 연결을 바꾸려면 비밀번호를 다시 입력하세요.')
   }
-  for (const key of ['runError', 'toolFailure', 'finished', 'dailyReport'] as const)
+  for (const key of ['runError', 'finished', 'minimumDuration', 'dailyReport'] as const)
     next.rules[key] = bool(r[key], prior.rules[key])
-  next.rules.failurePercent = number(r.failurePercent, prior.rules.failurePercent, 0, 100)
+  // An enabled R9 completion rule always carried a minimum duration.
+  if (r.minimumDuration === undefined && r.finished === true && ('toolFailure' in r || 'failurePercent' in r))
+    next.rules.minimumDuration = true
+  for (const key of ['finishedParts', 'runErrorParts'] as const) {
+    const ids = r[key]
+    if (ids === undefined) continue
+    if (
+      !Array.isArray(ids) ||
+      ids.length > 256 ||
+      !ids.every(
+        (id) => typeof id === 'string' && id.length > 0 && id.length <= 256 && !/[\x00-\x1f\x7f]/.test(id),
+      )
+    )
+      invalid()
+    next.rules[key] = [...new Set<string>(ids)]
+  }
+  next.linkBase = str(input.linkBase, prior.linkBase).trim()
+  if (next.linkBase) {
+    if (!URL.canParse(next.linkBase)) invalid()
+    const url = new URL(next.linkBase)
+    if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.search || url.hash)
+      invalid()
+    next.linkBase = url.href.replace(/\/$/, '')
+  }
   next.rules.minutes = number(r.minutes, prior.rules.minutes, 0, 10080)
   next.perMinute = number(input.perMinute, prior.perMinute, 1, 60)
   next.schedule.enabled = bool(s.enabled, prior.schedule.enabled)
