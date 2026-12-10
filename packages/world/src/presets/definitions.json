@@ -1,0 +1,85 @@
+[
+  {
+    "id": "pkg",
+    "label": "C.PKG",
+    "columns": 6,
+    "ordered": true,
+    "predecessors": { "pkg-ball-attach": "pkg-laser-marker" },
+    "groups": [
+      { "label": "웨이퍼 준비", "types": ["pkg-wafer-mounter", "pkg-back-grinder", "pkg-dicing-saw"] },
+      {
+        "label": "조립·봉지",
+        "types": ["pkg-die-bonder", "pkg-wire-bonder", "pkg-mold-press", "pkg-laser-marker"]
+      },
+      { "label": "단자 형성", "types": ["pkg-trim-form", "pkg-ball-attach", "pkg-reflow-oven"] },
+      { "label": "최종 검사", "types": ["pkg-final-test-handler", "pkg-xray-aoi"] }
+    ]
+  },
+  {
+    "id": "hbm",
+    "label": "HBM",
+    "columns": 6,
+    "ordered": true,
+    "predecessors": { "hbm-hybrid-bonder": "hbm-kgd-prober", "hbm-mr-muf": "hbm-tc-bonder" },
+    "groups": [
+      {
+        "label": "TSV 형성·노출",
+        "types": ["hbm-tsv-etcher", "hbm-tsv-ecp", "hbm-temporary-bonder", "hbm-backside-reveal", "hbm-cmp"]
+      },
+      { "label": "범프·선별", "types": ["hbm-micro-bump", "hbm-kgd-prober"] },
+      {
+        "label": "적층·봉지·검사",
+        "types": ["hbm-tc-bonder", "hbm-hybrid-bonder", "hbm-mr-muf", "hbm-xray-sat"]
+      }
+    ]
+  },
+  {
+    "id": "reltest",
+    "label": "TEST·신뢰성",
+    "columns": 6,
+    "ordered": true,
+    "groups": [
+      {
+        "label": "양산 테스트",
+        "types": [
+          "rt-wafer-prober",
+          "rt-laser-repair",
+          "rt-memory-ate",
+          "rt-tray-handler",
+          "rt-turret-handler",
+          "rt-slt-rack",
+          "rt-bib-loader",
+          "rt-tape-reel"
+        ]
+      },
+      {
+        "label": "환경·수명",
+        "types": ["rt-burn-in-oven", "rt-htol-rack", "rt-thermal-shock", "rt-hast-vessel", "rt-thb-chamber"]
+      },
+      {
+        "label": "스트레스·고장 분석",
+        "types": ["rt-esd-tester", "rt-vibration-shaker", "rt-fa-bench", "rt-curve-tracer"]
+      }
+    ]
+  },
+  {
+    "id": "metrology",
+    "label": "계측",
+    "columns": 4,
+    "ordered": false,
+    "groups": [
+      {
+        "label": "광학·표면",
+        "types": [
+          "met-bump-aoi",
+          "met-shadow-moire",
+          "met-white-light-interferometer",
+          "met-film-ellipsometer"
+        ]
+      },
+      { "label": "비파괴 내부 검사", "types": ["met-acoustic-scan", "met-xray-laminography", "met-tsv-ir"] },
+      { "label": "접촉·기계 시험", "types": ["met-coordinate-probe", "met-die-shear", "met-wire-pull"] },
+      { "label": "단면·미세구조", "types": ["met-section-polisher", "met-sem-edx"] }
+    ]
+  }
+]

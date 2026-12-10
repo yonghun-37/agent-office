@@ -6,7 +6,9 @@
   "exports": {
     ".": "./dist/index.js",
     "./scene": "./dist/scene.js",
-    "./decor": "./dist/decor.js"
+    "./decor": "./dist/decor.js",
+    "./presets": "./dist/presets/index.js",
+    "./presets/catalog": "./dist/presets/catalog.js"
   },
   "types": "./dist/index.d.ts",
   "scripts": {

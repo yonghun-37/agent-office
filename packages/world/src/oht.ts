@@ -2,6 +2,17 @@ import { equipmentLoadPort, fabPropCatalog, isHbmEquipment, isReltestEquipment }
 import type { ProcessEquipmentType } from './equipment.js';
 import { itemBounds, transform, zoneOf } from './geometry.js';
 import { buildOhtNetwork, type OhtPort, type OhtNetwork } from './rail-network.js';
+import { wallPieces } from './access.js';
+import {
+  legacyPortTour,
+  outsideRailCoverage,
+  ohtMetrics,
+  processTransfers,
+  scheduleProcessTours,
+  unreachableOhtPorts,
+  type OhtPreview,
+} from './oht-optimize.js';
+export type { OhtMetrics, OhtPreview } from './oht-optimize.js';
 import type { Item, Office } from './types.js';
 
 function loadPort(type: string) {
@@ -34,7 +45,12 @@ export function equipmentDock(id: string, item: Item): OhtPort | undefined {
     dz = front ? Math.cos(angle) : Math.sin(angle);
   return { id, position, approach: dockApproach(item, position, dx, dz) };
 }
-export function dockApproach(item: Item, position: OhtPort['position'], dx: number, dz: number): OhtPort['position'] {
+export function dockApproach(
+  item: Item,
+  position: OhtPort['position'],
+  dx: number,
+  dz: number,
+): OhtPort['position'] {
   const [w, n, e, s] = itemBounds(item),
     [x, y, z] = position;
   const distance = Math.max(
@@ -46,23 +62,138 @@ export function dockApproach(item: Item, position: OhtPort['position'], dx: numb
   );
   return [x + dx * distance, y, z + dz * distance];
 }
-export function deriveOht(office: Office): OhtNetwork {
+function routing(office: Office) {
+  const { rooms, walls, bays } = office.world;
+  // Assign descendants to their nearest fab, including nested cleanroom rooms.
+  const fab = (id: string) => {
+    const seen = new Set<string>();
+    while (rooms[id] && rooms[id].kind !== 'cleanroom') {
+      if (seen.has(id)) return;
+      seen.add(id);
+      const parent = rooms[id].parent;
+      if (!parent) return;
+      id = parent;
+    }
+    return id;
+  };
   const result: OhtNetwork = { nodes: [], edges: [], links: [], polylines: [] };
-  for (const [roomId, r] of Object.entries(office.world.rooms)) {
+  const unreachable: string[] = [];
+  const networks: OhtNetwork[] = [];
+  for (const [roomId, r] of Object.entries(rooms)) {
     if (r.kind !== 'cleanroom') continue;
-    const items = Object.entries(office.world.items).filter(
-      ([, item]) =>
-        item.room === roomId ||
-        (office.world.rooms[item.room].parent === roomId && zoneOf(office, item.room) === 'cleanroom'),
+    const areas = r.ohtRouting
+      ? [r.bounds]
+      : Object.values(bays)
+          .filter((b) => fab(b.room) === roomId && b.ohtRouting)
+          .map((b) => b.bounds);
+    const items = Object.entries(office.world.items).filter(([, item]) =>
+      areas.length ? fab(item.room) === roomId : item.room === roomId || rooms[item.room]?.parent === roomId,
     );
     const ports = items.flatMap(([id, item]) => equipmentDock(id, item) ?? []);
-    const obstacles = items.filter(([, i]) => i.footprint).map(([id, i]) => ({ id, bounds: itemBounds(i) }));
-    const network = buildOhtNetwork(ports, r.bounds, obstacles),
-      base = result.nodes.length;
+    const obstacles = items
+      .filter(([, item]) => item.footprint)
+      .map(([id, item]) => ({ id, bounds: itemBounds(item) }));
+    for (const wall of areas.length ? Object.values(walls) : []) {
+      if (fab(wall.room) === roomId) {
+        for (const bounds of wallPieces(wall)) obstacles.push({ id: '', bounds });
+      }
+    }
+    const scope = ports
+      .map((p) => p.id)
+      .filter((id) => {
+        const bay = office.world.items[id].bay;
+        return r.ohtRouting || (bay && bays[bay]?.ohtRouting);
+      });
+    const transfers = processTransfers(scope, office.world.items);
+    const network = buildOhtNetwork(ports, r.bounds, obstacles, areas, transfers);
+    if (areas.length) scheduleProcessTours(network, office.world.items, new Set(scope), areas, transfers);
+    unreachable.push(
+      ...unreachableOhtPorts(
+        network,
+        ports.map((p) => p.id),
+      ),
+    );
+    networks.push(network);
+  }
+  const optimized = networks.some((n) => n.tours);
+  for (const network of networks) {
+    const base = result.nodes.length;
+    const offset = ([a, b]: [number, number]): [number, number] => [a + base, b + base];
     result.nodes.push(...network.nodes);
     result.links.push(...network.links);
     result.polylines.push(...network.polylines);
-    result.edges.push(...network.edges.map(([a, b]): [number, number] => [a + base, b + base]));
+    result.edges.push(...network.edges.map(offset));
+    if (optimized) {
+      const tours = network.tours ?? [legacyPortTour(network)];
+      (result.tours ??= []).push(...tours.filter((t) => t.length));
+      const arcs =
+        network.directedEdges ??
+        network.edges.flatMap(([a, b]): [number, number][] => [
+          [a, b],
+          [b, a],
+        ]);
+      (result.directedEdges ??= []).push(...arcs.map(offset));
+    }
   }
-  return result;
+  return { network: result, unreachable: unreachable.sort() };
+}
+
+export function deriveOht(office: Office): OhtNetwork {
+  return routing(office).network;
+}
+
+export function verifyOht(office: Office) {
+  const { unreachable } = routing(office);
+  if (unreachable.length) throw Error('Invalid office.json: disconnected OHT: ' + unreachable.join(', '));
+}
+
+export function previewOhtOptimization(source: Office, bay?: string): OhtPreview {
+  const office = structuredClone(source);
+  if (bay !== undefined) {
+    const target = office.world.bays[bay];
+    if (!target || zoneOf(office, target.room) !== 'cleanroom') throw Error('OHT 구역을 찾을 수 없습니다.');
+    target.ohtRouting = 'process';
+  } else {
+    for (const r of Object.values(office.world.rooms)) if (r.kind === 'cleanroom') r.ohtRouting = 'process';
+  }
+  const state = (layout: Office) => {
+    const { network, unreachable } = routing(layout);
+    return { network, metrics: ohtMetrics(network, unreachable) };
+  };
+  const alreadyOptimized =
+    Object.values(source.world.rooms).some((r) => r.ohtRouting) ||
+    Object.values(source.world.bays).some((b) => b.ohtRouting);
+  const automatic = alreadyOptimized ? structuredClone(source) : source;
+  if (alreadyOptimized) {
+    for (const r of Object.values(automatic.world.rooms)) delete r.ohtRouting;
+    for (const b of Object.values(automatic.world.bays)) delete b.ohtRouting;
+  }
+  const before = state(automatic),
+    after = state(office);
+  const sameMode =
+    bay !== undefined
+      ? source.world.bays[bay]?.ohtRouting
+      : Object.values(source.world.rooms).every((r) => r.kind !== 'cleanroom' || r.ohtRouting);
+  const current = !alreadyOptimized ? before : sameMode ? after : state(source);
+  const hasTransfer = after.network.tours?.some((tour) => {
+    const eligible = bay === undefined ? tour : tour.filter((id) => office.world.items[id].bay === bay);
+    return new Set(eligible).size >= 2;
+  });
+  let reason: string | undefined;
+  if (after.metrics.unreachablePorts.length) reason = '도달할 수 없는 포트의 위치와 장애물을 확인하세요.';
+  else if (!hasTransfer) reason = '선택한 범위의 같은 팹에 연결할 OHT 포트가 두 개 이상 필요합니다.';
+  else if (
+    bay !== undefined &&
+    outsideRailCoverage(current.network, source.world.bays[bay].bounds) !==
+      outsideRailCoverage(after.network, source.world.bays[bay].bounds)
+  )
+    reason = '선택한 구역 밖의 선로가 이동합니다. 공용 선로를 변경하려면 팹 전체를 선택하세요.';
+  else if (
+    [before, current].some(
+      (old) =>
+        after.metrics.length > old.metrics.length + 1e-7 || after.metrics.crossings > old.metrics.crossings,
+    )
+  )
+    reason = '벽과 장비 간격을 확보하면 기존 선로보다 길어지거나 교차가 늘어납니다.';
+  return { office, before, after, applicable: !reason, reason };
 }

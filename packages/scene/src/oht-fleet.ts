@@ -1,4 +1,4 @@
-import type { OhtNetwork } from '@agent-office/world/scene'
+import { legacyPortTour, ohtRoute, type OhtNetwork } from '@agent-office/world/scene'
 import type { Position } from './types.js'
 
 export interface OhtPose {
@@ -15,43 +15,7 @@ function distance(a: Position, b: Position) {
   return Math.hypot(b[0] - a[0], b[2] - a[2])
 }
 
-/** Shortest bidirectional rail path, including the source and destination docks. */
-export function ohtRoute(network: OhtNetwork, from: string, to: string): Position[] {
-  const { nodes, edges } = network
-  const start = nodes.findIndex((n) => n.port === from)
-  const end = nodes.findIndex((n) => n.port === to)
-  if (start < 0 || end < 0) return []
-
-  const neighbors = nodes.map(() => [] as number[])
-  for (const [a, b] of edges) {
-    neighbors[a].push(b)
-    neighbors[b].push(a)
-  }
-  const costs = nodes.map(() => Infinity)
-  const previous = nodes.map(() => -1)
-  const open = new Set([start])
-  costs[start] = 0
-  while (open.size) {
-    let current = -1
-    for (const node of open) {
-      if (current < 0 || costs[node] < costs[current]) current = node
-    }
-    if (current === end) {
-      const path: Position[] = []
-      for (let n = end; n >= 0; n = previous[n]) path.push(nodes[n].position)
-      return path.reverse()
-    }
-    open.delete(current)
-    for (const next of neighbors[current]) {
-      const cost = costs[current] + distance(nodes[current].position, nodes[next].position)
-      if (cost >= costs[next]) continue
-      costs[next] = cost
-      previous[next] = current
-      open.add(next)
-    }
-  }
-  return []
-}
+export { ohtRoute }
 
 const speed = 5
 const stroke = 0.5
@@ -69,31 +33,6 @@ interface Segment {
   attached: boolean
   hoistFrom: number
   hoistTo: number
-}
-
-// A depth-first round trip traverses each link of the port tree in both directions.
-function portTour(network: OhtNetwork) {
-  const neighbors = new Map<string, string[]>()
-  for (const [a, b] of network.links) {
-    if (!neighbors.has(a)) neighbors.set(a, [])
-    if (!neighbors.has(b)) neighbors.set(b, [])
-    neighbors.get(a)!.push(b)
-    neighbors.get(b)!.push(a)
-  }
-  const tour: string[] = []
-  const visited = new Set<string>()
-  function visit(port: string) {
-    visited.add(port)
-    for (const next of neighbors.get(port)!.sort()) {
-      if (visited.has(next)) continue
-      tour.push(port)
-      visit(next)
-      tour.push(next)
-    }
-  }
-  const first = [...neighbors.keys()].sort()[0]
-  if (first) visit(first)
-  return tour
 }
 
 function itinerary(network: OhtNetwork, tour: string[]) {
@@ -246,8 +185,7 @@ function pairedSchedule(left: Segment[][], right: Segment[][], spacing: number) 
 
 // Try a shared tour first. On a narrow tree carts cannot pass one another,
 // so try two circuits that meet at a branch dock and together cover all links.
-function timetable(network: OhtNetwork, spacing: number) {
-  const tour = portTour(network)
+function timetable(network: OhtNetwork, spacing: number, tour: string[]) {
   if (!tour.length) return []
   const legs = itinerary(network, tour)
   const shared = pairedSchedule(legs, legs, spacing)
@@ -265,14 +203,14 @@ function timetable(network: OhtNetwork, spacing: number) {
   return legs.map((leg) => makeStage(leg))
 }
 
-export class OhtFleet {
+class Circuit {
   private readonly stages: Stage[]
   private readonly period: number
   private elapsed = 0
   readonly poses: OhtPose[]
 
-  constructor(network: OhtNetwork, spacing = 2.2) {
-    this.stages = timetable(network, spacing)
+  constructor(network: OhtNetwork, spacing: number, tour: string[]) {
+    this.stages = timetable(network, spacing, tour)
     this.period = this.stages.reduce((total, stage) => total + stage.duration, 0)
     this.poses = this.stages[0]?.departures.map((d) => poseAt(d.leg, 0)) ?? []
   }
@@ -293,6 +231,25 @@ export class OhtFleet {
         break
       }
       local -= stage.duration
+    }
+  }
+}
+
+export class OhtFleet {
+  private readonly circuits: Circuit[]
+  readonly poses: OhtPose[]
+
+  constructor(network: OhtNetwork, spacing = 2.2) {
+    const tours = network.tours ?? [legacyPortTour(network)]
+    this.circuits = tours.map((tour) => new Circuit(network, spacing, tour))
+    this.poses = this.circuits.flatMap((circuit) => circuit.poses)
+  }
+
+  update(dt: number, reduced: boolean) {
+    let i = 0
+    for (const circuit of this.circuits) {
+      circuit.update(dt, reduced)
+      for (const pose of circuit.poses) this.poses[i++] = pose
     }
   }
 }

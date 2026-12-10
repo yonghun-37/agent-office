@@ -1,4 +1,6 @@
 import type { Bounds, Position } from './types.js';
+import { preferProcessRails } from './oht-optimize.js';
+import { shortenAisles } from './oht-optimize-grid.js';
 export const OHT_HEIGHT = 5.15;
 export const OHT_CLEARANCE = 0.8;
 
@@ -12,6 +14,9 @@ export interface OhtNetwork {
   nodes: { position: Position; port?: string }[];
   edges: [number, number][];
   polylines: Position[][];
+  /** Permitted motion arcs for a process tour. Bridges allow return travel. */
+  directedEdges?: [number, number][];
+  tours?: string[][];
   /** Undirected neighbouring dock pairs on the minimum spanning forest. */
   links: [string, string][];
 }
@@ -67,18 +72,61 @@ function nextLink(
   positions: Position[],
   steps: number[],
   open: Uint8Array,
+  reusable?: Set<number>,
 ) {
   const costs = new Float64Array(positions.length * 2).fill(Infinity);
   const turns = new Int32Array(costs.length);
   const previous = new Int32Array(costs.length).fill(-1);
   const origins = new Map<number, Dock>();
-  const pending = new Set<number>();
+  const pending: number[] = [];
+  // Indexed min-heap; preserve insertion order on exact ties as the original
+  // aisle planner did. A cheaper path only ever moves a pending state up.
+  const indices = new Int32Array(costs.length).fill(-1);
+  const order = new Uint32Array(costs.length);
+  let sequence = 0;
+  const earlier = (a: number, b: number) =>
+    costs[a] < costs[b] ||
+    (costs[a] === costs[b] && (turns[a] < turns[b] || (turns[a] === turns[b] && order[a] < order[b])));
+  function enqueue(state: number) {
+    let i = indices[state];
+    if (i < 0) {
+      i = pending.length;
+      order[state] = ++sequence;
+      pending.push(state);
+    }
+    while (i > 0) {
+      const parent = (i - 1) >>> 1;
+      if (!earlier(state, pending[parent])) break;
+      pending[i] = pending[parent];
+      indices[pending[i]] = i;
+      i = parent;
+    }
+    indices[state] = i;
+    pending[i] = state;
+  }
+  function take() {
+    const first = pending[0],
+      last = pending.pop()!;
+    indices[first] = -1;
+    if (!pending.length) return first;
+    let i = 0;
+    for (let child = 1; child < pending.length; child = 2 * i + 1) {
+      if (child + 1 < pending.length && earlier(pending[child + 1], pending[child])) child++;
+      if (!earlier(pending[child], last)) break;
+      pending[i] = pending[child];
+      indices[pending[i]] = i;
+      i = child;
+    }
+    indices[last] = i;
+    pending[i] = last;
+    return first;
+  }
   for (const dock of tree) {
     for (const state of [2 * dock.approach, 2 * dock.approach + 1]) {
       if (dock.accessLength >= costs[state]) continue;
       costs[state] = dock.accessLength;
       origins.set(state, dock);
-      pending.add(state);
+      enqueue(state);
     }
   }
   const targets = new Map<number, Dock[]>();
@@ -91,18 +139,9 @@ function nextLink(
   let destination: Dock | undefined,
     end = -1,
     length = Infinity;
-  while (pending.size) {
-    let current = -1;
-    for (const state of pending) {
-      if (
-        current < 0 ||
-        costs[state] < costs[current] ||
-        (costs[state] === costs[current] && turns[state] < turns[current])
-      )
-        current = state;
-    }
+  while (pending.length) {
+    const current = take();
     if (costs[current] > length) break;
-    pending.delete(current);
     const node = Math.floor(current / 2);
     for (const target of targets.get(node) ?? []) {
       const total = costs[current] + target.accessLength;
@@ -112,18 +151,21 @@ function nextLink(
         end = current;
       }
     }
-    for (const [axis, step] of steps.entries()) {
-      for (const sign of [-1, 1]) {
+    for (let axis = 0; axis < 2; axis++) {
+      const step = steps[axis];
+      for (let sign = -1; sign <= 1; sign += 2) {
         const next = node + step * sign;
-        if (!open[Math.min(node, next) * 2 + axis]) continue;
-        const cost = costs[current] + Math.abs(positions[next][axis * 2] - positions[node][axis * 2]);
+        const rail = Math.min(node, next) * 2 + axis;
+        if (!open[rail]) continue;
+        const distance = Math.abs(positions[next][axis * 2] - positions[node][axis * 2]);
+        const cost = costs[current] + distance * (reusable?.has(rail) ? 0.35 : 1);
         const bends = turns[current] + Number(axis !== current % 2);
         const state = next * 2 + axis;
         if (cost < costs[state] || (cost === costs[state] && bends < turns[state])) {
           costs[state] = cost;
           turns[state] = bends;
           previous[state] = current;
-          pending.add(state);
+          enqueue(state);
         }
       }
     }
@@ -139,7 +181,13 @@ function nextLink(
   return { from: origins.get(state)!, to: destination, path };
 }
 
-export function buildOhtNetwork(input: OhtPort[], room: Bounds, footprints: Obstacle[]): OhtNetwork {
+export function buildOhtNetwork(
+  input: OhtPort[],
+  room: Bounds,
+  footprints: Obstacle[],
+  optimizeIn?: Bounds[],
+  processLinks: [string, string][] = [],
+): OhtNetwork {
   const c = OHT_CLEARANCE;
   const bounds: Bounds = [room[0] + c, room[1] + c, room[2] - c, room[3] - c];
   const obstacles: Obstacle[] = [];
@@ -151,16 +199,20 @@ export function buildOhtNetwork(input: OhtPort[], room: Bounds, footprints: Obst
       continue;
     obstacles.push({ id, bounds: [west - c, north - c, east + c, south + c] });
   }
-  const graph: OhtNetwork = { nodes: [], edges: [], polylines: [], links: [] };
   const ports = input
-    .filter((port) => inside(port.position, bounds) && inside(port.approach, bounds))
+    .filter(
+      (port) =>
+        (!optimizeIn?.length || port.position[1] + OHT_CLEARANCE < OHT_HEIGHT) &&
+        inside(port.position, bounds) &&
+        inside(port.approach, bounds),
+    )
     .sort(
       (a, b) =>
         a.approach[2] - b.approach[2] ||
         a.approach[0] - b.approach[0] ||
         (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
     );
-  if (!ports.length) return graph;
+  if (!ports.length) return { nodes: [], edges: [], polylines: [], links: [] };
   const xs = laneCoordinates(0, ports, bounds, obstacles),
     zs = laneCoordinates(2, ports, bounds, obstacles);
   const steps = [1, xs.length]; // Axis 0 is east, axis 1 is south.
@@ -175,13 +227,8 @@ export function buildOhtNetwork(input: OhtPort[], room: Bounds, footprints: Obst
 
   const rails = new Set<number>(),
     remaining = new Set<Dock>();
-  const graphNodes = new Map<number, number>();
-  function graphNode(i: number) {
-    const existing = graphNodes.get(i);
-    if (existing !== undefined) return existing;
-    graphNodes.set(i, graph.nodes.length);
-    return graph.nodes.push({ position: positions[i] }) - 1;
-  }
+  const fixed = new Set<number>();
+  const dockIds = new Map<number, string>();
   function lay(a: number, b: number) {
     const axis = positions[a][2] === positions[b][2] ? 0 : 1;
     for (let i = Math.min(a, b); i < Math.max(a, b); i += steps[axis]) rails.add(i * 2 + axis);
@@ -191,7 +238,8 @@ export function buildOhtNetwork(input: OhtPort[], room: Bounds, footprints: Obst
       q = port.approach;
     const dock = point(p),
       start = point(q);
-    graph.nodes[graphNode(dock)].port = port.id;
+    if (!optimizeIn?.length) dockIds.set(dock, port.id);
+    fixed.add(dock);
     // Arbitrary machine yaw can require an elbow on the private approach.
     // Only these final segments may pass over this machine's own footprint.
     const elbows: Position[] = [
@@ -200,6 +248,9 @@ export function buildOhtNetwork(input: OhtPort[], room: Bounds, footprints: Obst
     ];
     const elbow = elbows.find((e) => clear(p, e, obstacles, port.id) && clear(e, q, obstacles, port.id));
     if (!elbow || !clear(q, q, obstacles)) continue;
+    dockIds.set(dock, port.id);
+    fixed.add(start);
+    fixed.add(point(elbow));
     lay(dock, point(elbow));
     lay(point(elbow), start);
     remaining.add({
@@ -208,11 +259,14 @@ export function buildOhtNetwork(input: OhtPort[], room: Bounds, footprints: Obst
       accessLength: Math.abs(p[0] - q[0]) + Math.abs(p[2] - q[2]),
     });
   }
+  const dockById = new Map([...remaining].map((dock) => [dock.id, dock]));
+  const privateRails = new Set(rails);
+  const baselineLinks: { from: Dock; to: Dock; path: number[] }[] = [];
   const tree = new Set<Dock>();
   while (remaining.size) {
     const link = tree.size ? nextLink(tree, remaining, positions, steps, open) : undefined;
     if (link) {
-      graph.links.push([link.from.id, link.to.id]);
+      baselineLinks.push(link);
       for (let i = 1; i < link.path.length; i++) lay(link.path[i - 1], link.path[i]);
       tree.add(link.to);
       remaining.delete(link.to);
@@ -225,30 +279,88 @@ export function buildOhtNetwork(input: OhtPort[], room: Bounds, footprints: Obst
     }
   }
 
-  // The motion graph splits at ports, corners and junctions. Rendering can
-  // span straight through a junction using one collinear beam.
-  for (const rail of rails) {
-    const axis = rail % 2,
-      step = steps[axis],
-      first = Math.floor(rail / 2);
-    if (rails.has((first - step) * 2 + axis)) continue;
-    let i = first,
-      last = graphNode(first);
-    do {
-      i += step;
-      const other = 1 - axis;
-      if (
-        !rails.has(i * 2 + axis) ||
-        graphNodes.has(i) ||
-        rails.has(i * 2 + other) ||
-        rails.has((i - steps[other]) * 2 + other)
-      ) {
-        const next = graphNode(i);
-        graph.edges.push([last, next]);
-        last = next;
-      }
-    } while (rails.has(i * 2 + axis));
-    graph.polylines.push([positions[first], positions[i]]);
+  function render(rails: Set<number>): OhtNetwork {
+    const graph: OhtNetwork = {
+      nodes: [],
+      edges: [],
+      polylines: [],
+      links: baselineLinks.map(({ from, to }) => [from.id, to.id]),
+    };
+    const graphNodes = new Map<number, number>();
+    function graphNode(i: number) {
+      const existing = graphNodes.get(i);
+      if (existing !== undefined) return existing;
+      graphNodes.set(i, graph.nodes.length);
+      return graph.nodes.push({ position: positions[i] }) - 1;
+    }
+    for (const [dock, id] of dockIds) graph.nodes[graphNode(dock)].port = id;
+    // The motion graph splits at ports, corners and junctions. Rendering can
+    // span straight through a junction using one collinear beam.
+    for (const rail of rails) {
+      const axis = rail % 2,
+        step = steps[axis],
+        first = Math.floor(rail / 2);
+      if (rails.has((first - step) * 2 + axis)) continue;
+      let i = first,
+        last = graphNode(first);
+      do {
+        i += step;
+        const other = 1 - axis;
+        if (
+          !rails.has(i * 2 + axis) ||
+          graphNodes.has(i) ||
+          rails.has(i * 2 + other) ||
+          rails.has((i - steps[other]) * 2 + other)
+        ) {
+          const next = graphNode(i);
+          graph.edges.push([last, next]);
+          last = next;
+        }
+      } while (rails.has(i * 2 + axis));
+      graph.polylines.push([positions[first], positions[i]]);
+    }
+    return graph;
   }
-  return graph;
+  if (!optimizeIn?.length) return render(rails);
+  shortenAisles(rails, open, steps, positions, fixed, optimizeIn);
+  const shortened = render(rails);
+  if (!processLinks.length) return shortened;
+
+  // Keep the existing links outside the scope, including inter-bay trunks.
+  // Install productive transfers first inside the bay. A later transfer can
+  // share an existing aisle without paying its full installation cost again.
+  const processRails = privateRails;
+  const owner = new Map<Dock, Dock>();
+  function root(dock: Dock) {
+    while (owner.has(dock)) dock = owner.get(dock)!;
+    return dock;
+  }
+  const inScope = (point: number) => optimizeIn.some((b) => inside(positions[point], b));
+  function install(link: { from: Dock; to: Dock; path: number[] }) {
+    for (let i = 1; i < link.path.length; i++) {
+      const a = link.path[i],
+        b = link.path[i - 1];
+      processRails.add(Math.min(a, b) * 2 + Number(positions[a][2] !== positions[b][2]));
+    }
+    const from = root(link.from),
+      to = root(link.to);
+    if (from !== to) owner.set(to, from);
+  }
+  for (const link of baselineLinks) if (!link.path.every(inScope)) install(link);
+  const scopedOpen = open.slice();
+  for (let rail = 0; rail < scopedOpen.length; rail++) {
+    if (!scopedOpen[rail]) continue;
+    const n = Math.floor(rail / 2);
+    if (!inScope(n) || !inScope(n + steps[rail % 2])) scopedOpen[rail] = 0;
+  }
+  for (const [a, b] of processLinks) {
+    const from = dockById.get(a),
+      to = dockById.get(b);
+    if (!from || !to) continue;
+    const link = nextLink(new Set([from]), new Set([to]), positions, steps, scopedOpen, processRails);
+    if (link) install(link);
+  }
+  for (const link of baselineLinks) if (root(link.from) !== root(link.to)) install(link);
+  shortenAisles(processRails, open, steps, positions, fixed, optimizeIn);
+  return preferProcessRails(shortened, render(processRails), processLinks, optimizeIn);
 }

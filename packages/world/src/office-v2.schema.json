@@ -242,6 +242,9 @@
     "room": {
       "type": "object",
       "properties": {
+        "ohtRouting": {
+          "const": "process"
+        },
         "label": {
           "type": "string",
           "minLength": 1,
@@ -361,6 +364,9 @@
     "bay": {
       "type": "object",
       "properties": {
+        "ohtRouting": {
+          "const": "process"
+        },
         "room": {
           "type": "string",
           "minLength": 1,
