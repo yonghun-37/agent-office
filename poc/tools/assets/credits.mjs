@@ -34,9 +34,10 @@ export async function writeCredits(root, sources, recipes) {
   const intro = '외부 에셋의 출처와 변경 내역은 아래 표에서 확인할 수 있습니다. 배포 GLB는 Meshopt 압축을 사용합니다.';
   const characterCredit = `assets/characters/의 사무복·방진복 40벌, animations.glb 공용 동작 46개, props/ 소품 5개는 Agent Office가 직접 제작했습니다. ${original.credit}.`;
   const fabCredit = `assets/instruments/의 분포 분석기, 상관 분석 스테이션, 시계열 스코프, 이상 탐지 챔버, 검증 벤치, 샘플링 로봇과 시각화 월은 자체 제작한 Blender 메시와 동작입니다. ${sources.instruments.credit}.`;
+  const pkgCredit = `assets/pkg/의 반도체 후공정 장비 12종과 공정별 동작은 Agent Office가 Blender로 직접 제작했습니다. ${sources.pkg.credit}.`;
   const md = cell => Array.isArray(cell) ? `[${cell[0]}](${cell[1]})` : cell;
   const markdown = [
-    '# Third-party assets', '', intro, '', characterCredit, '', fabCredit, '',
+    '# Third-party assets', '', intro, '', characterCredit, '', fabCredit, '', pkgCredit, '',
     `| ${columns.join(' | ')} |`,
     `| ${columns.map(() => '---').join(' | ')} |`,
     ...rows.map(cells => `| ${cells.map(md).join(' | ')} |`), '',
@@ -63,6 +64,7 @@ export async function writeCredits(root, sources, recipes) {
   <p>${intro}</p>
   <p>${characterCredit}</p>
   <p>${fabCredit}</p>
+  <p>${pkgCredit}</p>
   <div class="table"><table>
     <thead><tr>${columns.map(cell => `<th scope="col">${cell}</th>`).join('')}</tr></thead>
     <tbody>

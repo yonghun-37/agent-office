@@ -6,6 +6,8 @@ assets/characters/의 사무복·방진복 40벌, animations.glb 공용 동작 4
 
 assets/instruments/의 분포 분석기, 상관 분석 스테이션, 시계열 스코프, 이상 탐지 챔버, 검증 벤치, 샘플링 로봇과 시각화 월은 자체 제작한 Blender 메시와 동작입니다. Agent Office original, our own work.
 
+assets/pkg/의 반도체 후공정 장비 12종과 공정별 동작은 Agent Office가 Blender로 직접 제작했습니다. Agent Office original, our own work.
+
 | File | Original title | Author | URL | Exact license | Modifications | Date |
 | --- | --- | --- | --- | --- | --- | --- |
 | assets/office-chair.glb | Space Station Kit 1.0 | Kenney | [https://kenney-assets.itch.io/space-station-kit](https://kenney-assets.itch.io/space-station-kit) | [CC0 1.0 Universal](https://creativecommons.org/publicdomain/zero/1.0/) | 팔걸이 의자를 0.85 m 높이로 조정하고 사무실 팔레트로 재색상화 | 2026-12-07 |

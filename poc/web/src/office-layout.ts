@@ -1,4 +1,4 @@
-import type { Position } from './types';
+import type { PkgEquipmentSpec, Position } from './types';
 import type { PropSpec } from './props/catalog';
 
 /** Floor coordinates in metres, ordered west, north, east, south. */
@@ -6,6 +6,14 @@ export type Bounds = [number, number, number, number];
 
 export const officeFloor: Bounds = [-31.65, -13.95, 0, 15.13];
 export const originalFabFloor: Bounds = [0, -13.95, 20.24, 15.13];
+
+export function* packagingLinks(cells: readonly PkgEquipmentSpec[]) {
+  for (let i = 1; i < cells.length; i++) {
+    const cell = cells[i];
+    const upstream = cell.process_from ? cells.find(other => other.id === cell.process_from) : cells[i - 1];
+    if (upstream) yield [upstream, cell] as const;
+  }
+}
 
 export interface OfficeLayout {
   rooms: Record<string, { label: string; bounds: Bounds; finish: 'carpet' | 'wood' | 'tile' }>;

@@ -98,7 +98,24 @@ export function validateManifest(value: unknown, schema: AnySchema): Manifest {
   for (const id of Object.keys(facing)) node(id, '/office/navigation/facing/' + id);
   const instruments = cleanroom.instruments ?? [];
   const instrumentIds = unique(instruments.map(item => item.id), '/cleanroom/instruments');
-  unique(instruments.flatMap(item => item.spot ? [item.spot] : []), '/cleanroom/instruments/spot');
+  const spots = unique(instruments.flatMap(item => item.spot ? [item.spot] : []), '/cleanroom/instruments/spot');
+  const previousEquipment = new Set<string>();
+  for (const [i, item] of (cleanroom.equipment ?? []).entries()) {
+    const path = '/cleanroom/equipment/' + i;
+    check(!previousEquipment.has(item.id) && !instrumentIds.has(item.id), path + '/id', `중복 항목 '${item.id}'`);
+    if (item.spot) {
+      node(item.spot, path + '/spot');
+      check(!spots.has(item.spot), path + '/spot', `중복 항목 '${item.spot}'`);
+      spots.add(item.spot);
+    }
+    if (item.process_from) {
+      check(previousEquipment.has(item.process_from), path + '/process_from', `앞 공정 설비 '${item.process_from}'이 없습니다.`);
+    }
+    check(instrumentIds.has(item.linked_instrument), path + '/linked_instrument',
+      `설비 '${item.linked_instrument}'이 없습니다.`);
+    previousEquipment.add(item.id);
+  }
+  const tourIds = new Set([...instrumentIds, ...previousEquipment]);
   if (instruments.length) node('fab-entry', '/office/navigation/nodes');
   instruments.forEach((item, i) => item.spot && node(item.spot, '/cleanroom/instruments/' + i + '/spot'));
 
@@ -150,7 +167,7 @@ export function validateManifest(value: unknown, schema: AnySchema): Manifest {
       }
       check(!!primary || station.prop.type === 'queryTool' || !!station.position, path + '/position', '팹 에셋 좌표가 필요합니다.');
       for (const field of ['fab_route', 'fab_pool'] as const) {
-        for (const id of station[field] ?? []) check(instrumentIds.has(id), path + '/' + field, `설비 '${id}'가 없습니다.`);
+        for (const id of station[field] ?? []) check(tourIds.has(id), path + '/' + field, `설비 '${id}'가 없습니다.`);
       }
       if (station.fab_route) {
         check(!!primary && station.fab_route.includes(primary.id), path + '/fab_route', '주 설비를 경로에 포함하세요.');

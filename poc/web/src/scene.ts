@@ -145,14 +145,20 @@ export class Cleanroom {
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.shadowMap.autoUpdate = false;
     sun.castShadow = true;
-    Object.assign(sun.shadow.camera, { left: -33, right: 33, top: 30, bottom: -30, near: 1, far: 85 });
+    this.floorBounds = [roomBox(officeFloor, 3.58), roomBox(manifest.cleanroom.bounds ?? originalFabFloor, 4.85)];
+    sun.updateMatrixWorld();
+    sun.shadow.updateMatrices(sun);
+    const shadowBounds = new THREE.Box3();
+    for (const room of this.floorBounds) shadowBounds.union(room.clone().applyMatrix4(sun.shadow.camera.matrixWorldInverse));
+    const { min, max } = shadowBounds.expandByScalar(1);
+    Object.assign(sun.shadow.camera, { left: min.x, right: max.x, top: max.y, bottom: min.y,
+      near: Math.max(.1, -max.z), far: -min.z });
     sun.shadow.mapSize.set(2048, 2048);
     sun.shadow.normalBias = 0.03;
     sun.shadow.bias = -0.0004;
     sun.shadow.camera.updateProjectionMatrix();
 
     this.paths = new OfficePaths(manifest.office.navigation);
-    this.floorBounds = [roomBox(officeFloor, 3.58), roomBox(manifest.cleanroom.bounds ?? originalFabFloor, 4.85)];
     buildFabFloor(this.scene, manifest);
     this.interior = buildOfficeInterior(this.scene, manifest);
     viewport.addEventListener('camerachange', (event) => {
@@ -189,7 +195,7 @@ export class Cleanroom {
     this.airlock = new Airlock(this.scene, manifest.airlock);
     this.tours = new FabTours(manifest, this.paths, this.airlock);
     this.instruments = new FabInstruments(this.scene,
-      [...(manifest.cleanroom.instruments ?? []), ...standaloneInstruments], this.labels);
+      [...(manifest.cleanroom.instruments ?? []), ...standaloneInstruments], this.labels, manifest.cleanroom.equipment);
     void this.instruments.ready.then(() => { this.renderer.shadowMap.needsUpdate = true; })
       .catch(error => console.warn('팹 설비 GLB 로드 실패', error));
     this.airlockCard = article('airlock-feedback');

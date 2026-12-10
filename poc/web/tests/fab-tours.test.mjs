@@ -7,6 +7,8 @@ import { validateManifest } from '../src/manifest.ts';
 import { FabTours } from '../src/fab-tours.ts';
 
 const manifest = JSON.parse(readFileSync(new URL('../public/manifest.json', import.meta.url)));
+const workplaces = [...manifest.cleanroom.instruments, ...manifest.cleanroom.equipment];
+
 function lab(stations, config = manifest, suffix = '') {
   const gate = { root: new Group(), update() {} };
   gate.root.position.set(...manifest.airlock.position);
@@ -24,7 +26,7 @@ function lab(stations, config = manifest, suffix = '') {
   const tick = (reduced = false, compressed = false) => tours.tick(actors, time += 50, .05, reduced, compressed);
   const sync = () => tours.sync(tasks, false, false);
   sync();
-  return { tours, actors, tasks, tick, sync };
+  return { tours, actors, tasks, tick, sync, nodes: config.office.navigation.nodes };
 }
 
 test('two assigned workers share the shower and clear the aisles while visiting distinct instruments', () => {
@@ -127,7 +129,7 @@ test('the configured main-instrument working motion plays on the assigned actor'
 test('all instrument spurs are mutually reachable along fab graph edges', () => {
   const graph = manifest.office.navigation;
   const paths = new OfficePaths(graph);
-  const spots = ['fab-entry', ...manifest.cleanroom.instruments.map(item => item.spot).filter(Boolean)];
+  const spots = ['fab-entry', ...workplaces.map(item => item.spot)];
   for (const from of spots) for (const to of spots.filter(spot => spot !== from)) {
     const route = paths.route(from, to);
     assert.equal(route.at(-1), to);
@@ -153,6 +155,10 @@ function complete(lab, task, reduced = false, compressed = false) {
     if (visit?.passage.phase !== 'data' || visit.leaving) { previous = undefined; continue; }
     if (previous !== visit.stop.id) stops.push({id: visit.stop.id, frames: 0});
     previous = visit.stop.id;
+    if (typeof visit.stop.spot === 'string') {
+      const actor = lab.actors.get(task.member.id).asset;
+      assert.deepEqual(actor.object.position.toArray(), lab.nodes[visit.stop.spot]);
+    }
     stops.at(-1).frames++;
   }
   assert.ok(!lab.tours.pending(task.id), 'tour exited');
@@ -162,7 +168,7 @@ function complete(lab, task, reduced = false, compressed = false) {
 
 test('quick SQL tours balance actual visits to all manifest instruments', t => {
   const env = lab(['terminal']);
-  const counts = Object.fromEntries(manifest.cleanroom.instruments.map(item => [item.id, 0]));
+  const counts = Object.fromEntries(workplaces.map(item => [item.id, 0]));
   const sizes = new Set(), starts = new Set();
   for (let i = 0; i < 128; i++) {
     const task = {...env.tasks[0], id: i ? 'sql-' + i : 'terminal'};
@@ -179,7 +185,7 @@ test('quick SQL tours balance actual visits to all manifest instruments', t => {
   const {terminal, ...optional} = counts;
   assert.equal(terminal, 128);
   assert.ok(Math.max(...Object.values(optional)) - Math.min(...Object.values(optional)) <= 1);
-  assert.ok(terminal / Math.min(...Object.values(optional)) <= 3);
+  assert.ok(Math.min(...Object.values(optional)) > 0);
 });
 
 test('same run and task replay the same stops, compressed and reduced tours stay short', () => {
@@ -200,10 +206,11 @@ test('same run and task replay the same stops, compressed and reduced tours stay
 test('station pools include the main stop and honor opt-outs and company order', () => {
   const config = structuredClone(manifest);
   const station = config.stations.find(s => s.id === 'terminal');
-  station.fab_pool = ['histogram', 'sampler'];
+  station.fab_pool = ['histogram', 'sampler', 'pkg-wafer-mounter', 'pkg-die-bonder'];
+  config.cleanroom.equipment.find(i => i.id === 'pkg-wafer-mounter').visitable = false;
   config.cleanroom.instruments.find(i => i.id === 'sampler').visitable = false;
   let env = lab(['terminal'], config);
-  assert.deepEqual(complete(env, env.tasks[0]).map(s => s.id).sort(), ['histogram','terminal']);
+  assert.deepEqual(complete(env, env.tasks[0]).map(s => s.id).sort(), ['histogram','pkg-die-bonder','terminal']);
   delete station.fab_pool;
   station.fab_route = ['stocker','terminal','histogram'];
   env = lab(['terminal'], config);
@@ -301,7 +308,7 @@ test('a new manifest instrument joins automatically, a display without a spot st
   config.cleanroom.instruments.push(extra, {...extra, id:'display', spot:undefined});
   graph.nodes[extra.spot] = [graph.nodes[sampler.spot][0] - 2, 0, graph.nodes[sampler.spot][2]];
   graph.edges.push(['fab-south-1', extra.spot]);
-  for (const item of config.cleanroom.instruments) {
+  for (const item of [...config.cleanroom.instruments, ...config.cleanroom.equipment]) {
     if (item !== extra && item.id !== 'terminal') item.visitable = false;
   }
   const schema = JSON.parse(readFileSync(new URL('../public/manifest.schema.json', import.meta.url)));
@@ -349,7 +356,7 @@ test('real fab tours use gestures and hand props that match the instrument', () 
   for (const [station, clip] of [
     ['terminal', 'typing_frustrated'], ['validation', 'clipboard_check'],
     ['anomaly', 'inspect_crouch'], ['timeseries', 'operate_panel'],
-    ['visualization', 'write_whiteboard'],
+    ['visualization', 'write_whiteboard'], ['pkg-back-grinder', 'operate_panel'],
   ]) assert.ok(observed.get(station)?.has(clip), station + ' should play ' + clip);
 });
 

@@ -2,8 +2,9 @@ import * as THREE from 'three';
 import type { MapLabel, MapLabels } from './labels';
 import { loadModel } from './models';
 import { at } from './office-props';
+import { PkgEquipment } from './pkg-equipment';
 import { isInstrumentType, propScale } from './props/catalog';
-import type { FabInstrument } from './types';
+import type { FabInstrument, PkgEquipmentSpec } from './types';
 
 interface Cycle {
   id: string;
@@ -16,9 +17,11 @@ interface Cycle {
 export class FabInstruments {
   readonly ready: Promise<void>;
   private cycles: Cycle[] = [];
+  private machines: PkgEquipment[] = [];
 
-  constructor(scene: THREE.Scene, records: readonly Omit<FabInstrument, 'spot'>[], labels: MapLabels) {
-    this.ready = Promise.all(records.map(async ({ id, label, position, yaw, prop }, index) => {
+  constructor(scene: THREE.Scene, records: readonly Omit<FabInstrument, 'spot'>[], labels: MapLabels,
+    equipment: readonly PkgEquipmentSpec[] = []) {
+    const instruments = records.map(async ({ id, label, position, yaw, prop }, index) => {
       if (!isInstrumentType(prop.type)) return;
       const mount = at(scene, position);
       mount.rotation.y = yaw ?? 0;
@@ -48,10 +51,18 @@ export class FabInstruments {
       });
       if (!movingMaterial) throw new Error('Missing carriage material in ' + prop.type);
       this.cycles.push({ id, label: nameplate, mixer, carriage: movingMaterial, accent: new THREE.Color(prop.params?.accent ?? '#72e9c5') });
-    })).then(() => undefined);
+    });
+    const machines = equipment.map(async record => {
+      const gltf = await loadModel('/assets/pkg/' + record.prop.type.slice(4) + '.glb');
+      const machine = new PkgEquipment(record, gltf, labels);
+      scene.add(machine.mount);
+      this.machines.push(machine);
+    });
+    this.ready = Promise.all([...instruments, ...machines]).then(() => undefined);
   }
 
   update(dt: number, active: ReadonlySet<string>, reduced: boolean) {
+    for (const machine of this.machines) machine.update(dt, active, reduced);
     for (const cycle of this.cycles) {
       const inUse = active.has(cycle.id);
       cycle.label.minPixelsPerUnit = inUse ? 0 : 10;

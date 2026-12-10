@@ -146,3 +146,53 @@ test('analysis routes resolve instrument IDs and their operator spots', () => {
   config.stations.find(s => s.id === 'terminal').fab_route = ['missing'];
   assert.throws(() => validateManifest(config, schema), /fab_route.*missing/);
 });
+
+test('PKG equipment accepts placement and palette overrides and resolves its instrument', () => {
+  const config = structuredClone(manifest);
+  const machine = {
+    id: 'bonder-a', label: '다이 본더', position: [7, 0, 11], yaw: .5, linked_instrument: 'terminal',
+    prop: { type: 'pkg-die-bonder', params: {
+      scale: [.9, 1, 1.1], colors: { '#E8F0EB': '#abcdef' }, accent: '#705050', label: '본딩 1호기',
+    } },
+  };
+  config.cleanroom.equipment = [machine];
+  assert.equal(validateManifest(config, schema), config);
+  const station = config.stations.find(s => s.id === 'terminal');
+  station.fab_pool = [machine.id];
+  machine.spot = 'fab-service-pkg-die-bonder';
+  assert.equal(validateManifest(config, schema), config);
+  for (const invalid of ['fab-terminal', 'missing-spur']) {
+    machine.spot = invalid;
+    assert.throws(() => validateManifest(config, schema), /cleanroom\/equipment\/0\/spot/);
+  }
+  delete machine.spot;
+  machine.linked_instrument = 'missing';
+  assert.throws(() => validateManifest(config, schema), /cleanroom\/equipment\/0\/linked_instrument.*missing/);
+  machine.linked_instrument = 'terminal';
+  config.cleanroom.equipment.push(structuredClone(machine));
+  assert.throws(() => validateManifest(config, schema), /cleanroom\/equipment.*bonder-a/);
+  config.cleanroom.equipment.pop();
+  machine.prop.type = 'histogram';
+  assert.throws(() => validateManifest(config, schema), /cleanroom\/equipment\/0\/prop\/type/);
+  machine.prop.type = 'pkg-die-bonder';
+  machine.prop.params.scale[0] = 0;
+  assert.throws(() => validateManifest(config, schema), /cleanroom\/equipment\/0\/prop\/params\/scale/);
+  delete station.fab_pool;
+  delete config.cleanroom.equipment;
+  assert.equal(validateManifest(config, schema), config);
+});
+
+test('a PKG process branch can start at an earlier placement', () => {
+  const config = structuredClone(manifest);
+  const machine = { label: '마커', position: [7, 0, 11], linked_instrument: 'terminal', prop: { type: 'pkg-laser-marker' } };
+  config.cleanroom.equipment = [
+    { ...machine, id: 'mark' },
+    { ...machine, id: 'trim', prop: { type: 'pkg-trim-form' } },
+    { ...machine, id: 'ball', process_from: 'mark', prop: { type: 'pkg-ball-attach' } },
+  ];
+  assert.equal(validateManifest(config, schema), config);
+  for (const id of ['trim', 'ball', 'absent']) {
+    config.cleanroom.equipment[1].process_from = id;
+    assert.throws(() => validateManifest(config, schema), new RegExp('cleanroom/equipment/1/process_from.*' + id));
+  }
+});

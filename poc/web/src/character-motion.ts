@@ -42,6 +42,7 @@ export function instrumentPose(type: PropType, seconds: number, waiting: boolean
   if (type === 'visualization') return seconds % 8 < 4 ? 'write_whiteboard' : 'point_screen_explain';
   const cycle = seconds % 8;
   if (cycle >= 6) return waitingClip(seconds - 6, false);
+  if (type.startsWith('pkg-')) return cycle < 3.2 ? 'operate_panel' : 'think';
   switch (type) {
     case 'queryTool':
       if (cycle < 2) return 'typing_fast';

@@ -58,7 +58,7 @@ export class FabTours {
     this.gate = gate;
     this.paths = paths;
     this.instruments = new Map();
-    for (const item of manifest.cleanroom.instruments ?? []) {
+    for (const item of [...(manifest.cleanroom.instruments ?? []), ...(manifest.cleanroom.equipment ?? [])]) {
       if (item.spot) this.instruments.set(item.id, { ...item, spot: item.spot });
     }
     this.tables = manifest.cleanroom.stocker.slots.map(slot => slot.table);

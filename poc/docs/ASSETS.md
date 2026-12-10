@@ -6,6 +6,7 @@
 | `poc/assets/sources/characters/meshopt/` | 자체 제작 의상 40벌, 공용 동작 GLB, 휴대 소품 5개 |
 | `poc/tools/assets/sources.json` | 출처 URL, 배포 파일과 사용 파일별 SHA-256 |
 | `poc/tools/assets/fab-instruments.py` | 자체 제작 분석 설비 7종의 형태, 색상, 동작 원본 |
+| `poc/tools/assets/pkg-equipment.py` | 반도체 후공정 장비 12종의 외장, 공구, 신호탑과 가동부 원본 |
 | `poc/tools/assets/recipes.mjs` | 부품 조합, 위치, 치수와 색상 |
 | `poc/web/public/assets/` | 웹에 배포되는 GLB와 회사에서 추가하는 GLB |
 | `poc/web/public/manifest.json` | 방, 벽, 가구, 데스크, 스테이션, 통로와 팹 설비 |
@@ -46,6 +47,23 @@ node poc/tools/assets/pack-instruments.mjs "$raw"
 
 설비별로 고정 외장과 움직이는 부품을 각각 한 메시로 묶었다. 압축 스크립트는 GLB를 다시 읽어 Meshopt, 동작 채널, 메시 프리미티브 수, 바닥 점유 크기와 합계 용량을 검사한다. 형상이 바뀌면 `sources.json`의 `instruments.files` 체크섬과 manifest의 장애물 범위를 함께 갱신한다.
 
+## 후공정 장비 재생성 및 배치
+
+```bash
+raw=$(mktemp -d)
+poc/.tools/blender/blender-4.5.9-linux-x64/blender -b --factory-startup --python-exit-code 1 --python poc/tools/assets/pkg-equipment.py -- "$raw"
+node poc/tools/assets/pack-instruments.mjs "$raw" pkg
+npm --prefix poc/tools/assets run fetch-sources -- pkg
+```
+
+패커는 `web/public/assets/pkg/`에 장비별 GLB를 쓴다. 마지막 명령은 배포 파일을 `sources.json`의 `pkg.files` SHA-256과 대조한다. 장비를 수정했다면 검토한 GLB의 체크섬을 갱신한다. 웹에서 사용하는 노드 이름은 고정 외장 `Body`, 동작 클립은 `Work`, 신호탑 재질은 `pkg-signal`이다.
+
+조회 장비의 렌더링 크기는 폭 4.40 × 깊이 3.85 × 높이 3.80 m다(키보드 선반·신호탑 포함). 배율 1에서 후공정 장비 12종은 폭 4.21–4.76 m, 깊이 3.75–3.95 m, 높이 3.60–4.19 m다. 배포 GLB는 개당 49.1–63.2 KiB, 합계 670,640바이트다.
+
+팹 바닥은 50 × 51.55 m다. 백그라인더는 조회 장비 건너편, 샘플링 소터는 분석 장비 열의 동쪽 끝에 있다. 후공정은 백그라인더에서 남쪽 두 줄로 이어진다. 후공정 장비와 인접 설비의 장애물 경계 사이는 최소 3.30 m를 확보한다. `cleanroom.equipment`의 순서가 바닥 화살표 방향이다. 레이저 마킹처럼 한 공정에서 갈라지는 경우 후속 장비의 `process_from`에 앞선 장비 ID를 지정한다. 장비의 위치·방향·배율을 변경할 때는 같은 ID의 `office.navigation.obstacles` 경계와 정면 접근 노드 `fab-service-<장비 ID>`도 조정한다.
+
+`linked_instrument`에는 작업자가 방문하는 `cleanroom.instruments[].id`를 넣는다. 작업자가 해당 분석 설비 또는 후공정 장비 자체에서 일하는 동안 후공정 장비는 녹색으로 점등하고 공구가 움직인다. 기본 후공정 장비 12대는 각각 정면 접근 노드를 `spot`으로 지정해 분석 설비와 같은 방문 후보에 포함된다. `spot`을 생략하거나 `visitable: false`를 지정하면 연결된 분석 설비의 작업에만 반응한다. 대기 중에는 황색으로 점등하고 멈춘다. 모션 감소 설정에서는 신호만 바뀐다.
+
 ## 캐릭터 의상과 공용 동작
 
 `characters` 빌드는 Git의 `poc/assets/sources/characters/meshopt/`에서 SHA-256을 확인한 뒤 `web/public/assets/characters/`에 파일을 그대로 복사한다. 40벌의 GLB에는 의상과 골격만 들어 있고 `animations.glb`에 24 fps로 베이크한 46개 동작과 클립별 반복 여부가 들어 있다. GLB를 교체하면 `sources.json`의 해당 체크섬을 갱신한다. 캐릭터 제작용 Blender 스크립트는 배포 저장소에 포함하지 않는다.
@@ -84,6 +102,7 @@ node poc/tools/assets/pack-instruments.mjs "$raw"
 | `team.members[].desk_prop` | `workstation` | `scale`, `colors`, `accent`(기본 팀원 색), `label`(기본 배지) |
 | `office.zones.<id>.prop` 또는 스테이션 | `kiosk`, `catalogShelf`, `libraryShelf`, `structureTable`, `evidenceBoard` | `scale`, `colors`. `kiosk`는 화면 강조색 `accent`도 지원한다. 지도 이름은 구역 또는 스테이션의 `label`을 쓴다. |
 | `cleanroom.instruments[].prop` | `histogram`, `correlation`, `timeseries`, `anomaly`, `validation`, `sampler`, `visualization` | `scale`, 지도에 표시할 `label`, 가동부 빛의 `accent`. 설비 정면은 로컬 +Z다. |
+| `cleanroom.equipment[].prop` | `pkg-*` 후공정 장비 12종 | `scale`, 지도 `label`, `colors`(예: 외장 `#e8f0eb`), 띠·공구 강조색 `accent`(기본 `#559b97`). |
 | 팹의 기본 SQL 스테이션 | `queryTool` | `scale`, `colors`, 스캔선 `accent`, 대기 화면 `label` |
 | `cleanroom.stocker.prop` | `stocker` | `scale`, `colors`, `label`. 선반 자체를 편집하며 캐리어 위치는 `slots`와 `generic_position`에서 이동한다. |
 | `cleanroom.oht_prop` | `oht` | 차체 `scale`, 레일과 차체 `colors`, 차체 표시등 `accent`, 운반 라벨 접두사 `label`. 레일 경로는 `oht_path`에서 편집한다. |
