@@ -39,6 +39,7 @@ export interface Assignment {
   actor: string;
   caller: string;
   activity: string;
+  label?: string;
   place: string | null;
   spot: string | null;
   tour: string[];
@@ -66,11 +67,35 @@ export function sceneHash(text: string) {
 const actorKey = (name: string | undefined) => (!name ? 'cast/leader' : 'agent/' + name);
 function selected(office: Office, definition: Activity, selectors: string[]) {
   const out = new Set<string>();
-  for (const s of selectors)
+  for (const s of selectors) {
+    const byRoom = s.startsWith('room-type:') || s.startsWith('room-tag:');
+    const value = s.slice(s.indexOf(':') + 1);
+    const representatives = new Map<string, { id: string; rank: number }>();
     for (const [id, item] of Object.entries(office.world.items)) {
-      if (item.visitable !== false && zoneOf(office, item.room) === definition.zone && matches(id, item, s))
-        out.add(id);
+      if (item.visitable === false || zoneOf(office, item.room) !== definition.zone) continue;
+      if (!byRoom) {
+        if (matches(id, item, s)) out.add(id);
+        continue;
+      }
+      const room = office.world.rooms[item.room],
+        bay = item.bay && office.world.bays[item.bay];
+      const matchesRoom = s.startsWith('room-type:') ? room.kind === value : room.tags?.includes(value);
+      const matchesBay =
+        bay && (s === 'room-type:bay' || (s.startsWith('room-tag:') && bay.tags?.includes(value)));
+      if (!matchesRoom && !matchesBay) continue;
+      const roomId = matchesBay ? item.bay! : item.room;
+      const rank = item.workSpots.some((spot) => spot.use === 'report')
+        ? 3
+        : item.capabilities.includes('seat')
+          ? 2
+          : item.workSpots.length
+            ? 1
+            : 0;
+      const prior = representatives.get(roomId);
+      if (!prior || rank > prior.rank) representatives.set(roomId, { id, rank });
     }
+    for (const { id } of representatives.values()) out.add(id);
+  }
   return [...out];
 }
 export function tourPool(office: Office, activity: string) {
@@ -235,7 +260,28 @@ export function createInterpreter(office: Office, seed: string | number = 0) {
           if (desk) desks.set(actor, desk);
         }
         const pool = tourPool(office, activity);
-        const main = a.main ? selected(office, a, [a.main])[0] : undefined;
+        const main = a.main ? selected(office, a, [a.main]) : [];
+        const previous = [...work.values()]
+          .reverse()
+          .find((w) => w.assignment.actor === actor && w.assignment.place);
+        const originId = previous?.assignment.place ?? desk;
+        const origin = originId && office.world.items[originId]?.pose;
+        const occupied = new Map<string, number>();
+        for (const w of work.values()) {
+          const { place, spot } = w.assignment;
+          if (place && spot && !finished(w.status)) occupied.set(place, (occupied.get(place) ?? 0) + 1);
+        }
+        const full = (id: string) =>
+          Number((occupied.get(id) ?? 0) >= Math.max(1, office.world.items[id].workSpots.length));
+        const distance = (id: string) => {
+          const p = office.world.items[id].pose;
+          return origin ? Math.hypot(origin[0] - p[0], origin[2] - p[2]) : 0;
+        };
+        const nearestFree = (ids: string[]) =>
+          [...ids].sort(
+            (a, b) =>
+              full(a) - full(b) || distance(a) - distance(b) || (usage.get(a) ?? 0) - (usage.get(b) ?? 0),
+          );
         const choices = pool
           .slice()
           .sort(
@@ -244,7 +290,9 @@ export function createInterpreter(office: Office, seed: string | number = 0) {
               sceneHash(seed + '/' + scope + '/' + id + '/' + l) -
                 sceneHash(seed + '/' + scope + '/' + id + '/' + r),
           );
-        const place = !rule ? (desk ?? null) : (main ?? choices[0] ?? null);
+        const place = !rule
+          ? (desk ?? null)
+          : (nearestFree(main)[0] ?? (a.tour ? choices[0] : nearestFree(pool)[0]) ?? null);
         const draw = sceneHash(seed + '/' + scope + '/' + id) % 16;
         const extra = choices.filter((v) => v !== place).slice(0, draw === 0 ? 1 : draw < 3 ? 2 : 3);
         const tour =
@@ -286,6 +334,7 @@ export function createInterpreter(office: Office, seed: string | number = 0) {
           caller: speaker,
           session: s.sessionID,
           activity,
+          label,
           place,
           spot: null,
           tour,

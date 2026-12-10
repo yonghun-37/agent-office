@@ -39,7 +39,7 @@ export function convertLegacyOffice({
     signs = layout?.signs ?? {},
     display = config?.display;
   const office: OfficeDocument = {
-    schemaVersion: 1,
+    schemaVersion: 2,
     assetSet: 'office-assets-v1',
     world: { rooms: dictionary(), items: dictionary(), walls: dictionary(), bays: dictionary() },
     activities: dictionary(),
@@ -81,7 +81,7 @@ export function convertLegacyOffice({
     finish: 'tile',
   };
   for (const [id, r] of Object.entries(m.office.layout.rooms))
-    rooms[id] = { ...r, kind: id === 'work' ? 'office' : id, parent: 'office' };
+    rooms[id] = { ...r, kind: id, parent: 'office' };
   for (const wall of m.office.layout.walls) {
     const room = Object.keys(m.office.layout.rooms).find((id) => wall.id.startsWith(id + '-'));
     const [l, n, r, s] = wall.bounds,

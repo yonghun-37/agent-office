@@ -2,6 +2,10 @@ import * as T from 'three'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import type { Bounds, Office, SceneSnapshot } from '@agent-office/world/scene'
 import { buildSite } from './site.js'
+import { sceneLighting, type LightMode } from './lighting.js'
+export type { LightMode } from './lighting.js'
+import { WorkBubbles, type Bubble } from './bubbles.js'
+export type { Bubble } from './bubbles.js'
 import { People } from './people.js'
 import { cameraExtent, clampTarget, pickedEntity } from './logic.js'
 
@@ -19,6 +23,7 @@ export function createScene(
   onPick: (id: string) => void,
   onStatus: (s: SceneStatus) => void,
   onFailure: () => void,
+  onBubble: (bubble: Bubble) => void = () => {},
 ) {
   const renderer = new T.WebGLRenderer({ antialias: true, alpha: true })
   const canvas = renderer.domElement
@@ -43,6 +48,7 @@ export function createScene(
       part.receiveShadow = true
     }
   })
+  const bubbles = new WorkBubbles(host, onBubble)
   scene.add(people.group)
   const sky = new T.HemisphereLight('#ffffff', '#a4afa8', 1.9),
     sun = new T.DirectionalLight('#fff4db', 1.8)
@@ -64,12 +70,14 @@ export function createScene(
   scene.add(ring)
   ring.visible = false
   const rooms = Object.values(office.world.rooms)
-  const extent: Bounds = [
-    Math.min(...rooms.map((r) => r.bounds[0])),
-    Math.min(...rooms.map((r) => r.bounds[1])),
-    Math.max(...rooms.map((r) => r.bounds[2])),
-    Math.max(...rooms.map((r) => r.bounds[3])),
-  ]
+  const extent: Bounds = rooms.length
+    ? [
+        Math.min(...rooms.map((r) => r.bounds[0])),
+        Math.min(...rooms.map((r) => r.bounds[1])),
+        Math.max(...rooms.map((r) => r.bounds[2])),
+        Math.max(...rooms.map((r) => r.bounds[3])),
+      ]
+    : [-8, -8, 8, 8]
   const span = Math.hypot(extent[2] - extent[0], extent[3] - extent[1]) + 8
   sun.target.position.set((extent[0] + extent[2]) / 2, 0, (extent[1] + extent[3]) / 2)
   sun.position.set(-22, 37, 19).setLength(span).add(sun.target.position)
@@ -82,6 +90,16 @@ export function createScene(
     far: span * 2,
   })
   sun.shadow.camera.updateProjectionMatrix()
+  const light = sceneLighting(
+    scene,
+    office,
+    sky,
+    sun,
+    span,
+    site,
+    () => (renderer.shadowMap.needsUpdate = true),
+  )
+  let lightOverride: LightMode | undefined
   const front = (
     office.display.cameraPreset === 'iso'
       ? new T.Vector3(-1, 1.1, 1)
@@ -244,9 +262,12 @@ export function createScene(
     }
     const dt = Math.min(0.25, (time - (lastTime || time)) / 1000)
     lastTime = time
-    const passage = people.update(dt, reduced.matches)
-    for (const [id, lock] of site.locks)
-      lock.update(id === passage.place ? passage.phase : 'office', passage.progress, time, reduced.matches)
+    const passages = people.update(dt, reduced.matches)
+    site.gate?.update(people.gateOpen, dt, reduced.matches)
+    for (const [id, lock] of site.locks) {
+      const passage = passages.get(id)
+      lock.update(passage?.phase ?? 'office', passage?.progress ?? 0, time, reduced.matches)
+    }
     site.update(dt, reduced.matches, state.lights, (id) => people.attending(id))
     const entity = object(selected)
     ring.visible = !!entity
@@ -273,22 +294,24 @@ export function createScene(
       camera.position[axis] += pos - controls.target[axis]
       controls.target[axis] = pos
     }
-    const { mode, sunrise, sunset } = office.display.lighting,
-      hour = new Date().getHours()
-    const night =
-      mode === 'night' ||
-      (mode === 'auto' && (hour < sunrise || hour >= sunset)) ||
-      (!!office.display.nightFollowsTheme && dark)
-    sky.intensity = night ? 0.9 : 1.9
-    sky.color.set(night ? '#a9bfdc' : '#ffffff')
-    sun.intensity = night ? 0.65 : 1.8
-    const actors = [...people.actors.values()],
+    light(
+      lightOverride ?? (office.display.nightFollowsTheme && dark ? 'night' : office.display.lighting.mode),
+      time,
+      dt,
+      reduced.matches,
+    )
+    for (const actor of people.actors.values()) site.cleanroom.set(actor.model.object, actor.state.suited)
+    const actors = [...people.actors.values()].filter((actor) => actor.resident || actor.model.object.visible),
       fab = actors.filter((a) => a.state.suited).length
     const status = {
       office: actors.length - fab,
       fab,
       running: Object.values(state.lights).filter((s) => s === 'run').length,
-      phase: '',
+      phase:
+        selected === 'entrance'
+          ? (actors.find((actor) => actor.model.object.visible && actor.state.place === 'entrance')?.state
+              .phase ?? '닫힘')
+          : '',
       ...people.actors.get(selected)?.state,
     }
     const key = JSON.stringify(status)
@@ -307,12 +330,18 @@ export function createScene(
       )
       host.parentElement?.style.setProperty(
         '--label-y',
-        (1 - projected.y) * 0.5 * host.clientHeight - 32 + 'px',
+        (1 - projected.y) * 0.5 * host.clientHeight + (people.actors.has(selected) ? 18 : -32) + 'px',
       )
     }
+    bubbles.update(people, camera)
     renderer.render(scene, camera)
   })
   return {
+    setBubbles(entries: Bubble[]) {
+      bubbles.sync(entries)
+      for (const entry of entries)
+        if (!entry.job && Date.now() - entry.time < 6500) people.speaker(entry.actor, entry.time)
+    },
     setState(s: SceneSnapshot) {
       state = s
       people.sync(s.assignments, first)
@@ -321,6 +350,9 @@ export function createScene(
     select(id: string) {
       selected = id
       following = false
+    },
+    setLighting(mode: LightMode | undefined) {
+      lightOverride = mode
     },
     setDark(value: boolean) {
       dark = value
@@ -332,6 +364,7 @@ export function createScene(
       listeners.abort()
       controls.dispose()
       renderer.setAnimationLoop(null)
+      bubbles.dispose()
       people.dispose()
       renderer.dispose()
       renderer.forceContextLoss()

@@ -10,14 +10,24 @@
   } from '@agent-office/world/scene'
   import {
     LayoutHistory,
+    nearbyPlacement,
     duplicateItems,
     moveItems,
     placeItems,
     removeItems,
-    resizeRoom,
+    addSpace,
+    duplicateSpace,
+    removeSpace,
+    renameSpace,
+    resizeSpace,
+    resizeConflict,
+    spaceKinds,
+    spaceList,
+    type SpaceKind,
     rotateItems,
     snap,
   } from '@agent-office/world/decor'
+  import { createPlanEditor } from '@agent-office/scene/plan-editor'
   import type { EditorView } from '@agent-office/scene/editor'
 
   let {
@@ -37,7 +47,11 @@
       Object.hasOwn(initial.world.rooms, 'office') ? 'office' : (Object.keys(initial.world.rooms)[0] ?? ''),
     ),
     mode = $state<'items' | 'walls'>('items'),
-    plan = $state(false)
+    plan = $state(true)
+  let kind = $state<SpaceKind>('meeting')
+  let spaces = $derived(spaceList(draft))
+  let activeSpace = $derived(spaces.find((s) => s.id === room))
+  let warning = $state<{ message: string; fixLabel: string; fix: () => void }>()
   let renaming = $state(''),
     label = $state('')
   let siteHost: HTMLDivElement, stage: HTMLDivElement
@@ -52,7 +66,7 @@
     thumbnails = $state<Record<string, string>>({})
   let hover = $state<{ point: Point; client: Point; error?: string; boxes: Bounds[] }>(),
     boundsPreview = $state<Bounds>()
-  let roomBounds = $derived(boundsPreview ?? draft.world.rooms[room]?.bounds)
+  let roomBounds = $derived(boundsPreview ?? activeSpace?.bounds)
   const groups = ['사무 가구', 'PKG', 'HBM', '테스트·신뢰성', '분석']
   const names: Record<string, string> = {
     meetingTable: '회의 테이블',
@@ -116,6 +130,11 @@
     ),
   )
   let selectedItem = $derived(selected.length === 1 && draft.world.items[selected[0]])
+  let missingPassage = $derived(
+    Object.values(draft.world.rooms).some((r) => !r.parent && r.kind === 'cleanroom') &&
+      Object.values(draft.world.rooms).some((r) => !r.parent && r.kind !== 'cleanroom') &&
+      !Object.values(draft.world.items).some((i) => i.capabilities.includes('gown')),
+  )
   let dirty = $derived(draft !== base)
   let canUndo = $derived.by(() => {
     void draft
@@ -135,6 +154,8 @@
     base = next
     history = new LayoutHistory(next)
     draft = next
+    warning = undefined
+    if (!spaceList(next).some((s) => s.id === room)) room = spaceList(next)[0]?.id ?? ''
     selected = selected.filter((id) => next.world.items[id])
   }
   onMount(() => {
@@ -144,23 +165,11 @@
         if (r.ok) templates = await r.json()
       })
       .catch(() => {})
-    import('@agent-office/scene/editor')
-      .then(({ createEditorView }) => {
-        if (abort.signal.aborted) return
-        view = createEditorView(
-          siteHost,
-          () => cameraVersion++,
-          () => (failed = true),
-        )
-        view.setWorld(draft)
-        focus()
-      })
-      .catch(() => {
-        if (!abort.signal.aborted) failed = true
-      })
+    setView(true)
     const theme = new MutationObserver(() => view?.invalidate())
     theme.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] })
     return () => {
+      viewTicket++
       abort.abort()
       theme.disconnect()
       view?.dispose()
@@ -193,8 +202,31 @@
       clearTimeout(timer)
     }
   })
+  let viewTicket = 0
+  async function setView(flat: boolean) {
+    if (view && flat === plan) return
+    const ticket = ++viewTicket
+    plan = flat
+    failed = false
+    view?.dispose()
+    view = undefined
+    thumbnails = {}
+    try {
+      const create = flat ? createPlanEditor : (await import('@agent-office/scene/editor')).createEditorView
+      if (ticket !== viewTicket) return
+      view = create(
+        siteHost,
+        () => cameraVersion++,
+        () => (failed = true),
+      )
+      view.setWorld(draft)
+      focus()
+    } catch {
+      if (ticket === viewTicket) failed = true
+    }
+  }
   function focus(region = room) {
-    const b = draft.world.rooms[region]?.bounds ?? draft.world.bays[region]?.bounds
+    const b = spaceList(draft).find((s) => s.id === region)?.bounds
     if (b) view?.frame(b, plan)
   }
   function setGroup(g: string) {
@@ -212,6 +244,8 @@
   }
   function sync() {
     draft = history.current
+    warning = undefined
+    if (!spaceList(draft).some((s) => s.id === room)) room = spaceList(draft)[0]?.id ?? ''
     selected = selected.filter((id) => draft.world.items[id])
     saved = false
     hover = undefined
@@ -237,6 +271,36 @@
       history.redo()
       sync()
     }
+  }
+  function createSpace(duplicate = false) {
+    change(() => {
+      const result = duplicate ? duplicateSpace(draft, room) : addSpace(draft, kind, room, templates)
+      room = result.id
+      mode = 'walls'
+      armed = ''
+      selected = []
+      return result.office
+    })
+    focus()
+  }
+  function deleteSpace() {
+    change(() => removeSpace(draft, room))
+    focus()
+  }
+  function resize(bounds: Bounds) {
+    const before = draft,
+      id = room
+    change(() => resizeSpace(draft, id, bounds))
+    if (draft === before) return
+    const issue = resizeConflict(before, draft, id)
+    if (issue)
+      warning = {
+        message: issue.message,
+        fixLabel: '겹친 경계 맞추기',
+        fix: () => {
+          change(() => resizeSpace(before, id, issue.bounds))
+        },
+      }
   }
   function rotate(deg: number) {
     if (selected.length) change(() => rotateItems(draft, selected, deg))
@@ -268,7 +332,9 @@
     if (!editEnabled) return
     const mod = e.metaKey || e.ctrlKey,
       key = e.key.toLowerCase()
-    if (mod && key === 'z') e.shiftKey ? redo() : undo()
+    if (mode === 'walls' && mod && key === 'd') createSpace(true)
+    else if (mode === 'walls' && (key === 'delete' || key === 'backspace')) deleteSpace()
+    else if (mod && key === 'z') e.shiftKey ? redo() : undo()
     else if (mod && key === 'y') redo()
     else if (mod && key === 'd') copy()
     else if (!mod && key === 'r') rotate(e.shiftKey ? -90 : 90)
@@ -303,12 +369,23 @@
   function place(type: string, p: Point, free: boolean) {
     const t = catalog.get(type)
     if (!t) return
-    change(() => {
-      const result = placeItems(draft, t, ...p, free)
+    const drop = (dx: number, dz: number) => placeItems(draft, t, p[0] + dx, p[1] + dz, free)
+    const apply = (result: ReturnType<typeof drop>) => {
       selected = result.ids
       armed = ''
       return result.office
-    })
+    }
+    change(() => apply(drop(0, 0)))
+    if (error) {
+      warning = {
+        message: error,
+        fixLabel: '가까운 빈 곳에 배치',
+        fix: () => {
+          change(() => apply(nearbyPlacement(drop)))
+        },
+      }
+      error = ''
+    }
   }
   type Drag = {
     id: number
@@ -356,7 +433,7 @@
     e.stopPropagation()
   }
   function proposed(d: Drag, p: Point, free: boolean) {
-    const b: Bounds = [...draft.world.rooms[room].bounds]
+    const b: Bounds = [...activeSpace!.bounds]
     for (const edge of d.edges) b[edge] = snap(b[edge] + p[edge % 2] - d.start[edge % 2], free)
     return b
   }
@@ -371,7 +448,7 @@
     try {
       if (d?.kind === 'resize') {
         boundsPreview = proposed(d, p, e.altKey)
-        resizeRoom(draft, room, boundsPreview)
+        resizeSpace(draft, room, boundsPreview)
       } else if (d?.kind === 'move' && d.ids.length) {
         const item = draft.world.items[d.ids[0]],
           dx = p[0] - d.start[0],
@@ -415,9 +492,20 @@
     if (!p || !d || e.pointerId !== d.id) return
     cancelDrag()
     if (d.kind === 'place') place(armed, p, e.altKey)
-    if (d.moving && d.kind === 'move' && d.ids.length)
-      change(() => moveItems(draft, d.ids, p[0] - d.start[0], p[1] - d.start[1], e.altKey))
-    if (d.moving && d.kind === 'resize') change(() => resizeRoom(draft, room, proposed(d, p, e.altKey)))
+    if (d.moving && d.kind === 'move' && d.ids.length) {
+      const move = (x: number, z: number) =>
+        moveItems(draft, d.ids, p[0] - d.start[0] + x, p[1] - d.start[1] + z, e.altKey)
+      change(() => move(0, 0))
+      if (error && !d.ids.some((id) => draft.world.items[id].capabilities.includes('gown'))) {
+        warning = {
+          message: error,
+          fixLabel: '가까운 빈 곳으로 이동',
+          fix: () => change(() => nearbyPlacement(move)),
+        }
+        error = ''
+      }
+    }
+    if (d.moving && d.kind === 'resize') resize(proposed(d, p, e.altKey))
     e.stopPropagation()
   }
   const mime = 'application/x-agent-office-item'
@@ -465,6 +553,7 @@
       return
     }
     change(() => {
+      if (mode === 'walls') return renameSpace(draft, id, value)
       const key = draft.world.items[id] ? 'items' : draft.world.rooms[id] ? 'rooms' : 'bays'
       return {
         ...draft,
@@ -491,7 +580,7 @@
   const edgeGroups = [[0], [1], [2], [3], [0, 1], [2, 1], [2, 3], [0, 3]]
   let handles = $derived.by(() => {
     void cameraVersion
-    if (!view || !roomBounds || mode !== 'walls') return []
+    if (!view || !roomBounds || activeSpace?.kind === 'gowning' || mode !== 'walls') return []
     const [l, n, r, s] = roomBounds
     return [
       [l, (n + s) / 2],
@@ -517,9 +606,9 @@
     const dz = e.key === 'ArrowUp' ? -1 : e.key === 'ArrowDown' ? 1 : 0
     if (!dx && !dz) return
     e.preventDefault()
-    const b: Bounds = [...draft.world.rooms[room].bounds]
+    const b: Bounds = [...activeSpace!.bounds]
     for (const edge of edges) b[edge] = snap(b[edge] + (edge % 2 ? dz : dx) * (e.shiftKey ? 1 : 0.25), false)
-    change(() => resizeRoom(draft, room, b))
+    resize(b)
   }
   const metres = (n: number) => Number(n.toFixed(2)).toLocaleString('ko-KR')
 </script>
@@ -536,7 +625,7 @@
           focus()
         }}
       >
-        {#each Object.entries(draft.world.rooms) as [id, r]}<option value={id}>{r.label}</option>{/each}
+        {#each spaces as s}<option value={s.id}>{s.label}</option>{/each}
       </select></label
     >
     <div class="seg">
@@ -553,14 +642,12 @@
       <button
         class:current={!plan}
         onclick={() => {
-          plan = false
-          focus()
+          setView(false)
         }}>입체</button
       ><button
         class:current={plan}
         onclick={() => {
-          plan = true
-          focus()
+          setView(true)
         }}>평면</button
       >
     </div>
@@ -568,6 +655,14 @@
   <div class="editor-layout">
     <aside aria-label="배치 카탈로그">
       <h2>카탈로그</h2>
+      <div class="space-tools">
+        <label
+          ><span class="small">공간 종류</span><select aria-label="추가할 공간 종류" bind:value={kind}>
+            {#each Object.entries(spaceKinds) as [value, name]}<option {value}>{name}</option>{/each}
+          </select></label
+        >
+        <button disabled={!editEnabled} onclick={() => createSpace()}>공간 추가</button>
+      </div>
       <label
         ><span class="small">분류</span><select
           aria-label="카탈로그 분류"
@@ -644,7 +739,7 @@
             {/each}
           </svg>
           {#each handles as p, i}<button
-              aria-label={draft.world.rooms[room].label + ' ' + edgeNames[i]}
+              aria-label={activeSpace?.label + ' ' + edgeNames[i]}
               title={edgeNames[i] + ' 드래그'}
               class="handle"
               class:corner={i >= 4}
@@ -663,7 +758,7 @@
             title="두 번 눌러 이름 변경"
             ondblclick={() => rename(mode === 'walls' ? room : selected[0])}
           >
-            {mode === 'walls' ? draft.world.rooms[room].label : selectedItem && selectedItem.label}
+            {mode === 'walls' ? activeSpace?.label : selectedItem && selectedItem.label}
           </button>
         {/if}
         {#if renaming}<form class="rename" onsubmit={finishName}>
@@ -703,10 +798,10 @@
       </div>
       <div class="inspector">
         {#if mode === 'walls' && roomBounds}
-          <strong>{draft.world.rooms[room].label}</strong><span
+          <strong>{activeSpace?.label}</strong><span
             >{metres(roomBounds[2] - roomBounds[0])} × {metres(roomBounds[3] - roomBounds[1])} m</span
           >
-          {#if draft.world.rooms[room].kind === 'meeting'}<label
+          {#if activeSpace?.kind === 'meeting'}<label
               ><input
                 type="checkbox"
                 disabled={!editEnabled}
@@ -725,6 +820,8 @@
               />테이블 함께 조절</label
             >{/if}
           <button disabled={!editEnabled} onclick={() => rename(room)}>이름 변경</button>
+          <button disabled={!editEnabled} onclick={() => createSpace(true)}>공간 복제</button>
+          <button disabled={!editEnabled} onclick={deleteSpace}>공간 삭제</button>
         {:else}
           <select
             aria-label="배치 항목 선택"
@@ -756,6 +853,22 @@
       </p>
     </div>
   </div>
+  {#if warning}<div class="warning" role="status">
+      <span>{warning.message}</span><button disabled={!editEnabled} onclick={warning.fix}
+        >{warning.fixLabel}</button
+      >
+    </div>{:else if missingPassage}
+    <div class="warning" role="status">
+      <span>사무실과 팹 사이에 환복 통로가 없습니다.</span>
+      <button
+        disabled={!editEnabled}
+        onclick={() => {
+          kind = 'gowning'
+          createSpace()
+        }}>에어샤워 연결</button
+      >
+    </div>
+  {/if}
   <footer>
     <span role="status" class:bad={!!error}
       >{error || (dirty ? '저장하지 않은 배치' : saved ? '배치를 저장했습니다.' : '0.25 m 격자')}</span
@@ -777,6 +890,20 @@
 </section>
 
 <style>
+  .space-tools {
+    display: grid;
+    gap: 5px;
+    border-bottom: 1px solid var(--line);
+    padding-bottom: 10px;
+  }
+  .warning {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 14px;
+    color: var(--ink);
+    border-top: 1px solid var(--line);
+  }
   .decor-heading {
     padding: 22px 24px 14px;
   }

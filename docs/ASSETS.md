@@ -13,7 +13,7 @@
 
 ## 배포 파일 검증
 
-저장소 루트에서 다음 명령을 실행한다. Node.js 기본 모듈만으로 원본 79개와 배포 파일 253개의 SHA-256을 검사한다. 파일 누락, 체크섬 변경, 명세에 없는 배포 파일이 있으면 실패한다.
+저장소 루트에서 다음 명령을 실행한다. Node.js 기본 모듈만으로 원본 79개와 배포 파일 258개의 SHA-256을 검사한다. 파일 누락, 체크섬 변경, 명세에 없는 배포 파일이 있으면 실패한다.
 
 ```sh
 node assets/tools/verify.mjs
@@ -50,9 +50,11 @@ node assets/tools/verify.mjs
 | 매거진과 웨이퍼 프레임 카세트 | `pkg-carriers.py` | `pack-instruments.mjs RAW carriers` |
 | HBM 장비 11종 | `hbm-equipment.py` | `pack-instruments.mjs RAW hbm` |
 | 메모리 테스트·신뢰성 장비 17종 | `reltest-equipment.py` | `pack-instruments.mjs RAW reltest` |
-| 사무실 가구 16종 | `office-furniture.py` | `pack-furniture.mjs RAW` |
+| 사무실 가구 20종과 스피드 게이트 | `office-furniture.py` | `pack-furniture.mjs RAW [출력 폴더]` |
 
 여기서 `RAW`는 해당 팩만 내보낸 폴더다. 장비의 고정 외장은 `Body`, 동작 클립은 `Work`, 신호탑 재질은 `pkg-signal`이다. 캐리어는 `Payload01`부터 `Payload08`까지의 노드를 보존한다. 에어샤워 모델은 문 노드 `door_front`, `door_back`을 사용한다.
+
+`deskScreen`, `glassPartition`, `acousticPartition`, `planterPartition`의 받침을 포함한 수평 크기가 기본 배치의 충돌 영역이다. `speedGate.glb`는 바닥 중심이 원점이고 통행 방향은 로컬 Z축이다. `Open` 클립의 첫 프레임에서 두 날개가 닫히고 마지막 프레임에서 84도씩 열린다.
 
 ## 캐릭터와 방진복
 

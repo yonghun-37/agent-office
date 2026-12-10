@@ -10,3 +10,7 @@ export {
 } from './projection.js';
 export { deriveNavigation } from './paths.js';
 export { deriveOht } from './oht.js';
+
+export { siteAccess } from './access.js';
+
+export { migrateOffice } from './migrate.js';

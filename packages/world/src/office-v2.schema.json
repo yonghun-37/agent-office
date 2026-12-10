@@ -1,10 +1,10 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "title": "Agent Office v1",
+  "title": "Agent Office v2",
   "type": "object",
   "properties": {
     "schemaVersion": {
-      "const": 1
+      "const": 2
     },
     "assetSet": {
       "type": "string",
@@ -94,7 +94,9 @@
               "enum": [
                 "auto",
                 "day",
-                "night"
+                "sunset",
+                "night",
+                "dawn"
               ]
             },
             "sunrise": {
@@ -209,6 +211,7 @@
         "nightFollowsTheme": {
           "type": "boolean"
         },
+        "bubbles": { "enum": ["full", "compact", "off"] },
         "shareText": {
           "type": "boolean"
         }
@@ -266,6 +269,14 @@
         },
         "scaleTable": {
           "type": "boolean"
+        },
+        "tags": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "^[^\\u0000-\\u001f\\u007f]+$"
+          }
         }
       },
       "required": [
@@ -372,6 +383,14 @@
           },
           "minItems": 4,
           "maxItems": 4
+        },
+        "tags": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "^[^\\u0000-\\u001f\\u007f]+$"
+          }
         }
       },
       "required": [

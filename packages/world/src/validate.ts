@@ -1,4 +1,4 @@
-import schema from './office-v1.schema.json' with { type: 'json' };
+import schema from './office-v2.schema.json' with { type: 'json' };
 import { Ajv } from 'ajv';
 import { deriveNavigation } from './paths.js';
 import { hasDock, deriveOht } from './oht.js';
@@ -68,8 +68,11 @@ function verifyPaths(office: Office) {
   }
   verifiedWorld = revision;
 }
-export function assertOffice(value: unknown): asserts value is Office {
+export function assertOfficeShape(value: unknown): asserts value is Office {
   if (!validate(value)) fail(ajv.errorsText(validate.errors));
+}
+export function assertOffice(value: unknown): asserts value is Office {
+  assertOfficeShape(value);
   const { rooms, walls, bays, items } = value.world;
   const room = (id: string) => Object.hasOwn(rooms, id) || fail('unknown room ' + id);
   checkParents(rooms, (id) => rooms[id].parent);
@@ -109,7 +112,7 @@ export function assertOffice(value: unknown): asserts value is Office {
     }
   }
   const selector = (s: string) =>
-    Object.hasOwn(items, s) || /^(tag|type|cap):.+/.test(s) || fail('unknown place ' + s);
+    Object.hasOwn(items, s) || /^(tag|type|cap|room-type|room-tag):.+/.test(s) || fail('unknown place ' + s);
   for (const a of Object.values(value.activities)) {
     a.places.forEach(selector);
     if (a.main) selector(a.main);

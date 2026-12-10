@@ -469,3 +469,39 @@ test('an active tool keeps its assignment when timeline retention rolls over', a
   feed.apply({ ...call, id: 'finish', kind: 'tool.end', status: 'succeeded' })
   assert.equal(feed.snapshot().scene.assignments[0].status, 'succeeded')
 })
+
+test('a native v1 layout upgrades through GET and persists with its original etag and comments on save', async (t) => {
+  const { root, request } = await setup(t)
+  const legacy = await (await request('/api/office')).json()
+  legacy.schemaVersion = 1
+  legacy.world.rooms.work.kind = 'office'
+  legacy.world.rooms.meeting.label = '사용자 회의실'
+  legacy.activities.terminal.main = 'instrument-terminal'
+  for (const room of Object.values(legacy.world.rooms)) delete room.tags
+  const state = join(root, '.agent-office')
+  mkdirSync(state, { recursive: true })
+  const path = join(state, 'office.json')
+  const original = '// 현장 사용자 설정\n' + JSON.stringify(legacy, null, 2)
+  writeFileSync(path, original)
+  const r = await request('/api/office')
+  assert.equal(r.status, 200)
+  const value = await r.json()
+  assert.equal(value.schemaVersion, 2)
+  assert.equal(value.world.rooms.meeting.label, '사용자 회의실')
+  assert.equal(value.activities.terminal.main, 'type:queryTool')
+  assert.equal(readFileSync(path, 'utf8'), original)
+  value.world.rooms.meeting.label = '검토실'
+  const put = () =>
+    request('/api/office', {
+      method: 'PUT',
+      admin: true,
+      headers: { 'if-match': r.headers.get('etag') },
+      value,
+    })
+  assert.equal((await put()).status, 200)
+  assert.equal((await put()).status, 412)
+  const text = readFileSync(path, 'utf8')
+  assert.match(text, /현장 사용자 설정/)
+  assert.match(text, /"schemaVersion": 2/)
+  assert.match(text, /"main": "type:queryTool"/)
+})

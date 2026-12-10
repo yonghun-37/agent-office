@@ -3,7 +3,7 @@ export type * from './types.js'
 export type { Assignment, SceneSnapshot } from './projection.js'
 export { deriveNavigation } from './paths.js'
 export { deriveOht, equipmentDock, dockApproach } from './oht.js'
-export { transform, zoneOf, itemBounds } from './geometry.js'
+export { transform, local, zoneOf, itemBounds } from './geometry.js'
 export { OHT_HEIGHT, buildOhtNetwork, type OhtNetwork } from './rail-network.js'
 export { isInstrumentType, equipmentTag } from './equipment.js'
 
@@ -23,3 +23,5 @@ export function previewTool(office: Office, tool: Tool, agent?: string) {
   const {activity, actor, place} = assignment
   return {matched, activity, actor, place, places: matched ? tourPool(office,activity) : place ? [place] : []}
 }
+
+export { siteAccess } from './access.js';

@@ -15,6 +15,7 @@ const trim = '#6c8686'
 const cream = '#e8e3cd'
 const geometries = {
   box: new THREE.BoxGeometry(),
+  screen: new THREE.BoxGeometry(),
   round: new RoundedBoxGeometry(1, 1, 1, 1, 0.1),
   drum: new THREE.CylinderGeometry(0.5, 0.5, 1, 16),
   pot: new THREE.CylinderGeometry(0.5, 0.4, 1, 12),
@@ -52,9 +53,9 @@ class FurnitureBatch {
     this.shapes.set(shape, instances)
   }
 
-  finish(scene: THREE.Object3D) {
+  finish(scene: THREE.Object3D, screen: THREE.MeshStandardMaterial) {
     for (const [shape, instances] of this.shapes) {
-      const material = new THREE.MeshStandardMaterial({ roughness: 0.76 })
+      const material = shape === 'screen' ? screen : new THREE.MeshStandardMaterial({ roughness: 0.76 })
       const mesh = new THREE.InstancedMesh(geometries[shape], material, instances.length)
       instances.forEach(({ matrix, color }, i) => {
         mesh.setMatrixAt(i, matrix)
@@ -142,7 +143,7 @@ function screenStand(b: FurnitureBatch, x: number, y: number, z: number, w: numb
   b.piece('round', ink, [0.5, 0.045, 0.27], [x, y + 0.023, z])
   b.piece('box', ink, [0.075, 0.27, 0.095], [x, y + 0.14, z])
   b.piece('round', '#263a43', [w, 0.59, 0.085], [x, y + 0.53, z])
-  b.piece('box', '#284953', [w - 0.08, 0.5, 0.012], [x, y + 0.53, z + 0.049])
+  b.piece('screen', '#284953', [w - 0.08, 0.5, 0.012], [x, y + 0.53, z + 0.049])
   b.piece('box', accent, [w * 0.62, 0.033, 0.015], [x - w * 0.11, y + 0.7, z + 0.058])
   for (let i = 0; i < 4; i++) {
     b.piece(
@@ -501,8 +502,9 @@ export function buildFurnitureProp(
   spec: PropSpec,
   label: string,
   models: OfficeFurnitureModels,
+  screen: THREE.MeshStandardMaterial,
 ) {
   const batch = new FurnitureBatch()
   furniture(root, batch, models, spec, [0, 0, 0], 0, label)
-  batch.finish(root)
+  batch.finish(root, screen)
 }

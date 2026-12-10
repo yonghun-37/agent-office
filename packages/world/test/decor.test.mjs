@@ -65,6 +65,161 @@ test('room resize updates associated wall segments and rescales meeting furnitur
   assertOffice(next)
   assert.equal(next.world.walls['meeting-east-north'].from[0], bounds[2])
   assert.ok(next.world.items['meeting-table'].scale[0] > office.world.items['meeting-table'].scale[0])
-  assert.throws(() => resizeRoom(office, 'cleanroom', [0, -10, 10, 10]), /밖/)
-  assert.throws(() => resizeRoom(office, 'meeting', [-40, -12, -22, -3]), /밖/)
+  const fitted = resizeRoom(office, 'cleanroom', [0, -10, 10, 10])
+  assert.ok(fitted.world.rooms.cleanroom.bounds[3] >= office.world.bays.hbm.bounds[3])
+  assert.ok(resizeRoom(office, 'meeting', [-40, -12, -22, -3]).world.rooms.office.bounds[0] <= -40)
+})
+
+test('resizing a lounge grows its building; shrinking the building fits all children and bays', () => {
+  const office = createDefaultOffice()
+  const b = [...office.world.rooms.lounge.bounds]
+  b[0] -= 5
+  const grown = resizeRoom(office, 'lounge', b)
+  assert.deepEqual(grown.world.rooms.lounge.bounds, b)
+  assert.ok(grown.world.rooms.office.bounds[0] <= b[0])
+  const fitted = resizeRoom(grown, 'office', [-24, -9, -8, 9])
+  assert.ok(fitted.world.rooms.office.bounds[0] <= b[0])
+  assertOffice(fitted)
+})
+
+test('room copies have independently selectable places, names, furniture and removable walls', async () => {
+  const { addSpace, duplicateSpace, renameSpace, removeSpace } = await import('../dist/decor.js')
+  const office = createDefaultOffice()
+  const a = addSpace(office, 'meeting', 'office')
+  const b = duplicateSpace(a.office, a.id)
+  const renamed = renameSpace(b.office, b.id, '협업실')
+  const table = Object.entries(renamed.world.items).find(
+    ([, i]) => i.room === b.id && i.type === 'meetingTable',
+  )
+  assert.ok(table)
+  renamed.activities.other.places = ['room-type:meeting']
+  assert.ok(tourPool(renamed, 'other').includes(table[0]))
+  assert.equal(renamed.world.rooms[b.id].label, '협업실')
+  assertOffice(renamed)
+  const removed = removeSpace(renamed, b.id)
+  assert.ok(!removed.world.rooms[b.id] && !removed.world.items[table[0]])
+  assertOffice(removed)
+})
+
+test('v1 migration preserves authored settings and resolves duplicate eligible instruments by availability', async () => {
+  const { migrateOffice, createInterpreter } = await import('../dist/index.js')
+  const old = createDefaultOffice()
+  old.schemaVersion = 1
+  old.activities.terminal.main = 'instrument-terminal'
+  old.display.titles.teamName = '맞춤 사무실'
+  const office = migrateOffice(old)
+  assert.equal(office.schemaVersion, 2)
+  assert.equal(office.display.titles.teamName, '맞춤 사무실')
+  assert.equal(old.schemaVersion, 1)
+  const i = office.world.items['instrument-terminal']
+  office.world.items.second = { ...structuredClone(i), pose: [45, 0, 2, 0] }
+  delete office.activities.terminal.owner
+  const sim = createInterpreter(office)
+  const start = (agent) => ({
+    id: agent,
+    agent,
+    sessionID: agent,
+    kind: 'tool.start',
+    created: 1,
+    tool: 'clickhouse_query',
+  })
+  assert.equal(sim.apply(start('a')).assignments[0].place, 'instrument-terminal')
+  assert.equal(sim.apply(start('b')).assignments[1].place, 'second')
+})
+
+test('a crossed sibling edge offers a geometry correction and preserves the other resized edge', async () => {
+  const { resizeConflict } = await import('../dist/decor.js')
+  const o = createDefaultOffice()
+  const old = o.world.rooms.meeting.bounds
+  const crossed = [old[0] - 1, old[1], old[2] + 1, old[3]]
+  const next = resizeRoom(o, 'meeting', crossed)
+  const issue = resizeConflict(o, next, 'meeting')
+  assert.match(issue.message, /겹/)
+  assert.equal(issue.bounds[0], old[0] - 1)
+  assert.equal(issue.bounds[2], o.world.rooms.work.bounds[0])
+  const corrected = resizeRoom(o, 'meeting', issue.bounds)
+  assert.equal(resizeConflict(o, corrected, 'meeting'), undefined)
+  assertOffice(corrected)
+})
+
+test('duplicating a populated production bay keeps outlying operator spots routable', async () => {
+  const { duplicateSpace, removeSpace } = await import('../dist/decor.js')
+  const o = createDefaultOffice()
+  const copy = duplicateSpace(o, 'pkg')
+  const members = Object.values(copy.office.world.items).filter((i) => i.bay === copy.id)
+  assert.equal(members.length, Object.values(o.world.items).filter((i) => i.bay === 'pkg').length)
+  assertOffice(copy.office)
+  const removed = removeSpace(o, 'cleanroom')
+  assert.ok(!removed.world.items.airlock)
+  assertOffice(removed)
+})
+
+test('room-tag dispatch uses the closest free meeting place from the actor desk', async () => {
+  const { addSpace } = await import('../dist/decor.js')
+  const { createInterpreter } = await import('../dist/index.js')
+  const extra = addSpace(createDefaultOffice(), 'meeting', 'office')
+  const o = extra.office
+  const [second, table] = Object.entries(o.world.items).find(([, i]) => i.room === extra.id)
+  const first = o.world.items['meeting-table']
+  first.workSpots = first.workSpots.slice(0, 1)
+  table.workSpots = table.workSpots.slice(0, 1)
+  for (const actor of ['alice', 'bea']) {
+    o.world.items[actor] = {
+      ...o.world.items['desk-query'],
+      deskOwner: 'agent/' + actor,
+      pose: [...table.pose],
+    }
+  }
+  o.rules.unshift({ match: 'review', activity: 'review' })
+  o.activities.review = { label: '회의', verb: '검토', zone: 'office', places: ['room-tag:meeting'] }
+  const interpreter = createInterpreter(o)
+  const start = (agent) => ({
+    id: agent,
+    agent,
+    sessionID: agent,
+    kind: 'tool.start',
+    created: 1,
+    tool: 'review',
+  })
+  assert.equal(interpreter.apply(start('alice')).assignments[0].place, second)
+  assert.equal(interpreter.apply(start('bea')).assignments[1].place, 'meeting-table')
+})
+
+test('each catalog space can be created independently, copied, named, removed and restored from an empty site', async () => {
+  const { addSpace, duplicateSpace, renameSpace, removeSpace, spaceKinds, spaceList } =
+    await import('../dist/decor.js')
+  const base = createDefaultOffice()
+  const empty = removeSpace(removeSpace(base, 'office'), 'cleanroom')
+  assert.deepEqual(spaceList(empty), [])
+  assertOffice(empty)
+  for (const kind of Object.keys(spaceKinds)) {
+    const a = addSpace(base, kind, 'office')
+    const b = duplicateSpace(a.office, a.id)
+    const named = renameSpace(b.office, b.id, '새 구역')
+    assert.ok(
+      spaceList(named).some((x) => x.id === b.id && x.label === '새 구역'),
+      kind,
+    )
+    const removed = removeSpace(named, b.id)
+    assert.ok(
+      spaceList(removed).some((x) => x.id === a.id) && !spaceList(removed).some((x) => x.id === b.id),
+      kind,
+    )
+  }
+  const restored = addSpace(empty, 'meeting', '', base)
+  assertOffice(restored.office)
+  assert.ok(
+    Object.values(restored.office.world.items).some(
+      (i) => i.room === restored.id && i.type === 'meetingTable',
+    ),
+  )
+})
+
+test('shrinking a fab keeps the shared wall attached to its airshower and opening', async () => {
+  const o = createDefaultOffice()
+  o.world.items = { airlock: o.world.items.airlock }
+  o.world.bays = {}
+  const before = o.world.rooms.cleanroom.bounds
+  const edited = resizeRoom(o, 'cleanroom', [before[0] + 3, before[1], before[2], before[3]])
+  assert.equal(edited.world.rooms.cleanroom.bounds[0], o.world.items.airlock.pose[0])
 })

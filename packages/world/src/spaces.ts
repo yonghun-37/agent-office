@@ -1,0 +1,416 @@
+import { contains, itemBounds, transform, zoneOf } from './geometry.js'
+import { equipmentDock } from './oht.js'
+import { OHT_CLEARANCE } from './rail-network.js'
+import { resizeRoom } from './decor.js'
+import type { Bounds, Item, Office, Point, Room, Zone } from './types.js'
+
+export const spaceKinds = {
+  lounge: '라운지',
+  meeting: '회의실',
+  work: '업무 구역',
+  archive: '자료실',
+  analysis: '분석 구역',
+  gowning: '에어샤워·환복',
+  bay: '팹 베이',
+  office: '사무실 바닥',
+  cleanroom: '팹 바닥',
+}
+export type SpaceKind = keyof typeof spaceKinds
+const overlap = (a: Bounds, b: Bounds) => a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3]
+const translate = (b: Bounds, x: number, z: number): Bounds => [b[0] + x, b[1] + z, b[2] + x, b[3] + z]
+const union = (a: Bounds, b: Bounds): Bounds => [
+  Math.min(a[0], b[0]),
+  Math.min(a[1], b[1]),
+  Math.max(a[2], b[2]),
+  Math.max(a[3], b[3]),
+]
+const center = (b: Bounds): Point => [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2]
+
+function nextId(o: Office, prefix: string) {
+  let i = 1
+  while (Object.values(o.world).some((group) => Object.hasOwn(group, prefix + '-' + i))) i++
+  return prefix + '-' + i
+}
+export function spaceList(o: Office) {
+  return [
+    ...Object.entries(o.world.rooms).map(([id, r]) => ({
+      id,
+      label: r.label,
+      kind: r.kind,
+      bounds: r.bounds,
+    })),
+    ...Object.entries(o.world.bays).map(([id, b]) => ({ id, label: b.label, kind: 'bay', bounds: b.bounds })),
+    ...Object.entries(o.world.items)
+      .filter(([, i]) => i.capabilities.includes('gown'))
+      .map(([id, i]) => ({ id, label: i.label, kind: 'gowning', bounds: itemBounds(i) })),
+  ]
+}
+function rootOf(o: Office, id: string): string {
+  const room = o.world.rooms[id]
+  return room?.parent ? rootOf(o, room.parent) : id
+}
+function parentFor(o: Office, selected: string, zone: Zone) {
+  const id = o.world.bays[selected]?.room ?? o.world.items[selected]?.room ?? selected
+  const root = rootOf(o, id)
+  if (o.world.rooms[root] && zoneOf(o, root) === zone) return root
+  return Object.keys(o.world.rooms).find((id) => !o.world.rooms[id].parent && zoneOf(o, id) === zone)
+}
+
+// Prefer an empty patch inside the floor, then a contiguous extension. Avoid
+// neighbouring buildings when expanding a rectangular parent.
+function available(o: Office, parent: string | undefined, w: number, d: number, anchor?: string): Bounds {
+  const roots = Object.entries(o.world.rooms).filter(([, r]) => !r.parent)
+  const root = parent && rootOf(o, parent)
+  const obstacles: Bounds[] = parent
+    ? [
+        ...Object.values(o.world.rooms)
+          .filter((r) => r.parent === parent)
+          .map((r) => r.bounds),
+        ...Object.values(o.world.bays)
+          .filter((b) => b.room === parent)
+          .map((b) => b.bounds),
+        ...Object.values(o.world.items)
+          .filter((i) => i.room === parent)
+          .map(itemBounds),
+      ]
+    : roots.map(([, r]) => r.bounds)
+  const base = o.world.rooms[parent ?? anchor ?? '']?.bounds ?? roots[0]?.[1].bounds
+  if (!base) return [0, 0, w, d]
+  const box = (x: number, z: number): Bounds => [x, z, x + w, z + d]
+  if (parent) {
+    for (let z = base[1] + 0.6; z + d <= base[3] - 0.6; z += 2)
+      for (let x = base[0] + 0.6; x + w <= base[2] - 0.6; x += 2) {
+        const b = box(x, z)
+        if (!obstacles.some((t) => overlap(t, b))) return b
+      }
+  }
+  const [left, north, right, south] = base
+  const pad = parent ? 0.5 : 0
+  // A second building shares an edge of the first so its floor remains reachable.
+  const candidates = [
+    box(left, south + pad),
+    box(left, north - d - pad),
+    box(left - w - pad, north),
+    box(right + pad, north),
+  ]
+  const blocked = roots.filter(([id]) => id !== root && id !== anchor)
+  const found = candidates.find(
+    (b) =>
+      !blocked.some(([, r]) => overlap(r.bounds, parent ? union(o.world.rooms[root!].bounds, b) : b)) &&
+      !obstacles.some((t) => overlap(t, b)),
+  )
+  if (!found) throw Error('인접한 바닥에 빈 면이 없습니다. 다른 상위 바닥을 선택하세요.')
+  return found
+}
+
+function grow(o: Office, parent: string, b: Bounds) {
+  const old = o.world.rooms[parent].bounds
+  if (contains(old, b[0], b[1]) && contains(old, b[2], b[3])) return o
+  return resizeRoom(o, parent, union(old, b))
+}
+function starter(o: Office, room: string, kind: string, defaults: Office) {
+  const type = (
+    {
+      meeting: 'meetingTable',
+      lounge: 'sofa',
+      work: 'workstation',
+      archive: 'libraryShelf',
+      analysis: 'histogram',
+    } as Record<string, string>
+  )[kind]
+  if (!type) return
+  const t = [...Object.values(o.world.items), ...Object.values(defaults.world.items)].find(
+    (i) => i.type === type,
+  )
+  const [x, z] = center(o.world.rooms[room].bounds)
+  const item: Item = t
+    ? structuredClone(t)
+    : {
+        type,
+        label: spaceKinds[kind as SpaceKind],
+        room,
+        tags: [],
+        capabilities: ['inspect'],
+        workSpots: [{ id: 'operator', offset: [0, 0, 2], yawDeg: 180, use: 'work' }],
+        oht: false,
+        pose: [0, 0, 0, 0],
+      }
+  delete item.deskOwner
+  delete item.processFrom
+  delete item.bay
+  item.room = room
+  item.pose = [x, 0, z, 0]
+  o.world.items[nextId(o, type)] = item
+}
+function addShower(o: Office, selected: string, defaults: Office) {
+  const root = parentFor(o, selected, 'office')
+  if (!root) throw Error('에어샤워가 연결될 사무실 바닥을 추가하세요.')
+  const a = o.world.rooms[root].bounds
+  const template = [...Object.values(o.world.items), ...Object.values(defaults.world.items)].find((i) =>
+    i.capabilities.includes('gown'),
+  )
+  const item: Item = template
+    ? structuredClone(template)
+    : {
+        type: 'airlock',
+        label: '에어샤워',
+        room: root,
+        pose: [0, 0, 0, 0],
+        asset: '/assets/airlock.glb',
+        capabilities: ['gown'],
+        tags: [],
+        oht: false,
+        workSpots: [
+          { id: 'entry', use: 'entry', offset: [-3.8, 0, 0], yawDeg: 90 },
+          { id: 'exit', use: 'exit', offset: [3.2, 0, 0], yawDeg: -90 },
+        ],
+      }
+  item.room = root
+  for (const [, fab] of Object.entries(o.world.rooms).filter(
+    ([, r]) => !r.parent && r.kind === 'cleanroom',
+  )) {
+    const b = fab.bounds
+    for (const axis of [0, 1]) {
+      const along = 1 - axis
+      const forward = Math.abs(a[axis + 2] - b[axis]) < 0.02
+      if (!forward && Math.abs(a[axis] - b[axis + 2]) >= 0.02) continue
+      const boundary = forward ? b[axis] : a[axis]
+      for (let v = Math.max(a[along], b[along]) + 2; v < Math.min(a[along + 2], b[along + 2]) - 2; v += 0.5) {
+        item.pose = axis === 0 ? [boundary, 0, v, forward ? 0 : 180] : [v, 0, boundary, forward ? 270 : 90]
+        const spots = item.workSpots.map((s) => transform(s.offset, item.pose, item.scale))
+        if (
+          Object.values(o.world.items).some((i) => {
+            if (i.capabilities.includes('gown'))
+              return Math.hypot(i.pose[0] - item.pose[0], i.pose[2] - item.pose[2]) < 4
+            const [l, n, r, s] = itemBounds(i)
+            return (
+              spots.some(([x, , z]) => contains([l - 0.4, n - 0.4, r + 0.4, s + 0.4], x, z)) ||
+              (axis === 0
+                ? overlap([boundary - 3, v - 1.5, boundary + 3, v + 1.5], [l, n, r, s])
+                : overlap([v - 1.5, boundary - 3, v + 1.5, boundary + 3], [l, n, r, s]))
+            )
+          })
+        )
+          continue
+        const id = nextId(o, 'airlock')
+        item.label = '에어샤워 ' + id.split('-').at(-1)
+        o.world.items[id] = item
+        return { office: o, id }
+      }
+    }
+  }
+  throw Error('사무실과 팹 사이에 에어샤워를 놓을 빈 경계가 없습니다.')
+}
+export function addSpace(source: Office, kind: SpaceKind, selected: string, defaults = source) {
+  let o = structuredClone(source)
+  if (kind === 'gowning') return addShower(o, selected, defaults)
+  const building = kind === 'office' || kind === 'cleanroom'
+  const zone = kind === 'cleanroom' || kind === 'bay' || kind === 'analysis' ? 'cleanroom' : 'office'
+  let parent = building ? undefined : parentFor(o, selected, zone)
+  if (!building && !parent) {
+    const floor = addSpace(o, zone, selected, defaults)
+    o = floor.office
+    parent = floor.id
+  }
+  const id = nextId(o, kind)
+  const bounds = available(o, parent, building ? 14 : 9, building ? 14 : 9, parentFor(o, selected, zone))
+  if (parent) o = grow(o, parent, bounds)
+  const label = spaceKinds[kind] + ' ' + id.split('-').at(-1)
+  if (kind === 'bay') o.world.bays[id] = { room: parent!, bounds, label, tags: ['bay'] }
+  else {
+    o.world.rooms[id] = {
+      kind,
+      label,
+      bounds,
+      finish: kind === 'lounge' ? 'wood' : kind === 'meeting' || kind === 'work' ? 'carpet' : 'tile',
+      ...(parent ? { parent } : {}),
+      tags: [kind],
+    }
+    starter(o, id, kind, defaults)
+  }
+  return { office: o, id }
+}
+function subtree(o: Office, id: string) {
+  const result = new Set([id])
+  for (const parent of result)
+    for (const [child, r] of Object.entries(o.world.rooms)) if (r.parent === parent) result.add(child)
+  return result
+}
+export function duplicateSpace(source: Office, id: string) {
+  const { rooms, bays, items, walls } = source.world
+  if (items[id]?.capabilities.includes('gown')) return addSpace(source, 'gowning', items[id].room)
+  const original = rooms[id] ?? bays[id]
+  if (!original) throw Error('복제할 공간을 선택하세요.')
+  const parent = rooms[id] ? rooms[id].parent : bays[id].room
+  const old = original.bounds
+  let required: Bounds = [...old]
+  // Bay markings can deliberately run inside the pads. Reserve the copied
+  // operator positions as well as the markings before selecting a new floor.
+  if (bays[id])
+    for (const [key, i] of Object.entries(items))
+      if (i.bay === id) {
+        required = union(required, itemBounds(i))
+        const dock = equipmentDock(key, i)
+        if (dock)
+          for (const [x, , z] of [dock.position, dock.approach]) {
+            const margin = OHT_CLEARANCE + 0.05
+            required = union(required, [x - margin, z - margin, x + margin, z + margin])
+          }
+        for (const spot of i.workSpots) {
+          const [x, , z] = transform(spot.offset, i.pose, i.scale)
+          required = union(required, [x - 0.5, z - 0.5, x + 0.5, z + 0.5])
+        }
+      }
+  const bounds = available(
+    source,
+    parent,
+    required[2] - required[0],
+    required[3] - required[1],
+    parent ? undefined : id,
+  )
+  const dx = bounds[0] - required[0],
+    dz = bounds[1] - required[1]
+  const o = structuredClone(parent ? grow(source, parent, bounds) : source)
+  const descendants = rooms[id] ? subtree(source, id) : new Set<string>()
+  const remap = new Map<string, string>()
+  const newKey = (old: string) => {
+    const next = nextId(o, old.replace(/-\d+$/, ''))
+    remap.set(old, next)
+    return next
+  }
+  const point = (p: Point): Point => [p[0] + dx, p[1] + dz]
+  for (const key of descendants) {
+    const r: Room = structuredClone(rooms[key])
+    r.bounds = translate(r.bounds, dx, dz)
+    if (r.parent) r.parent = remap.get(r.parent) ?? r.parent
+    if (key === id) r.label += ' 복사본'
+    o.world.rooms[newKey(key)] = r
+  }
+  for (const [key, b] of Object.entries(bays))
+    if (key === id || descendants.has(b.room)) {
+      const copy = structuredClone(b)
+      copy.room = remap.get(b.room) ?? b.room
+      copy.bounds = translate(b.bounds, dx, dz)
+      if (copy.signPose) {
+        copy.signPose[0] += dx
+        copy.signPose[2] += dz
+      }
+      if (key === id) copy.label += ' 복사본'
+      o.world.bays[newKey(key)] = copy
+    }
+  for (const [key, w] of Object.entries(walls))
+    if (descendants.has(w.room)) {
+      o.world.walls[newKey(key)] = {
+        ...w,
+        room: remap.get(w.room)!,
+        from: point(w.from),
+        to: point(w.to),
+        openings: w.openings.map((op) => ({ ...op, toRoom: remap.get(op.toRoom) ?? op.toRoom })),
+      }
+    }
+  for (const [key, i] of Object.entries(items))
+    if (descendants.has(i.room) || i.bay === id) {
+      const copy = structuredClone(i)
+      delete copy.deskOwner
+      copy.room = remap.get(i.room) ?? i.room
+      if (copy.bay) copy.bay = remap.get(copy.bay) ?? copy.bay
+      copy.pose[0] += dx
+      copy.pose[2] += dz
+      o.world.items[newKey(key)] = copy
+    }
+  for (const [old, key] of remap) {
+    const i = o.world.items[key]
+    if (i?.processFrom) i.processFrom = remap.get(items[old].processFrom!) ?? i.processFrom
+  }
+  return { office: o, id: remap.get(id)! }
+}
+export function renameSpace(source: Office, id: string, label: string) {
+  const o = structuredClone(source)
+  const target = o.world.rooms[id] ?? o.world.bays[id] ?? o.world.items[id]
+  if (!label.trim() || !target) throw Error('공간 이름을 입력하세요.')
+  target.label = label.trim()
+  return o
+}
+export function removeSpace(source: Office, id: string) {
+  const o = structuredClone(source),
+    { rooms, bays, walls, items } = o.world
+  const removed = rooms[id] ? subtree(o, id) : new Set<string>()
+  for (const key of removed) delete rooms[key]
+  for (const [key, b] of Object.entries(bays)) if (key === id || removed.has(b.room)) delete bays[key]
+  for (const [key, w] of Object.entries(walls)) {
+    if (removed.has(w.room)) delete walls[key]
+    else w.openings = w.openings.filter((op) => !removed.has(op.toRoom))
+  }
+  const deleted = new Set<string>()
+  for (const [key, i] of Object.entries(items)) {
+    const exit = removed.size && i.capabilities.includes('gown') && i.workSpots.find((s) => s.use === 'exit')
+    const point = exit && transform(exit.offset, i.pose, i.scale)
+    const missingFab =
+      point &&
+      !Object.values(rooms).some((r) => r.kind === 'cleanroom' && contains(r.bounds, point[0], point[2]))
+    if (removed.has(i.room) || key === id || missingFab) {
+      deleted.add(key)
+      delete items[key]
+    } else if (i.bay && !bays[i.bay]) delete i.bay
+  }
+  for (const i of Object.values(items)) {
+    while (i.processFrom && deleted.has(i.processFrom)) {
+      const previous = source.world.items[i.processFrom]?.processFrom
+      if (previous) i.processFrom = previous
+      else delete i.processFrom
+    }
+  }
+  for (const a of Object.values(o.activities)) {
+    if (a.main && deleted.has(a.main)) delete a.main
+    a.places = a.places.filter((s) => !deleted.has(s))
+    if (a.indicators)
+      a.indicators = a.indicators
+        .filter((i) => !deleted.has(i.at))
+        .map((i) => ({ ...i, targets: i.targets.filter((t) => !deleted.has(t)) }))
+  }
+  return o
+}
+export function resizeSpace(o: Office, id: string, bounds: Bounds): Office {
+  if (o.world.rooms[id]) return resizeRoom(o, id, bounds)
+  const b = o.world.bays[id]
+  if (!b) throw Error('크기를 조절할 바닥을 선택하세요.')
+  let next: Bounds = [...bounds]
+  for (const i of Object.values(o.world.items)) if (i.bay === id) next = union(next, itemBounds(i))
+  for (const axis of [0, 1])
+    if (next[axis + 2] - next[axis] < 0.5) {
+      if (bounds[axis] === b.bounds[axis]) next[axis + 2] = next[axis] + 0.5
+      else next[axis] = next[axis + 2] - 0.5
+    }
+  const grown = grow(o, b.room, next)
+  return { ...grown, world: { ...grown.world, bays: { ...grown.world.bays, [id]: { ...b, bounds: next } } } }
+}
+
+// Compare the edited edges to their previous positions. Touching edges are
+// valid. Clipping only the newly crossed edge preserves the other edits.
+export function resizeConflict(before: Office, after: Office, id: string) {
+  const room = after.world.rooms[id],
+    bay = after.world.bays[id]
+  const previous = before.world.rooms[id] ?? before.world.bays[id]
+  if (!previous || (!room && !bay)) return
+  const bounds = (room ?? bay).bounds
+  const peers: [string, { bounds: Bounds; label: string }][] = room
+    ? Object.entries(after.world.rooms).filter(([key, r]) => key !== id && r.parent === room.parent)
+    : Object.entries(after.world.bays).filter(([key, b]) => key !== id && b.room === bay.room)
+  if (room?.parent)
+    peers.push(
+      ...Object.entries(after.world.rooms).filter(([key, r]) => !r.parent && key !== rootOf(after, id)),
+    )
+  let fixed: Bounds = [...bounds]
+  const conflicts: string[] = []
+  for (const [, peer] of peers) {
+    if (!overlap(bounds, peer.bounds) || overlap(previous.bounds, peer.bounds)) continue
+    conflicts.push(peer.label)
+    for (let axis = 0; axis < 2; axis++) {
+      if (previous.bounds[axis + 2] <= peer.bounds[axis])
+        fixed[axis + 2] = Math.min(fixed[axis + 2], peer.bounds[axis])
+      if (previous.bounds[axis] >= peer.bounds[axis + 2])
+        fixed[axis] = Math.max(fixed[axis], peer.bounds[axis + 2])
+    }
+  }
+  if (conflicts.length) return { message: conflicts.join(', ') + ' 바닥과 겹칩니다.', bounds: fixed }
+}

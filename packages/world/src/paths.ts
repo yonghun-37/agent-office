@@ -1,3 +1,4 @@
+import { siteAccess, wallPieces } from './access.js';
 import { contains, corners, itemBounds, transform, zoneOf } from './geometry.js';
 import type { Bounds, Office, Position, Zone } from './types.js';
 
@@ -23,43 +24,20 @@ function interval(a: Position, b: Position, box: Bounds): [number, number] | und
   }
   return [enter, exit];
 }
-function wallPieces(w: Office['world']['walls'][string]): Bounds[] {
-  const [x, z] = w.from,
-    [ex, ez] = w.to,
-    length = Math.hypot(ex - x, ez - z);
-  const dx = (ex - x) / length,
-    dz = (ez - z) / length,
-    half = (w.thickness ?? 0.12) / 2;
-  const pieces: Bounds[] = [];
-  const add = (start: number, end: number) => {
-    if (start >= end) return;
-    pieces.push([
-      Math.min(x + dx * start, x + dx * end) - half,
-      Math.min(z + dz * start, z + dz * end) - half,
-      Math.max(x + dx * start, x + dx * end) + half,
-      Math.max(z + dz * start, z + dz * end) + half,
-    ]);
-  };
-  let at = 0;
-  for (const o of w.openings.slice().sort((a, b) => a.at - b.at)) {
-    add(at, o.at - o.width / 2);
-    at = Math.max(at, o.at + o.width / 2);
-  }
-  add(at, length);
-  return pieces;
-}
 export function deriveNavigation(office: Office) {
   const nodes: Record<string, Position> = Object.create(null),
     edges: [string, string][] = [];
-  const links = new Map<string, { id: string; distance: number }[]>();
-  const edge = (a: string, b: string) => {
+  const membership = { office: new Set<string>(), cleanroom: new Set<string>() };
+  const links = new Map<string, { id: string; distance: number; zone?: Zone }[]>();
+  const edge = (a: string, b: string, zone?: Zone) => {
     const from = nodes[a],
       to = nodes[b],
       distance = Math.hypot(from[0] - to[0], from[2] - to[2]);
     edges.push([a, b]);
-    links.get(a)!.push({ id: b, distance });
-    links.get(b)!.push({ id: a, distance });
+    links.get(a)!.push({ id: b, distance, zone });
+    links.get(b)!.push({ id: a, distance, zone });
   };
+  const { entrance, barriers } = siteAccess(office);
   const airlocks = Object.entries(office.world.items).filter(([, i]) => i.capabilities.includes('gown'));
   for (const zone of ['office', 'cleanroom'] as Zone[]) {
     const floors = Object.entries(office.world.rooms)
@@ -69,14 +47,17 @@ export function deriveNavigation(office: Office) {
       blocks: Block[] = [];
     function point(id: string, p: Position, owner?: string) {
       if (!floors.some((b) => contains(b, p[0], p[2]))) return;
+      membership[zone].add(id);
       points.push({ id, position: p, owner });
       nodes[id] = p;
-      links.set(id, []);
+      if (!links.has(id)) links.set(id, []);
     }
     function obstacle(id: string, box: Bounds) {
       const [l, n, r, s] = box;
       blocks.push({ id, box: [l - radius, n - radius, r + radius, s + radius] });
     }
+    barriers.forEach((box, i) => obstacle('separator/' + zone + '/' + i, box));
+    if (entrance && zone === 'office') point('entrance/inside', entrance.inside);
     for (const [id, w] of Object.entries(office.world.walls))
       if (zoneOf(office, w.room) === zone) wallPieces(w).forEach((box, i) => obstacle(id + '/' + i, box));
     for (const [id, i] of Object.entries(office.world.items)) {
@@ -141,7 +122,13 @@ export function deriveNavigation(office: Office) {
     }
     for (let i = 0; i < points.length; i++)
       for (let j = i + 1; j < points.length; j++)
-        if (visible(points[i], points[j])) edge(points[i].id, points[j].id);
+        if (visible(points[i], points[j])) edge(points[i].id, points[j].id, zone);
+  }
+  if (entrance && nodes['entrance/inside']) {
+    nodes['entrance/outside'] = entrance.outside;
+    membership.office.add('entrance/outside');
+    links.set('entrance/outside', []);
+    edge('entrance/outside', 'entrance/inside', 'office');
   }
   for (const [id, item] of airlocks) {
     const a = id + '/' + item.workSpots.find((s) => s.use === 'entry')?.id,
@@ -150,8 +137,13 @@ export function deriveNavigation(office: Office) {
   }
   // Weighted shortest walk, as in v1 OfficePaths.route. Unreachable
   // destinations have an empty path, and cannot teleport an actor.
-  function route(from: string, to: string): string[] {
+  function route(from: string, to: string, canUseAirlocks = true): string[] {
     if (!nodes[from] || !nodes[to] || from === to) return [];
+    // A shorter path through a second shower must not send an office errand into the fab.
+    const sameZone =
+      !canUseAirlocks &&
+      (['office', 'cleanroom'] as const).find((zone) => membership[zone].has(from) && membership[zone].has(to));
+    if (!canUseAirlocks && !sameZone) return [];
     const pending = new Set([from]),
       costs = new Map([[from, 0]]),
       previous = new Map<string, string>();
@@ -175,6 +167,7 @@ export function deriveNavigation(office: Office) {
       }
       pending.delete(current);
       for (const next of links.get(current) ?? []) {
+        if (sameZone && next.zone !== sameZone) continue;
         const cost = best + next.distance;
         if (cost >= (costs.get(next.id) ?? Infinity)) continue;
         costs.set(next.id, cost);

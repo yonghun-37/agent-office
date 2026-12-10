@@ -12,6 +12,7 @@ export interface Room {
   parent?: string;
   finish: string;
   scaleTable?: boolean;
+  tags?: string[];
 }
 export interface Item {
   label: string;
@@ -53,7 +54,7 @@ export interface Avatar {
   recolor?: Record<string, string>;
 }
 export interface Office {
-  schemaVersion: 1;
+  schemaVersion: 2;
   assetSet: string;
   world: {
     rooms: Record<string, Room>;
@@ -68,7 +69,7 @@ export interface Office {
         openings: { at: number; width: number; toRoom: string }[];
       }
     >;
-    bays: Record<string, { room: string; label: string; bounds: Bounds; signPose?: Pose }>;
+    bays: Record<string, { room: string; label: string; bounds: Bounds; tags?: string[]; signPose?: Pose }>;
     items: Record<string, Item>;
   };
   activities: Record<string, Activity>;
@@ -76,9 +77,10 @@ export interface Office {
   avatars: Record<string, Avatar>;
   display: {
     titles: Record<string, string>;
-    lighting: { mode: 'auto' | 'day' | 'night'; sunrise: number; sunset: number };
+    lighting: { mode: 'auto' | 'day' | 'sunset' | 'night' | 'dawn'; sunrise: number; sunset: number };
     cameraPreset: string;
     shareText: boolean;
+    bubbles?: 'full' | 'compact' | 'off';
     themeDefault?: string;
     nightFollowsTheme?: boolean;
   };

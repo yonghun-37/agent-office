@@ -1,7 +1,7 @@
 <script lang="ts">
   import { untrack } from 'svelte'
   import type { Office } from '@agent-office/world/scene'
-  import type { SceneStatus, SiteView } from '@agent-office/scene'
+  import type { Bubble, LightMode, SceneStatus, SiteView } from '@agent-office/scene'
   import type { Display } from './api'
   let {
     office,
@@ -9,8 +9,19 @@
     selected,
     dark,
     pick,
-  }: { office: Office; scene: Display; selected: string; dark: boolean; pick: (id: string) => void } =
-    $props()
+    bubbles,
+    bubbleClick,
+  }: {
+    office: Office
+    scene: Display
+    selected: string
+    dark: boolean
+    pick: (id: string) => void
+    bubbles: Bubble[]
+    bubbleClick: (b: Bubble) => void
+  } = $props()
+  let lightOverride = $state<LightMode | ''>('')
+  const lightLabels = { auto: '자동', day: '낮', sunset: '노을', night: '밤', dawn: '새벽' }
   let host: HTMLDivElement
   let view = $state.raw<SiteView>(),
     failed = $state(false),
@@ -30,6 +41,7 @@
           pick,
           (s) => (status = s),
           () => (failed = true),
+          bubbleClick,
         )
         current.setState(initial)
         view = current
@@ -44,8 +56,10 @@
     }
   })
   $effect(() => view?.setState(scene))
+  $effect(() => view?.setBubbles(bubbles))
   $effect(() => view?.select(selected))
   $effect(() => view?.setDark(dark))
+  $effect(() => view?.setLighting(lightOverride || undefined))
   export function focus(id: string) {
     view?.focus(id)
   }
@@ -53,6 +67,7 @@
     office.avatars[selected]?.displayName ??
       office.world.items[selected]?.label ??
       office.world.bays[selected]?.label ??
+      (selected === 'entrance' ? '사원 출입구' : undefined) ??
       (selected.startsWith('oht-') ? 'OHT ' + selected.slice(4) + '호차' : undefined) ??
       selected.split('/').at(-1),
   )
@@ -76,6 +91,10 @@
       3D 현장을 표시할 수 없습니다. 조사 기록에서 대화를 이어가세요.
     </p>
   {:else}
+    <select class="time-of-day" aria-label="현장 시간대" bind:value={lightOverride}>
+      <option value="">현장 기본 · {lightLabels[office.display.lighting.mode]}</option>
+      {#each Object.entries(lightLabels) as [key, name]}<option value={key}>{name}{key === 'auto' ? ' · 현지 시각' : ''}</option>{/each}
+    </select>
     <div class="scene-controls">
       <button aria-label="확대" onclick={() => view?.zoom(1.3)}>+</button><button
         aria-label="축소"
@@ -93,3 +112,20 @@
     </div>
   {/if}
 </section>
+
+<style>
+  .time-of-day {
+    position: absolute;
+    top: 16px;
+    right: 59px;
+    max-width: 9rem;
+    min-height: 36px;
+    padding: 4px 8px;
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    background: var(--paper);
+    color: var(--ink);
+    font: inherit;
+    font-size: 13px;
+  }
+</style>

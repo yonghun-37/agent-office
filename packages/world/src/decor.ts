@@ -1,3 +1,5 @@
+import { equipmentDock } from './oht.js'
+import { OHT_CLEARANCE } from './rail-network.js'
 import { contains, itemBounds, transform, zoneOf } from './geometry.js'
 import type { Bounds, Item, Office, Point } from './types.js'
 
@@ -6,7 +8,12 @@ export const snap = (n: number, free: boolean) => (free ? precision(n) : Math.ro
 const overlap = (a: Bounds, b: Bounds) => a[0] < b[2] && a[2] > b[0] && a[1] < b[3] && a[3] > b[1]
 const encloses = (outer: Bounds, inner: Bounds) =>
   contains(outer, inner[0], inner[1]) && contains(outer, inner[2], inner[3])
-const fits = (a: Bounds, b: Bounds) => [a[0] - b[0], a[1] - b[1], b[2] - a[2], b[3] - a[3]]
+const enclose = (a: Bounds, b: Bounds): Bounds => [
+  Math.min(a[0], b[0]),
+  Math.min(a[1], b[1]),
+  Math.max(a[2], b[2]),
+  Math.max(a[3], b[3]),
+]
 const area = (b: Bounds) => (b[2] - b[0]) * (b[3] - b[1])
 type SelectionEdit = { office: Office; ids: string[] }
 
@@ -39,7 +46,7 @@ export class LayoutHistory {
   }
 }
 
-function newId(items: Office['world']['items'], type: string) {
+function newId(items: Record<string, unknown>, type: string) {
   let i = 1
   while (Object.hasOwn(items, type + '-' + i)) i++
   return type + '-' + i
@@ -218,26 +225,59 @@ export function resizeRoom(office: Office, id: string, bounds: Bounds): Office {
   const { rooms, walls, items } = office.world,
     room = rooms[id],
     old = room.bounds
-  if (bounds[2] - bounds[0] < 2.5 || bounds[3] - bounds[1] < 2.5)
-    throw Error('너비와 깊이는 각각 2.5 m 이상이어야 합니다.')
-  if (room.parent && !encloses(rooms[room.parent].bounds, bounds))
-    throw Error('방이 상위 바닥 밖으로 나갑니다.')
-  if (!room.parent) {
-    for (const [otherId, r] of Object.entries(rooms))
-      if (otherId !== id && !r.parent && overlap(r.bounds, bounds) && !overlap(r.bounds, old))
-        throw Error(r.label + ' 바닥과 겹칩니다.')
+  if (!bounds.every(Number.isFinite)) throw Error('올바른 좌표를 입력하세요.')
+  bounds = [...bounds]
+  for (const axis of [0, 1]) {
+    if (bounds[axis + 2] - bounds[axis] < 0.5) {
+      if (bounds[axis] !== old[axis]) bounds[axis] = bounds[axis + 2] - 0.5
+      else bounds[axis + 2] = bounds[axis] + 0.5
+    }
+  }
+  // Keep the existing perimeter clearance, including legacy furniture overhang.
+  // In particular, a gate straddling the facade must not push that facade out.
+  function fit(box: Bounds) {
+    for (let axis = 0; axis < 2; axis++) {
+      bounds[axis] = Math.min(bounds[axis], Math.max(old[axis], box[axis] - 0.4))
+      bounds[axis + 2] = Math.max(bounds[axis + 2], Math.min(old[axis + 2], box[axis + 2] + 0.4))
+    }
+  }
+  for (const r of Object.values(rooms)) if (r.parent === id) fit(r.bounds)
+  for (const b of Object.values(office.world.bays)) if (b.room === id) fit(b.bounds)
+  for (const [key, i] of Object.entries(items))
+    if (i.room === id) {
+      if (room.scaleTable && i.type === 'meetingTable') continue
+      fit(itemBounds(i))
+      const dock = equipmentDock(key, i)
+      if (dock)
+        for (const [x, , z] of [dock.position, dock.approach]) {
+          fit([x - OHT_CLEARANCE, z - OHT_CLEARANCE, x + OHT_CLEARANCE, z + OHT_CLEARANCE])
+        }
+      for (const spot of i.workSpots) {
+        const [x, , z] = transform(spot.offset, i.pose, i.scale)
+        fit([x, z, x, z])
+      }
+    }
+  if (room.kind === 'cleanroom') {
+    for (const gate of Object.values(items)) {
+      if (!gate.capabilities.includes('gown')) continue
+      const exit = gate.workSpots.find((s) => s.use === 'exit')
+      if (!exit) continue
+      const [x, , z] = transform(exit.offset, gate.pose, gate.scale)
+      if (!contains(old, x, z)) continue
+      // The exit lies on this floor but the gate itself belongs to its office.
+      fit([gate.pose[0], gate.pose[2], gate.pose[0], gate.pose[2]])
+      fit([x, z, x, z])
+    }
   }
   const nextRooms = { ...rooms, [id]: { ...room, bounds } }
-  // Child finishes along a perimeter follow that perimeter, keeping their inset.
-  for (const [key, r] of Object.entries(rooms))
-    if (r.parent === id) {
-      const box = r.bounds.map((value, i) =>
-        Math.abs(value - old[i]) < 0.5 ? precision(value + bounds[i] - old[i]) : value,
-      ) as Bounds
-      if (!encloses(bounds, box) || box[2] - box[0] < 2.5 || box[3] - box[1] < 2.5)
-        throw Error(r.label + '이 바닥 밖으로 나갑니다.')
-      nextRooms[key] = { ...r, bounds: box }
-    }
+  let child = nextRooms[id]
+  while (child.parent) {
+    const parent = nextRooms[child.parent]
+    const expanded = enclose(parent.bounds, child.bounds)
+    if (encloses(parent.bounds, expanded)) break
+    nextRooms[child.parent] = { ...parent, bounds: expanded }
+    child = nextRooms[child.parent]
+  }
   const nextWalls = { ...walls },
     nextItems = { ...items }
   for (const [key, w] of Object.entries(walls)) {
@@ -257,14 +297,17 @@ export function resizeRoom(office: Office, id: string, bounds: Bounds): Office {
       }) as Point
     const from = point(w.from),
       to = point(w.to)
-    const ratio =
-      Math.hypot(to[0] - from[0], to[1] - from[1]) / Math.hypot(w.to[0] - w.from[0], w.to[1] - w.from[1])
-    nextWalls[key] = { ...w, from, to, openings: w.openings.map((o) => ({ ...o, at: o.at * ratio })) }
+    const length = Math.hypot(to[0] - from[0], to[1] - from[1])
+    const ratio = length / Math.hypot(w.to[0] - w.from[0], w.to[1] - w.from[1])
+    const openings = w.openings.map((o) => {
+      const width = Math.min(o.width, length)
+      return { ...o, width, at: Math.max(width / 2, Math.min(length - width / 2, o.at * ratio)) }
+    })
+    nextWalls[key] = { ...w, from, to, openings }
   }
   for (const [key, i] of Object.entries(items)) {
     if (rooms[i.room] === nextRooms[i.room]) continue
-    const box = nextRooms[i.room].bounds
-    if (!contains(box, i.pose[0], i.pose[2])) throw Error(i.label + '이 바닥 밖으로 나갑니다.')
+
     if (i.room === id && room.scaleTable && i.type === 'meetingTable') {
       const sx = (bounds[2] - bounds[0]) / (old[2] - old[0]),
         sz = (bounds[3] - bounds[1]) / (old[3] - old[1])
@@ -280,14 +323,41 @@ export function resizeRoom(office: Office, id: string, bounds: Bounds): Office {
         ],
       }
     }
-    // Honor any overhang already present in a hand-authored layout.
-    const prior = fits(itemBounds(i), rooms[i.room].bounds),
-      after = fits(itemBounds(nextItems[key]), box)
-    if (after.some((v, j) => v < Math.min(0, prior[j]) - 0.001))
-      throw Error(i.label + '이 바닥 밖으로 나갑니다.')
   }
-  for (const bay of Object.values(office.world.bays))
-    if (bay.room === id && !encloses(bounds, bay.bounds))
-      throw Error(bay.label + ' 구역이 바닥 밖으로 나갑니다.')
   return { ...office, world: { ...office.world, rooms: nextRooms, walls: nextWalls, items: nextItems } }
+}
+
+export {
+  resizeConflict,
+  spaceList,
+  spaceKinds,
+  addSpace,
+  duplicateSpace,
+  removeSpace,
+  renameSpace,
+  resizeSpace,
+  type SpaceKind,
+} from './spaces.js'
+
+// Search outward from the user's preferred location at half-metre intervals.
+// Each candidate goes through the same walls, work spots and collision checks as a drop.
+export function nearbyPlacement<T>(place: (dx: number, dz: number) => T): T {
+  for (let ring = 0; ring <= 40; ring++) {
+    for (let i = -ring; i <= ring; i++) {
+      const offsets = [
+        [i, -ring],
+        [i, ring],
+        [-ring, i],
+        [ring, i],
+      ]
+      for (const [x, z] of offsets) {
+        try {
+          return place(x / 2, z / 2)
+        } catch {
+          /* Continue to the next free placement. */
+        }
+      }
+    }
+  }
+  throw Error('가까운 빈 공간을 찾지 못했습니다. 다른 위치를 선택하세요.')
 }

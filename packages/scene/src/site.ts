@@ -1,9 +1,11 @@
 import * as T from 'three'
 import {
   deriveOht,
+  siteAccess,
   equipmentDock,
   isInstrumentType,
   equipmentTag,
+  zoneOf,
   transform,
   type Office,
   type Position,
@@ -23,6 +25,10 @@ import {
 } from './office-props.js'
 import { hasStationSeat } from './props/catalog.js'
 import { Airlock } from './airlock.js'
+import { SpeedGate } from './speed-gate.js'
+import { buildWalls } from './windows.js'
+import { CleanroomLight } from './cleanroom-light.js'
+import { practicalLights } from './practical-lights.js'
 import { queryTool, stocker, equipmentPad, trolleyModel, railModel } from './hardware.js'
 import { OhtFleet } from './oht-fleet.js'
 import { queryDelivery, QueryShuttle } from './query-shuttle.js'
@@ -32,8 +38,10 @@ export function buildSite(scene: T.Scene, office: Office, shadowChanged: () => v
   const entities = new Map<string, T.Object3D>()
   const locks = new Map<string, Airlock>()
   const equipment = new Map<string, { lamps: T.MeshBasicMaterial[]; mixer?: T.AnimationMixer }>()
-  const furniture = new OfficeFurnitureModels(shadowChanged)
-  for (const room of Object.values(office.world.rooms)) {
+  const cleanroom = new CleanroomLight()
+  const lamps = practicalLights()
+  const furniture = new OfficeFurnitureModels(shadowChanged, lamps.shade)
+  for (const [roomId, room] of Object.entries(office.world.rooms)) {
     const [x, z, r, b] = room.bounds
     const floor = box(
       scene,
@@ -44,44 +52,24 @@ export function buildSite(scene: T.Scene, office: Office, shadowChanged: () => v
     floor.material.map = floorTexture(room.finish)
     floor.material.map.repeat.set((r - x) / 3, (b - z) / 3)
     if (room.kind === 'cleanroom') floor.material.color.set('#e1f1fd')
+    cleanroom.set(floor, zoneOf(office, roomId) === 'cleanroom')
   }
-  for (const wall of Object.values(office.world.walls)) {
-    const [x, z] = wall.from,
-      dx = wall.to[0] - x,
-      dz = wall.to[1] - z,
-      length = Math.hypot(dx, dz)
-    let start = 0
-    const part = (end: number) => {
-      if (end <= start) return
-      const mount = at(scene, [
-        x + (dx * (end + start)) / 2 / length,
-        0,
-        z + (dz * (end + start)) / 2 / length,
-      ])
-      mount.rotation.y = -Math.atan2(dz, dx)
-      const width = end - start
-      box(mount, '#91a8a7', [width, 0.48, 0.16], [0, 0.24, 0])
-      if (wall.kind === 'low') return
-      const pane = box(mount, '#a4cbd3', [width, 1.3, 0.065], [0, 1.13, 0])
-      pane.material.transparent = true
-      pane.material.opacity = 0.32
-      pane.material.depthWrite = false
-      box(mount, '#647e80', [width, 0.07, 0.13], [0, 1.8, 0])
-      const count = Math.ceil(width / 2.6)
-      for (let j = 0; j <= count; j++)
-        box(mount, '#647e80', [0.06, 1.32, 0.1], [width * (j / count - 0.5), 1.13, 0])
-    }
-    for (const o of [...wall.openings].sort((a, b) => a.at - b.at)) {
-      part(o.at - o.width / 2)
-      start = o.at + o.width / 2
-    }
-    part(length)
+  const { barriers, entrance } = siteAccess(office)
+  const windows = buildWalls(scene, office, barriers)
+  const gateMount = entrance && at(scene, [entrance.x, 0, entrance.z])
+  if (gateMount && entrance) {
+    gateMount.rotation.y = entrance.yaw
+    box(gateMount, '#adbab8', [3.2, 0.16, 2.35], [0, -0.09, 1.12])
+    gateMount.userData.entity = 'entrance'
+    entities.set('entrance', gateMount)
   }
+  const gate = gateMount && new SpeedGate(gateMount, shadowChanged)
   for (const [id, bay] of Object.entries(office.world.bays)) {
     const [x, z, r, b] = bay.bounds
     const mount = at(scene, [(x + r) / 2, 0.025, (z + b) / 2])
     entities.set(id, mount)
     mount.userData.entity = id
+    cleanroom.set(mount, true)
     const color = id === 'pkg' ? '#a19169' : id === 'hbm' ? '#608d93' : '#8c829b'
     for (const side of [-1, 1]) {
       box(mount, color, [r - x, 0.012, 0.08], [0, 0, (side * (b - z)) / 2])
@@ -109,8 +97,10 @@ export function buildSite(scene: T.Scene, office: Office, shadowChanged: () => v
     mount.scale.set(...(item.scale ?? [1, 1, 1]))
     mount.userData.entity = id
     entities.set(id, mount)
+    if (item.type === 'floorLamp') lamps.lamp(scene, mount, office.world.rooms[item.room].bounds)
     if (lock) {
       locks.set(id, lock)
+      cleanroom.set(mount, zoneOf(office, item.room) === 'cleanroom')
       continue
     }
     if (item.capabilities.includes('seat') || hasStationSeat(item.type))
@@ -171,6 +161,7 @@ export function buildSite(scene: T.Scene, office: Office, shadowChanged: () => v
         { type: item.type, params: { label: item.label, colors: item.style, accent: item.style?.accent } },
         item.deskOwner ?? item.label,
         furniture,
+        lamps.screen,
       )
     if (fab || item.deskOwner)
       sign(
@@ -185,6 +176,7 @@ export function buildSite(scene: T.Scene, office: Office, shadowChanged: () => v
         item.label,
         -1.1,
       )
+    cleanroom.set(mount, zoneOf(office, item.room) === 'cleanroom')
   }
   chairs(scene, '/assets/office-chair.glb', seats)
   const network = deriveOht(office),
@@ -218,13 +210,17 @@ export function buildSite(scene: T.Scene, office: Office, shadowChanged: () => v
     if (!delivery || shuttles.has(delivery.terminal)) continue
     rails.push(delivery.path)
     const shuttle = new QueryShuttle(scene, pod, delivery)
+    cleanroom.set(shuttle.car, true)
     shuttles.set(delivery.terminal, shuttle)
     entities.set(shelf + '/shuttle', shuttle.car)
     entities.set(shelf + '/carrier', pod)
   }
-  scene.add(railModel(rails))
+  const track = railModel(rails)
+  cleanroom.set(track, true)
+  scene.add(track)
   const cars = fleet.poses.map((_, i) => {
     const car = trolleyModel()
+    cleanroom.set(car, true)
     scene.add(car)
     const hoist = new ProcessHoist(car, 'LOT ' + (i + 1), '#495f65')
     void hoist.load().catch(console.warn)
@@ -234,6 +230,10 @@ export function buildSite(scene: T.Scene, office: Office, shadowChanged: () => v
   })
   return {
     entities,
+    gate,
+    windows,
+    cleanroom,
+    setLampPower: lamps.setLampPower,
     locks,
     update(dt: number, reduced: boolean, lights: Record<string, string>, attending: (id: string) => boolean) {
       for (const [place, shuttle] of shuttles) shuttle.update(attending(place), dt, reduced)

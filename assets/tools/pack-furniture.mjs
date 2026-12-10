@@ -11,7 +11,7 @@ import sources from './sources.json' with { type: 'json' };
 
 const raw = process.argv[2];
 if (!raw) throw new Error('Pass the directory of raw office-furniture.py exports.');
-const output = fileURLToPath(new URL('../../' + sources.furniture.repositoryDirectory + '/', import.meta.url));
+const output = process.argv[3] ?? fileURLToPath(new URL('../../' + sources.furniture.repositoryDirectory + '/', import.meta.url));
 const files = (await readdir(raw)).filter(file => file.endsWith('.glb')).sort();
 assert.deepEqual(files, Object.keys(sources.furniture.files).sort(), 'Raw furniture inventory');
 await Promise.all([MeshoptDecoder.ready, MeshoptEncoder.ready]);
@@ -33,6 +33,14 @@ for (const file of files) {
   for (const axis of [0, 2]) assert(Math.abs(min[axis] + max[axis]) < .002, file + ' base center');
   if (['serverRack.glb', 'wallClock.glb', 'vendingMachine.glb'].includes(file)) {
     assert(root.listAnimations().some(clip => clip.listChannels().length), file + ' loop');
+  }
+  if (file === 'speedGate.glb') {
+    const clip = root.listAnimations().find(clip => clip.getName() === 'Open');
+    const wings = clip?.listChannels().map(channel => channel.getTargetNode().getName()).sort();
+    assert.deepEqual(wings, ['WingLeft', 'WingRight'], 'Gate clip must move both wings');
+  }
+  if (file === 'speedGate.glb' || file === 'glassPartition.glb') {
+    assert.equal(root.listMaterials().find(mat => mat.getName() === 'Tinted glass')?.getAlphaMode(), 'BLEND');
   }
   assert(bytes.byteLength <= 250000, file + ' exceeds 250 KB');
   packed.set(file, bytes);

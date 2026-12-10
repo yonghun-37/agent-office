@@ -3,6 +3,7 @@ import type { Display, Message, Step } from './api'
 export interface Row {
   id: string
   actor: string
+  bubble?: { text: string; label: string; session: string; time: number; job?: string; running?: boolean }
   place?: string | null
   who: string
   what: string
@@ -45,14 +46,26 @@ export function records(
   const speech = new Map<string, string[]>()
   for (const s of steps) {
     const assignment = scene.assignments.find((a) => a.id === s.stepId && a.session === s.sessionID)
-    const actor =
-      assignment?.actor ?? (s.agent === 'user' ? 'user' : s.agent ? 'agent/' + s.agent : 'cast/leader')
+    const speaker = s.agent === 'user' ? 'user' : s.agent ? 'agent/' + s.agent : 'cast/leader'
+    const actor = assignment?.actor ?? speaker
+    const bubble = (label: string, text: string, job?: string) => ({
+      label,
+      text: office?.display.shareText === false ? label : text.replace(/\s+/g, ' ').trim().slice(0, 72),
+      session: s.rootSessionID ?? s.sessionID,
+      time: s.created,
+      job,
+      running: !!job && assignment?.status === 'running',
+    })
     const scope = s.sessionID
     const id = JSON.stringify([scope, s.stepId ?? s.id])
     const tool = [s.server, s.tool].filter(Boolean).join('.')
     if (s.timelineKind === 'prompt' || s.timelineKind === 'speech' || s.kind === 'text') {
       if (s === current) {
         put(id, 'user', '', s.created, scope, { heading: true })
+        continue
+      }
+      if (s.timelineKind === 'speech' && !s.text && office?.display.shareText === false) {
+        put(id, actor, '발화', s.created, scope, { bubble: bubble('발화', '발화') })
         continue
       }
       if (!s.text || (s.parentSessionID && s.timelineKind === 'prompt')) continue
@@ -67,11 +80,21 @@ export function records(
         (scope === session && nativeMessages.get(mid)?.text) || parts.join('\n'),
         s.created,
         scope,
-        { tool: s.timelineKind === 'speech' ? (office?.display.titles.stage7 ?? '') : '' },
+        {
+          tool: s.timelineKind === 'speech' ? (office?.display.titles.stage7 ?? '') : '',
+          bubble: actor !== 'user' && s.timelineKind !== 'prompt' ? bubble('발화', s.text) : undefined,
+        },
       )
     } else if (s.kind === 'delegation' || s.timelineKind === 'delegation') {
-      put(id, actor, '작업 위임 ' + (phases[s.phase ?? ''] ?? ''), s.created, scope, {
+      put(id, speaker, '작업 위임 ' + (phases[s.phase ?? ''] ?? ''), s.created, scope, {
         tool: s.childAgent ?? tool,
+        bubble: bubble(
+          '작업 위임',
+          s.childAgent
+            ? (office?.avatars['agent/' + s.childAgent]?.displayName ?? s.childAgent) +
+                (s.phase === 'completed' ? ' 위임 완료' : '에게 요청')
+            : '작업 위임',
+        ),
       })
     } else if (s.kind === 'tool.start' || s.kind === 'tool.end') {
       const stages: Record<string, string> = {
@@ -87,11 +110,15 @@ export function records(
       const label =
         assignment &&
         (office?.display.titles[stages[assignment.activity]] ?? office?.activities[assignment.activity]?.verb)
+      const activity =
+        assignment?.label ?? office?.activities[assignment?.activity ?? '']?.verb ?? '도구 실행'
+      const target = office?.world.items[assignment?.place ?? '']?.label
       put(id, actor, label ?? '도구 실행', s.created, scope, {
         work: true,
         running: s.kind === 'tool.start',
         tool,
         place: assignment?.place,
+        bubble: bubble(activity, [target, activity + ' 중'].filter(Boolean).join(' · '), assignment?.id),
       })
       if (s.status === 'failed' || s.status === 'cancelled') {
         put(
@@ -165,6 +192,7 @@ export function records(
     if (entry.tool) burst.tools.add(entry.tool)
     burst.row.what = burst.label + ' ' + burst.count + '건 · ' + (burst.running ? '진행 중' : '종료')
     burst.row.tool = [...burst.tools].join(' · ')
+    burst.row.bubble = entry.bubble
     burst.row.place = entry.place ?? burst.row.place
   }
   return out

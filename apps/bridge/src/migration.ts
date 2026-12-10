@@ -15,7 +15,8 @@ import { isDeepStrictEqual } from 'node:util'
 import { editJson, parseConfig, ProjectFiles } from '@agent-office/opencode-adapter/files'
 import { agentMarkdown } from './agent-markdown.js'
 import type { OpenCodeClient } from '@agent-office/opencode-adapter'
-import { assertOffice, officeFromLegacy } from '@agent-office/world'
+import { updateJsonText } from './native-edits.js'
+import { assertOffice, officeFromLegacy, migrateOffice } from '@agent-office/world'
 
 const repo = fileURLToPath(new URL('../../../', import.meta.url))
 type Fields = Record<string, unknown>
@@ -217,8 +218,14 @@ export async function migrateProject(
   // A project being imported may still keep its custom manifest in the v1 web tree.
   const manifest =
     json('.agent-office/manifest.json') ?? json('manifest.json') ?? json('poc/web/public/manifest.json')
-  if (![teamSource, config, activityMap, layout, activities, conversations].some((v) => v !== undefined))
-    throw new Error('No legacy stores under .agent-office')
+  const officePath = '.agent-office/office.json'
+  const currentOffice = files.read(officePath)
+  const previousOffice = currentOffice.text === null ? undefined : parseConfig(currentOffice.text)
+  const nativeUpgrade = previousOffice?.schemaVersion === 1
+  const hasLegacy = [teamSource, config, activityMap, layout, activities, conversations].some(
+    (v) => v !== undefined,
+  )
+  if (!hasLegacy && !previousOffice) throw new Error('No legacy stores under .agent-office')
   const entries: { path: string; etag: string; text: string; fields: string[] }[] = []
   const warnings: string[] = []
   const problems: string[] = []
@@ -321,19 +328,21 @@ export async function migrateProject(
           variables.join(', '),
       )
   }
-  const office = officeFromLegacy({ manifest, team, layout, activities, activityMap, officeConfig: config })
-  assertOffice(office)
-  const officePath = '.agent-office/office.json'
-  const currentOffice = files.read(officePath)
-  let previousOffice: unknown
-  if (currentOffice.text !== null) {
-    try {
-      previousOffice = JSON.parse(currentOffice.text.replace(/^\uFEFF/, ''))
-    } catch {
-      throw new Error('Invalid existing office.json')
-    }
+  if (nativeUpgrade && currentOffice.text !== null) {
+    const next = migrateOffice(previousOffice)
+    entries.push({
+      path: officePath,
+      etag: currentOffice.etag,
+      text: updateJsonText(currentOffice.text, previousOffice, next),
+      fields: ['schemaVersion'],
+    })
+  } else if (!hasLegacy) {
+    assertOffice(previousOffice)
+  } else {
+    const office = officeFromLegacy({ manifest, team, layout, activities, activityMap, officeConfig: config })
+    assertOffice(office)
+    if (!isDeepStrictEqual(previousOffice, office)) plan(officePath, encode(office))
   }
-  if (!isDeepStrictEqual(previousOffice, office)) plan(officePath, encode(office))
   const sessionMarkers = new Map<string, boolean | null>()
   if (conversations !== undefined) {
     if (!Array.isArray(conversations) || conversations.some((r) => !object(r) || typeof r.id !== 'string'))
@@ -385,7 +394,9 @@ export async function migrateProject(
       if (sourceBytes(name) !== bytes) throw new Error('Source changed before migration')
     // Leave the original stores in place. Back up just the allowlisted sources;
     // service credentials and opencode's own database are never opened here.
-    backup = backupSources(files.root, sources, sessionMarkers)
+    const originals = new Map(sources)
+    if (nativeUpgrade && currentOffice.text !== null) originals.set(officePath, currentOffice.text)
+    backup = backupSources(files.root, originals, sessionMarkers)
     for (const e of entries) files.write(e.path, e.etag, e.text)
     for (const id of ids) await upstream!.updateMetadata(id, ownedMetadata)
   }

@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { OpenCodeClient, OpenCodeError, type ConnectionOptions } from '@agent-office/opencode-adapter'
 import { FileConflict, ProjectFiles, parseConfig } from '@agent-office/opencode-adapter/files'
-import { createDefaultOffice, assertOffice, type Office } from '@agent-office/world'
+import { createDefaultOffice, assertOffice, migrateOffice, type Office } from '@agent-office/world'
 import { Feed } from './feed.js'
 import { ifMatch, projectRoute } from './project-routes.js'
 import { runtime, remoteView, testProvider, testMcp } from './settings-routes.js'
@@ -22,8 +22,7 @@ function officeDocument(files?: ProjectFiles): { office: Office; etag: string } 
   const stored = files?.read(officePath)
   if (stored?.text == null) return { office: createDefaultOffice(), etag: '"missing"' }
   const value: unknown = parseConfig(stored.text)
-  assertOffice(value)
-  return { office: value, etag: stored.etag }
+  return { office: migrateOffice(value), etag: stored.etag }
 }
 export async function openBridge(options: BridgeOptions, upstream?: OpenCodeClient) {
   const password = options.adminPassword ?? ''
@@ -141,7 +140,7 @@ export async function openBridge(options: BridgeOptions, upstream?: OpenCodeClie
         const text =
           old.text === null
             ? JSON.stringify(value, null, 2) + '\n'
-            : updateJsonText(old.text, state.office, value)
+            : updateJsonText(old.text, parseConfig(old.text), value)
         const saved = nativeFiles.write(officePath, expected, text)
         state = { office: value, etag: saved.etag }
         feed.update(value)
