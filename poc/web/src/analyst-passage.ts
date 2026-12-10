@@ -206,7 +206,7 @@ export class AnalystPassage {
     actor.setSuit(this.suit);
     actor.setState(clip, playback);
     actor.setProp(clip === 'carry_box' || clip === 'carry_walk' ? 'foup' :
-      clip === 'think' ? 'tablet' : clip === 'take_notes' ? 'clipboard' : null);
+      clip === 'think' ? 'tablet' : (clip === 'take_notes' || clip === 'clipboard_check') ? 'clipboard' : null);
     actor.tick(dt);
     // Door crossings follow the actual walk, including slow frames and reduced motion.
     if (this.phase.startsWith('inner') || this.phase.startsWith('outer')) progress = .5;

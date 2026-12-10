@@ -142,7 +142,8 @@ function animationLibrary(gltf: GLTF): Motions {
   const carry = library.get('carry_box');
   if (carry) library.set('take_notes', { clip: noteTaking(carry.clip), loop: true });
   compose('carry_walk', 'walk_fast', 'carry_box', 'walk_fast');
-  for (const name of ['talk', 'talk_listen', 'nod_yes', 'shake_no', 'error_shock', 'facepalm', 'sad', 'wait_tap_foot', 'wave', 'cheer', 'present']) {
+  for (const name of ['talk', 'talk_listen', 'nod_yes', 'shake_no', 'error_shock', 'facepalm', 'sad', 'wait_tap_foot',
+    'wave', 'cheer', 'present', 'look_at_watch', 'neck_stretch', 'sleepy_nod', 'yawn']) {
     compose('seated:' + name, 'sit_idle', name, name);
   }
   libraries.set(gltf, library);

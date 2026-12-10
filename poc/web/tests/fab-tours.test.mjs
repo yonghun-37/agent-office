@@ -13,7 +13,7 @@ function lab(stations) {
   const actors = new Map();
   const tasks = stations.map(id => {
     const station = manifest.stations.find(s => s.spot === 'fab-' + id);
-    const asset = { object: new Group(), setProp() {}, setSuit(suit) { this.suit = suit; }, setState(clip) { this.clip = clip; }, tick() {} };
+    const asset = { object: new Group(), setProp(prop) { this.prop = prop; }, setSuit(suit) { this.suit = suit; }, setState(clip) { this.clip = clip; }, tick() {} };
     asset.object.scale.setScalar(1.35);
     asset.object.position.set(...manifest.office.navigation.nodes['airlock-entry']);
     actors.set(station.member, { asset, walker: { at: () => true } });
@@ -134,4 +134,42 @@ test('the configured main-instrument working motion plays on the assigned actor'
   sync();
   for (let i = 0; i < 120; i++) tick(true);
   assert.match(actors.get(tasks[0].member.id).asset.clip, /^(seated:)?point$/);
+});
+
+test('real fab tours use gestures and hand props that match the instrument', () => {
+  const observed = new Map();
+  for (const station of ['terminal', 'validation', 'anomaly', 'histogram']) {
+    const { tours, tasks, actors, tick } = lab([station]);
+    const id = tasks[0].member.id;
+    for (let i = 0; i < 2200; i++) {
+      tick();
+      const visit = tours.visits.get(id);
+      if (visit?.passage.phase !== 'data') continue;
+      const asset = actors.get(id).asset;
+      const clips = observed.get(visit.stop.id) ?? new Set();
+      observed.set(visit.stop.id, clips.add(asset.clip));
+      if (asset.clip === 'clipboard_check') assert.equal(asset.prop, 'clipboard');
+    }
+  }
+  for (const [station, clip] of [
+    ['terminal', 'typing_frustrated'], ['validation', 'clipboard_check'],
+    ['anomaly', 'inspect_crouch'], ['timeseries', 'operate_panel'],
+    ['visualization', 'write_whiteboard'], ['visualization', 'point_screen_explain'],
+  ]) assert.ok(observed.get(station)?.has(clip), station + ' should play ' + clip);
+});
+
+test('a waiting operator checks the time and reduced motion settles into a rest pose', () => {
+  const { tasks, actors, tick, sync } = lab(['validation']);
+  tasks[0].status = 'waiting';
+  sync();
+  const actor = actors.get(tasks[0].member.id).asset;
+  const observed = new Set();
+  for (let i = 0; i < 1500; i++) {
+    tick();
+    observed.add(actor.clip);
+  }
+  assert.ok(observed.has('look_at_watch'));
+  tick(true);
+  assert.equal(actor.clip, 'idle');
+  assert.equal(actor.prop, null);
 });

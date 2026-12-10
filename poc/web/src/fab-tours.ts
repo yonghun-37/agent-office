@@ -6,7 +6,7 @@ import { isFinished, requiresCleanroom } from './team.ts';
 import type { Assignment } from './team';
 import type { Manifest, Position, Station } from './types';
 import { tableFor } from './data-tables.ts';
-import type { PropType } from './props/catalog';
+import { instrumentPose } from './character-motion.ts';
 
 interface Stop {
   id: string;
@@ -32,16 +32,6 @@ interface Visit {
   dwell: number;
   wrap: number;
   delivered: boolean;
-}
-
-function instrumentPose(type: PropType, seconds: number, waiting: boolean) {
-  if (type === 'stocker' || type === 'sampler' && seconds < 1) return 'carry_box';
-  if (waiting || seconds % 8 > 5.8) return 'wait_tap_foot';
-  if (type === 'queryTool') return seconds % 6 < 3.5 ? 'typing_fast' : 'read_screen';
-  if (type === 'validation' || type === 'correlation') return seconds % 5 < 3 ? 'take_notes' : 'think';
-  if (type === 'visualization') return seconds % 5 < 2.8 ? 'present' : 'point';
-  if (type === 'anomaly' || type === 'histogram') return seconds % 5 < 2.2 ? 'think' : 'point';
-  return seconds % 5 < 2 ? 'point' : 'think';
 }
 
 /** Operators share the aisles and shower. A moving operator owns the walk to
@@ -192,7 +182,7 @@ export class FabTours {
         job.task.status === 'done' ? job.task.motions?.success ?? 'cheer' : undefined : undefined;
       const working = job.task.caller && visit.stop === visit.main && job.task.status !== 'waiting' ? job.task.motions?.working : undefined;
       passage.update(actor, !visit.leaving, true, time, dt, reduced,
-        working ?? instrumentPose(visit.stop.prop.type, visit.dwell, job.task.status === 'waiting'), wrap, compressed || visit.leaving);
+        working ?? instrumentPose(visit.stop.prop.type, visit.dwell, job.task.status === 'waiting', reduced), wrap, compressed || visit.leaving);
       if (passage.phase === 'office') {
         this.visits.delete(id);
         this.jobs.delete(job.task.id);
