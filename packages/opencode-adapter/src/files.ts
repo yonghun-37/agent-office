@@ -124,8 +124,8 @@ export class ProjectFiles {
     if (
       !sameDirectory(this.root, canonicalPath(root), pathApi) ||
       sameDirectory(this.root, pathApi.parse(this.root).root, pathApi) ||
-      sameDirectory(this.root, homedir(), pathApi) ||
-      [configDir, dataDir, system].some(
+      sameDirectory(this.root, canonicalPath(homedir()), pathApi) ||
+      [configDir, dataDir, system].map((dir) => canonicalPath(dir)).some(
         (dir) => sameDirectory(this.root, dir, pathApi) || isWithin(dir, this.root),
       )
     ) {

@@ -81,6 +81,7 @@
       (selected.startsWith('oht-') ? 'OHT ' + selected.slice(4) + '호차' : undefined) ??
       selected.split('/').at(-1),
   )
+  let visitor = $derived(selected.startsWith('agent/') && !office.parts.some(p => p.memberIds.includes(selected)))
   let phase = $derived(
     (
       {
@@ -134,8 +135,8 @@
         onclick={() => view?.zoom(1 / 1.3)}>−</button
       >
     </div>
-    {#if selected && (!part || !office.avatars[selected] || part.memberIds.includes(selected))}<div class="callout">
-        <b>{label}</b>{#if phase}<small
+    {#if selected && (!part || !selected.startsWith('agent/') || part.memberIds.includes(selected))}<div class="callout">
+        <b>{label}</b>{#if visitor} · 방문자{/if}{#if phase}<small
             >{phase.includes('에어샤워') ? '' : (office.world.items[status.place ?? '']?.label ?? '')}
             {phase}</small
           >{/if}

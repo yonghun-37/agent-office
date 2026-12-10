@@ -58,7 +58,7 @@ interface TimelineStep {
   stepId: string
   parentStep?: string
   nativeEventId?: string
-  actor: string
+  actor?: string
   caller?: string
   recipient?: string
   time: number
@@ -188,7 +188,7 @@ export class StepNormalizer {
       scope: this.scope,
       rootSession: root,
       session,
-      actor: s.agent ?? 'unknown',
+      actor: s.agent,
       nativeEventId: eid,
       time: number(e.created) ?? 0,
     }
@@ -290,7 +290,7 @@ export class StepNormalizer {
       if (model)
         emit('session', 'progress', session + ':model:' + msg, {
           observedModel: model.providerID + '/' + model.id,
-          actor: s.agent ?? 'unknown',
+          actor: s.agent,
         })
       if (type === 'session.step.failed') emit('error', 'failed', session + ':error:' + msg)
     } else if (type.startsWith('session.text.') && msg && typeof d.ordinal === 'number') {

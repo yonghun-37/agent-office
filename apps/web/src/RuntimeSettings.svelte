@@ -14,12 +14,18 @@
     writable,
     office,
     saveOffice,
+    refreshOffice,
+    officeEtag,
+    officeConflict,
     password = '',
   }: {
     page: string
     writable: boolean
     office: Office
     saveOffice: (office: Office, expected?: string) => Promise<string>
+    refreshOffice: () => Promise<void>
+    officeEtag: string
+    officeConflict: () => void
     password?: string
   } = $props()
   let source = $state.raw<Source>(),
@@ -150,7 +156,7 @@
           {api}
           reload={() => loadSource(source!.path)}
         />
-      {:else}<Agents {source} {runtime} {writable} {api} {office} {saveOffice} />{/if}
+      {:else}<Agents {source} {runtime} {writable} {api} {office} {saveOffice} {refreshOffice} {officeEtag} {officeConflict} />{/if}
     {/key}
   {:else if !error}<p class="r-hint">프로젝트 설정을 불러오는 중…</p>{/if}
 </div>

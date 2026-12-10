@@ -227,7 +227,7 @@ export async function startDemo(
       (settings ? '// hand-edited fixture\n' : '') +
         JSON.stringify({
           model,
-          default_agent: 'analyst',
+          default_agent: 'office-analyst',
           update: 'disable',
           share: 'disabled',
           providers: {
@@ -247,7 +247,7 @@ export async function startDemo(
         }),
     )
     await writeFile(
-      join(project, '.opencode/agents/analyst.md'),
+      join(project, '.opencode/agents/office-analyst.md'),
       [
         '---',
         'mode: primary',
@@ -263,6 +263,10 @@ export async function startDemo(
         '---',
         '조회 도구로 확인하세요.',
       ].join('\n'),
+    )
+    await writeFile(
+      join(project, '.opencode/agents/office-researcher.md'),
+      '---\nmode: subagent\ndescription: 현장 자료 조사\nmodel: ' + model + '\n---\n현장 자료를 조사하세요.\n',
     )
     await new Promise((ok, fail) => local.once('error', fail).listen(ports.model, host, ok))
     async function launch(bin, args, start = spawn) {

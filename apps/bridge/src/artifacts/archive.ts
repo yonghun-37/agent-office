@@ -1,12 +1,17 @@
 import type { Message, Session, Step } from '@agent-office/opencode-adapter'
 import type { HistoryStore } from '../history/store.js'
 import type { ArtifactStep } from './detect.js'
-import { answerSources, digest, messageSources, pathSource, type ArtifactSource } from './sources.js'
+import { answerSources, digest, messageSources, pathSource } from './sources.js'
+import type { ArtifactSource, LocationNormalizer } from './sources.js'
 
-export function retainedSources(step: ArtifactStep, shared: boolean): ArtifactSource[] | undefined {
+export function retainedSources(
+  step: ArtifactStep,
+  shared: boolean,
+  normalizeLocal?: LocationNormalizer,
+): ArtifactSource[] | undefined {
   const sources = [...(step.artifactSources ?? [])]
   for (const raw of step.artifactPaths ?? []) {
-    const source = pathSource(raw, step.directory)
+    const source = pathSource(raw, step.directory, normalizeLocal)
     if (source) sources.push(source)
   }
   if (!shared && step.kind === 'text' && step.text) sources.push(...answerSources(step.text))
@@ -16,7 +21,11 @@ export function retainedSources(step: ArtifactStep, shared: boolean): ArtifactSo
 
 // An R9 segment may already contain the successful call with no destination.
 // Supplement that row without replaying its tool effects or rewriting the old segment.
-export function recoveredMutationSources(saved: ArtifactStep, replayed: ArtifactStep): ArtifactStep[] {
+export function recoveredMutationSources(
+  saved: ArtifactStep,
+  replayed: ArtifactStep,
+  normalizeLocal?: LocationNormalizer,
+): ArtifactStep[] {
   if (
     saved.kind !== 'tool.end' ||
     saved.status !== 'succeeded' ||
@@ -29,7 +38,7 @@ export function recoveredMutationSources(saved: ArtifactStep, replayed: Artifact
   const recorded = new Set(saved.artifactSources?.map((source) => source.key))
   const evidence: ArtifactStep[] = []
   for (const raw of replayed.artifactPaths) {
-    const source = pathSource(raw, replayed.directory)
+    const source = pathSource(raw, replayed.directory, normalizeLocal)
     if (!source || recorded.has(source.key)) continue
     recorded.add(source.key)
     evidence.push({
@@ -140,7 +149,7 @@ export function archiveArtifactMessages(
       timelineKind: 'session',
     }
     const seen = completedCalls.get(m.id)
-    const sources = messageSources(m, session.location.directory)
+    const sources = messageSources(m, session.location.directory, history.normalizeLocal)
     for (const source of sources) {
       if (!seen?.has(source.key))
         history.append({

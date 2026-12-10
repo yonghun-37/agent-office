@@ -1,10 +1,10 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "title": "Agent Office v3",
+  "title": "Agent Office v4",
   "type": "object",
   "properties": {
     "schemaVersion": {
-      "const": 3
+      "const": 4
     },
     "parts": { "type": "array", "items": { "$ref": "#/definitions/part" } },
     "lines": { "type": "array", "items": { "$ref": "#/definitions/line" } },
@@ -99,8 +99,7 @@
     "avatars": {
       "type": "object",
       "propertyNames": {
-        "type": "string",
-        "pattern": "^(agent|cast)/[^\\u0000-\\u001f]+$"
+        "$ref": "#/definitions/agentId"
       },
       "additionalProperties": {
         "$ref": "#/definitions/avatar"
@@ -263,6 +262,7 @@
   ],
   "additionalProperties": false,
   "definitions": {
+    "agentId": { "type": "string", "minLength": 7, "maxLength": 256, "pattern": "^agent/[^\\u0000-\\u001f\\u007f]+$" },
     "projectText": { "type": "string", "minLength": 1, "maxLength": 256, "pattern": "[^\\s]" },
     "projectId": { "type": "string", "minLength": 1, "maxLength": 256, "pattern": "^(?!__proto__$|constructor$|prototype$)[^\\u0000-\\u001f\\u007f]+$" },
     "projectColor": { "type": "string", "pattern": "^#[0-9a-fA-F]{6}$" },
@@ -274,8 +274,8 @@
         "name": { "$ref": "#/definitions/projectText" },
         "color": { "$ref": "#/definitions/projectColor" },
         "description": { "type": "string", "maxLength": 2000 },
-        "memberIds": { "$ref": "#/definitions/idList" },
-        "leadAgent": { "$ref": "#/definitions/projectId" },
+        "memberIds": { "type": "array", "uniqueItems": true, "items": { "$ref": "#/definitions/agentId" } },
+        "leadAgent": { "$ref": "#/definitions/agentId" },
         "lineIds": { "$ref": "#/definitions/idList" },
         "areaId": { "$ref": "#/definitions/projectId" }
       },
@@ -586,8 +586,7 @@
           "type": "boolean"
         },
         "deskOwner": {
-          "type": "string",
-          "pattern": "^(agent|cast)/[^\\u0000-\\u001f]+$"
+          "$ref": "#/definitions/agentId"
         },
         "processFrom": {
           "type": "string",
@@ -681,8 +680,7 @@
           ]
         },
         "owner": {
-          "type": "string",
-          "pattern": "^(agent|cast)/[^\\u0000-\\u001f]+$"
+          "$ref": "#/definitions/agentId"
         },
         "places": {
           "type": "array",

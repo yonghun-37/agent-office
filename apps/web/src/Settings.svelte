@@ -25,7 +25,7 @@
     dark: boolean
   } = $props()
   let office = $state.raw<Office>(),
-    etag = '',
+    etag = $state(''),
     error = $state(''),
     reload = $state(0),
     conflict = $state(false)
@@ -94,6 +94,15 @@
       stopped = true
     }
   })
+  async function refreshOffice() {
+    const opened = generation
+    const response = await request('office')
+    const saved = await response.json()
+    if (opened === generation) {
+      office = saved
+      etag = response.headers.get('etag')!
+    }
+  }
   async function saveOffice(next: Office, expected = etag) {
     const opened = generation
     try {
@@ -176,6 +185,9 @@
           {password}
           {office}
           {saveOffice}
+          {refreshOffice}
+          officeEtag={etag}
+          officeConflict={() => (conflict = true)}
         />
       {:else if active[0] === 'space'}{#await import('./Decorator.svelte') then module}<module.default
             {office}

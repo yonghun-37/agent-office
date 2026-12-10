@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { chmod, link, mkdir, mkdtemp, readFile, rm, symlink, truncate, writeFile } from 'node:fs/promises'
 import { join, basename, win32 } from 'node:path'
 import { release, tmpdir } from 'node:os'
+import { localLocation } from '@agent-office/opencode-adapter/files'
 import { describeArtifact, readArtifact, projectPath } from '../dist/artifacts/files.js'
 import { localViewer, openArtifact, openWithSystem } from '../dist/artifacts/opener.js'
 
@@ -268,5 +269,27 @@ test('Windows artifact paths stay inside the selected drive or UNC share', () =>
   for (const base of [root, '\\\\server\\share\\Team']) {
     const input = base.toUpperCase() + '/docs/file.md'
     assert.equal(projectPath(base, { name: 'file.md', path: input }, win32), win32.normalize(input))
+  }
+})
+
+test('previews resolve relative and absolute artifact locators against a Windows temp project', () => {
+  const temp = 'C:\\Users\\RUNNER~1\\AppData\\Local\\Temp'
+  const realTemp = 'C:\\Users\\Runner Admin\\AppData\\Local\\Temp'
+  const inspect = Object.assign(() => temp, { native: () => realTemp })
+  const normalize = (name) => localLocation(name, 'win32', temp, inspect)
+  const project = win32.join(temp, 'project')
+  const expanded = win32.join(realTemp, 'project')
+  for (const root of [project, expanded]) {
+    const locate = (path) => projectPath(root, { name: 'report.txt', path }, win32, normalize)
+    for (const input of [
+      'docs/report.txt',
+      project.toLowerCase() + '/docs/report.txt',
+      expanded + '/docs/report.txt',
+    ]) {
+      assert.equal(locate(input), win32.join(expanded, 'docs', 'report.txt'))
+    }
+    for (const input of [project + 'Copy/report.txt', expanded + 'Copy/report.txt', '../outside/report.txt']) {
+      assert.throws(() => locate(input), { status: 404 })
+    }
   }
 })

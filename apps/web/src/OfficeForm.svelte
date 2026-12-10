@@ -60,7 +60,7 @@
         draft.parts.some((p, i) => JSON.stringify(p.memberIds) !== JSON.stringify(office.parts[i]?.memberIds))
       ) {
         const { assignPartDesks } = await import('@agent-office/world/layout')
-        value = assignPartDesks(value)
+        value = assignPartDesks(value, 'reconcile')
       }
       if (page === 'routing') {
         for (const part of value.parts) {
@@ -77,7 +77,7 @@
         }
       }
       await saveOffice(value)
-      draft = structuredClone(value)
+      draft = structuredClone(office)
       notice = '저장했습니다.'
     } catch (e) {
       fault = (e as Error).message

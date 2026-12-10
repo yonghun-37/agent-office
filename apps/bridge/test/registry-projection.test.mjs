@@ -5,7 +5,8 @@ import { createDefaultOffice } from '@agent-office/world'
 import { Feed } from '../dist/feed.js'
 
 test('live registry descriptions select the configured place, including a newly registered tool', async () => {
-  const office = createDefaultOffice()
+  const office = createDefaultOffice(['agent/owner', 'agent/researcher'])
+  office.parts[0].leadAgent = 'agent/researcher'
   office.rules = [{ match: 'keyword:wafer metrology', activity: 'catalog' }]
   const feed = new Feed(office)
   const start = (id, tool) => ({
@@ -65,6 +66,7 @@ test('live registry descriptions select the configured place, including a newly 
   }
   const assignments = feed.snapshot().scene.assignments
   assert.equal(assignments.length, 2)
+  assert.deepEqual(assignments.map(a => a.actor), ['agent/researcher', 'agent/researcher'])
   assert.deepEqual(
     assignments.map((x) => x.place),
     ['resource-catalog', 'resource-catalog'],

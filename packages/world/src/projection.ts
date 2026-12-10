@@ -66,7 +66,19 @@ export function sceneHash(text: string) {
   for (const c of text) value = Math.imul(value ^ c.charCodeAt(0), 16777619);
   return value >>> 0;
 }
-const actorKey = (name: string | undefined) => (!name ? 'cast/leader' : 'agent/' + name);
+export function defaultActorId(office: Office): string | undefined {
+  const part = office.parts.find(p => p.id === office.routing.defaultPartId);
+  return part?.leadAgent ?? part?.memberIds[0] ?? office.parts.find(p => p.memberIds.length)?.memberIds[0];
+}
+function namedEventActor(office: Office, name?: string): string | undefined {
+  // Older recordings used this literal when the adapter had no agent metadata.
+  if (!name || (name === 'unknown' && !office.parts.some(p => p.memberIds.includes('agent/unknown'))))
+    return undefined;
+  return name === 'user' ? 'user' : 'agent/' + name;
+}
+export function eventActorId(office: Office, name?: string) {
+  return namedEventActor(office, name) ?? defaultActorId(office);
+}
 function selected(office: Office, definition: Activity, selectors: string[], bays?: Set<string>) {
   const out = new Set<string>();
   for (const s of selectors) {
@@ -189,7 +201,19 @@ export function createInterpreter(office: Office, seed: string | number = 0) {
     lastBurst = new Map<string, ChatLine>();
   const rules = office.rules.map((rule) => ({ rule, test: compileRule(rule.match) }));
   const nextLine = new Map<string, number>();
-  const actorJobs = new Map<string, number>();
+  const codeModeWrappers = new Set<string>();
+  // Once native metadata identifies inner calls, the outer execute row carries
+  // their lifecycle but no independent physical task or work-spot reservation.
+  function releaseWrapper(a: Assignment) {
+    a.place = null;
+    a.spot = null;
+    a.tour = [];
+    delete a.gowning;
+    if (!finished(a.status)) {
+      a.status = 'running';
+      a.motion = 'idle';
+    }
+  }
   let order = 0;
   function reserve(assignment: Assignment) {
     if (!assignment.place) return;
@@ -270,7 +294,8 @@ export function createInterpreter(office: Office, seed: string | number = 0) {
     const scope = s.lot ?? s.sessionID;
     const id = s.stepId ?? JSON.stringify([s.sessionID, s.messageID ?? '', s.callID ?? s.id]);
     const routed = office.parts.find((part) => part.id === s.partId);
-    const speaker = s.agent === 'user' ? 'user' : actorKey(s.agent);
+    const nativeActor = namedEventActor(office, s.agent);
+    const speaker = nativeActor ?? defaultActorId(office);
     const add = (kind: string, who: string, text: string) => {
       const row = { id: s.id + '/' + kind, kind, speaker: who, text, session: s.sessionID };
       chat.push(row);
@@ -290,21 +315,16 @@ export function createInterpreter(office: Office, seed: string | number = 0) {
       let w = work.get(id);
       if (w && finished(w.status)) return;
       if (!w) {
+        if (s.parentStep && id.startsWith(s.parentStep + ':')) {
+          codeModeWrappers.add(s.parentStep);
+          const wrapper = work.get(s.parentStep);
+          if (wrapper) releaseWrapper(wrapper.assignment);
+        }
         const rule = matched;
         const activity = rule?.activity ?? 'other',
           a = office.activities[activity];
-        const members = routed?.memberIds ?? [];
-        const workers = members.filter((member) => member !== routed?.leadAgent);
-        const candidates = workers.length ? workers : members;
-        const actor = candidates.includes(a.owner ?? '')
-          ? a.owner!
-          : candidates.includes(speaker)
-            ? speaker
-            : ([...candidates].sort((a, b) => (actorJobs.get(a) ?? 0) - (actorJobs.get(b) ?? 0))[0] ??
-              routed?.leadAgent ??
-              a.owner ??
-              speaker);
-        actorJobs.set(actor, (actorJobs.get(actor) ?? 0) + 1);
+        const actor = nativeActor && a.owner && (!routed || routed.memberIds.includes(a.owner)) ? a.owner : speaker;
+        if (!actor || actor === 'user') return;
         const part = routed ?? office.parts.find((part) => part.memberIds.includes(actor));
         const lines =
           a.zone === 'cleanroom' && part?.lineIds.length
@@ -403,7 +423,7 @@ export function createInterpreter(office: Office, seed: string | number = 0) {
         const burstKey = JSON.stringify([scope, actor, speaker, s.parentStep ?? '']);
         let row = lastBurst.get(burstKey);
         if (!row) {
-          if (s.kind === 'tool.start' && actor !== speaker)
+          if (s.kind === 'tool.start' && speaker && actor !== speaker)
             add(
               'assignment',
               speaker,
@@ -415,7 +435,7 @@ export function createInterpreter(office: Office, seed: string | number = 0) {
         const assignment: Assignment = {
           id,
           actor,
-          caller: speaker,
+          caller: speaker ?? actor,
           ...(part && { partId: part.id }),
           session: s.sessionID,
           activity,
@@ -452,10 +472,13 @@ export function createInterpreter(office: Office, seed: string | number = 0) {
           burst: row,
           bays,
         };
-        reserve(assignment);
-        if (!assignment.spot) {
-          assignment.status = 'waiting';
-          assignment.motion = 'idle';
+        if (codeModeWrappers.has(id)) releaseWrapper(assignment);
+        else {
+          reserve(assignment);
+          if (!assignment.spot) {
+            assignment.status = 'waiting';
+            assignment.motion = 'idle';
+          }
         }
         work.set(id, w);
       }
@@ -478,15 +501,17 @@ export function createInterpreter(office: Office, seed: string | number = 0) {
           w.burst.text = summarize([...work.values()].filter((other) => other.burst === w.burst));
         }
       releaseWaiting();
+      if (!speaker) return;
       add(s.status, speaker, s.status === 'cancelled' ? '요청이 취소됐어요.' : '실행 오류');
       closeBursts(speaker);
     } else if (s.kind === 'delegation' && s.childAgent) {
       const delegationKey = s.stepId ?? JSON.stringify([scope, s.sessionID, s.childAgent, s.callID ?? '']);
       const report = finished(s.status ?? '');
       const key = delegationKey + (report ? '/report' : '/start');
-      if (!delegations.has(key)) {
-        const person = actorKey(s.childAgent),
-          name = office.avatars[person]?.displayName ?? s.childAgent;
+      const person = namedEventActor(office, s.childAgent);
+      const from = report ? person : speaker;
+      if (!delegations.has(key) && person && from) {
+        const name = office.avatars[person]?.displayName ?? s.childAgent;
         const label = report
           ? s.status === 'failed'
             ? '위임 작업 실패'
@@ -494,9 +519,9 @@ export function createInterpreter(office: Office, seed: string | number = 0) {
               ? '위임 작업 취소'
               : '위임 작업 완료'
           : name + '님, 이 부분을 맡아 주세요.';
-        delegations.set(key, add(report ? 'reply' : 'delegation', report ? person : speaker, label));
+        delegations.set(key, add(report ? 'reply' : 'delegation', from, label));
         closeBursts(person);
-        closeBursts(speaker);
+        if (speaker) closeBursts(speaker);
       }
     } else if (
       s.kind === 'text' ||
@@ -511,7 +536,7 @@ export function createInterpreter(office: Office, seed: string | number = 0) {
           : s.kind === 'error'
             ? '실행 오류'
             : '');
-      if (text) {
+      if (text && speaker) {
         add(s.timelineKind === 'prompt' ? 'question' : s.kind, speaker, text);
         if (s.timelineKind === 'prompt' && routed?.leadAgent)
           add('receipt', routed.leadAgent, routed.name + '에서 확인하겠습니다.');

@@ -82,7 +82,7 @@ export interface ProjectBrand {
   logo?: string;
 }
 export interface Office {
-  schemaVersion: 3;
+  schemaVersion: 4;
   parts: OfficePart[];
   lines: ProductionLine[];
   routing: { rules: RoutingRule[]; defaultPartId: string; llmFallback: boolean };

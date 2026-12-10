@@ -34,7 +34,7 @@ test('default project derives real desks, routes, production docks and independe
 });
 
 test('measurement rules send fresh offices to an available inspection station', () => {
-  const office = createDefaultOffice();
+  const office = createDefaultOffice(['agent/analyst']);
   for (const tool of ['measure', 'measure_warpage', 'measure_thickness', 'sam', 'xray', 'shear', 'pull']) {
     const [work] = createInterpreter(office).apply({
       id: 'one', sessionID: 'fresh', kind: 'tool.start', created: 0, tool,
@@ -46,7 +46,7 @@ test('measurement rules send fresh offices to an available inspection station', 
 
 test('catalog metrology equipment receives specific measurement calls when placed', async () => {
   const { optionalEquipmentTemplates, placeItems } = await import('../dist/decor.js');
-  let office = createDefaultOffice();
+  let office = createDefaultOffice(['agent/analyst']);
   const templates = optionalEquipmentTemplates('cleanroom').filter((i) => i.tags.includes('metrology'));
   for (const [index, item] of templates.entries()) {
     const x = 5 + (index % 6) * 7;
@@ -109,7 +109,7 @@ test('invalid references, duplicate desks, cycles and foreign data cannot be sav
     (o) => (o.activities.terminal.main = 'missing'),
     (o) => (o.display.token = 'secret'),
   ]) {
-    const o = createDefaultOffice();
+    const o = createDefaultOffice(['agent/analyst']);
     change(o);
     assert.throws(() => assertOffice(o));
   }
@@ -160,8 +160,8 @@ test('simultaneous calls reserve distinct spots, queue a busy owner, then releas
 });
 
 test('native abort releases active and queued work; a configured gown keeps its matched return clip', () => {
-  const o = createDefaultOffice();
-  o.avatars['cast/query'].gowning = 'gown_wave';
+  const o = createDefaultOffice(['agent/r']);
+  o.avatars['agent/r'] = { gowning: 'gown_wave' };
   const interp = createInterpreter(o, 42);
   const s = { sessionID: 's', created: 0, agent: 'r', kind: 'tool.start', tool: 'clickhouse_query' };
   interp.apply({ ...s, id: '1', callID: '1' });

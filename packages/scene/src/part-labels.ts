@@ -4,7 +4,7 @@ import type { Item, Office, OfficePart } from '@agent-office/world/scene'
 export function deskPlate(office: Office, desk: Item, part?: OfficePart) {
   const owner = desk.deskOwner
   if (!owner || !part) return desk.label
-  const name = office.avatars[owner]?.displayName || owner.split('/').at(-1)
+  const name = office.avatars[owner]?.displayName || owner.slice('agent/'.length)
   return part.name + ' · ' + name
 }
 

@@ -4,6 +4,7 @@ import { mkdtempSync, rmSync, readdirSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { StepNormalizer } from '@agent-office/opencode-adapter'
+import { localLocation } from '@agent-office/opencode-adapter/files'
 import { createDefaultOffice } from '@agent-office/world'
 import { backfillHistory, HistoryStore } from '../dist/history/index.js'
 import { detectArtifacts } from '../dist/artifacts/detect.js'
@@ -351,4 +352,41 @@ test('an existing R9 JSONL record recovers a write from log-only backfill once a
   assert.equal(outputs().length, 1)
   assert.equal(outputs()[0].name, 'guide.md')
   assert.equal(outputs()[0].path, undefined)
+})
+
+test('only a verified local session reconciles Windows short file paths with its long project directory', (t) => {
+  const temp = 'C:\\Users\\RUNNER~1\\AppData\\Local\\Temp'
+  const expanded = 'C:\\Users\\Runner Admin\\AppData\\Local\\Temp'
+  const inspect = Object.assign((path) => path, { native: () => expanded })
+  const normalize = (path) => localLocation(path, 'win32', expanded, inspect)
+  const now = Date.now()
+  const session = { id: 's', location: { directory: expanded + '\\project' } }
+  const shortRoot = temp.toLowerCase() + '/Project/'
+  for (const local of [false, true]) {
+    const state = mkdtempSync(join(tmpdir(), 'r16-artifact-'))
+    const history = new HistoryStore(state, createDefaultOffice, 30, () => now, local ? normalize : undefined)
+    t.after(() => {
+      history.close()
+      rmSync(state, { recursive: true, force: true })
+    })
+    const step = {
+      id: 'write',
+      sessionID: 's',
+      messageID: 'tools',
+      agent: 'author',
+      kind: 'tool.end',
+      status: 'succeeded',
+      directory: session.location.directory,
+      created: now - 2,
+    }
+    history.append({ ...step, id: 'live', artifactPaths: [shortRoot + 'live.md'] })
+    history.append(step)
+    history.append({ ...step, artifactPaths: [shortRoot + 'recovered.md'] })
+    archiveArtifactMessages(history, session, 's', [
+      assistant('tools', now - 2, 'author', [tool('write', { path: shortRoot + 'message.md' })], 'tool-calls'),
+      assistant('answer', now, 'author', [text('done')]),
+    ])
+    const paths = detectArtifacts(history.session('s'), [], 's').map((a) => a.path).sort()
+    assert.deepEqual(paths, local ? ['live.md', 'message.md', 'recovered.md'] : [])
+  }
 })

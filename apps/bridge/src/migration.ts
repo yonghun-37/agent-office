@@ -20,11 +20,11 @@ import {
   openSubdirectory,
   sameDirectory,
 } from '@agent-office/opencode-adapter/files'
-import { projectMemberIds } from './config-view.js'
+import { localAgentSources, memberIds, ProjectAgents } from './projects/agents.js'
 import { agentMarkdown } from './agent-markdown.js'
 import type { OpenCodeClient } from '@agent-office/opencode-adapter'
 import { updateJsonText } from './native-edits.js'
-import { assertOffice, officeFromLegacy, migrateOffice } from '@agent-office/world'
+import { assertOffice, officeFromLegacy, migrateOffice, reconcileOfficeAgents } from '@agent-office/world'
 
 const repo = fileURLToPath(new URL('../../../', import.meta.url))
 type Fields = Record<string, unknown>
@@ -169,6 +169,13 @@ export async function migrateProject(
   { apply = false, upstream, legacyDir, demo = false, expectedDiff }: MigrationOptions = {},
 ) {
   const files = new ProjectFiles(resolve(project))
+  const officePath = '.agent-office/office.json'
+  const currentOffice = files.read(officePath)
+  const previousOffice = currentOffice.text === null ? undefined : parseConfig(currentOffice.text)
+  const nativeUpgrade = [1, 2, 3].some(version => previousOffice?.schemaVersion === version)
+  // Native projects may retain v1 team/config stores after their original import.
+  // Reimport those only when explicitly given a legacy directory.
+  const nativeProject = !legacyDir && (previousOffice?.schemaVersion === 3 || previousOffice?.schemaVersion === 4)
   const sources = new Map<string, string | undefined>()
   const sourceBytes = (name: string) => {
     if (!legacyDir || !name.startsWith('.agent-office/')) return readSource(files.root, name)
@@ -195,6 +202,7 @@ export async function migrateProject(
   }
   const store = (name: string) => json('.agent-office/' + name + '.json')
   const objectStore = (name: string) => {
+    if (nativeProject) return undefined
     const value = store(name)
     if (value !== undefined && !object(value)) throw new Error('Invalid legacy store: ' + name)
     return value
@@ -204,19 +212,17 @@ export async function migrateProject(
     activityMap = objectStore('activity-map')
   const layout = objectStore('office-layout'),
     activities = objectStore('activities'),
-    conversations = store('conversations')
+    // A native v4 re-run can still finish interrupted, explicitly connected session tagging.
+    conversations = (!nativeProject || (previousOffice?.schemaVersion === 4 && upstream))
+      ? store('conversations') : undefined
   if (activityMap && !Array.isArray(activityMap.rules)) throw new Error('Invalid activity-map.json rules')
   if (activities && !Array.isArray(activities.activities))
     throw new Error('Invalid activities.json definitions')
   if (layout && (!object(layout.items) || layout.version !== 1))
     throw new Error('Invalid office-layout.json version or items')
   // A project being imported may still keep its custom manifest in the v1 web tree.
-  const manifest =
+  const manifest = nativeProject ? undefined :
     json('.agent-office/manifest.json') ?? json('manifest.json') ?? json('poc/web/public/manifest.json')
-  const officePath = '.agent-office/office.json'
-  const currentOffice = files.read(officePath)
-  const previousOffice = currentOffice.text === null ? undefined : parseConfig(currentOffice.text)
-  const nativeUpgrade = previousOffice?.schemaVersion === 1 || previousOffice?.schemaVersion === 2
   const hasLegacy = [teamSource, config, activityMap, layout, activities, conversations].some(
     (v) => v !== undefined,
   )
@@ -324,20 +330,33 @@ export async function migrateProject(
           variables.join(', '),
       )
   }
+  async function projectMembers() {
+    let ids: string[]
+    if (upstream) {
+      const location = await upstream.location()
+      if (!location.project?.id || !sameDirectory(location.directory, files.root))
+        throw new Error('Wrong upstream project scope')
+      const agents = new ProjectAgents(upstream, location.directory, files)
+      await agents.refresh()
+      ids = agents.view().ids
+    } else {
+      ids = localAgentSources(files).ids
+    }
+    return memberIds([...ids, ...Object.keys(team?.agents ?? {})])
+  }
   if (nativeUpgrade && currentOffice.text !== null) {
-    const next = migrateOffice(previousOffice, projectMemberIds(files))
+    const next = migrateOffice(previousOffice, await projectMembers())
     entries.push({
       path: officePath,
       etag: currentOffice.etag,
       text: updateJsonText(currentOffice.text, previousOffice, next),
       fields: ['schemaVersion'],
     })
-  } else if (!hasLegacy) {
+  } else if (previousOffice) {
     assertOffice(previousOffice)
   } else {
     const office = officeFromLegacy({ manifest, team, layout, activities, activityMap, officeConfig: config })
-    assertOffice(office)
-    if (!isDeepStrictEqual(previousOffice, office)) plan(officePath, encode(office))
+    plan(officePath, encode(reconcileOfficeAgents(office, await projectMembers())))
   }
   const sessionMarkers = new Map<string, boolean | null>()
   if (conversations !== undefined) {

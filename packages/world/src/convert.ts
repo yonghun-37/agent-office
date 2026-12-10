@@ -58,15 +58,12 @@ export function convertLegacyOffice({
   };
   const { rooms, items, walls, bays } = office.world,
     nav = m.office.navigation;
-  const permanent = new Set(m.team.members.map((a) => a.id));
-  const roles = new Set([...permanent, ...(m.spare_members ?? []).map((a) => a.id)]);
-  function owner(key: string): ActorKey {
-    if (key.startsWith('agent/')) return key as ActorKey;
-    if (key.startsWith('agent:')) return 'agent/' + key.slice(6);
-    if (key.startsWith('cast/')) return key as ActorKey;
+  const agents = new Set([...(team?.default_agent ? [team.default_agent] : []), ...Object.keys(team?.agents ?? {})]);
+  function owner(key: string): ActorKey | undefined {
+    if (key.startsWith('cast/')) return undefined;
+    const name = key.replace(/^agent[/:]/, '');
+    if (agents.has(name)) return 'agent/' + name;
     if (key === 'leader' && team?.default_agent) return 'agent/' + team.default_agent;
-    if (!permanent.has(key) && Object.hasOwn(team?.agents ?? {}, key)) return 'agent/' + key;
-    return roles.has(key) ? 'cast/' + key : 'agent/' + key;
   }
   rooms.office = {
     kind: 'office',
@@ -174,7 +171,7 @@ export function convertLegacyOffice({
       {
         id: 'desk-' + a.id,
         prop: a.desk_prop ?? { type: 'workstation' },
-        label: a.label + ' 책상',
+        label: '업무 책상',
         position: a.desk,
         yaw: m.office.layout.deskYaw[a.id],
         spot: 'home-' + a.id,
@@ -182,22 +179,8 @@ export function convertLegacyOffice({
       },
       'office',
       ['seat'],
-      { deskOwner: owner(a.id) },
     );
-    office.avatars[owner(a.id)] = {
-      displayName: a.label,
-      preset: a.character ?? a.id,
-      legacySuit: a.suit ?? a.id + '-suit',
-      gowning: 'random',
-    };
   }
-  for (const a of m.spare_members ?? [])
-    office.avatars['cast/' + a.id] = {
-      displayName: a.label,
-      preset: a.id,
-      legacySuit: a.id + '-suit',
-      gowning: 'random',
-    };
   for (const s of m.stations)
     if (!s.requires_cleanroom && s.prop.type !== 'existing') {
       add(
@@ -317,12 +300,12 @@ export function convertLegacyOffice({
         (s.requires_cleanroom ? ['tag:fab'] : main ? [main] : ['cap:seat']),
     };
     if (main) act.main = main;
-    if (id !== 'other') act.owner = owner(s.member);
     if (s.requires_cleanroom) act.tour = s.fab_route ? 'ordered' : 'balanced';
     office.activities[id] = act;
   }
   const claims = new Map<string, ActorKey>();
-  function claim(activity: string, who: ActorKey) {
+  function claim(activity: string, who: ActorKey | undefined) {
+    if (!who) return;
     const prior = claims.get(activity);
     if (prior && prior !== who)
       warnings.push('Conflicting owners for ' + activity + ': ' + prior + ' / ' + who);
@@ -340,8 +323,7 @@ export function convertLegacyOffice({
     if (d.zone === 'cleanroom') a.tour = 'balanced';
     if (d.motion) a.motions = { working: d.motion };
     office.activities[d.id] = a;
-    if (d.owner)
-      claim(d.id, Object.hasOwn(team?.agents ?? {}, d.owner) ? 'agent/' + d.owner : owner(d.owner));
+    if (d.owner) claim(d.id, owner(d.owner));
   }
   for (const a of Object.values(office.activities))
     if (a.zone === 'cleanroom') {
@@ -358,8 +340,9 @@ export function convertLegacyOffice({
       }
       a.indicators = [...signals].map(([at, targets]) => ({ at, targets }));
     }
-  function appearance(who: ActorKey, c: Choice, basePreset?: string) {
-    const a: Avatar = office.avatars[who] ?? { preset: basePreset ?? 'generic', gowning: 'random' };
+  function appearance(who: ActorKey | undefined, c: Choice) {
+    if (!who) return;
+    const a: Avatar = office.avatars[who] ?? { preset: 'generic', gowning: 'random' };
     if (c.name) a.displayName = c.name;
     if (c.character || (c.role && !['leader', 'subagent'].includes(c.role))) a.preset = c.character ?? c.role;
     if (c.suit) a.legacySuit = c.suit;
@@ -398,6 +381,6 @@ export function convertLegacyOffice({
       });
   for (const [match, activity] of Object.entries(m.legacy_tool_routing ?? {})) addRule({ match, activity });
   office.rules = rules;
-  const members = Object.keys(team?.agents ?? {}).map(id => 'agent/' + id);
+  const members = [...agents].map(id => 'agent/' + id);
   return { office: upgradeOfficeShape(office, members), warnings: [...new Set(warnings)] };
 }

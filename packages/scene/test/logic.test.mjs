@@ -9,10 +9,10 @@ test('raycast child mesh resolves the nearest registered entity', () => {
     person = new Group(),
     mesh = new Mesh()
   desk.userData.entity = 'desk-query'
-  person.userData.entity = 'cast/query'
+  person.userData.entity = 'agent/analyst'
   desk.add(person)
   person.add(mesh)
-  assert.equal(pickedEntity(mesh), 'cast/query')
+  assert.equal(pickedEntity(mesh), 'agent/analyst')
   person.remove(mesh)
   assert.equal(pickedEntity(mesh), undefined)
 })

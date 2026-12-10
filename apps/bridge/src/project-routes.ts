@@ -1,3 +1,4 @@
+import type { WriteAgent } from './projects/agent-edits.js'
 import { randomUUID } from 'node:crypto'
 import { posix } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
@@ -8,7 +9,7 @@ import { needsFullConfirmation } from '@agent-office/opencode-adapter/permission
 import type { PermissionTool } from '@agent-office/opencode-adapter/permissions'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { HttpError, isObject, object, body, json, matchesPassword } from './transport.js'
-import { agentSettings, configuredAgentIds, masked, settingsConfig } from './config-view.js'
+import { agentSettings, masked, settingsConfig } from './config-view.js'
 import type { PermissionConfirmations } from './permission-confirmation.js'
 
 const configPath = /^(?:\.opencode\/)?opencode\.jsonc?$/
@@ -104,12 +105,9 @@ export async function projectRoute(
   admin: boolean,
   confirmations: PermissionConfirmations,
   permissionTools: () => Promise<PermissionTool[]>,
+  writeAgent: WriteAgent,
 ) {
   const route = decodeURIComponent(url.pathname)
-  if (route === '/api/native/agents' && req.method === 'GET') {
-    const configs = files.configs().map((path) => parseConfig(files.read(path).text ?? '{}'))
-    return json(res, 200, { files: files.agents(), configured: configuredAgentIds(configs) })
-  }
   if (route === '/api/native/configs' && req.method === 'GET')
     return json(res, 200, { files: files.configs() })
   const config = route === '/api/native/config'
@@ -150,7 +148,8 @@ export async function projectRoute(
   if (old.etag !== expected) throw new FileConflict(old.etag)
   if (req.method === 'DELETE' && !config) {
     if (old.text === null) throw new HttpError(404, '에이전트 파일을 찾을 수 없습니다.')
-    const saved = files.remove(path, expected)
+    const input = req.headers['content-type']?.startsWith('application/json') ? await body(req) : {}
+    const saved = writeAgent(path, old, null, input)
     return json(res, 200, { path, etag: saved.etag }, saved.etag)
   }
   if (req.method !== 'PUT') throw new HttpError(405, 'Unsupported method')
@@ -221,8 +220,8 @@ export async function projectRoute(
     await checkPermissions([[previous, next.permissions]])
   }
   try {
-    const saved = files.write(path, expected, text)
-    json(res, 200, { path, etag: saved.etag }, saved.etag)
+    const saved = config ? { path, etag: files.write(path, expected, text).etag } : writeAgent(path, old, text, input)
+    json(res, 200, saved, saved.etag)
   } catch (err) {
     if (newSecret) files.remove(newSecret.path, newSecret.etag)
     throw err

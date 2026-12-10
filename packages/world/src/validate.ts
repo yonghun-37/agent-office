@@ -1,4 +1,4 @@
-import schema from './office-v3.schema.json' with { type: 'json' };
+import schema from './office-v4.schema.json' with { type: 'json' };
 import { validBrandLogo } from './brand-logo.js';
 import { Ajv } from 'ajv';
 import { deriveNavigation } from './paths.js';
@@ -8,6 +8,18 @@ import type { Bounds, Office } from './types.js';
 export const officeSchema = schema;
 const ajv = new Ajv();
 const validate = ajv.compile<Office>(officeSchema);
+const legacySchema = structuredClone(schema);
+legacySchema.properties.schemaVersion.const = 3;
+legacySchema.definitions.agentId.pattern = '^(agent|cast)/[^\\u0000-\\u001f\\u007f]+$';
+legacySchema.definitions.agentId.minLength = 6;
+const validateLegacy = ajv.compile(legacySchema);
+
+export function assertLegacyOfficeShape(
+  value: unknown,
+): asserts value is Omit<Office, 'schemaVersion'> & { schemaVersion: 3 } {
+  if (!validateLegacy(value)) fail(ajv.errorsText(validateLegacy.errors));
+}
+
 function fail(where: string): never {
   throw new Error('Invalid office.json: ' + where);
 }
@@ -72,7 +84,7 @@ export function assertOffice(value: unknown): asserts value is Office {
     if (p.leadAgent && !p.memberIds.includes(p.leadAgent)) fail('part lead ' + p.leadAgent);
     for (const id of p.lineIds) if (!lineIds.has(id)) fail('part line ' + id);
     for (const id of p.memberIds) {
-      if (members.has(id) || !/^(agent|cast)\/.+/.test(id)) fail('part member ' + id);
+      if (members.has(id)) fail('part member ' + id);
       members.add(id);
     }
   }

@@ -1,5 +1,7 @@
+import { addSpace } from './spaces.js'
+import { assignPartDesks } from './layout.js'
 import type { Office } from './types.js'
-import { assertOffice, assertOfficeShape } from './validate.js'
+import { assertOffice, assertLegacyOfficeShape, assertOfficeShape } from './validate.js'
 
 // Exact authored places retain their membership when several items already have
 // the same type. Furniture copied from one of those places inherits its tag.
@@ -27,34 +29,104 @@ export type PreviousOffice = Omit<Office, 'parts' | 'lines' | 'routing' | 'brand
 
 // Legacy conversion finishes its rotated work spots after upgrading the document.
 export function upgradeOfficeShape(value: object, memberIds: string[] = []): Office {
-  const office: unknown = structuredClone({
+  const previous: unknown = structuredClone({
     ...value, schemaVersion: 3, parts: [], lines: [],
     routing: { rules: [], defaultPartId: '', llmFallback: false },
     brand: { companyName: '삼성전자', accent: '#1428A0' },
   })
-  assertOfficeShape(office)
+  assertLegacyOfficeShape(previous)
+  const office: Office = { ...previous, schemaVersion: 4 }
   if ('schemaVersion' in value && value.schemaVersion === 1 && office.world.rooms.work?.parent && office.world.rooms.work.kind === 'office')
     office.world.rooms.work.kind = 'work'
   const rooms = Object.entries(office.world.rooms)
   const areaId = (rooms.find(([, r]) => r.kind === 'work') ?? rooms.find(([, r]) => r.kind === 'office'))?.[0]
   if (areaId) {
-    const owners = Object.values(office.world.items).flatMap(i => i.deskOwner ? [i.deskOwner] : [])
     office.parts.push({
       id: 'part-1', name: '사무 공간 1', areaId, description: '', color: office.brand.accent,
-      memberIds: [...new Set([...memberIds, ...Object.keys(office.avatars), ...owners])], lineIds: [],
+      memberIds: [...new Set(memberIds)], lineIds: [],
     })
     office.routing.defaultPartId = 'part-1'
   }
   office.lines = Object.entries(office.world.bays).map(([id, bay]) => ({ id, name: bay.label, bayIds: [id] }))
+  return reconcileReferences(office, memberIds)
+}
+
+type AgentRename = { from: string; to: string }
+
+// Only native project sources establish residency. A matching display name or
+// an observed event from a built-in agent does not reserve a seat.
+function reconcileReferences(office: Office, memberIds: string[], rename?: AgentRename): Office {
+  const roster = new Set(memberIds)
+  const resolve = (id: string) => {
+    const next = rename?.from === id ? rename.to : id
+    return roster.has(next) ? next : undefined
+  }
+  for (const item of Object.values(office.world.items)) {
+    const prior = item.deskOwner
+    if (!prior) continue
+    const owner = resolve(prior)
+    if (prior !== owner) {
+      const displayName = office.avatars[prior]?.displayName
+      const oldLabel = (displayName ?? prior.split('/').slice(1).join('/')) + ' 책상'
+      if (item.label === oldLabel)
+        item.label = owner ? (displayName ?? owner.slice('agent/'.length)) + ' 책상' : '업무 책상'
+    }
+    if (owner) item.deskOwner = owner
+    else delete item.deskOwner
+  }
+  for (const [id, look] of Object.entries(office.avatars)) {
+    const next = resolve(id)
+    if (next !== id) {
+      delete office.avatars[id]
+      if (next) office.avatars[next] = look
+    }
+  }
+  for (const activity of Object.values(office.activities)) {
+    if (!activity.owner) continue
+    const owner = resolve(activity.owner)
+    if (owner) activity.owner = owner
+    else delete activity.owner
+  }
+  if (roster.size && !office.parts.length) office = addSpace(office, 'work', '').office
+  const assigned = new Set<string>()
+  for (const part of office.parts) {
+    part.memberIds = part.memberIds.flatMap(id => {
+      const next = resolve(id)
+      if (!next) return []
+      assigned.add(next)
+      return [next]
+    })
+    if (part.leadAgent) {
+      const lead = resolve(part.leadAgent)
+      if (lead) part.leadAgent = lead
+      else delete part.leadAgent
+    }
+  }
+  const home = office.parts.find(p => p.id === office.routing.defaultPartId)
+  for (const id of roster) if (!assigned.has(id)) home?.memberIds.push(id)
   return office
 }
 
-export function migrateOffice(value: unknown, memberIds: string[] = []): Office {
-  if (value && typeof value === 'object' && 'schemaVersion' in value && (value.schemaVersion === 1 || value.schemaVersion === 2)) {
-    const office = upgradeOfficeShape(value, memberIds)
-    if (value.schemaVersion === 1) migratePlaceSelectors(office)
-    assertOffice(office)
-    return office
+export function reconcileOfficeAgents(office: Office, memberIds: string[], rename?: AgentRename): Office {
+  const next = reconcileReferences(structuredClone(office), memberIds, rename)
+  return assignPartDesks(next, 'reconcile')
+}
+
+export function migrateOffice(value: unknown, memberIds?: string[]): Office {
+  if (value && typeof value === 'object' && 'schemaVersion' in value) {
+    if (value.schemaVersion === 1 || value.schemaVersion === 2) {
+      const office = upgradeOfficeShape(value, memberIds)
+      if (value.schemaVersion === 1) migratePlaceSelectors(office)
+      return assignPartDesks(office, 'reconcile')
+    }
+    if (value.schemaVersion === 3) {
+      assertLegacyOfficeShape(value)
+      return reconcileOfficeAgents({ ...value, schemaVersion: 4 }, memberIds ?? [])
+    }
+  }
+  if (memberIds) {
+    assertOfficeShape(value)
+    return reconcileOfficeAgents(value, memberIds)
   }
   assertOffice(value)
   return value

@@ -3,7 +3,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { OpenCodeClient, OpenCodeError, type InventoryTool } from '@agent-office/opencode-adapter'
 import { parseConfig, ProjectFiles, locationPaths, isWithin } from '@agent-office/opencode-adapter/files'
-import { agentSettings, configuredAgentIds, select, settingsConfig } from './config-view.js'
+import { agentSettings, select, settingsConfig } from './config-view.js'
 import { configSource } from './project-routes.js'
 import { body, HttpError, isObject, json } from './transport.js'
 
@@ -43,7 +43,8 @@ export async function runtime(client: OpenCodeClient, observed: InventoryTool[])
     mcp: mcp.map((s) => ({ name: s.name, status: s.status.status })),
     models: models.map(({ id, name, providerID }) => ({ id, name, providerID })),
     agents: agents.map((a) => ({
-      ...select(a, ['id', 'mode', 'description']),
+      ...agentSettings(a),
+      id: a.id,
       model: modelSelection(a.model),
     })),
     registry: !!registry,
@@ -69,13 +70,6 @@ export async function remoteView(url: URL, client: OpenCodeClient, res: ServerRe
         Object.assign(config, entry.info)
     }
     return json(res, 200, { path: null, config: settingsConfig(config) })
-  }
-  if (url.pathname === '/api/native/agents') {
-    // The remote runtime registry does not identify an agent's Markdown source.
-    const configs = (await client.config()).flatMap((entry) =>
-      entry.type === 'document' && entry.path && inProject(entry.path) ? [entry.info] : [],
-    )
-    return json(res, 200, { files: [], configured: configuredAgentIds(configs) })
   }
   const agents = await client.agents()
   const id = decodeURIComponent(url.pathname.slice('/api/native/agents/'.length))

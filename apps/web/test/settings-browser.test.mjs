@@ -132,7 +132,9 @@ test('R3 settings on real opencode, stub provider and demo MCP', { timeout: 3300
       await choose('agent/r3-worker')
       await page.getByRole('button', { name: '외형', exact: true }).click()
       await field('표시 이름').fill('수율 조사원')
-      await field('자리').selectOption('lounge-reading-chair')
+      const assignedDesk = await field('자리').locator('option').evaluateAll(options =>
+        options.find(option => option.value && !option.selected).value)
+      await field('자리').selectOption(assignedDesk)
       await field('아바타 프리셋').selectOption('query')
       await field('머리').selectOption('mohawk')
       await field('수염').selectOption('goatee')
@@ -159,7 +161,7 @@ test('R3 settings on real opencode, stub provider and demo MCP', { timeout: 3300
       assert.equal(actor.colors.top, '#88aacc')
       assert.ok(actor.colors.hair && actor.colors.hairAccent)
       assert.equal(actor.gowning, 'gown_wave')
-      assert.equal(saved.world.items['lounge-reading-chair'].deskOwner, 'agent/r3-worker')
+      assert.equal(saved.world.items[assignedDesk].deskOwner, 'agent/r3-worker')
       await viewer.getByRole('button', { name: '사람 또는 장소 선택' }).click()
       const dialog = viewer.getByRole('dialog')
       await dialog.getByRole('combobox').selectOption('agent/r3-worker')
@@ -170,15 +172,15 @@ test('R3 settings on real opencode, stub provider and demo MCP', { timeout: 3300
       await field('머리').waitFor()
       assert.equal(await field('머리').inputValue(), 'mohawk')
       assert.equal(await field('수염').inputValue(), 'goatee')
-      assert.equal(await field('자리').inputValue(), 'lounge-reading-chair')
+      assert.equal(await field('자리').inputValue(), assignedDesk)
       assert.equal(await field('bandana').isChecked(), true)
-      await choose('cast/leader')
+      await choose('agent/office-researcher')
       await field('수염').selectOption('moustache')
       await page.getByRole('button', { name: '에이전트 저장' }).click()
       await page.getByText('에이전트를 저장했습니다.', { exact: true }).waitFor()
-      const leader = (await office()).avatars['cast/leader']
+      const leader = (await office()).avatars['agent/office-researcher']
       assert.equal(leader.parts.facialHair, 'moustache')
-      assert.equal(leader.legacySuit, saved.avatars['cast/leader'].legacySuit)
+      assert.equal(leader.legacySuit, saved.avatars['agent/office-researcher']?.legacySuit)
     },
   )
   await t.test(
@@ -291,14 +293,16 @@ test('R3 settings on real opencode, stub provider and demo MCP', { timeout: 3300
     const section = (name) => page.getByRole('button', { name, exact: true }).click()
     await section('외형')
     await page.getByLabel('표시 이름', { exact: true }).fill('충돌 시험')
-    await page.getByLabel('자리', { exact: true }).selectOption('lounge-conversation-chair')
+    const desk = page.getByLabel('자리', { exact: true })
+    const deskId = await desk.locator('option').evaluateAll(options => options.find(option => option.value).value)
+    await desk.selectOption(deskId)
     await section('에이전트 저장')
     await page.getByText('에이전트를 저장했습니다.', { exact: true }).waitFor()
     await section('기본 정보')
     const assertAssignment = async () => {
       const current = await office()
       assert.equal(current.avatars[key]?.displayName, '충돌 시험')
-      assert.equal(current.world.items['lounge-conversation-chair'].deskOwner, key)
+      assert.equal(current.world.items[deskId].deskOwner, key)
     }
     const remove = async () => {
       page.once('dialog', (dialog) => dialog.accept())
@@ -332,7 +336,7 @@ test('R3 settings on real opencode, stub provider and demo MCP', { timeout: 3300
         page.waitForRequest('**/native/agents'),
         section('초안 버리고 원본 다시 불러오기'),
       ])
-      assert.ok(await row.isDisabled(), 'wait for the native file list before selecting the agent')
+      assert.equal(await row.count(), 0, 'agent selection waits for the native roster')
     } finally {
       files.resolve()
     }
@@ -347,8 +351,33 @@ test('R3 settings on real opencode, stub provider and demo MCP', { timeout: 3300
     await section('되돌리기')
     await remove()
     await page.getByText('에이전트를 삭제했습니다.', { exact: true }).waitFor()
-    assert.equal((await office()).avatars[key], undefined)
+    const deleted = await office()
+    assert.equal(deleted.avatars[key], undefined)
+    assert.ok(deleted.world.items[deskId])
+    assert.equal(deleted.world.items[deskId].deskOwner, undefined)
+    assert.ok(!deleted.parts.some(p => p.memberIds.includes(key)))
+    assert.equal(await row.count(), 0)
     await assert.rejects(readFile(file), { code: 'ENOENT' })
+  })
+  await t.test('deleting the created worker removes its desk assignment and restores the two-agent menu', async () => {
+    const key = 'agent/r3-worker'
+    const before = await office()
+    const desk = Object.keys(before.world.items).find(id => before.world.items[id].deskOwner === key)
+    assert.ok(desk)
+    await page.locator('[data-actor="' + key + '"]').click()
+    await page.getByRole('button', { name: '기본 정보', exact: true }).click()
+    page.once('dialog', dialog => dialog.accept())
+    await page.getByRole('button', { name: '에이전트 삭제' }).click()
+    await page.getByText('에이전트를 삭제했습니다.', { exact: true }).waitFor()
+    const roster = ['agent/office-analyst', 'agent/office-researcher']
+    assert.deepEqual(await page.locator('.r-list [data-actor]').evaluateAll(rows =>
+      rows.map(row => row.dataset.actor).sort()), roster)
+    const after = await office()
+    assert.deepEqual(after.parts.flatMap(p => p.memberIds).sort(), roster)
+    assert.equal(after.avatars[key], undefined)
+    assert.equal(after.world.items[desk].deskOwner, undefined)
+    assert.ok(!Object.values(after.activities).some(a => a.owner === key))
+    await assert.rejects(readFile(join(demo.project, '.opencode/agents/r3-worker.md')), { code: 'ENOENT' })
   })
   await t.test('stale office edit preserves the draft and privacy hides history', async () => {
     await visit(page, 'display')

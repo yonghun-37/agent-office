@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { EventEmitter, on, once } from 'node:events'
 import { createServer } from 'node:http'
 import { openBridge } from '../dist/http.js'
+import { addSpace } from '@agent-office/world/decor'
 
 const port = 9066
 async function setup(t, remote = false, password = 'test-password') {
@@ -34,7 +35,7 @@ async function setup(t, remote = false, password = 'test-password') {
       { type: 'document', path: '/outside/opencode.json', info: { agents: { global: {} } } },
       { type: 'document', path: join(root, 'opencode.json'), info: { model: 'remote/test', agents: { qa: {} } } },
     ],
-    agents: async () => [{ id: 'worker', mode: 'subagent' }],
+    agents: async () => [{ id: 'build' }, { id: 'worker', mode: 'subagent' }],
     models: async () => [{ providerID: 'p', id: 'model' }],
     mcp: async () => [{ name: 'catalog', status: { status: 'connected' } }],
     inventory: async () => ({
@@ -233,7 +234,7 @@ test('external settings show the remote view and reject all writes', async (t) =
   const { request } = await setup(t, true)
   const config = await request('/api/native/config')
   assert.equal((await config.json()).config.model, 'remote/test')
-  assert.deepEqual(await (await request('/api/native/agents')).json(), { files: [], configured: ['qa'] })
+  assert.deepEqual(await (await request('/api/native/agents')).json(), { files: [], configured: ['qa'], ids: ['qa', 'worker'] })
   assert.equal((await (await request('/api/settings/access', { admin: true })).json()).writable, false)
   for (const path of ['/api/native/config', '/api/office']) {
     assert.equal((await request(path, { method: 'PUT', admin: true, value: {} })).status, 403)
@@ -246,9 +247,47 @@ test('agent sources include nested Markdown and agents declared across project c
   writeFileSync(join(root, '.opencode/agent/team/reviewer.md'), 'Review.')
   writeFileSync(join(root, 'opencode.jsonc'), '{"agents":{"qa":{},"title":{"model":"p/m"}}}')
   writeFileSync(join(root, '.opencode/opencode.json'), '{"agents":{"qa":{},"helper":{}}}')
+  writeFileSync(join(root, '.opencode/agent/build.md'), 'Overridden built-in.')
+  writeFileSync(join(root, '.opencode/agent/dormant.md'), '---\ndisabled: true\n---\n')
   const source = await (await request('/api/native/agents')).json()
-  assert.deepEqual(source.files, ['.opencode/agent/team/reviewer.md'])
+  assert.deepEqual(source.ids, ['helper', 'qa', 'team/reviewer', 'worker'])
+  assert.ok(source.files.includes('.opencode/agent/team/reviewer.md'))
   assert.deepEqual(source.configured.sort(), ['helper', 'qa', 'title'])
+})
+
+test('agent file, appearance, and desk change together in the chosen part', async (t) => {
+  const { root, request } = await setup(t)
+  const office = await request('/api/office')
+  const second = addSpace(await office.json(), 'work', '')
+  const part = second.office.parts.find(p => p.areaId === second.id)
+  const saved = await request('/api/office', {
+    method: 'PUT', value: second.office, admin: true, headers: { 'if-match': office.headers.get('etag') },
+  })
+  assert.equal(saved.status, 200)
+  const agent = '/api/native/agents/new-member'
+  const put = value => request(agent, {
+    method: 'PUT', value, admin: true, headers: { 'if-match': '"missing"' },
+  })
+  const file = join(root, '.opencode/agents/new-member.md')
+  const draft = { partId: part.id, avatar: { displayName: '검토원' }, text: 'Review.' }
+  assert.equal((await put({ ...draft, officeEtag: office.headers.get('etag') })).status, 412)
+  assert.equal((await put({ ...draft, avatar: { gowning: 'invalid' } })).status, 422)
+  assert.throws(() => readFileSync(file), { code: 'ENOENT' })
+  const created = await put({ ...draft, officeEtag: saved.headers.get('etag') })
+  assert.equal(created.status, 200)
+  const current = await (await request('/api/office')).json()
+  const key = 'agent/new-member'
+  const deskId = Object.keys(current.world.items).find(id => current.world.items[id].deskOwner === key)
+  assert.equal(current.world.items[deskId].room, part.areaId)
+  assert.deepEqual(current.parts.find(p => p.id === part.id).memberIds, [key])
+  assert.deepEqual(current.avatars[key], draft.avatar)
+  assert.equal(readFileSync(file, 'utf8'), draft.text)
+  const removed = await request(agent, { method: 'DELETE', admin: true, headers: { 'if-match': created.headers.get('etag') } })
+  assert.equal(removed.status, 200)
+  const after = await (await request('/api/office')).json()
+  assert.equal(after.world.items[deskId].deskOwner, undefined)
+  assert.equal(after.avatars[key], undefined)
+  assert.deepEqual(after.parts.find(p => p.id === part.id).memberIds, [])
 })
 
 test('unset administrator password permits public settings with an explicit read-only capability', async (t) => {
@@ -501,7 +540,7 @@ test('a native v1 layout upgrades through GET and persists with its original eta
   const r = await request('/api/office')
   assert.equal(r.status, 200)
   const value = await r.json()
-  assert.equal(value.schemaVersion, 3)
+  assert.equal(value.schemaVersion, 4)
   assert.equal(value.world.rooms.meeting.label, '사용자 회의실')
   assert.equal(value.activities.terminal.main, 'type:queryTool')
   assert.equal(readFileSync(path, 'utf8'), original)
@@ -517,6 +556,6 @@ test('a native v1 layout upgrades through GET and persists with its original eta
   assert.equal((await put()).status, 412)
   const text = readFileSync(path, 'utf8')
   assert.match(text, /현장 사용자 설정/)
-  assert.match(text, /"schemaVersion": 3/)
+  assert.match(text, /"schemaVersion": 4/)
   assert.match(text, /"main": "type:queryTool"/)
 })

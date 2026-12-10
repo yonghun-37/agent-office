@@ -31,7 +31,7 @@ test('catalog placement snaps and rebuilds navigation, tour candidates and produ
 })
 
 test('group transforms and duplication preserve work spots while protecting owned facilities', () => {
-  const office = createDefaultOffice()
+  const office = createDefaultOffice(['agent/engineer'])
   const a = placeItems(office, office.world.items['instrument-histogram'], 45, -4, false)
   const b = placeItems(a.office, office.world.items['instrument-histogram'], 45, 3, false)
   const ids = [...a.ids, ...b.ids]
@@ -108,7 +108,7 @@ test('v1 migration preserves authored settings and resolves duplicate eligible i
   old.activities.terminal.main = 'instrument-terminal'
   old.display.titles.teamName = '맞춤 사무실'
   const office = migrateOffice(old)
-  assert.equal(office.schemaVersion, 3)
+  assert.equal(office.schemaVersion, 4)
   assert.equal(office.display.titles.teamName, '맞춤 사무실')
   assert.equal(old.schemaVersion, 1)
   const i = office.world.items['instrument-terminal']

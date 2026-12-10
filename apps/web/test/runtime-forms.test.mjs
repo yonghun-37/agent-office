@@ -88,7 +88,7 @@ test('agent form preserves unknown fields, omits inherited model and edits neste
 test('agent office assignment moves a desk and keeps custom avatar parts', () => {
   const office = {
     world: { items: { d1: { deskOwner: 'agent/qa' }, d2: {} } },
-    avatars: { 'agent/qa': { parts: { hair: 'bold' } } },
+    avatars: { 'agent/qa': { parts: { hair: 'bold' }, legacySuit: 'legacy', recolor: { accent: '#aabbcc' } } },
   }
   const next = officeAssignment(office, 'agent/qa', {
     displayName: '분석',
@@ -99,6 +99,8 @@ test('agent office assignment moves a desk and keeps custom avatar parts', () =>
   assert.equal(next.world.items.d1.deskOwner, undefined)
   assert.equal(next.world.items.d2.deskOwner, 'agent/qa')
   assert.equal(next.avatars['agent/qa'].parts.hair, 'bold')
+  assert.equal(next.avatars['agent/qa'].legacySuit, 'legacy')
+  assert.deepEqual(next.avatars['agent/qa'].recolor, { accent: '#aabbcc' })
   assert.equal(office.world.items.d1.deskOwner, 'agent/qa')
 })
 

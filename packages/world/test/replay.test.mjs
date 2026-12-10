@@ -6,10 +6,10 @@ import { createDefaultOffice, createInterpreter, deriveOht, officeFromLegacy } f
 
 const read = (path) => readFileSync(new URL(path, import.meta.url), 'utf8');
 const frames = (path) => read(path).trim().split('\n').map(JSON.parse);
-// These expectations were captured with the v1-final simulator, office state,
-// chat grouper and rail planner before retiring those implementations.
+// Geometry and indicator expectations come from the v1-final capture. Work and
+// reports are grouped by the native calling agent in the recorded events.
 const reference = JSON.parse(read('./fixtures/v1-reference.json'));
-const office = createDefaultOffice();
+const office = createDefaultOffice(['agent/office-analyst', 'agent/office-researcher']);
 
 function replay(name) {
   const normalizer = new StepNormalizer(['plant_docs', 'plant_catalog', 'plant_clickhouse']);
@@ -30,7 +30,7 @@ test('recorded native timeline preserves mapped MCP actors, places and work summ
     assert.equal(assignment.status, 'succeeded');
   }
   assert.equal(
-    scene.chat.find((c) => c.kind === 'work' && c.speaker === 'cast/research').text,
+    scene.chat.find((c) => c.kind === 'work' && c.speaker === 'agent/office-analyst').text,
     reference.docSummary,
   );
   assert.ok(scene.chat.some((c) => c.kind === 'delegation'));
@@ -57,7 +57,7 @@ test('a hook-only capture has no observable parent session', () => {
 });
 
 test('bond lift investigation preserves ten assignments, forty machine lamps and grouped reports', () => {
-  const world = createInterpreter(officeFromLegacy({}), 11);
+  const world = createInterpreter(officeFromLegacy({team: {agents: {'analyst-1': {}}}}), 11);
   const assignments = [];
   for (const step of frames('./fixtures/bond-lift.jsonl')) {
     const scene = world.apply(step);
@@ -85,3 +85,27 @@ test('all neighbouring production docks retain the recorded stocker/PKG/HBM/test
     .sort();
   assert.deepEqual(links, reference.rails);
 });
+
+test('a native Code Mode wrapper yields its seat to the nested MCP call by the same agent', () => {
+  const normalizer = new StepNormalizer(['plant_clickhouse'])
+  normalizer.seedSession('s', 'office-analyst')
+  const interpreter = createInterpreter(office)
+  let seq = 0
+  const event = (type, extra) => interpreter.applyMany(normalizer.normalize({
+    id: 'evt-' + ++seq, created: seq, type,
+    data: { sessionID: 's', assistantMessageID: 'm', id: 'call', ...extra },
+  }))
+  const start = event('session.tool.input.started', { name: 'execute' })
+  assert.ok(start.assignments[0].spot)
+  const tool = 'plant_clickhouse.clickhouse_query'
+  const progress = event('session.tool.progress', { metadata: { toolCalls: [{ tool, status: 'running' }] } })
+  const [parent, child] = progress.assignments
+  assert.equal(child.actor, parent.actor)
+  assert.equal(child.status, 'running')
+  assert.equal(child.spot, 'instrument-terminal/operator')
+  assert.equal(parent.spot, null)
+  assert.equal(parent.place, null)
+  const final = event('session.tool.success', { metadata: { toolCalls: [{ tool, status: 'completed' }] } })
+  assert.equal(final.assignments[1].spot, child.spot)
+  assert.ok(final.assignments.every(a => a.status === 'succeeded'))
+})
