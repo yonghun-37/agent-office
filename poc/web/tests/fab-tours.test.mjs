@@ -375,3 +375,14 @@ test('a waiting operator checks the time and reduced motion settles into a rest 
   assert.equal(actor.clip, 'idle');
   assert.equal(actor.prop, null);
 });
+
+test('an HBM activity pool visits a tagged tool under its placement ID', () => {
+  const config = structuredClone(manifest);
+  const machine = config.cleanroom.equipment[0];
+  config.cleanroom.equipment = [machine];
+  machine.id = 'etcher-bay-a';
+  machine.prop.type = 'hbm-tsv-etcher';
+  config.stations.find(s => s.id === 'terminal').fab_pool = ['tag:hbm'];
+  const env = lab(['terminal'], config);
+  assert.deepEqual(complete(env, env.tasks[0]).map(stop => stop.id), [machine.id, 'terminal']);
+});

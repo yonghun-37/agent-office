@@ -162,12 +162,8 @@
           "required": ["label", "position", "generic_position", "prop", "slots"],
           "additionalProperties": false
         },
-        "query_tool": {
-          "type": "object",
-          "properties": {"label": {"type": "string", "minLength": 1}, "position": {"$ref": "#/definitions/position"}},
-          "required": ["label", "position"],
-          "additionalProperties": false
-        },
+        "query_tool": {"$ref": "#/definitions/labelledPosition"},
+        "bay_signs": {"type": "array", "items": {"$ref": "#/definitions/labelledPosition"}},
         "bounds": {"$ref": "#/definitions/bounds"},
         "equipment": {
           "type": "array",
@@ -190,7 +186,10 @@
                   "type": {"enum": [
                     "pkg-back-grinder", "pkg-wafer-mounter", "pkg-dicing-saw", "pkg-die-bonder",
                     "pkg-wire-bonder", "pkg-reflow-oven", "pkg-mold-press", "pkg-laser-marker",
-                    "pkg-trim-form", "pkg-ball-attach", "pkg-xray-aoi", "pkg-final-test-handler"
+                    "pkg-trim-form", "pkg-ball-attach", "pkg-xray-aoi", "pkg-final-test-handler",
+                    "hbm-tsv-etcher", "hbm-tsv-ecp", "hbm-cmp", "hbm-temporary-bonder",
+                    "hbm-backside-reveal", "hbm-micro-bump", "hbm-tc-bonder", "hbm-hybrid-bonder",
+                    "hbm-mr-muf", "hbm-kgd-prober", "hbm-xray-sat"
                   ]},
                   "params": {
                     "$ref": "#/definitions/propParams",
@@ -445,6 +444,12 @@
   "required": ["office", "airlock", "cleanroom", "characters", "team", "stations", "default_station", "step_routing"],
   "additionalProperties": false,
   "definitions": {
+    "labelledPosition": {
+      "type": "object",
+      "properties": {"label": {"type": "string", "minLength": 1}, "position": {"$ref": "#/definitions/position"}},
+      "required": ["label", "position"],
+      "additionalProperties": false
+    },
     "furnitureType": {
       "enum": [
         "sofa", "tea", "coffeeTable", "meetingTable", "screen", "plant", "reception", "wallMonitor", "desk", "glb",

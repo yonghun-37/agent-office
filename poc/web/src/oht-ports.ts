@@ -1,4 +1,4 @@
-import { fabPropCatalog, propScale } from './props/catalog.ts';
+import { equipmentLoadPort, fabPropCatalog, isHbmEquipment, propScale } from './props/catalog.ts';
 import type { OhtPort } from './oht-network.ts';
 import type { Bounds } from './office-layout';
 import type { Manifest, Position } from './types';
@@ -33,7 +33,7 @@ export function processPorts(spec: Manifest['cleanroom']): ProcessPort[] {
       carrier: 'magazine', yaw: 0});
   }
   for (const item of spec.equipment ?? []) {
-    const {oht} = fabPropCatalog[item.prop.type];
+    const oht = equipmentLoadPort(item.prop.type);
     if (!oht || item.oht_port === false) continue;
     const [sx,sy,sz] = propScale(item.prop.params?.scale);
     const [x,y,z] = item.position;
@@ -47,7 +47,7 @@ export function processPorts(spec: Manifest['cleanroom']): ProcessPort[] {
     const extentZ = Math.abs(sin)*oht.halfWidth*sx + Math.abs(cos)*oht.halfDepth*sz;
     const approach = portApproach(position, nx, nz, [x-extentX, z-extentZ, x+extentX, z+extentZ]);
     const type = item.prop.type;
-    const wafer = type === 'pkg-back-grinder' || type === 'pkg-wafer-mounter' || type === 'pkg-dicing-saw';
+    const wafer = isHbmEquipment(type) || type === 'pkg-back-grinder' || type === 'pkg-wafer-mounter' || type === 'pkg-dicing-saw';
     ports.push({id: item.id, position, approach, carrier: wafer ? 'wafer-frame-cassette' : 'magazine',
       yaw: (item.yaw ?? 0) - (front ? 0 : Math.PI / 2)});
   }

@@ -6,6 +6,7 @@ import { hash, isFinished, requiresCleanroom } from './team.ts';
 import type { Assignment } from './team';
 import type { Manifest, Position, Station } from './types';
 import { tableFor } from './data-tables.ts';
+import { hbmEquipment, isHbmEquipment } from './props/catalog.ts';
 import { instrumentPose } from './character-motion.ts';
 
 interface Stop {
@@ -115,7 +116,8 @@ export class FabTours {
     const main = [...this.instruments.values()].find(stop => stop.spot === station.spot) ?? station;
     const seed = task.event.run_id + '/' + task.id;
     const pool = [...this.instruments.values()].filter(stop => stop.id !== main.id && stop.visitable !== false &&
-      (!station.fab_pool || station.fab_pool.includes(stop.id)));
+      (!station.fab_pool || station.fab_pool.includes(stop.id) ||
+        isHbmEquipment(stop.prop.type) && station.fab_pool.includes(hbmEquipment[stop.prop.type].tag)));
     let candidates: Stop[], length: number;
     if (station.fab_route || typeof main.spot !== 'string') {
       candidates = (station.fab_route ?? [main.id]).flatMap(id =>

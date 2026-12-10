@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import { Raycaster, Vector3 } from 'three';
+import { equipmentAsset } from '../src/props/catalog.ts';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { processPorts } from '../src/oht-ports.ts';
@@ -14,7 +15,9 @@ test('process docks serve the stocker and material handling cells in manifest or
   const ports = processPorts(fab);
   assert.deepEqual(ports.map(port => port.id), ['instrument-stocker', 'pkg-back-grinder', 'pkg-wafer-mounter',
     'pkg-dicing-saw', 'pkg-die-bonder', 'pkg-wire-bonder', 'pkg-mold-press', 'pkg-laser-marker', 'pkg-trim-form',
-    'pkg-ball-attach', 'pkg-reflow-oven', 'pkg-final-test-handler']);
+    'pkg-ball-attach', 'pkg-reflow-oven', 'pkg-final-test-handler', 'hbm-tsv-etcher', 'hbm-tsv-ecp', 'hbm-cmp',
+    'hbm-temporary-bonder', 'hbm-backside-reveal', 'hbm-micro-bump', 'hbm-tc-bonder', 'hbm-hybrid-bonder',
+    'hbm-mr-muf', 'hbm-kgd-prober']);
   for (const {id, position, approach: [x,,z]} of ports) {
     const [west, north, east, south] = manifest.office.navigation.obstacles.find(item => item.id === id).bounds;
     assert.ok(Math.hypot(Math.max(west-x, x-east, 0), Math.max(north-z, z-south, 0)) > .8, id);
@@ -31,7 +34,7 @@ test('the load surface on each shipped GLB is directly beneath its process port'
   for (const machine of fab.equipment) {
     const port = ports.find(item => item.id === machine.id);
     if (!port) continue;
-    const file = await readFile(new URL('assets/pkg/' + machine.prop.type.slice(4) + '.glb', publicRoot));
+    const file = await readFile(new URL('.' + equipmentAsset(machine.prop.type), publicRoot));
     const { scene } = await loader.parseAsync(file.buffer.slice(file.byteOffset, file.byteOffset + file.byteLength), '');
     scene.position.set(...machine.position);
     scene.updateMatrixWorld(true);
@@ -84,6 +87,6 @@ test('the destination equipment type selects the load even when placements have 
   const waferStages = ['pkg-back-grinder', 'pkg-wafer-mounter', 'pkg-dicing-saw'];
   for (const port of ports) {
     const type = spec.equipment.find(tool => tool.id === port.id)?.prop.type;
-    assert.equal(port.carrier, waferStages.includes(type) ? 'wafer-frame-cassette' : 'magazine', type ?? 'stocker');
+    assert.equal(port.carrier, (waferStages.includes(type) || type?.startsWith('hbm-')) ? 'wafer-frame-cassette' : 'magazine', type ?? 'stocker');
   }
 });

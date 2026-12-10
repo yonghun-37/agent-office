@@ -1,5 +1,5 @@
 import type { Bounds, OfficeLayout, OfficeNavigation } from './office-layout';
-import type { PkgEquipmentType, PropParams, PropSpec } from './props/catalog';
+import type { ProcessEquipmentType, PropParams, PropSpec } from './props/catalog';
 export type StepType = 'turn' | 'thinking' | 'retrieval' | 'tool' | 'answer' | 'verify' |
   'user_input' | 'handoff' | 'report' | 'speech';
 export type Status = 'started' | 'running' | 'waiting' | 'succeeded' | 'failed' | 'cancelled';
@@ -161,7 +161,7 @@ export interface FabInstrument {
 export interface PkgEquipmentSpec extends FabInstrument {
   linked_instrument: string;
   process_from?: string;
-  prop: { type: PkgEquipmentType; params?: Omit<PropParams, 'asset'> };
+  prop: { type: ProcessEquipmentType; params?: Omit<PropParams, 'asset'> };
 }
 
 export interface Manifest extends Routing {
@@ -175,6 +175,7 @@ export interface Manifest extends Routing {
   airlock: AssetSpec & { label: string; position: Position };
   cleanroom: {
     bounds?: Bounds;
+    bay_signs?: { label: string; position: Position }[];
     instruments?: FabInstrument[];
     equipment?: PkgEquipmentSpec[];
     label: string;

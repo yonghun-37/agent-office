@@ -71,7 +71,10 @@ export function buildFabFloor(scene: THREE.Scene, manifest: Manifest) {
   });
   batch.castShadow = batch.receiveShadow = true;
   scene.add(batch);
-  const section = at(scene, [midX, .09, south - .27]);
-  section.rotation.x = -.60;
-  sign(section, 5.4, .87, 0, .30, 0, '#537779', '#f2faf7', manifest.cleanroom.label);
+  const frontSign = { label: manifest.cleanroom.label, position: [midX, .09, south - .27] as Position };
+  for (const { label, position } of [frontSign, ...(manifest.cleanroom.bay_signs ?? [])]) {
+    const section = at(scene, position);
+    section.rotation.x = -.60;
+    sign(section, 5.4, .87, 0, .30, 0, '#537779', '#f2faf7', label);
+  }
 }
