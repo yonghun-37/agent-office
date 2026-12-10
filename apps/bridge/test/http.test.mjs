@@ -116,6 +116,11 @@ test('conversation links serve the application shell only at the supported paths
     assert.equal((await request(path)).status, 404)
 })
 
+
+test('the stats endpoint returns only report rows', async (t) => {
+  const { request } = await setup(t)
+  assert.deepEqual(await (await request('/api/stats')).json(), { rows: [] })
+})
 test('ownership, public projection, conditional privacy toggle and native commands', async (t) => {
   const { request, calls } = await setup(t)
   const list = await (await request('/api/conversations')).json()

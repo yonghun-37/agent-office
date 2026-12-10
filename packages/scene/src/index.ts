@@ -1,5 +1,4 @@
 import * as T from 'three'
-import { equipmentWarnings } from './equipment-warnings.js'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import type { Bounds, Office, SceneSnapshot } from '@agent-office/world/scene'
 import { buildSite } from './site.js'
@@ -51,7 +50,6 @@ export function createScene(
   })
   const bubbles = new WorkBubbles(host, onBubble)
   scene.add(people.group)
-  const warnings = equipmentWarnings(host, site.entities)
   let replayTime: number | undefined
   const sky = new T.HemisphereLight('#ffffff', '#a4afa8', 1.9),
     sun = new T.DirectionalLight('#fff4db', 1.8)
@@ -397,7 +395,6 @@ export function createScene(
       )
     }
     bubbles.update(people, camera, replayTime)
-    warnings.update(camera)
     renderer.render(scene, camera)
   })
   return {
@@ -406,7 +403,6 @@ export function createScene(
       bubbles.sync(entries)
       syncSpeakers()
     },
-    setWarnings: warnings.set,
     setState(s: SceneSnapshot, at?: number) {
       replayTime = at
       state = s
@@ -452,7 +448,6 @@ export function createScene(
     },
     zoom,
     dispose() {
-      warnings.clear()
       observer.disconnect()
       listeners.abort()
       controls.dispose()

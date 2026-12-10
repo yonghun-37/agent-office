@@ -173,8 +173,8 @@ test('backfill filters foreign projects and directories, deduplicates durable na
   assert.equal(store.report('2026-12-10').questions[0].text, '복원 질문')
 })
 
-test('MCP failure messages and warning markers track the same tool across agents; threshold equality clears markers', async (t) => {
-  const { store, step, now } = setup(t)
+test('tool statistics group MCP failure messages across agents', async (t) => {
+  const { store, now } = setup(t)
   const { StepNormalizer } = await import('@agent-office/opencode-adapter')
   const n = new StepNormalizer(['catalog'])
   for (const [i, failed] of [false, true].entries()) {
@@ -201,8 +201,6 @@ test('MCP failure messages and warning markers track the same tool across agents
   assert.equal(row.calls, 2)
   assert.equal(row.lastFailure.message, '측정 실패')
   assert.equal(row.failureRate, 0.5)
-  assert.ok(store.markers(0.4).some((m) => m.tool === 'query' && m.equipment))
-  assert.equal(store.markers(0.5).length, 0)
   const steps = store.steps()
   assert.deepEqual(store.replay(steps, 2), store.replay(steps, 2))
   assert.notDeepEqual(store.replay(steps, 0), store.replay(steps, 2))
@@ -355,19 +353,4 @@ test('a failed nested MCP call can show its parent error without leaking the mes
   )
   office.display.shareText = false
   assert.equal(store.stats().find((row) => row.tool === 'query').lastFailure.message, undefined)
-})
-
-test('equipment markers use only that machine’s calls for the failing tool', async () => {
-  const { warningMarkers } = await import('../dist/reports/stats.js')
-  const call = { server: 'fab', tool: 'query', at: 20, session: 's', agent: 'a', latency: null }
-  const calls = [
-    { ...call, equipment: 'pkg-tool', failed: true },
-    { ...call, equipment: 'pkg-tool', failed: false, agent: 'b' },
-    { ...call, equipment: 'hbm-tool', failed: false },
-    { ...call, equipment: null, failed: true },
-  ]
-  assert.deepEqual(warningMarkers(calls, 21, 0.2), [
-    { equipment: 'pkg-tool', server: 'fab', tool: 'query', failureRate: 0.5 },
-  ])
-  assert.deepEqual(warningMarkers(calls, 21, 0.5), [])
 })

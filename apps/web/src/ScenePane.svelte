@@ -11,7 +11,6 @@
     pick,
     bubbles = [],
     bubbleClick,
-    warnings = [],
     at,
   }: {
     office: Office
@@ -21,7 +20,6 @@
     pick: (id: string) => void
     bubbles?: Bubble[]
     bubbleClick?: (b: Bubble) => void
-    warnings?: Parameters<SiteView['setWarnings']>[0]
     at?: number
   } = $props()
   let partId = $state('')
@@ -64,7 +62,6 @@
   })
   $effect(() => view?.setState(scene, at))
   $effect(() => view?.setBubbles(bubbles))
-  $effect(() => view?.setWarnings(warnings))
   $effect(() => view?.select(selected))
   $effect(() => view?.setDark(dark))
   $effect(() => view?.setLighting(lightOverride || undefined))

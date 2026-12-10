@@ -14,7 +14,6 @@ export async function historyRoute(
   history: HistoryStore,
   requireAdmin: () => void,
   projectId = 'default',
-  failureThreshold = 0.2,
 ) {
   const path = url.pathname,
     query = url.searchParams
@@ -69,8 +68,6 @@ export async function historyRoute(
     if (start >= end) throw new HttpError(400, '조회 기간을 확인하세요.')
     json(res, 200, {
       rows: history.stats(start, end, group as Group, query.get('equipment') ?? undefined),
-      failureThreshold,
-      markers: history.markers(failureThreshold),
     })
   }
   return true

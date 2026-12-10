@@ -11,7 +11,6 @@
     conversationId,
     replayPath,
     type Project,
-    type Marker,
   } from './operations/routes'
   import { openViewerNotifications } from './viewer-notifications'
   import './operations/operations.css'
@@ -70,8 +69,7 @@
     tab = $state<'record' | 'scene'>('record'),
     dark = $state(false)
   let projects = $state.raw<Project[]>([]),
-    archived = $state.raw<Session[]>([]),
-    markers = $state.raw<Marker[]>([])
+    archived = $state.raw<Session[]>([])
   let path = $state(currentPath()),
     settings = $derived(path.startsWith('/settings')),
     report = $derived(path.startsWith('/reports')),
@@ -92,40 +90,19 @@
       (a, b) => b.time.updated - a.time.updated,
     ),
   )
-  let warnings = $derived.by(() => {
-    const worst = new Map<string, Marker>()
-    for (const m of markers) {
-      if (m.failureRate > (worst.get(m.equipment)?.failureRate ?? -1)) worst.set(m.equipment, m)
-    }
-    return [...worst.values()].map((m) => ({
-      equipment: m.equipment,
-      label:
-        (office?.world.items[m.equipment]?.label ?? m.equipment) +
-        ' · ' +
-        m.tool +
-        ' · 도구 실패율 ' +
-        Math.round(m.failureRate * 100) +
-        '% · 통계 보기',
-      href: projectLink('/stats?equipment=' + encodeURIComponent(m.equipment)),
-    }))
-  })
   async function loadProjects() {
     projects = (await api<{ projects: Project[] }>('projects')).projects
   }
   let metricsRevision = 0
   async function loadOperations() {
     const rev = ++metricsRevision
-    const [h, s] = await Promise.all([
-      api<{ sessions: { id: string; title: string; started: number; ended: number }[] }>('history'),
-      api<{ markers: Marker[] }>('stats'),
-    ])
+    const h = await api<{ sessions: { id: string; title: string; started: number; ended: number }[] }>('history')
     if (rev !== metricsRevision || stopped) return
     archived = h.sessions.map((s) => ({
       id: s.id,
       title: s.title,
       time: { created: s.started, updated: s.ended },
     }))
-    markers = s.markers
   }
   let Settings = $state.raw<typeof import('./Settings.svelte').default>()
   let pane = $state<ScenePane>(),
@@ -870,7 +847,6 @@
         <div class="workspace" data-tab={tab}>
           {#if office}<ScenePane
               bind:this={pane}
-              {warnings}
               {office}
               {scene}
               {selected}
