@@ -1,8 +1,10 @@
+export * from './motion-cards.js';
 export * from './types.js';
 export { officeSchema, assertOffice } from './validate.js';
 export { createDefaultOffice, officeFromLegacy } from './legacy.js';
 export {
   createInterpreter,
+  motionCardAvailable,
   tourPool,
   type SceneSnapshot,
   type Assignment,

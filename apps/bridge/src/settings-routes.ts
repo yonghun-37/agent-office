@@ -4,6 +4,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import { OpenCodeClient, OpenCodeError, type InventoryTool } from '@agent-office/opencode-adapter'
 import { parseConfig, ProjectFiles, locationPaths, isWithin } from '@agent-office/opencode-adapter/files'
 import { agentSettings, select, settingsConfig } from './config-view.js'
+import { nativeConfig } from './native-catalog.js'
 import { configSource } from './project-routes.js'
 import { body, HttpError, isObject, json } from './transport.js'
 
@@ -15,16 +16,21 @@ function modelSelection(value: unknown) {
     ? { providerID: m.providerID, model: m.id, ...(typeof m.variant === 'string' && { variant: m.variant }) }
     : value
 }
-export async function runtime(client: OpenCodeClient, observed: InventoryTool[]) {
-  // An optional registry can be absent; a transport failure should reach the form.
-  const inventory = async () => {
-    try {
-      return await client.inventory()
-    } catch (e) {
-      if (e instanceof OpenCodeError && [400, 404, 405, 415, 501, 503].includes(e.status)) return null
-      throw e
-    }
+export async function toolRegistry(client: OpenCodeClient) {
+  try {
+    return await client.inventory()
+  } catch (e) {
+    if (e instanceof OpenCodeError && [400, 404, 405, 415, 501, 503].includes(e.status)) return null
+    throw e
   }
+}
+
+export async function runtime(
+  client: OpenCodeClient,
+  observed: InventoryTool[],
+  directory: string,
+  localRoot?: string,
+) {
   const optional = async <T>(read: Promise<T[]>) => {
     try {
       return await read
@@ -33,14 +39,27 @@ export async function runtime(client: OpenCodeClient, observed: InventoryTool[])
       throw e
     }
   }
-  const [mcp, models, agents, registry] = await Promise.all([
+  const [mcp, models, agents, registry, config] = await Promise.all([
     optional(client.mcp()),
     optional(client.models()),
     optional(client.agents()),
-    inventory(),
+    toolRegistry(client),
+    nativeConfig(client, directory, localRoot).then(sources => sources.config).catch((error) => {
+      // A restricted config endpoint can coexist with an accessible tool registry.
+      if (error instanceof OpenCodeError && [401, 403].includes(error.status)) return {} as Fields
+      throw error
+    }),
   ])
+  const servers = new Map(Object.entries(record(record(config.mcp).servers)).map(([id, server]) =>
+    [id, record(server).disabled === true ? 'disabled' : 'unknown'],
+  ))
+  for (const server of mcp) servers.set(server.name, server.status.status)
+  const tools = registry?.tools ?? observed
+  for (const { server } of tools) {
+    if (server && !servers.has(server)) servers.set(server, 'unknown')
+  }
   return {
-    mcp: mcp.map((s) => ({ name: s.name, status: s.status.status })),
+    mcp: [...servers].map(([name, status]) => ({ name, status })),
     models: models.map(({ id, name, providerID }) => ({ id, name, providerID })),
     agents: agents.map((a) => ({
       ...agentSettings(a),
@@ -48,7 +67,7 @@ export async function runtime(client: OpenCodeClient, observed: InventoryTool[])
       model: modelSelection(a.model),
     })),
     registry: !!registry,
-    tools: (registry?.tools ?? observed).map(({ server, tool, description, annotations }) => ({
+    tools: tools.map(({ server, tool, description, annotations }) => ({
       server,
       tool,
       description,
@@ -170,7 +189,7 @@ export async function testMcp(
     await delay(150)
   }
   await client.connectMcp(id)
-  const state = await runtime(client, observed)
+  const state = await runtime(client, observed, files.root, files.root)
   if (state.mcp.find((s) => s.name === id)?.status !== 'connected')
     throw new HttpError(422, 'MCP 서버에 연결할 수 없습니다. 명령 또는 URL을 확인하세요.')
   // MCP connect settles before opencode's tool registry finishes its next rebuild.

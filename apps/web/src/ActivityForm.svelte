@@ -1,203 +1,274 @@
 <script lang="ts">
   import { onMount } from 'svelte'
-  import { compileRule, toolKey, previewTool, type Tool, type Office } from '@agent-office/world/scene'
+  import {
+    motionCardAvailable, motionPreviewActor, motionCards, motionMapping, serverMotionMapping, setMotionCard,
+    suggestMotionCard, type MotionCardId, type Office, type Tool,
+  } from '@agent-office/world/scene'
   import { api } from './api'
-  import { memberName, nativeMembers } from './part-roster'
-  import { ruleError, placeChoices, selectorError } from './office-settings'
-  let { draft, writable }: { draft: Office; writable: boolean } = $props()
-  let tools = $state.raw<Tool[]>([]),
-    registry = $state(false),
-    members = $state<string[]>([]),
-    loadError = $state(''),
-    query = $state(''),
-    description = $state(''),
-    agent = $state('')
-  let activity = $state('terminal')
-  const choices = $derived(placeChoices(draft))
-  let unmapped = $derived(
-    tools.filter(
-      (t) => !draft.rules.some((r) => compileRule(r.match)(toolKey(t.server, t.tool), t.description)),
-    ),
-  )
-  let example = $derived(tools.find((t) => toolKey(t.server, t.tool) === query))
-  let full = $derived(query.split(':'))
-  let tool = $derived(
-    example ?? { server: full.length > 1 ? full[0] : null, tool: full.at(-1)!, description },
-  )
-  let sample = $derived(
-    query.trim() ? previewTool(draft, tool, agent.replace(/^agent\//, '') || undefined) : null,
-  )
-  onMount(() => {
-    nativeMembers().then(ids => (members = ids)).catch(e => (loadError = e.message))
-    api<{ tools: Tool[]; registry: boolean }>('settings/runtime')
-      .then((data) => {
-        tools = data.tools
-        registry = data.registry
-        const first = tools.find((t) => t.server) ?? tools[0]
-        if (first && !query) query = toolKey(first.server, first.tool)
-      })
-      .catch((e) => (loadError = e.message))
-    if (!draft.activities[activity]) activity = Object.keys(draft.activities)[0]
+  import { projectLink } from './operations/routes'
+  import ActivityAdvanced from './ActivityAdvanced.svelte'
+  import MotionIllustration from './MotionIllustration.svelte'
+
+  let { draft, writable, onpreview }: {
+    draft: Office
+    writable: boolean
+    onpreview: (card: MotionCardId) => void
+  } = $props()
+
+  type Inventory = { tools: Tool[]; mcp: { name: string; status: string }[]; registry: boolean }
+  type Mapping = ReturnType<typeof motionMapping>
+  type ToolRow = { tool: Tool; key: string; mapping: Mapping; suggestion: MotionCardId | null }
+  let inventory = $state.raw<Inventory | null>(null)
+  let loadError = $state(''), loading = $state(false)
+  let openServer = $state<string | null | undefined>(undefined)
+  let inboxOpen = $state(false)
+  let advancedOpen = $state(false)
+  let notice = $state('')
+  const labels = new Map(motionCards.map(card => [card.id, card.label]))
+
+  const tools = $derived.by(() => {
+    return (inventory?.tools ?? [])
+      .map(tool => ({ tool, key: tool.server ? tool.server + ':' + tool.tool : tool.tool }))
+      .sort((a, b) => a.key.localeCompare(b.key))
   })
-  function move(i: number, delta: number) {
-    const rules = draft.rules.slice(),
-      [r] = rules.splice(i, 1)
-    rules.splice(i + delta, 0, r)
-    draft.rules = rules
+  const rows = $derived(tools.map(({ tool, key }) => {
+    const mapping = motionMapping(draft, tool)
+    const suggestion = tool.server !== null && mapping.source === 'unassigned' ? suggestMotionCard(tool) : null
+    return { tool, key, mapping, suggestion }
+  }))
+  const groups = $derived.by(() => {
+    const toolsByServer = new Map<string | null, ToolRow[]>()
+    for (const entry of inventory?.mcp ?? []) toolsByServer.set(entry.name, [])
+    for (const row of rows) {
+      const name = row.tool.server
+      if (!toolsByServer.has(name)) toolsByServer.set(name, [])
+      toolsByServer.get(name)!.push(row)
+    }
+    return [...toolsByServer].sort(([a], [b]) => a === null ? 1 : b === null ? -1 : a.localeCompare(b))
+  })
+  const inbox = $derived(rows.filter(row => row.tool.server !== null && row.mapping.source === 'unassigned'))
+  const suggestions = $derived(inbox.filter(row => row.suggestion))
+  const available = $derived(new Map(motionCards.map(card => [card.id, motionCardAvailable(draft, card.id, motionPreviewActor(draft, card.id))])))
+
+  async function load() {
+    if (loading) return
+    loading = true
+    loadError = ''
+    try {
+      inventory = await api<Inventory>('settings/runtime')
+    } catch (error) {
+      loadError = (error as Error).message
+    } finally {
+      loading = false
+    }
+  }
+  onMount(() => { void load() })
+
+  function label(mapping: Mapping) {
+    if (mapping.source === 'legacy' && mapping.rule)
+      return mapping.rule.label ?? draft.activities[mapping.rule.activity]?.label ?? mapping.rule.activity
+    return mapping.card ? labels.get(mapping.card) : undefined
+  }
+  function assign(target: { server: string | null; tool?: string }, value: string) {
+    setMotionCard(draft, target, (value || null) as MotionCardId | null)
+    notice = ''
+  }
+  function toggleServer(server: string | null) {
+    openServer = openServer === server ? undefined : server
+    inboxOpen = false
+    if (openServer !== undefined && !rows.some(row => row.tool.server === server)) void load()
+  }
+  function toggleInbox() {
+    inboxOpen = !inboxOpen
+    openServer = undefined
+  }
+  function applySuggestions() {
+    const pending = suggestions
+    for (const row of pending) if (row.suggestion) setMotionCard(draft, row.tool, row.suggestion)
+    notice = pending.length + '개 도구에 추천 모션을 지정했습니다. 변경 저장을 누르면 적용됩니다.'
   }
 </script>
 
-<section class="form-card">
-  <h2>이 도구가 실행되면</h2>
-  <div class="field-grid">
-    <label>도구<input list="known-tools" bind:value={query} placeholder="서버:도구" /></label>
-    <label
-      >호출 에이전트<select bind:value={agent}
-        ><option value="">기본 담당자</option
-        >{#each members as id}<option value={id}
-            >{memberName(draft, id)}</option
-          >{/each}</select
-      ></label
-    >
-    {#if !example}<label>도구 설명<input bind:value={description} /></label>{/if}
-  </div>
-  <datalist id="known-tools"
-    >{#each tools as t}<option value={toolKey(t.server, t.tool)}></option>{/each}</datalist
-  >
-  {#if sample}<output class="route-preview"
-      ><b>{sample.actor ? memberName(draft, sample.actor) : '담당자 없음'}</b> → {draft.activities[sample.activity]
-        .label} → <b>{draft.world.items[sample.place ?? '']?.label ?? '배정 가능한 장소 없음'}</b></output
-    >{/if}
-</section>
-<section class="form-card">
-  <div class="card-title">
-    <h2>도구와 활동</h2>
-    <button
-      type="button"
-      disabled={!writable}
-      onclick={() => draft.rules.push({ match: '', activity: 'other' })}>규칙 추가</button
-    >
-  </div>
-  <p>위에서 처음 일치하는 규칙을 적용합니다. 도구 이름, server:*, keyword:검색어를 사용할 수 있습니다.</p>
-  {#each draft.rules as r, i}
-    <div class="mapping-row">
-      <label
-        >규칙 {i + 1}<input
-          required
-          bind:value={r.match}
-          disabled={!writable}
-          aria-invalid={!!ruleError(r.match)}
-        /></label
-      >
-      <label
-        >활동<select bind:value={r.activity} disabled={!writable}
-          >{#each Object.entries(draft.activities) as [id, a]}<option value={id}>{a.label}</option
-            >{/each}</select
-        ></label
-      >
-      <div class="inline-actions">
-        <button
-          type="button"
-          aria-label={`규칙 ${i + 1} 위로`}
-          disabled={!writable || i === 0}
-          onclick={() => move(i, -1)}>↑</button
-        ><button
-          type="button"
-          aria-label={`규칙 ${i + 1} 아래로`}
-          disabled={!writable || i === draft.rules.length - 1}
-          onclick={() => move(i, 1)}>↓</button
-        ><button type="button" disabled={!writable} onclick={() => draft.rules.splice(i, 1)}>삭제</button>
-      </div>
-      {#if ruleError(r.match)}<small class="field-error">{ruleError(r.match)}</small>{/if}
-    </div>
+{#snippet options(inherited?: MotionCardId | null)}
+  {#each motionCards as card}
+    {#if card.id !== inherited}<option value={card.id}>{card.label}</option>{/if}
   {/each}
-</section>
-<section class="form-card">
-  <h2>활동별 장소</h2>
-  <label
-    >편집할 활동<select aria-label="편집할 활동" bind:value={activity}
-      >{#each Object.entries(draft.activities) as [id, a]}<option value={id}>{a.label}</option>{/each}</select
-    ></label
-  >
-  {#if draft.activities[activity]}
-    <div class="field-grid">
-      <label
-        >담당자<select
-          aria-label="담당자"
-          disabled={!writable}
-          value={draft.activities[activity].owner ?? ''}
-          onchange={(e) => {
-            if (e.currentTarget.value) draft.activities[activity].owner = e.currentTarget.value
-            else delete draft.activities[activity].owner
-          }}
-          ><option value="">도구를 호출한 에이전트</option
-          >{#each members as id}<option value={id}>{memberName(draft, id)}</option
-            >{/each}</select
-        ></label
-      >
-      <label
-        >구역<select disabled={!writable} bind:value={draft.activities[activity].zone}
-          ><option value="office">사무실</option><option value="cleanroom">팹</option></select
-        ></label
-      >
+{/snippet}
+
+{#snippet toolRow(row: ToolRow, inInbox: boolean)}
+  {@const { tool, mapping, suggestion } = row}
+  {@const inherited = tool.server ? serverMotionMapping(draft, tool.server) : null}
+  {@const selected = mapping.source === 'override' ? mapping.card ?? '' : ''}
+  {@const legacySource = inherited?.rule && inherited.rule === mapping.rule ? '기존 서버 규칙 상속' : '기존 규칙'}
+  <div class="tool-row">
+    <div class="tool-name">
+      <code>{inInbox || !tool.server ? row.key : row.key.slice(tool.server.length + 1)}</code>
+      {#if mapping.source === 'server'}
+        <small>서버 기본 상속 · {label(mapping)}</small>
+      {:else if mapping.source === 'legacy'}
+        <small>{legacySource} · {label(mapping)}</small>
+      {:else if mapping.source === 'override'}
+        <small>도구별 지정</small>
+      {:else if suggestion}
+        <button class="suggestion" type="button" disabled={!writable} onclick={() => assign(tool, suggestion)}
+          aria-label={row.key + ' 추천 적용 · ' + labels.get(suggestion)}>
+          <span>추천</span> {labels.get(suggestion)}
+        </button>
+      {:else}
+        <small>미지정 · 자기 자리에서 작업</small>
+      {/if}
     </div>
-    <label
-      >주 작업 장소<input
-        list="place-choices"
-        disabled={!writable}
-        value={draft.activities[activity].main ?? ''}
-        oninput={(e) => {
-          if (e.currentTarget.value) draft.activities[activity].main = e.currentTarget.value
-          else delete draft.activities[activity].main
-        }}
-        aria-invalid={!!draft.activities[activity].main &&
-          !!selectorError(draft, draft.activities[activity].main!)}
-        placeholder="후보 중 선택"
-      /></label
-    >
-    {#if draft.activities[activity].main && selectorError(draft, draft.activities[activity].main!)}<small
-        class="field-error">{selectorError(draft, draft.activities[activity].main!)}</small
-      >{/if}
-    {#each draft.activities[activity].places as place, i}
-      <div class="mapping-row">
-        <label
-          >장소 {i + 1}<input
-            list="place-choices"
-            required
-            disabled={!writable}
-            aria-invalid={!!selectorError(draft, place)}
-            bind:value={draft.activities[activity].places[i]}
-          /></label
-        >
-        <button
-          type="button"
-          disabled={!writable}
-          onclick={() => draft.activities[activity].places.splice(i, 1)}>제거</button
-        >
-        {#if selectorError(draft, place)}<small class="field-error">{selectorError(draft, place)}</small>{/if}
+    <select aria-label={row.key + ' 모션'} disabled={!writable} value={selected}
+      onchange={e => assign(tool, e.currentTarget.value)}>
+      <option value="">
+        {mapping.source === 'legacy' ? legacySource + ' · ' + label(mapping)
+        : inherited && label(inherited) ? '서버 기본 · ' + label(inherited)
+        : mapping.source === 'override' ? '개별 지정 해제' : '미지정'}
+      </option>
+      {@render options(inherited?.source === 'server' && selected !== inherited.card ? inherited.card : null)}
+    </select>
+  </div>
+{/snippet}
+
+<section class="form-card" aria-labelledby="server-tool-heading">
+  <header>
+    <div class="card-title">
+      <h2 id="server-tool-heading">서버와 도구</h2>
+      {#if inventory}<button type="button" disabled={loading} onclick={load}>{loading ? '불러오는 중…' : '목록 새로고침'}</button>{/if}
+    </div>
+    <p>서버의 기본 모션을 선택하세요. 서버를 펼치면 도구마다 다른 모션을 지정할 수 있습니다.</p>
+  </header>
+  {#if loadError}
+    <p role="alert">{loadError}</p><button class="fit" type="button" onclick={load}>다시 불러오기</button>
+  {:else if !inventory}
+    <p role="status">도구 목록을 불러오는 중…</p>
+  {:else}
+    {#if groups.length}
+      <div class="server-list">
+        {#each groups as [server, tools] (server)}
+          {@const name = server ?? 'OpenCode 내장'}
+          {@const mapping = server !== null ? serverMotionMapping(draft, server) : null}
+          <div class="server-row">
+            <button type="button" class="disclosure" aria-label={name + ' 도구 목록'}
+              aria-expanded={openServer === server} onclick={() => toggleServer(server)}>
+              <span class="chevron" class:expanded={openServer === server} aria-hidden="true"></span>
+              <span><strong>{name}</strong><small>도구 {tools.length}개</small></span>
+            </button>
+            {#if mapping}
+              <label class="server-select">서버 기본 모션
+                <select aria-label={name + ' 서버 기본 모션'} disabled={!writable}
+                  value={mapping.source === 'server' ? mapping.card ?? '' : ''}
+                  onchange={e => assign({ server }, e.currentTarget.value)}>
+                  <option value="">{mapping.source === 'legacy' ? '기존 규칙 · ' + label(mapping) : '미지정'}</option>
+                  {@render options()}
+                </select>
+              </label>
+            {/if}
+          </div>
+          {#if openServer === server}
+            <div class="tool-list" role="group" aria-label={name + ' 도구'}>
+              {#each tools as row (row.tool)}
+                {@render toolRow(row, false)}
+              {:else}
+                <p>등록된 도구가 없습니다. 연결된 도구에는 서버 기본 모션이 적용됩니다.</p>
+              {/each}
+            </div>
+          {/if}
+        {/each}
       </div>
-    {/each}
-    <button
-      type="button"
-      class="fit"
-      disabled={!writable}
-      onclick={() => draft.activities[activity].places.push('')}>장소 추가</button
-    >
-    <datalist id="place-choices"
-      >{#each choices as id}<option value={id}>{draft.world.items[id]?.label ?? id}</option>{/each}</datalist
-    >
+    {:else}
+      <p>등록된 서버나 도구가 없습니다. <a href={projectLink('/settings/mcp')}>MCP 서버 설정</a></p>
+    {/if}
+    {#if !inventory.registry}
+      <p>Agent Office 플러그인을 연결하면 OpenCode의 도구 목록을 함께 볼 수 있습니다.</p>
+    {/if}
+    <div class="inbox">
+      <div class="inbox-head">
+        <button class="disclosure" type="button" aria-expanded={inboxOpen} onclick={toggleInbox}>
+          <span class="chevron" class:expanded={inboxOpen} aria-hidden="true"></span>
+          <strong>미지정 MCP 도구</strong><span class="count">{inbox.length}</span>
+        </button>
+        <button type="button" disabled={!writable || !suggestions.length} onclick={applySuggestions}>추천 모두 적용</button>
+      </div>
+      {#if inboxOpen}
+        <div class="tool-list" role="group" aria-label="미지정 MCP 도구">
+          {#each inbox as row (row.tool)}
+            {@render toolRow(row, true)}
+          {:else}
+            <p>미지정 MCP 도구가 없습니다.</p>
+          {/each}
+        </div>
+      {/if}
+    </div>
+    {#if notice}<p role="status">{notice}</p>{/if}
   {/if}
 </section>
-<section class="form-card">
-  <h2>연결되지 않은 도구 · {unmapped.length}</h2>
-  {#if loadError}<p role="alert">{loadError}</p>{:else if !registry}<p>
-      전체 도구 목록을 보려면 opencode의 Agent Office 플러그인을 연결하세요.
-    </p>{:else if !unmapped.length}<p>모든 도구에 활동이 연결되어 있습니다.</p>{/if}
-  {#each unmapped as t}<div class="card-title">
-      <code>{toolKey(t.server, t.tool)}</code><button
-        type="button"
-        disabled={!writable}
-        onclick={() => draft.rules.push({ match: toolKey(t.server, t.tool), activity: 'other' })}>연결</button
-      >
-    </div>{/each}
+
+<section class="form-card" aria-labelledby="motion-heading">
+  <h2 id="motion-heading">모션 카드</h2>
+  <div class="card-library">
+    {#each motionCards as card}
+      <article class="motion-card">
+        <div class="card-face">
+          <MotionIllustration card={card.id} />
+          <div>
+            <h3>{card.label}</h3>
+            <p>{card.place}{card.id === 'desk' ? ' · 기본 모션' : ''}</p>
+          </div>
+        </div>
+        {#if !available.get(card.id) && card.id !== 'desk'}
+          <p class="missing">장소 없음 → 자기 자리에서 작업<br/><a href={projectLink('/settings/space')}>공간 꾸미기</a></p>
+        {/if}
+        <button class="preview" type="button" aria-label={card.label + ' 미리보기'} onclick={() => onpreview(card.id)}>
+          <span aria-hidden="true">▷</span> 미리보기
+        </button>
+      </article>
+    {/each}
+  </div>
 </section>
+<details class="advanced" bind:open={advancedOpen}>
+  <summary>고급</summary>
+  {#if advancedOpen}<div class="form-stack"><ActivityAdvanced {draft} {writable}/></div>{/if}
+</details>
+
+<style>
+  header p { margin-top: 4px; }
+  .server-list { border-block: 1px solid var(--line); }
+  .server-row, .tool-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(138px, .68fr); align-items: center; gap: 12px; }
+  .server-row { padding: 9px 0; }
+  .server-row ~ .server-row, .tool-row + .tool-row { border-top: 1px solid var(--line); }
+  .server-select { color: var(--soft); font-size: 12px; }
+  select { color: var(--ink); font-size: 14px; min-width: 0; }
+  .disclosure { display: flex; gap: 10px; align-items: center; text-align: left; min-width: 0; border: 0; background: transparent; padding: 6px 8px; min-height: 44px; }
+  .disclosure > span, .tool-name { min-width: 0; overflow-wrap: anywhere; }
+  .chevron { display: inline-block; width: 8px; height: 8px; flex: none; border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: rotate(-45deg); }
+  .chevron.expanded { transform: rotate(45deg); }
+  .disclosure small, .tool-name small { display: block; color: var(--soft); font-size: 12px; }
+  .tool-list { padding: 4px 12px; background: var(--ground); border-block: 1px solid var(--line); }
+  .tool-list > p { padding: 8px 0; }
+  .tool-row { padding-block: 8px; }
+  .tool-name { display: grid; gap: 3px; align-content: center; }
+  .tool-name code { color: var(--ink); font-size: 13px; }
+  .suggestion { width: fit-content; color: var(--ink); background: var(--paper); padding: 2px 7px; min-height: 30px; font-size: 12px; }
+  .suggestion span, .count { color: var(--soft); }
+  .suggestion span { font-weight: 600; margin-right: 3px; }
+  .inbox-head { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; }
+  .count { font-variant-numeric: tabular-nums; }
+  .card-library { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 225px), 1fr)); gap: 10px; }
+  .motion-card { display: flex; flex-direction: column; align-items: stretch; gap: 8px; padding: 12px; border: 1px solid var(--line); border-radius: 6px; }
+  .card-face { display: flex; gap: 8px; align-items: center; }
+  .card-face :global(svg) { flex: none; width: 52px; }
+  h3 { margin: 0 0 3px; font-size: 14px; line-height: 1.4; }
+  .motion-card p { font-size: 12px; word-break: keep-all; }
+  .preview { align-self: flex-start; margin-top: auto; }
+  .preview span { margin-right: 3px; }
+  .advanced { background: var(--paper); border: 1px solid var(--line); border-radius: 8px; min-width: 0; }
+  .advanced summary { padding: 14px 20px; cursor: pointer; font-weight: 600; }
+  .advanced .form-stack { padding: 0 12px 12px; }
+  a { color: inherit; text-decoration: underline; text-underline-offset: 2px; }
+  @media (max-width: 560px) {
+    .server-row, .tool-row { grid-template-columns: 1fr; gap: 3px; }
+    .server-select { margin-inline-start: 24px; }
+    .tool-row select, .server-row select, .preview, .suggestion, .inbox-head button { min-height: 44px; }
+  }
+</style>

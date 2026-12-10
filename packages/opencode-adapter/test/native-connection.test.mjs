@@ -199,3 +199,20 @@ test('uses native agent switching and retains the per-prompt part on the durable
   send('d','session.inbox.delivered',{inboxID:'i'})
   assert.equal(send('tool','session.tool.input.started',{id:'t',assistantMessageID:'m',name:'query'})[0].partId,'spkg')
 })
+
+test('an independent upstream can expose its installed tool registry with detailed event capture off', async () => {
+  const tool = { server: 'plant', tool: 'inspect', description: 'Inspect equipment' }
+  const client = new OpenCodeClient({
+    url, directory: '/p',
+    fetch: async (input) => {
+      const path = new URL(input).pathname
+      if (path === '/mount/openapi.json')
+        return json({ openapi: '3.1.0', paths: { '/api/rpc/{rpcID}/{method}': { post: {} } } })
+      if (path === '/mount/api/info') return json({ version: '2.3.2' })
+      if (path === '/mount/api/rpc/agent-office-observer/list') return json({ output: { tools: [tool] } })
+      throw new Error('Unexpected fixture path ' + path)
+    },
+  })
+  assert.deepEqual((await client.inventory()).tools, [tool])
+  assert.equal((await client.detect()).plugin, false)
+})

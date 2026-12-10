@@ -1,6 +1,7 @@
 import { matches, zoneOf } from './geometry.js';
-import { compileRule, toolKey } from './rules.js';
-import type { Activity, Office, Motions } from './types.js';
+import { compileOfficeRule } from './rules.js';
+import { cardActivity } from './motion-cards.js';
+import type { Activity, MotionCardId, Office, Motions } from './types.js';
 
 const metricLabels = {
   rows: ['결과', '행'],
@@ -88,6 +89,7 @@ function selected(office: Office, definition: Activity, selectors: string[], bay
     for (const [id, item] of Object.entries(office.world.items)) {
       if (bays && (!item.bay || !bays.has(item.bay))) continue;
       if (item.visitable === false || zoneOf(office, item.room) !== definition.zone) continue;
+      if (definition.motionCard && !item.workSpots.length) continue;
       if (!byRoom) {
         if (matches(id, item, s)) out.add(id);
         continue;
@@ -113,11 +115,52 @@ function selected(office: Office, definition: Activity, selectors: string[], bay
   }
   return [...out];
 }
+function activityPool(office: Office, a: Activity, bays?: Set<string>) {
+  return selected(office, a, a.tour === 'ordered' ? a.places : [...(a.main ? [a.main] : []), ...a.places], bays);
+}
 export function tourPool(office: Office, activity: string, bays?: Set<string>) {
   const a = office.activities[activity];
-  return a
-    ? selected(office, a, a.tour === 'ordered' ? a.places : [...(a.main ? [a.main] : []), ...a.places], bays)
-    : [];
+  return a ? activityPool(office, a, bays) : [];
+}
+
+function activityLines(office: Office, a: Activity, part?: Office['parts'][number]) {
+  if (a.zone !== 'cleanroom' || (a.motionCard && a.motionCard !== 'equipment')) return [];
+  return part?.lineIds.flatMap(id => office.lines.filter(line => line.id === id)) ?? [];
+}
+
+function activityBays(a: Activity, lines: Office['lines']) {
+  if (lines.length || a.motionCard === 'equipment') return new Set(lines.flatMap(line => line.bayIds));
+}
+
+function eligiblePool(office: Office, a: Activity, bays?: Set<string>) {
+  const pool = activityPool(office, a, bays);
+  // A legacy cleanroom activity may name a station outside the selected part's lines.
+  return !a.motionCard && bays && !pool.length ? selected(office, a, ['cap:inspect'], bays) : pool;
+}
+
+export function assignmentPlaces(office: Office, assignment: Assignment) {
+  const a = office.activities[assignment.activity];
+  const part = office.parts.find(p => p.id === assignment.partId);
+  const pool = eligiblePool(office, a, activityBays(a, activityLines(office, a, part)));
+  return pool.length ? pool : assignment.place ? [assignment.place] : [];
+}
+
+function ownedDesk(office: Office, actor?: string) {
+  return actor && Object.entries(office.world.items).find(([, i]) => i.deskOwner === actor && i.visitable !== false && i.workSpots.length)?.[0];
+}
+
+export function motionCardAvailable(office: Office, card: MotionCardId, actorId = defaultActorId(office)) {
+  const a = Object.values(office.activities).find(a => a.motionCard === card) ?? cardActivity(card);
+  if (card === 'desk' && !a.places.length && !a.main) return !!ownedDesk(office, actorId);
+  const part = office.parts.find(p => !!actorId && p.memberIds.includes(actorId));
+  return activityPool(office, a, activityBays(a, activityLines(office, a, part))).length > 0;
+}
+/** Show an equipment tour from a part that can actually perform it in this layout. */
+export function motionPreviewActor(office: Office, card: MotionCardId) {
+  const primary = defaultActorId(office);
+  if (card !== 'equipment' || motionCardAvailable(office, card, primary)) return primary;
+  return office.parts.map(part => part.leadAgent ?? part.memberIds[0])
+    .find(actor => actor && actor !== primary && motionCardAvailable(office, card, actor)) ?? primary;
 }
 /** Rotate equivalent visits across available lines and alternate additional analysis stops. */
 function mappedVisit(
@@ -199,7 +242,7 @@ export function createInterpreter(office: Office, seed: string | number = 0) {
     delegations = new Map<string, ChatLine>();
   const chat: ChatLine[] = [],
     lastBurst = new Map<string, ChatLine>();
-  const rules = office.rules.map((rule) => ({ rule, test: compileRule(rule.match) }));
+  const rules = office.rules.map((rule) => ({ rule, test: compileOfficeRule(rule) }));
   const nextLine = new Map<string, number>();
   const codeModeWrappers = new Set<string>();
   // Once native metadata identifies inner calls, the outer execute row carries
@@ -305,8 +348,7 @@ export function createInterpreter(office: Office, seed: string | number = 0) {
       for (const [id, row] of lastBurst)
         if (row.session === s.sessionID && row.speaker === actor) lastBurst.delete(id);
     }
-    const key = toolKey(s.server, s.tool ?? '');
-    const matched = rules.find((r) => r.test(key, s.description ?? ''))?.rule;
+    const matched = rules.find(r => r.test(s.server, s.tool ?? '', s.description ?? ''))?.rule;
     if (
       s.kind === 'tool.start' ||
       s.kind === 'tool.end' ||
@@ -323,27 +365,21 @@ export function createInterpreter(office: Office, seed: string | number = 0) {
         const rule = matched;
         const activity = rule?.activity ?? 'other',
           a = office.activities[activity];
-        const actor = nativeActor && a.owner && (!routed || routed.memberIds.includes(a.owner)) ? a.owner : speaker;
+        const actor = speaker;
         if (!actor || actor === 'user') return;
-        const part = routed ?? office.parts.find((part) => part.memberIds.includes(actor));
-        const lines =
-          a.zone === 'cleanroom' && part?.lineIds.length
-            ? part.lineIds.flatMap((id) => office.lines.filter((line) => line.id === id))
-            : [];
-        const bays = lines.length ? new Set(lines.flatMap((line) => line.bayIds)) : undefined;
-        let desk =
-          Object.entries(office.world.items).find(([, i]) => i.deskOwner === actor)?.[0] ?? desks.get(actor);
-        if (!desk && !rule) {
+        const membership = office.parts.find(part => part.memberIds.includes(actor));
+        const part = a.motionCard ? membership : (routed ?? membership);
+        const lines = activityLines(office, a, part);
+        const bays = activityBays(a, lines);
+        let desk = ownedDesk(office, actor) ?? desks.get(actor);
+        if (!desk && (!rule || a.motionCard)) {
           desk = Object.entries(office.world.items).find(
             ([id, i]) =>
-              !i.deskOwner && ['desk', 'workstation'].includes(i.type) && ![...desks.values()].includes(id),
+              !i.deskOwner && i.visitable !== false && i.workSpots.length && ['desk', 'workstation'].includes(i.type) && ![...desks.values()].includes(id),
           )?.[0];
           if (desk) desks.set(actor, desk);
         }
-        let pool = tourPool(office, activity, bays);
-        // A site-wide activity can name an analysis instrument outside the part's lines.
-        // In that case conduct the inspection at a machine on a permitted line.
-        if (bays && !pool.length) pool = selected(office, a, ['cap:inspect'], bays);
+        const pool = eligiblePool(office, a, bays);
         const main = a.main ? selected(office, a, [a.main], bays) : [];
         const previous = [...work.values()]
           .reverse()
@@ -397,10 +433,14 @@ export function createInterpreter(office: Office, seed: string | number = 0) {
           tourChoices = mapped.stops;
           nextLine.set(part.id, mapped.next);
         }
+        const deskFallback = !!a.motionCard && !place;
+        if (deskFallback) place = desk ?? null;
         const draw = sceneHash(seed + '/' + scope + '/' + id) % 16;
         const extra = tourChoices.filter((v) => v !== place).slice(0, draw === 0 ? 1 : draw < 3 ? 2 : 3);
-        const tour =
-          a.tour === 'ordered' ? pool : place ? (a.zone === 'cleanroom' ? [...extra, place] : [place]) : [];
+        let tour = place ? [place] : [];
+        if (!deskFallback && a.tour === 'ordered') tour = pool;
+        else if (!deskFallback && place && a.zone === 'cleanroom' && (!a.motionCard || a.tour))
+          tour = [...extra, place];
         for (const stop of tour) usage.set(stop, (usage.get(stop) ?? 0) + 1);
         const type = place ? office.world.items[place].type : '';
         const defaults: Record<string, string> = {
@@ -409,6 +449,7 @@ export function createInterpreter(office: Office, seed: string | number = 0) {
           validation: 'take_notes',
           other: 'typing',
           workstation: 'typing',
+          desk: 'typing',
         };
         const working =
           type.startsWith('pkg-') || type.startsWith('hbm-') || type.startsWith('rt-')
@@ -418,24 +459,19 @@ export function createInterpreter(office: Office, seed: string | number = 0) {
               : /shelf|library|bookcase/i.test(type)
                 ? 'read_screen'
                 : (defaults[type] ?? 'think');
-        const motions = { working, success: 'nod_yes', error: 'error_shock', ...a.motions, ...rule?.motions },
-          label = rule?.label ?? a.verb;
-        const burstKey = JSON.stringify([scope, actor, speaker, s.parentStep ?? '']);
+        const motions = { working, success: 'nod_yes', error: 'error_shock', ...a.motions, ...rule?.motions };
+        if (deskFallback && a.motionCard !== 'desk') motions.working = 'typing';
+        const label = rule?.label ?? a.verb;
+        const burstKey = JSON.stringify([scope, actor, s.parentStep ?? '']);
         let row = lastBurst.get(burstKey);
         if (!row) {
-          if (s.kind === 'tool.start' && speaker && actor !== speaker)
-            add(
-              'assignment',
-              speaker,
-              (office.avatars[actor]?.displayName ?? actor) + '님, ‘' + label + '’ 작업을 맡아 주세요.',
-            );
           row = add('work', actor, '');
           lastBurst.set(burstKey, row);
         }
         const assignment: Assignment = {
           id,
           actor,
-          caller: speaker ?? actor,
+          caller: actor,
           ...(part && { partId: part.id }),
           session: s.sessionID,
           activity,
@@ -446,7 +482,7 @@ export function createInterpreter(office: Office, seed: string | number = 0) {
           status: 'running',
           motion: motions.working ?? 'think',
         };
-        if (place && a.zone === 'cleanroom') {
+        if (place && !deskFallback && a.zone === 'cleanroom') {
           const variants = ['gown_classic', 'gown_hop', 'gown_check', 'gown_boots', 'gown_wave'];
           const showers = ['air_shower_turn', 'air_shower_jog', 'air_shower_shake'];
           const ticket = JSON.stringify([actor, scope, id, seed]);

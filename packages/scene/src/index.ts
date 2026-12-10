@@ -423,6 +423,15 @@ export function createScene(
       if (area) frame(area.bounds)
       else if (!part) frame(extent)
     },
+    previewWork(snapshot: SceneSnapshot) {
+      this.setState(snapshot)
+      const job = snapshot.assignments[0]
+      if (!job?.spot) return
+      // Start at the work spot, as in replay. Subsequent frames play the normal work or tour.
+      people.update(0, true)
+      selected = job.actor
+      focus(job.actor)
+    },
     select(id: string) {
       selected = id
       following = false

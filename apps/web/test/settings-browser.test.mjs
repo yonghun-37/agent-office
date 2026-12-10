@@ -10,7 +10,7 @@ const pages = {
   mcp: 'MCP 서버',
   agents: '에이전트',
   permissions: '권한',
-  activities: '활동 · 장소',
+  animations: '애니메이션',
   space: '공간 꾸미기',
   display: '화면 · 제목',
   privacy: '공개 범위',
@@ -196,14 +196,13 @@ test('R3 settings on real opencode, stub provider and demo MCP', { timeout: 3300
   await t.test(
     'a question delegates to the edited worker and the mapped equipment receives the worker',
     async () => {
-      await visit(page, 'activities')
+      await visit(page, 'animations')
+      await page.getByText('고급', { exact: true }).click()
       await page.getByRole('textbox', { name: '규칙 1', exact: true }).fill('r3_catalog:*')
       await page.locator('.mapping-row select').first().selectOption('terminal')
       await page.getByLabel('편집할 활동').selectOption('terminal')
-      await page.getByLabel('담당자', { exact: true }).selectOption('agent/r3-worker')
       await page.getByLabel('주 작업 장소').fill('instrument-terminal')
       await page.getByLabel('장소 1', { exact: true }).fill('instrument-terminal')
-      await page.getByLabel('도구', { exact: true }).fill('r3_catalog:catalog_search')
       await save()
       await page.emulateMedia({ reducedMotion: 'no-preference' })
       await page.getByRole('link', { name: '현장으로 돌아가기' }).click()

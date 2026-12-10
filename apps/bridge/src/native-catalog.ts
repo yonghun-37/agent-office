@@ -26,15 +26,10 @@ async function available<T>(read: Promise<T>) {
   }
 }
 
-export async function nativeCatalog(client: OpenCodeClient, directory: string, localRoot?: string) {
-  const [entries, providers, models, mcp] = await Promise.all([
-    available(client.config()),
-    available(client.providers()),
-    available(client.models()),
-    available(client.mcp()),
-  ])
-  if (!localRoot && !entries && !providers && !models && !mcp) throw new OpenCodeError(503, 'settings')
-  const runtime = classifyConfigPath(undefined, directory, { remote: !localRoot })
+type NativeConfig = ReturnType<typeof mergeConfigDocuments> & { readFrom: 'server' | 'files' | 'registry' }
+
+export async function nativeConfig(client: OpenCodeClient, directory: string, localRoot?: string): Promise<NativeConfig> {
+  const entries = await available(client.config())
   const documents =
     entries !== undefined
       ? serverConfigDocuments(entries, directory, { remote: !localRoot })
@@ -42,7 +37,18 @@ export async function nativeCatalog(client: OpenCodeClient, directory: string, l
         ? discoverConfig(localRoot).documents
         : []
   const readFrom = entries !== undefined ? 'server' : localRoot ? 'files' : 'registry'
-  const { config, origins } = mergeConfigDocuments(documents)
+  return { ...mergeConfigDocuments(documents), readFrom }
+}
+
+export async function nativeCatalog(client: OpenCodeClient, directory: string, localRoot?: string) {
+  const [{ config, origins, readFrom }, providers, models, mcp] = await Promise.all([
+    nativeConfig(client, directory, localRoot),
+    available(client.providers()),
+    available(client.models()),
+    available(client.mcp()),
+  ])
+  if (readFrom === 'registry' && !providers && !models && !mcp) throw new OpenCodeError(503, 'settings')
+  const runtime = classifyConfigPath(undefined, directory, { remote: !localRoot })
   const configured = record(config.providers)
   const servers = record(record(config.mcp).servers)
   const liveProviders = new Map(providers?.map((p) => [p.id, p]))

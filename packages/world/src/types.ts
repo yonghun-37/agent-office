@@ -34,7 +34,10 @@ export interface Item {
   scale?: Position;
   slots?: { tableLabel?: string; offset: Position }[];
 }
+export type MotionCardId = 'query' | 'document' | 'catalog' | 'glossary' | 'structure' | 'equipment' | 'metrology' | 'meeting' | 'desk';
+export interface MotionTarget { server: string | null; tool?: string }
 export interface Activity {
+  motionCard?: MotionCardId;
   label: string;
   verb: string;
   zone: 'cleanroom' | 'office';
@@ -115,7 +118,7 @@ export interface Office {
     items: Record<string, Item>;
   };
   activities: Record<string, Activity>;
-  rules: { match: string; activity: string; label?: string; motions?: Motions }[];
+  rules: { match: string; activity: string; target?: MotionTarget; label?: string; motions?: Motions }[];
   avatars: Record<string, Avatar>;
   display: {
     titles: Record<string, string>;

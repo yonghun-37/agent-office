@@ -9,6 +9,7 @@
     "./files": "./dist/files.js",
     "./permissions": "./dist/permissions.js",
     "./permissions-confirm": "./dist/permissions-confirm.js",
+    "./server": "./plugin/inventory.mjs",
     "./plugin": "./plugin/agent-office.mjs"
   },
   "scripts": {

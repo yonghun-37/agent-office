@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto'
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { OpenCodeError } from '@agent-office/opencode-adapter'
 import { officeFromLegacy } from '@agent-office/world'
 import { optionalEquipmentTemplates, placeItems } from '@agent-office/world/decor'
 import { ProjectRegistry, parseProject } from '../dist/projects/registry.js'
@@ -306,4 +307,70 @@ test('URL-only project observes the upstream and stores its settings on the brid
   } finally {
     await different.close()
   }
+})
+
+test('animation settings include uncalled registry tools and configured servers before the first event', async (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'office-animations-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const upstream = {
+    location: async () => ({ directory: root, project: { id: 'plant' } }),
+    detect: async () => ({}),
+    agents: async () => [],
+    models: async () => [],
+    config: async () => [{
+      type: 'document', path: join(root, 'opencode.json'), info: {
+        mcp: { servers: {
+          archive: { type: 'local', disabled: true, command: ['archive', 'PRIVATE_ARG'] },
+          incoming: { type: 'remote', url: 'https://example.invalid', headers: { Authorization: 'PRIVATE_TOKEN' } },
+        } },
+      },
+    }],
+    mcp: async () => [{ name: 'factory', status: { status: 'connected' } }],
+    inventory: async () => ({ tools: [
+      { server: 'factory', tool: 'histogram', description: 'Yield distribution' },
+      { server: null, tool: 'read', description: 'Read a document' },
+    ] }),
+  }
+  const bridge = await openBridge({ url: 'http://localhost', project: root }, upstream)
+  t.after(() => bridge.close())
+  const { statusCode, data } = await request(bridge.server, '/api/settings/runtime')
+  assert.equal(statusCode, 200)
+  assert.deepEqual(Object.fromEntries(data.mcp.map(s => [s.name, s.status])), {
+    factory: 'connected', archive: 'disabled', incoming: 'unknown',
+  })
+  assert.deepEqual(data.tools, [
+    { server: 'factory', tool: 'histogram', description: 'Yield distribution' },
+    { server: null, tool: 'read', description: 'Read a document' },
+  ])
+  assert.doesNotMatch(JSON.stringify(data), /PRIVATE_/)
+  upstream.config = async () => { throw new OpenCodeError(403, 'config') }
+  const limited = await request(bridge.server, '/api/settings/runtime')
+  assert.equal(limited.statusCode, 200)
+  assert.deepEqual(limited.data.mcp, [{ name: 'factory', status: 'connected' }])
+  assert.deepEqual(limited.data.tools, data.tools)
+})
+
+test('first animation edit backs up the original office bytes, even with BOM, CRLF and hand-edited JSONC', async (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'office-animation-save-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const bridge = await openBridge({ url: 'http://localhost', project: root, adminPassword: 'admin' }, {
+    location: async () => ({ directory: root, project: { id: 'plant' } }),
+    detect: async () => ({}),
+  })
+  t.after(() => bridge.close())
+  const route = '/api/office'
+  const initial = (await request(bridge.server, route)).data
+  const state = join(root, '.agent-office')
+  mkdirSync(state, { recursive: true })
+  const original = Buffer.from('\uFEFF// 애니메이션 설정\r\n' + JSON.stringify(initial, null, 2).replaceAll('\n', '\r\n') + '\r\n')
+  writeFileSync(join(state, 'office.json'), original)
+  const current = await request(bridge.server, route)
+  current.data.rules.unshift({ match: 'factory:histogram', activity: 'terminal' })
+  const save = await request(bridge.server, route, 'PUT', current.data, true, current.headers.etag)
+  assert.equal(save.statusCode, 200)
+  const backups = join(state, 'backups')
+  const files = readdirSync(backups).filter(name => name.endsWith('-office.json.bak'))
+  assert.equal(files.length, 1)
+  assert.deepEqual(readFileSync(join(backups, files[0])), original)
+  assert.equal((await request(bridge.server, route)).data.rules[0].match, 'factory:histogram')
 })
