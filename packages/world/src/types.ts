@@ -6,6 +6,7 @@ export type Motions = Partial<Record<'working' | 'success' | 'error', string>>;
 export type Zone = 'cleanroom' | 'office';
 export type ActorKey = string;
 export interface Room {
+  podSeats?: number | 'custom';
   ohtRouting?: 'process';
   label: string;
   kind: string;

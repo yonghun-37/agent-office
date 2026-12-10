@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto'
+import { isDeepStrictEqual } from 'node:util'
 import { join, resolve } from 'node:path'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { OpenCodeClient, type ConnectionOptions } from '@agent-office/opencode-adapter'
@@ -34,7 +35,7 @@ import { ProjectNotifications } from '../notify/index.js'
 import { privateDirectory, type Project } from './registry.js'
 import type { Subscriptions } from './subscriptions.js'
 const officePath = '.agent-office/office.json'
-function officeDocument(files: ProjectFiles, stored: ReturnType<ProjectFiles['read']>, members: string[]) {
+function officeDocument(files: ProjectFiles, stored: ReturnType<ProjectFiles['read']>, members: string[], local: boolean) {
   let etag = stored.etag
   let office: Office
   if (stored.text === null) {
@@ -45,8 +46,9 @@ function officeDocument(files: ProjectFiles, stored: ReturnType<ProjectFiles['re
       assertOfficeShape(previous)
       const repaired = repairOfficeWindows(repairShowerGates(previous).office).office
       office = reconcileOfficeAgents(repaired, members)
-      if (repaired !== previous) {
-        const text = updateJsonText(stored.text, previous, repaired)
+      const durable = local ? office : repaired
+      if (!isDeepStrictEqual(durable, previous)) {
+        const text = updateJsonText(stored.text, previous, durable)
         etag = files.write(officePath, etag, text).etag
       }
     } else {
@@ -100,7 +102,7 @@ export async function openProject(
   const agents = new ProjectAgents(client, location.directory, nativeFiles)
   await agents.refresh()
   const members = () => memberIds(agents.view().ids)
-  let state = officeDocument(officeFiles, officeFiles.read(officePath), members())
+  let state = officeDocument(officeFiles, officeFiles.read(officePath), members(), !!nativeFiles)
   // An observed server has no writable upstream filesystem. Persist its floor in bridge-owned storage.
   if (!files && state.etag === '"missing"')
     state.etag = officeFiles.write(officePath, state.etag, JSON.stringify(state.office) + '\n').etag
@@ -140,7 +142,7 @@ export async function openProject(
     const stored = officeFiles.read(officePath)
     const ids = members()
     if (stored.etag !== state.etag || JSON.stringify(ids) !== state.members) {
-      state = officeDocument(officeFiles, stored, ids)
+      state = officeDocument(officeFiles, stored, ids, !!nativeFiles)
       publish()
     }
   }
@@ -186,6 +188,10 @@ export async function openProject(
     await captures.ready(root)
     refresh()
   }
+  const stopWatching = agents.watchFiles(() => {
+    agents.refreshFiles()
+    refresh()
+  })
   return {
     name,
     editable: !!nativeFiles,
@@ -262,6 +268,8 @@ export async function openProject(
         if (!nativeFiles) throw new HttpError(403, 'A matching local project is required')
         const expected = ifMatch(req),
           value: unknown = await body(req)
+        agents.refreshFiles()
+        refresh()
         let next: Office
         try {
           assertOffice(value)
@@ -335,6 +343,7 @@ export async function openProject(
       throw new HttpError(404, 'Not found')
     },
     async close() {
+      stopWatching()
       abort.abort()
       notify.close()
       feed.close()

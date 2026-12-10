@@ -42,7 +42,8 @@ test('ten residents stagger their preparation by question, avoid overlaps and re
       const item = office.world.items[activity.place]
       if (!item.bay) continue
       assert.ok(routed.lineIds.some(id => office.lines.find(line => line.id === id).bayIds.includes(item.bay)))
-      usedMachine = true
+      const actor = live.actors.get(activity.actor)
+      if (actor.node === activity.place + '/' + item.workSpots[0].id && actor.state.suited) usedMachine = true
     }
     const people = [...live.actors.values()]
     for (const [i, actor] of people.entries()) for (const other of people.slice(i + 1))
@@ -61,6 +62,18 @@ test('ten residents stagger their preparation by question, avoid overlaps and re
   assert.deepEqual([...movers].sort(), [...routed.memberIds].sort())
   assert.ok(usedMachine)
   assert.ok(lighter > 0 && lighter < 5 * 540 / 3)
+})
+
+test('each dense pod can send every member out when an occupied desk blocks the first route', () => {
+  for (const part of office.parts) {
+    const people = residents(), movers = new Set()
+    people.setTeamQuestion({ ...question, id: 'q5', partId: part.id })
+    for (let time = 0; time <= 2000; time += 100) {
+      people.update(.1, false, false, question.startedAt + time)
+      for (const activity of people.teamActivity) if (activity.motion === 'walk') movers.add(activity.actor)
+    }
+    assert.deepEqual([...movers].sort(), [...part.memberIds].sort(), part.id)
+  }
 })
 
 test('a real native job preempts the visual path without teleportation or modifications to the recording', () => {

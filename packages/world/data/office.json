@@ -18,10 +18,11 @@
         ]
       },
       "part-cpkg": {
+        "podSeats": 0,
         "label": "C.PKG 파트",
         "kind": "work",
         "bounds": [
-          -33,
+          -28,
           -13,
           -19,
           -3
@@ -33,12 +34,13 @@
         ]
       },
       "part-spkg": {
+        "podSeats": 0,
         "label": "S.PKG 파트",
         "kind": "work",
         "bounds": [
           -15,
           -13,
-          -1,
+          -6,
           -3
         ],
         "parent": "office",

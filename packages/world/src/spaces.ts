@@ -1,5 +1,6 @@
 import { repairOfficeWindows } from './office-windows.js'
 import { contains, itemBounds, transform, zoneOf } from './geometry.js'
+import { markPodCustom, podDepth, podWidth } from './part-pods.js'
 import { registerBayLine } from './lines.js'
 import { equipmentDock } from './oht.js'
 import { OHT_CLEARANCE } from './rail-network.js'
@@ -59,9 +60,35 @@ function parentFor(o: Office, selected: string, zone: Zone) {
   return Object.keys(o.world.rooms).find((id) => !o.world.rooms[id].parent && zoneOf(o, id) === zone)
 }
 
+// Fill an existing paired row before opening a new row in the same columns.
+function podLocations(o: Office, parent: string | undefined): Bounds[] {
+  const pods = Object.values(o.world.rooms).filter(r => r.parent === parent && typeof r.podSeats === 'number')
+  if (!pods.length) return []
+  const columns = [...new Set(pods.map(r => r.bounds[0]))].sort((a, b) => a - b)
+  const pitch = podWidth + 4
+  if (columns.length === 1) columns.push(columns[0] + pitch, columns[0] - pitch)
+  const candidates: Bounds[] = []
+  function band(north: number, south: number) {
+    for (const x of columns) candidates.push([x, north, x + podWidth, south])
+  }
+  for (const { bounds: [, n, , s] } of pods) band(n, s)
+  const first = Math.min(...pods.map(r => r.bounds[1])) - 1.2
+  const last = Math.max(...pods.map(r => r.bounds[3])) + 1.2
+  const depth = podDepth(0)
+  band(first - depth, first)
+  band(last, last + depth)
+  // Other office rooms can occupy the next row. Continue the column past them.
+  if (parent) {
+    const [, n, , s] = o.world.rooms[parent].bounds
+    band(n - 1.2 - depth, n - 1.2)
+    band(s + 1.2, s + 1.2 + depth)
+  }
+  return candidates
+}
+
 // Prefer an empty patch inside the floor, then a contiguous extension. Avoid
 // neighbouring buildings when expanding a rectangular parent.
-function available(o: Office, parent: string | undefined, w: number, d: number, anchor?: string): Bounds {
+function available(o: Office, parent: string | undefined, w: number, d: number, anchor?: string, preferred: Bounds[] = []): Bounds {
   const roots = Object.entries(o.world.rooms).filter(([, r]) => !r.parent)
   const root = parent && rootOf(o, parent)
   const obstacles: Bounds[] = parent
@@ -77,6 +104,12 @@ function available(o: Office, parent: string | undefined, w: number, d: number, 
           .map(itemBounds),
       ]
     : roots.map(([, r]) => r.bounds)
+  const blocked = roots.filter(([id]) => id !== root && id !== anchor)
+  const free = (b: Bounds) =>
+    !blocked.some(([, r]) => overlap(r.bounds, parent ? union(o.world.rooms[root!].bounds, b) : b)) &&
+    !obstacles.some(t => overlap(t, b))
+  const aligned = preferred.find(free)
+  if (aligned) return aligned
   const base = o.world.rooms[parent ?? anchor ?? '']?.bounds ?? roots[0]?.[1].bounds
   if (!base) return [0, 0, w, d]
   const box = (x: number, z: number): Bounds => [x, z, x + w, z + d]
@@ -96,12 +129,7 @@ function available(o: Office, parent: string | undefined, w: number, d: number, 
     box(left - w - pad, north),
     box(right + pad, north),
   ]
-  const blocked = roots.filter(([id]) => id !== root && id !== anchor)
-  const found = candidates.find(
-    (b) =>
-      !blocked.some(([, r]) => overlap(r.bounds, parent ? union(o.world.rooms[root!].bounds, b) : b)) &&
-      !obstacles.some((t) => overlap(t, b)),
-  )
+  const found = candidates.find(free)
   if (!found) throw Error('인접한 바닥에 빈 면이 없습니다. 다른 상위 바닥을 선택하세요.')
   return found
 }
@@ -116,7 +144,6 @@ function starter(o: Office, room: string, kind: string, defaults: Office) {
     {
       meeting: 'meetingTable',
       lounge: 'sofa',
-      work: 'workstation',
       archive: 'libraryShelf',
       analysis: 'histogram',
     } as Record<string, string>
@@ -194,7 +221,10 @@ export function addSpace(source: Office, kind: SpaceKind, selected: string, defa
     parent = floor.id
   }
   const id = nextId(o, kind)
-  const bounds = available(o, parent, building ? 14 : 9, building ? 14 : 9, parentFor(o, selected, zone))
+  const width = kind === 'work' ? podWidth : building ? 14 : 9
+  const depth = kind === 'work' ? podDepth(0) : building ? 14 : 9
+  const preferred = kind === 'work' ? podLocations(o, parent) : []
+  const bounds = available(o, parent, width, depth, parentFor(o, selected, zone), preferred)
   if (parent) o = grow(o, parent, bounds)
   const label = spaceKinds[kind] + ' ' + id.split('-').at(-1)
   if (kind === 'bay') {
@@ -208,6 +238,7 @@ export function addSpace(source: Office, kind: SpaceKind, selected: string, defa
       finish: kind === 'lounge' ? 'wood' : kind === 'meeting' || kind === 'work' ? 'carpet' : 'tile',
       ...(parent ? { parent } : {}),
       tags: [kind],
+      ...(kind === 'work' && { podSeats: 0 }),
     }
     starter(o, id, kind, defaults)
     if (kind === 'work') registerWorkPart(o, id)
@@ -270,7 +301,10 @@ export function duplicateSpace(source: Office, id: string) {
     if (key === id) r.label += ' 복사본'
     const copiedId = newKey(key)
     o.world.rooms[copiedId] = r
-    if (r.kind === 'work') registerWorkPart(o, copiedId, key)
+    if (r.kind === 'work') {
+      if (typeof r.podSeats === 'number') r.podSeats = 0
+      registerWorkPart(o, copiedId, key)
+    }
   }
   for (const [key, b] of Object.entries(bays))
     if (key === id || descendants.has(b.room)) {
@@ -298,6 +332,7 @@ export function duplicateSpace(source: Office, id: string) {
     }
   for (const [key, i] of Object.entries(items))
     if (!i.gateFor && (descendants.has(i.room) || i.bay === id)) {
+      if (descendants.has(i.room) && typeof rooms[i.room].podSeats === 'number') continue
       const copy = structuredClone(i)
       delete copy.deskOwner
       copy.room = remap.get(i.room) ?? i.room
@@ -325,7 +360,7 @@ export function renameSpace(source: Office, id: string, label: string) {
       if (rule.kind === 'line' && rule.pattern === line.name) rule.pattern = line.id
     line.name = target.label
   }
-  return o
+  return o.world.items[id] ? markPodCustom(o, [o.world.items[id].room]) : o
 }
 export function removeSpace(source: Office, id: string) {
   const o = structuredClone(source),
@@ -381,7 +416,7 @@ export function removeSpace(source: Office, id: string) {
   return repairOfficeWindows(o).office
 }
 export function resizeSpace(o: Office, id: string, bounds: Bounds): Office {
-  if (o.world.rooms[id]) return resizeRoom(o, id, bounds)
+  if (o.world.rooms[id]) return markPodCustom(resizeRoom(o, id, bounds), [id])
   const b = o.world.bays[id]
   if (!b) throw Error('크기를 조절할 바닥을 선택하세요.')
   let next: Bounds = [...bounds]

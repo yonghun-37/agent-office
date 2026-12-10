@@ -100,16 +100,22 @@ export function planTeamActivity(
     }
   }
   // Reserve all desks first. A path must also clear teammates who have yet to leave.
-  for (const [index, id] of ordered.entries()) {
+  let equipmentPending = true
+  function assign(id: string, index: number, corner?: string) {
     const desk = tracks.get(id)
-    if (!desk) continue
+    if (!desk) return false
     const home = homes.get(id)!
+    const approach = corner ? walk(home.home, corner) : []
+    if (corner && approach.at(-1)?.node !== corner) return false
     const others = [...tracks].filter(([member]) => member !== id).map(([, track]) => track)
     const accept = (track: Track) =>
       !others.some(other => other.legs.some(b => track.legs.some(a => overlaps(a, b))))
     const offset = index % destinations.length
-    const cards = [...destinations.slice(offset), ...destinations.slice(0, offset)]
-    findRoute: for (const card of cards) {
+    const rotated = [...destinations.slice(offset), ...destinations.slice(0, offset)]
+    // A seated neighbour can block the first worker's path into the fab. Give
+    // subsequent workers a chance to cover equipment until one route is safe.
+    const cards = equipmentPending ? ['equipment' as const, ...rotated.filter(card => card !== 'equipment')] : rotated
+    for (const card of cards) {
       const definition = Object.values(office.activities).find(activity => activity.motionCard === card) ?? cardActivity(card)
       const places = motionCardPlaces(office, card, id).sort((a, b) => rank(a) - rank(b))
       if (card === 'meeting' && definition.places.includes('room-type:meeting')) places.unshift(...Object.keys(office.world.items).filter(key => {
@@ -122,18 +128,31 @@ export function planTeamActivity(
         if (!spot) continue
         const node = place + '/' + spot.id
         const gown = zoneOf(office, item.room) === 'cleanroom' ? preparationGown : undefined
-        const route = walk(home.home, node, gown)
-        if (route.at(-1)?.node !== node) continue
+        const path = walk(corner ?? home.home, node, gown)
+        if (path.at(-1)?.node !== node) continue
+        const route = corner ? [...approach, ...path] : path
         const work = { phase: '준비 중', clip: definition.motions?.working ?? 'idle', yaw: (item.pose[3] + spot.yawDeg) * Math.PI / 180, duration: Infinity }
         // If two paths cross, stagger them. Keep searching other available stations if this corridor stays occupied.
         for (let start = desk.start; start < 1.95; start += 0.19) {
           const track = makeTrack(home, nodes[home.home], start, place, route, work)
           if (!accept(track)) continue
           tracks.set(id, track)
-          break findRoute
+          if (card === 'equipment') equipmentPending = false
+          return true
         }
       }
     }
+    return false
+  }
+  const waiting = ordered.filter((id, index) => !assign(id, index))
+  // Desks that initially blocked an aisle may now have departure times. If
+  // the shortest walk still crosses a teammate, try going around this desk
+  // via one of its existing navigation corners, using the same reservations.
+  for (const id of waiting) {
+    const desk = tracks.get(id), index = ordered.indexOf(id)
+    if (!desk || assign(id, index)) continue
+    const corners = Object.keys(nodes).filter(key => key.startsWith('corner/' + desk.place + '/'))
+    for (const corner of corners) if (assign(id, index, corner)) break
   }
   return tracks
 }

@@ -92,6 +92,10 @@ function preferredDoor(face: Face, wall: Wall, parentId: string, parent: Bounds,
   const centre = (span[0] + span[1]) / 2
   const far = axis + (sign > 0 ? 2 : 0), near = axis + (sign > 0 ? 0 : 2)
   const beyond = neighbours.filter(r => sign * (r.bounds[far] - line) > 0)
+  // A long side strip beside an adjacent pod need not outrank a full two-way
+  // aisle. Once both have clearance, prefer the more centred door.
+  const besidePod = beyond.some(r => typeof r.podSeats === 'number' &&
+    Math.abs(r.bounds[near] - line) <= 1.25 && overlaps(span, [r.bounds[along], r.bounds[along + 2]]))
   // An aisle may begin partway along an edge shared with another room.
   const corners = beyond.flatMap(r => [r.bounds[along], r.bounds[along + 2]]).filter(v => v > start && v < end)
   const breaks = [start, ...new Set(corners.sort((a, b) => a - b)), end]
@@ -106,7 +110,7 @@ function preferredDoor(face: Face, wall: Wall, parentId: string, parent: Bounds,
       for (const { bounds } of beyond) {
         if (bounds[along] < at && at < bounds[along + 2]) aisle = Math.min(aisle, sign * (bounds[near] - line))
       }
-      const score = Math.min(6, aisle) + width / 4 - Math.abs(at - centre) / (span[1] - span[0])
+      const score = Math.min(besidePod ? 3 : 6, aisle) + width / 4 - Math.abs(at - centre) / (span[1] - span[0])
       if (!best || score > best.score) best = { wall, score, opening: { at: at - start, width, toRoom: parentId } }
     }
   }

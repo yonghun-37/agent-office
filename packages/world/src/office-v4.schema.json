@@ -308,6 +308,7 @@
     "room": {
       "type": "object",
       "properties": {
+        "podSeats": { "oneOf": [{ "type": "integer", "minimum": 0 }, { "const": "custom" }] },
         "ohtRouting": {
           "const": "process"
         },

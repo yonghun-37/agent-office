@@ -131,7 +131,8 @@ test('wizard exterior windows follow office growth and retain user edits through
   const [[movedId, original], [deletedId]] = northPanels
   const marker = id => page.locator('[data-window="' + id + '"]')
   await marker(movedId).click()
-  await marker(movedId).press('ArrowRight')
+  // Slide the panel inward before dragging it sideways past adjoining curtain glass.
+  await marker(movedId).press('ArrowDown')
   await page.getByText('사용자 창문', { exact: true }).waitFor()
   const pane = await marker(movedId).boundingBox()
   assert.ok(pane)
@@ -145,7 +146,8 @@ test('wizard exterior windows follow office growth and retain user edits through
   await button(page, '창문 삭제').click()
   const edited = await save()
   assert.equal(edited.world.walls[movedId].auto, undefined)
-  assert.equal(edited.world.walls[movedId].from[0], original.from[0] + 0.75)
+  assert.equal(edited.world.walls[movedId].from[0], original.from[0] + 0.5)
+  assert.equal(edited.world.walls[movedId].from[1], original.from[1] + 0.25)
   assert.ok(!edited.world.walls[deletedId])
   assert.ok(edited.world.omittedWindowSlots.includes(deletedId))
   assert.ok(edited.world.omittedWindowSlots.includes(movedId))
