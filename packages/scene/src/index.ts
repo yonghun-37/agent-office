@@ -1,0 +1,342 @@
+import * as T from 'three'
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
+import type { Bounds, Office, SceneSnapshot } from '@agent-office/world/scene'
+import { buildSite } from './site.js'
+import { People } from './people.js'
+import { cameraExtent, clampTarget, pickedEntity } from './logic.js'
+
+export interface SceneStatus {
+  office: number
+  fab: number
+  running: number
+  phase: string
+  place?: string
+  suited?: boolean
+}
+export function createScene(
+  host: HTMLElement,
+  office: Office,
+  onPick: (id: string) => void,
+  onStatus: (s: SceneStatus) => void,
+  onFailure: () => void,
+) {
+  const renderer = new T.WebGLRenderer({ antialias: true, alpha: true })
+  const canvas = renderer.domElement
+  canvas.tabIndex = 0
+  canvas.setAttribute('aria-label', '3D 현장. 방향키로 이동하고 Q와 E로 회전합니다.')
+  host.append(canvas)
+  const camera = new T.OrthographicCamera(-1, 1, 1, -1, 0.1, 600)
+  const controls = new OrbitControls(camera, canvas)
+  controls.mouseButtons = { LEFT: T.MOUSE.PAN, MIDDLE: T.MOUSE.DOLLY, RIGHT: T.MOUSE.ROTATE }
+  controls.zoomToCursor = true
+  controls.minPolarAngle = T.MathUtils.degToRad(10)
+  controls.maxPolarAngle = T.MathUtils.degToRad(70)
+  controls.minZoom = 0.25
+  controls.maxZoom = 24
+  controls.enableDamping = false
+  const scene = new T.Scene(),
+    site = buildSite(scene, office, () => (renderer.shadowMap.needsUpdate = true)),
+    people = new People(office)
+  scene.traverse((part) => {
+    if (part instanceof T.Mesh && part.material instanceof T.MeshStandardMaterial) {
+      part.castShadow = !part.material.transparent
+      part.receiveShadow = true
+    }
+  })
+  scene.add(people.group)
+  const sky = new T.HemisphereLight('#ffffff', '#a4afa8', 1.9),
+    sun = new T.DirectionalLight('#fff4db', 1.8)
+  scene.add(sky, sun, sun.target)
+  renderer.shadowMap.enabled = true
+  renderer.shadowMap.type = T.PCFSoftShadowMap
+  renderer.shadowMap.autoUpdate = false
+  renderer.shadowMap.needsUpdate = true
+  sun.castShadow = true
+  sun.shadow.mapSize.set(2048, 2048)
+  sun.shadow.normalBias = 0.03
+  sun.shadow.bias = -0.0004
+  const ring = new T.Mesh(
+    new T.RingGeometry(0.92, 1, 48),
+    new T.MeshBasicMaterial({ color: '#9c4829', side: T.DoubleSide, depthWrite: false }),
+  )
+  ring.rotation.x = -Math.PI / 2
+  ring.renderOrder = 3
+  scene.add(ring)
+  ring.visible = false
+  const rooms = Object.values(office.world.rooms)
+  const extent: Bounds = [
+    Math.min(...rooms.map((r) => r.bounds[0])),
+    Math.min(...rooms.map((r) => r.bounds[1])),
+    Math.max(...rooms.map((r) => r.bounds[2])),
+    Math.max(...rooms.map((r) => r.bounds[3])),
+  ]
+  const span = Math.hypot(extent[2] - extent[0], extent[3] - extent[1]) + 8
+  sun.target.position.set((extent[0] + extent[2]) / 2, 0, (extent[1] + extent[3]) / 2)
+  sun.position.set(-22, 37, 19).setLength(span).add(sun.target.position)
+  Object.assign(sun.shadow.camera, {
+    left: -span / 2,
+    right: span / 2,
+    top: span / 2,
+    bottom: -span / 2,
+    near: 1,
+    far: span * 2,
+  })
+  sun.shadow.camera.updateProjectionMatrix()
+  const front = (
+    office.display.cameraPreset === 'iso'
+      ? new T.Vector3(-1, 1.1, 1)
+      : office.display.cameraPreset === 'top'
+        ? new T.Vector3(0, 1, 0.176)
+        : new T.Vector3(0, 0.94, 1.28)
+  ).normalize()
+  let bounds = extent
+  let selected = '',
+    following = false,
+    first = true,
+    dark = false,
+    last = '',
+    lastTime = 0
+  let state: SceneSnapshot = { assignments: [], chat: [], lights: {} }
+  const reduced = matchMedia('(prefers-reduced-motion: reduce)')
+  const object = (id: string) => people.actors.get(id)?.model.object ?? site.entities.get(id)
+  function size() {
+    const w = host.clientWidth,
+      h = host.clientHeight
+    if (!w || !h) return
+    renderer.setSize(w, h, false)
+    renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5))
+    const side = cameraExtent(bounds[2] - bounds[0], (bounds[3] - bounds[1]) * 0.62 + 3, w / h)
+    camera.top = side / 2
+    camera.bottom = -side / 2
+    camera.right = (side * w) / h / 2
+    camera.left = -camera.right
+    camera.updateProjectionMatrix()
+  }
+  function frame(b: Bounds, elevation = 1) {
+    bounds = b
+    following = false
+    camera.zoom = 1
+    controls.target.set((b[0] + b[2]) / 2, elevation, (b[1] + b[3]) / 2)
+    camera.position.copy(controls.target).addScaledVector(front, 150)
+    size()
+    controls.update()
+  }
+  frame(bounds)
+  const observer = new ResizeObserver(size)
+  observer.observe(host)
+  const listeners = new AbortController(),
+    opts = { signal: listeners.signal }
+  canvas.addEventListener(
+    'pointerdown',
+    (e) => {
+      controls.mouseButtons.LEFT = e.altKey ? T.MOUSE.ROTATE : T.MOUSE.PAN
+    },
+    { ...opts, capture: true },
+  )
+  let start: T.Vector2 | undefined,
+    drag = false
+  const ray = new T.Raycaster(),
+    projected = new T.Vector3()
+  canvas.addEventListener(
+    'pointerdown',
+    (e) => {
+      if (start || e.button !== 0) {
+        drag = true
+        return
+      }
+      start = new T.Vector2(e.clientX, e.clientY)
+      drag = false
+      following = false
+    },
+    opts,
+  )
+  controls.addEventListener('start', () => {
+    following = false
+  })
+  canvas.addEventListener(
+    'pointermove',
+    (e) => {
+      if (start && Math.hypot(start.x - e.clientX, start.y - e.clientY) > 5) drag = true
+    },
+    opts,
+  )
+  canvas.addEventListener(
+    'pointercancel',
+    () => {
+      start = undefined
+      drag = true
+    },
+    opts,
+  )
+  canvas.addEventListener(
+    'pointerup',
+    (e) => {
+      if (start && !drag && e.button === 0) {
+        const r = canvas.getBoundingClientRect()
+        ray.setFromCamera(
+          new T.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, 1 - ((e.clientY - r.top) / r.height) * 2),
+          camera,
+        )
+        const hits = ray.intersectObjects([...site.entities.values(), ...people.group.children], true)
+        const id = hits.length && pickedEntity(hits[0].object)
+        if (id) onPick(id)
+      }
+      start = undefined
+    },
+    opts,
+  )
+  const zoom = (factor: number) => {
+    camera.zoom = clampTarget(camera.zoom * factor, controls.minZoom, controls.maxZoom)
+    camera.updateProjectionMatrix()
+  }
+  canvas.addEventListener(
+    'keydown',
+    (e) => {
+      following = false
+      const offset = camera.position.clone().sub(controls.target)
+      if (['q', 'e'].includes(e.key))
+        offset.applyAxisAngle(new T.Vector3(0, 1, 0), e.key === 'q' ? -0.25 : 0.25)
+      else if (e.key === '+' || e.key === '=') zoom(1.25)
+      else if (e.key === '-') zoom(0.8)
+      else if (e.key.startsWith('Arrow')) {
+        const forward = offset.clone().setY(0).normalize(),
+          right = forward.clone().cross(new T.Vector3(0, -1, 0))
+        controls.target.addScaledVector(
+          e.key === 'ArrowLeft' || e.key === 'ArrowRight' ? right : forward,
+          ['ArrowLeft', 'ArrowUp'].includes(e.key) ? -1 : 1,
+        )
+      } else return
+      camera.position.copy(controls.target).add(offset)
+      controls.update()
+      e.preventDefault()
+    },
+    opts,
+  )
+  function focus(id: string) {
+    const region = office.world.rooms[id]?.bounds ?? office.world.bays[id]?.bounds
+    if (region) {
+      frame(region)
+      return
+    }
+    const target = object(id)
+    if (!target) return
+    const { x, z } = target.position
+    const radius = people.actors.has(id) ? 3.2 : 5.6
+    frame(
+      [x - radius, z - radius, x + radius, z + radius],
+      target.position.y + (id.startsWith('oht-') ? -0.7 : 1),
+    )
+    following = id === selected && (people.actors.has(id) || id.startsWith('oht-'))
+  }
+  canvas.addEventListener(
+    'webglcontextlost',
+    (e) => {
+      e.preventDefault()
+      renderer.setAnimationLoop(null)
+      onFailure()
+    },
+    opts,
+  )
+  renderer.setAnimationLoop((time) => {
+    if (!host.clientWidth || !host.clientHeight) {
+      lastTime = time
+      return
+    }
+    const dt = Math.min(0.25, (time - (lastTime || time)) / 1000)
+    lastTime = time
+    const passage = people.update(dt, reduced.matches)
+    for (const [id, lock] of site.locks)
+      lock.update(id === passage.place ? passage.phase : 'office', passage.progress, time, reduced.matches)
+    site.update(dt, reduced.matches, state.lights, (id) => people.attending(id))
+    const entity = object(selected)
+    ring.visible = !!entity
+    if (entity) {
+      ring.position.copy(entity.position)
+      ring.position.y += 0.09
+      ring.scale.setScalar(people.actors.has(selected) || selected.startsWith('oht-') ? 1 : 2.3)
+      if (following) {
+        const diff = new T.Vector3(
+          entity.position.x - controls.target.x,
+          0,
+          entity.position.z - controls.target.z,
+        )
+        controls.target.add(diff)
+        camera.position.add(diff)
+      }
+    }
+    for (const [axis, min, max] of [
+      ['x', extent[0], extent[2]],
+      ['z', extent[1], extent[3]],
+      ['y', 0, 6],
+    ] as const) {
+      const pos = clampTarget(controls.target[axis], min, max)
+      camera.position[axis] += pos - controls.target[axis]
+      controls.target[axis] = pos
+    }
+    const { mode, sunrise, sunset } = office.display.lighting,
+      hour = new Date().getHours()
+    const night =
+      mode === 'night' ||
+      (mode === 'auto' && (hour < sunrise || hour >= sunset)) ||
+      (!!office.display.nightFollowsTheme && dark)
+    sky.intensity = night ? 0.9 : 1.9
+    sky.color.set(night ? '#a9bfdc' : '#ffffff')
+    sun.intensity = night ? 0.65 : 1.8
+    const actors = [...people.actors.values()],
+      fab = actors.filter((a) => a.state.suited).length
+    const status = {
+      office: actors.length - fab,
+      fab,
+      running: Object.values(state.lights).filter((s) => s === 'run').length,
+      phase: '',
+      ...people.actors.get(selected)?.state,
+    }
+    const key = JSON.stringify(status)
+    if (key !== last) {
+      last = key
+      onStatus(status)
+    }
+    controls.update()
+    if (entity) {
+      projected.copy(entity.position)
+      projected.y += 2.2
+      projected.project(camera)
+      host.parentElement?.style.setProperty(
+        '--label-x',
+        (1 + projected.x) * 0.5 * host.clientWidth + 18 + 'px',
+      )
+      host.parentElement?.style.setProperty(
+        '--label-y',
+        (1 - projected.y) * 0.5 * host.clientHeight - 32 + 'px',
+      )
+    }
+    renderer.render(scene, camera)
+  })
+  return {
+    setState(s: SceneSnapshot) {
+      state = s
+      people.sync(s.assignments, first)
+      first = false
+    },
+    select(id: string) {
+      selected = id
+      following = false
+    },
+    setDark(value: boolean) {
+      dark = value
+    },
+    focus,
+    zoom,
+    dispose() {
+      observer.disconnect()
+      listeners.abort()
+      controls.dispose()
+      renderer.setAnimationLoop(null)
+      people.dispose()
+      renderer.dispose()
+      renderer.forceContextLoss()
+      canvas.remove()
+    },
+  }
+}
+export type SiteView = ReturnType<typeof createScene>

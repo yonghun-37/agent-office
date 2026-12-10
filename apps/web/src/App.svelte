@@ -1,0 +1,545 @@
+<script lang="ts">
+  import { onMount, tick } from 'svelte'
+  import type { Office } from '@agent-office/world/scene'
+  import Sidebar from './Sidebar.svelte'
+  import ScenePane from './ScenePane.svelte'
+  import RecordPanel from './Record.svelte'
+  import Icon from './Icon.svelte'
+  import {
+    api,
+    ApiError,
+    applyPatch,
+    type Change,
+    type Details,
+    type Display,
+    type Session,
+    type Snapshot,
+    type Message,
+  } from './api'
+  import { records, latestQuestion, type Row } from './records'
+
+  let office = $state.raw<Office>(),
+    scene = $state.raw<Display>({ assignments: [], timeline: [], lights: {}, chat: [] })
+  let info = $state.raw<Snapshot>(),
+    sessions = $state.raw<Session[]>([]),
+    detail = $state.raw<Details>()
+  let active = $state(''),
+    selected = $state(''),
+    draft = $state(''),
+    notice = $state(''),
+    busy = $state(false),
+    online = $state(false)
+  let fresh = $state(false),
+    password = $state(''),
+    side = $state(innerWidth >= 960),
+    tab = $state<'record' | 'scene'>('record'),
+    dark = $state(false)
+  let path = $state(location.pathname),
+    settings = $derived(path.startsWith('/settings'))
+  let Settings = $state.raw<typeof import('./Settings.svelte').default>()
+  let pane = $state<ScenePane>(),
+    dialog: HTMLDialogElement,
+    modal = $state<'login' | 'rename' | 'delete' | 'places' | ''>(''),
+    field = $state(''),
+    error = $state(''),
+    target = $state<Session>()
+  let afterLogin: (() => void) | undefined
+  let listRevision = 0,
+    detailRevision = 0,
+    sequence = -1,
+    stream: EventSource,
+    stopped = false,
+    timer: ReturnType<typeof setTimeout>,
+    refreshTimer: ReturnType<typeof setTimeout>
+  const conv = (id: string) => 'conversations/' + encodeURIComponent(id)
+  let steps = $derived(
+    scene.timeline.filter((s) => (active ? s.rootSessionID === active || s.sessionID === active : !fresh)),
+  )
+  let rows = $derived(fresh && !active ? [] : records(scene, office, active, detail?.messages ?? []))
+  let question = $derived(latestQuestion(steps, detail?.messages ?? []) ?? '')
+  let latest = $derived(
+    steps.filter((s) => s.tokens && (!active || s.sessionID === active)).at(-1)?.tokens ??
+      detail?.messages.filter((m) => m.tokens).at(-1)?.tokens,
+  )
+  let usage = $derived(
+    latest
+      ? latest.input +
+          latest.output +
+          latest.reasoning +
+          (latest.cache?.read ?? 0) +
+          (latest.cache?.write ?? 0)
+      : undefined,
+  )
+  let title = $derived(
+    sessions.find((s) => s.id === active)?.title ?? (active ? detail?.title : undefined) ?? '새 대화',
+  )
+  let connected = $derived(
+    'opencode ' +
+      (info?.capabilities.version ?? '') +
+      ' · ' +
+      (online ? (info?.local ? '로컬 연결' : '원격 연결') : '연결 중'),
+  )
+  function fail(e: unknown) {
+    notice = e instanceof Error ? e.message : '요청을 처리하지 못했습니다.'
+  }
+  async function loadList() {
+    const revision = ++listRevision,
+      data: Session[] = []
+    let cursor: string | undefined
+    do {
+      const page: { data: Session[]; cursor: { next?: string } } = await api(
+        'conversations' + (cursor ? '?cursor=' + encodeURIComponent(cursor) : ''),
+        'GET',
+        undefined,
+        password,
+      )
+      data.push(...page.data)
+      cursor = page.cursor.next
+    } while (cursor && revision === listRevision)
+    if (revision === listRevision) sessions = data.sort((a, b) => b.time.updated - a.time.updated)
+  }
+  async function loadDetail(id: string) {
+    const rev = ++detailRevision
+    const page = await api<Details>(conv(id), 'GET', undefined, password)
+    const messages = [...page.messages]
+    let cursor = page.cursor.next
+    while (cursor && active === id && rev === detailRevision) {
+      const next = await api<Details>(
+        conv(id) + '?cursor=' + encodeURIComponent(cursor),
+        'GET',
+        undefined,
+        password,
+      )
+      messages.push(...next.messages)
+      cursor = next.cursor.next
+    }
+    if (active === id && rev === detailRevision)
+      detail = { ...page, messages: messages.sort((a, b) => (a.created ?? 0) - (b.created ?? 0)) }
+  }
+  function refreshHistory() {
+    if (office?.display.shareText === false && !password) return
+    clearTimeout(refreshTimer)
+    refreshTimer = setTimeout(() => {
+      void loadList().catch(fail)
+      if (active) void loadDetail(active).catch(fail)
+    }, 300)
+  }
+  async function connect() {
+    try {
+      const [snap, layout] = await Promise.all([api<Snapshot>('snapshot'), api<Office>('office')])
+      if (stopped) return
+      info = snap
+      scene = snap.scene
+      sequence = snap.sequence
+      if (JSON.stringify(office) !== JSON.stringify(layout)) office = layout
+      if (!layout.display.shareText && !password) {
+        sessions = []
+        detail = undefined
+        active = ''
+        listRevision++
+        detailRevision++
+      }
+      const source = new EventSource('/api/stream?since=' + sequence)
+      stream = source
+      source.onopen = () => (online = true)
+      source.onerror = () => (online = false)
+      const recover = () => {
+        source.close()
+        online = false
+        void connect()
+      }
+      source.addEventListener('snapshot', recover)
+      source.addEventListener('delta', (e) => {
+        try {
+          const data = JSON.parse(e.data) as { sequence: number; patch: Change[] }
+          if (data.sequence <= sequence) return
+          if (data.sequence !== sequence + 1) {
+            recover()
+            return
+          }
+          scene = applyPatch(scene, data.patch)
+          sequence = data.sequence
+          refreshHistory()
+        } catch {
+          recover()
+        }
+      })
+      if (layout.display.shareText || password) {
+        await loadList()
+        if (!active && !fresh && sessions[0]) await choose(sessions[0].id, false)
+      }
+    } catch (e) {
+      if (!stopped) {
+        fail(e)
+        stream?.close()
+        timer = setTimeout(connect, 2000)
+      }
+    }
+  }
+  onMount(() => {
+    const mq = matchMedia('(prefers-color-scheme: dark)')
+    function theme() {
+      const saved = localStorage.getItem('office-theme')
+      dark = saved ? saved === 'dark' : mq.matches
+    }
+    theme()
+    mq.addEventListener('change', theme)
+    const pop = () => (path = location.pathname)
+    window.addEventListener('popstate', pop)
+    void connect()
+    return () => {
+      stopped = true
+      stream?.close()
+      clearTimeout(timer)
+      clearTimeout(refreshTimer)
+      mq.removeEventListener('change', theme)
+      window.removeEventListener('popstate', pop)
+    }
+  })
+  $effect(() => {
+    document.documentElement.dataset.theme = dark ? 'dark' : 'light'
+  })
+  $effect(() => {
+    if (settings && !Settings) void import('./Settings.svelte').then((m) => (Settings = m.default))
+  })
+  $effect(() => {
+    document.title = settings ? '관리자 설정 · Agent Office' : title + ' · Agent Office'
+  })
+  function navigate(p: string) {
+    history.pushState(null, '', p)
+    path = p
+  }
+  function toggle() {
+    dark = !dark
+    localStorage.setItem('office-theme', dark ? 'dark' : 'light')
+  }
+  function closeMobile() {
+    if (innerWidth < 960) side = false
+  }
+  function newChat() {
+    active = ''
+    fresh = true
+    detail = undefined
+    selected = ''
+    draft = ''
+    notice = ''
+    closeMobile()
+    tab = 'record'
+  }
+  async function choose(id: string, close = true) {
+    if (close) {
+      closeMobile()
+      tab = 'record'
+    }
+    if (active !== id) {
+      active = id
+      detail = undefined
+      selected = ''
+      draft = ''
+      notice = ''
+    }
+    fresh = false
+    try {
+      await loadDetail(id)
+    } catch (e) {
+      fail(e)
+    }
+  }
+  async function openModal(m: typeof modal, value = '') {
+    field = value
+    error = ''
+    modal = m
+    await tick()
+    if (!dialog.open) dialog.showModal()
+  }
+  function dismiss() {
+    dialog.close()
+    modal = ''
+    field = ''
+    error = ''
+    afterLogin = undefined
+  }
+  function guard(fn: () => void) {
+    if (password) {
+      fn()
+      return
+    }
+    afterLogin = fn
+    void openModal('login')
+  }
+  async function login() {
+    if (busy || !field) return
+    const credential = field
+    let action: (() => void) | undefined
+    busy = true
+    try {
+      await api('login', 'POST', {}, credential)
+      if (modal !== 'login') return
+      password = credential
+      action = afterLogin
+      dismiss()
+      await loadList()
+    } catch (e) {
+      if (modal === 'login') error = e instanceof Error ? e.message : '로그인하지 못했습니다.'
+      else fail(e)
+    } finally {
+      busy = false
+    }
+    action?.()
+  }
+  function logout() {
+    password = ''
+    if (!office?.display.shareText) {
+      newChat()
+      sessions = []
+      listRevision++
+      detailRevision++
+    }
+  }
+  async function send() {
+    if (!draft.trim() || busy) return
+    if (!password) {
+      guard(() => void send())
+      return
+    }
+    busy = true
+    notice = ''
+    const text = draft.trim()
+    let id = active
+    try {
+      if (!id) {
+        const s = await api<Session>('conversations', 'POST', { title: text.slice(0, 80) }, password)
+        sessions = [s, ...sessions]
+        id = s.id
+        active = id
+        fresh = false
+      }
+      await api(conv(id) + '/prompt', 'POST', { text }, password)
+      if (active === id && draft.trim() === text) draft = ''
+      await loadDetail(id)
+      refreshHistory()
+    } catch (e) {
+      fail(e)
+      if (e instanceof ApiError && e.status === 401) password = ''
+    } finally {
+      busy = false
+    }
+  }
+  function edit(s: Session, mode: 'rename' | 'delete') {
+    guard(() => {
+      target = s
+      void openModal(mode, mode === 'rename' ? s.title : '')
+    })
+  }
+  async function saveSession() {
+    if (busy || (modal === 'rename' && !field.trim())) return
+    busy = true
+    try {
+      await api(
+        conv(target!.id),
+        modal === 'rename' ? 'PATCH' : 'DELETE',
+        modal === 'rename' ? { title: field.trim() } : undefined,
+        password,
+      )
+      if (modal === 'delete' && active === target!.id) newChat()
+      dismiss()
+      await loadList()
+    } catch (e) {
+      error = e instanceof Error ? e.message : '변경하지 못했습니다.'
+    } finally {
+      busy = false
+    }
+  }
+  function compact() {
+    guard(async () => {
+      busy = true
+      try {
+        await api(conv(active) + '/compact', 'POST', {}, password)
+        notice = '대화 요약을 요청했습니다.'
+      } catch (e) {
+        fail(e)
+      } finally {
+        busy = false
+      }
+    })
+  }
+  function pick(id: string) {
+    selected = id
+    const row = rows.findLast((r) => r.actor === id || r.place === id)
+    if (row)
+      void tick().then(() => document.querySelector('.row.chosen')?.scrollIntoView({ block: 'nearest' }))
+  }
+  function fromRow(r: Row) {
+    selected =
+      r.actor === 'user'
+        ? ''
+        : office?.avatars[r.actor] || scene.assignments.some((a) => a.actor === r.actor)
+          ? r.actor
+          : (r.place ?? r.actor)
+  }
+  async function focus(id: string) {
+    tab = 'scene'
+    await tick()
+    pane?.focus(id)
+  }
+  function locationButton() {
+    if (selected) void focus(selected)
+    else void openModal('places')
+  }
+</script>
+
+{#if settings}
+  {#if Settings}<Settings {path} logged={!!password} {navigate} login={() => guard(() => {})} {logout} />{/if}
+{:else}
+  <div class="app">
+    {#if side}
+      <button class="scrim" aria-label="대화 메뉴 닫기" onclick={() => (side = false)}></button>
+      <Sidebar
+        {sessions}
+        {active}
+        project={info?.project ?? ''}
+        connection={connected}
+        {online}
+        {dark}
+        close={() => (side = false)}
+        {newChat}
+        pick={choose}
+        settings={() => navigate('/settings/agents')}
+        {toggle}
+        rename={(s) => edit(s, 'rename')}
+        remove={(s) => edit(s, 'delete')}
+      />
+    {/if}
+    <main class="viewer">
+      <header>
+        {#if !side}<button class="icon" aria-label="사이드바 열기" onclick={() => (side = true)}
+            ><Icon name="panel" /></button
+          >{/if}
+        <div class="heading">
+          <small
+            >{info?.project || '조사 기록'} · 질문 {Math.max(
+              steps.filter((s) => s.timelineKind === 'prompt' && !s.parentSessionID).length,
+              detail?.messages.filter((m) => m.type === 'user').length ?? 0,
+            )}개</small
+          >
+          <h1>{title}</h1>
+        </div>
+        <div class="views">
+          <button
+            onclick={() =>
+              focus(
+                Object.keys(office?.world.rooms ?? {}).find(
+                  (k) => office?.world.rooms[k].kind === 'office',
+                ) ?? 'office',
+              )}>사무실</button
+          >
+          <button
+            onclick={() =>
+              focus(
+                Object.keys(office?.world.rooms ?? {}).find(
+                  (k) => office?.world.rooms[k].kind === 'cleanroom',
+                ) ?? 'cleanroom',
+              )}>팹</button
+          >
+          <button class="primary" onclick={locationButton}>위치 보기</button><button
+            class="places"
+            aria-label="사람 또는 장소 선택"
+            onclick={() => openModal('places')}>⌄</button
+          >
+        </div>
+      </header>
+      <div class="mobile-tabs">
+        <button class:active={tab === 'record'} onclick={() => (tab = 'record')}>조사 기록</button><button
+          class:active={tab === 'scene'}
+          onclick={() => (tab = 'scene')}>3D 현장</button
+        >
+      </div>
+      <div class="workspace" data-tab={tab}>
+        {#if office}<ScenePane bind:this={pane} {office} {scene} {selected} {dark} {pick} />{:else}<section
+            class="site"
+          ></section>{/if}
+        {#key office?.display.shareText}<RecordPanel
+            {rows}
+            {selected}
+            {question}
+            bind:draft
+            {busy}
+            {usage}
+            limit={detail?.contextLimit}
+            canCompact={!!active && !!info?.capabilities.compact}
+            pick={fromRow}
+            {send}
+            {compact}
+            session={active}
+            {notice}
+          />{/key}
+      </div>
+    </main>
+  </div>
+{/if}
+<dialog
+  bind:this={dialog}
+  oncancel={() => {
+    modal = ''
+    field = ''
+    afterLogin = undefined
+  }}
+>
+  {#if modal === 'places'}<form
+      onsubmit={(e) => {
+        e.preventDefault()
+        const id = field
+        if (id) {
+          selected = id
+          dismiss()
+          void focus(id)
+        }
+      }}
+    >
+      <h2>위치 보기</h2>
+      <label
+        >사람 또는 장소<select bind:value={field} required
+          ><option value="">선택하세요</option>
+          {#each Object.entries(office?.avatars ?? {}).filter(([id]) => Object.values(office?.world.items ?? {}).some((i) => i.deskOwner === id) || scene.assignments.some((a) => a.actor === id && a.spot)) as [id, a]}<option
+              value={id}>{a.displayName ?? id}</option
+            >{/each}
+          {#each Object.entries(office?.world.bays ?? {}) as [id, b]}<option value={id}>{b.label}</option
+            >{/each}
+          {#each Object.entries(office?.world.items ?? {}) as [id, i]}<option value={id}>{i.label}</option
+            >{/each}
+          <option value="oht-1">OHT 1호차</option></select
+        ></label
+      >
+      <div class="actions">
+        <button type="button" onclick={dismiss}>취소</button><button class="primary">위치 보기</button>
+      </div>
+    </form>
+  {:else if modal}
+    <form
+      onsubmit={(e) => {
+        e.preventDefault()
+        if (modal === 'login') void login()
+        else void saveSession()
+      }}
+    >
+      <h2>{modal === 'login' ? '관리자 로그인' : modal === 'rename' ? '대화 이름 변경' : '대화 삭제'}</h2>
+      {#if modal === 'login'}<label
+          >관리자 비밀번호<input
+            type="password"
+            bind:value={field}
+            autocomplete="current-password"
+            required
+          /></label
+        >
+      {:else if modal === 'rename'}<label
+          >대화 이름<input bind:value={field} maxlength="256" required /></label
+        >
+      {:else}<p>‘{target?.title}’ 대화를 삭제할까요?</p>{/if}
+      {#if error}<p role="alert">{error}</p>{/if}
+      <div class="actions">
+        <button type="button" onclick={dismiss}>취소</button><button class="primary" disabled={busy}
+          >{modal === 'login' ? '로그인' : modal === 'rename' ? '저장' : '삭제'}</button
+        >
+      </div>
+    </form>{/if}
+</dialog>

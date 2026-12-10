@@ -1,0 +1,233 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { mkdir } from 'node:fs/promises'
+import { join } from 'node:path'
+import { existsSync } from 'node:fs'
+if (!process.env.PLAYWRIGHT_BROWSERS_PATH && existsSync('/tmp/aa-browsers'))
+  process.env.PLAYWRIGHT_BROWSERS_PATH = '/tmp/aa-browsers'
+const { chromium } = await import('playwright')
+import { startDemo } from '../../../scripts/viewer-demo.mjs'
+
+const shots = process.env.AGENT_OFFICE_SCREENSHOTS
+async function shot(page, name) {
+  if (!shots) return
+  await mkdir(shots, { recursive: true })
+  await page.screenshot({ path: join(shots, name + '.png') })
+}
+async function locate(page, id) {
+  await page.getByRole('button', { name: '사람 또는 장소 선택' }).click()
+  const dialog = page.getByRole('dialog')
+  await dialog.getByRole('combobox').selectOption(id)
+  await dialog.getByRole('button', { name: '위치 보기' }).click()
+}
+async function login(page, password) {
+  const d = page.getByRole('dialog')
+  await d.getByLabel('관리자 비밀번호').fill(password)
+  await d.getByRole('button', { name: '로그인', exact: true }).click()
+  await d.waitFor({ state: 'hidden' })
+}
+test('real OpenCode 2.3.2 viewer', { timeout: 240000 }, async (t) => {
+  const demo = await startDemo()
+  t.after(() => demo.close())
+  const status = await (await fetch(demo.url + '/api/snapshot')).json()
+  assert.equal(status.capabilities.version, '2.3.2')
+  const browser = await chromium.launch({ args: ['--enable-unsafe-swiftshader'] })
+  t.after(() => browser.close())
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } })
+  page.setDefaultTimeout(15000)
+  const errors = [],
+    badAssets = []
+  page.on('pageerror', (e) => errors.push(e.message))
+  page.on('response', (r) => {
+    if (r.url().includes('/assets/') && r.status() >= 400) badAssets.push(r.url())
+  })
+  await page.goto(demo.url)
+  await page.getByText('사무실 5명', { exact: true }).waitFor()
+  const editor = page.getByLabel('후속 질문'),
+    question = '몰드 보이드 증가 원인을 조사해줘'
+  const row = page.getByRole('button').filter({ hasText: 'plant_clickhouse.clickhouse_query' }).first()
+  await t.test(
+    'question invokes MCP and moves the assigned person through the air shower to a tool',
+    async () => {
+      await editor.fill(question)
+      await editor.dispatchEvent('keydown', { key: 'Enter', isComposing: true })
+      assert.equal(await page.getByRole('dialog').count(), 0)
+      await editor.press('Enter')
+      await login(page, demo.adminPassword)
+      await row.waitFor()
+      await row.click()
+      await page.getByRole('button', { name: '위치 보기', exact: true }).click()
+      await page.waitForFunction(
+        () => document.querySelector('.callout')?.textContent.includes('에어샤워 중'),
+        {},
+        { timeout: 30000 },
+      )
+      await shot(page, 'airshower')
+      await page.waitForFunction(
+        () => document.querySelector('.callout')?.textContent.includes('환복'),
+        {},
+        { timeout: 15000 },
+      )
+      await page.waitForFunction(
+        () => document.querySelector('.callout small')?.textContent.trim().endsWith('작업'),
+        {},
+        { timeout: 95000 },
+      )
+      assert.equal(await row.getAttribute('class').then((v) => v.includes('chosen')), true)
+      await shot(page, 'equipment')
+      const snapshot = await (await fetch(demo.url + '/api/snapshot')).json()
+      assert.ok(
+        snapshot.scene.assignments.find((a) => a.actor === 'cast/query' && a.gowning && a.tour.length),
+      )
+    },
+  )
+  await t.test('same session follow-up, history, search, rename, themes and navigation', async () => {
+    const list = async () => (await (await fetch(demo.url + '/api/conversations')).json()).data
+    const [before] = await list()
+    assert.ok(before)
+    await editor.fill('측정값도 확인해줘')
+    await editor.press('Enter')
+    await page.waitForFunction(
+      () => document.querySelector('.question p')?.textContent === '측정값도 확인해줘',
+    )
+    await page.waitForFunction(
+      () =>
+        [...document.querySelectorAll('.row')].filter((r) =>
+          r.textContent.includes('plant_clickhouse.clickhouse_query'),
+        ).length === 2,
+    )
+    assert.deepEqual(
+      (await list()).map((c) => c.id),
+      [before.id],
+    )
+    await page.getByLabel('대화 이름 변경').click()
+    await page.getByRole('textbox', { name: '대화 이름', exact: true }).fill('몰드 조사 기록')
+    await page.getByRole('button', { name: '저장', exact: true }).click()
+    await page.getByRole('heading', { name: '몰드 조사 기록' }).waitFor()
+    const search = page.getByRole('textbox', { name: '대화 검색' })
+    await search.fill('일치하지 않는 이름')
+    assert.equal(await page.locator('.session-name').count(), 0)
+    await search.fill('몰드')
+    assert.equal(await page.locator('.session-name').count(), 1)
+    await page.getByRole('button', { name: '어두운 화면' }).click()
+    assert.equal(await page.locator('html').getAttribute('data-theme'), 'dark')
+    await page.getByRole('button', { name: '밝은 화면' }).click()
+    // Keep the reader's current rows while another prompt appends native steps.
+    await page.setViewportSize({ width: 1440, height: 480 })
+    await page.locator('.record ol').evaluate((el) => {
+      el.scrollTop = 0
+      el.dispatchEvent(new Event('scroll'))
+    })
+    const count = await page.locator('.row').count()
+    await editor.fill('공정 이력을 이어서 확인해줘')
+    await editor.press('Enter')
+    const pending = page.getByRole('button', { name: /새 기록 [0-9]+건/ })
+    await pending.waitFor()
+    assert.equal(await page.locator('.row').count(), count)
+    await pending.click()
+    await page.waitForFunction((n) => document.querySelectorAll('.row').length > n, count)
+    await page.setViewportSize({ width: 1440, height: 900 })
+    await page.getByLabel('사이드바 접기').click()
+    await page.getByLabel('사이드바 열기').click()
+    await page.getByRole('button', { name: '사무실', exact: true }).click()
+    await shot(page, 'office')
+    for (const [id, name] of [
+      ['pkg', 'pkg'],
+      ['hbm', 'hbm'],
+      ['reltest', 'reliability'],
+      ['oht-1', 'oht'],
+      ['cast/leader', 'avatar'],
+    ]) {
+      await locate(page, id)
+      if (name === 'oht') {
+        await page.getByRole('button', { name: '확대', exact: true }).click({ clickCount: 3 })
+      }
+      await page.waitForTimeout(150)
+      await shot(page, name)
+    }
+    // Point the camera at the terminal, clear selection via a record row, then pick the machine itself.
+    await locate(page, 'instrument-terminal')
+    await row.click()
+    const bounds = await page.locator('canvas').boundingBox()
+    // The operator display is left of the FOUP port in the straight camera preset.
+    await page.mouse.click(bounds.x + bounds.width * 0.385, bounds.y + bounds.height * 0.48)
+    await page.waitForFunction(() => document.querySelector('.callout b')?.textContent === '조회 장비')
+    assert.ok((await page.locator('.row.chosen').innerText()).includes('clickhouse_query'))
+    await page.emulateMedia({ reducedMotion: 'reduce' })
+    const response = await fetch(demo.url + '/api/office'),
+      layout = await response.json()
+    layout.avatars['cast/leader'].parts = { hair: 'mohawk', facialHair: 'goatee' }
+    const assets = Promise.all(
+      ['hair/mohawk', 'facialHair/goatee'].map((part) =>
+        page.waitForResponse((r) => r.url().endsWith('/' + part + '.glb') && r.ok()),
+      ),
+    )
+    const edited = await fetch(demo.url + '/api/office', {
+      method: 'PUT',
+      headers: {
+        authorization: 'Bearer ' + demo.adminPassword,
+        'content-type': 'application/json',
+        'if-match': response.headers.get('etag'),
+      },
+      body: JSON.stringify(layout),
+    })
+    assert.equal(edited.status, 200)
+    await assets
+    await locate(page, 'cast/leader')
+    await page.waitForTimeout(400)
+    await shot(page, 'avatar-custom')
+    const canvas = page.locator('canvas')
+    const still = await canvas.screenshot()
+    await page.waitForTimeout(300)
+    assert.ok(still.equals(await canvas.screenshot()), 'reduced motion holds the rendered scene still')
+    await canvas.hover()
+    await page.mouse.wheel(0, -200)
+    assert.ok(!still.equals(await canvas.screenshot()), 'wheel zoom changes the scene in reduced motion')
+    await page.getByRole('button', { name: '관리자 설정' }).click()
+    await page.getByRole('heading', { name: '에이전트' }).waitFor()
+    await page.getByRole('link', { name: '외형', exact: true }).click()
+    assert.ok(page.url().endsWith('/settings/avatars'))
+    await page.reload()
+    await page.getByRole('heading', { name: '외형' }).waitFor()
+    assert.equal(await page.locator('canvas').count(), 0)
+    assert.ok(page.url().endsWith('/settings/avatars'))
+  })
+  await page.close()
+  await t.test('WebGL disabled, mobile, reduced motion, keyboard focus and delete', async () => {
+    const plain = await chromium.launch({ args: ['--disable-webgl'] })
+    try {
+      const p = await plain.newPage({
+        viewport: { width: 390, height: 844 },
+        reducedMotion: 'reduce',
+        colorScheme: 'dark',
+      })
+      await p.goto(demo.url)
+      await p.getByRole('heading', { name: '몰드 조사 기록' }).waitFor()
+      await p.keyboard.press('Tab')
+      assert.ok(await p.locator(':focus-visible').count())
+      assert.equal(await p.locator('html').getAttribute('data-theme'), 'dark')
+      assert.ok(await p.evaluate(() => matchMedia('(prefers-reduced-motion: reduce)').matches))
+      await p.getByRole('button', { name: '3D 현장', exact: true }).click()
+      await p.getByText(/3D 현장을 표시할 수 없습니다/).waitFor()
+      await p.getByRole('button', { name: '조사 기록', exact: true }).click()
+      const input = p.getByLabel('후속 질문')
+      await input.fill('후속 조회')
+      await input.press('Enter')
+      await login(p, demo.adminPassword)
+      await p.waitForFunction(() => document.querySelector('.question p')?.textContent === '후속 조회')
+      assert.ok(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+      await shot(p, 'mobile-dark')
+      await p.getByRole('button', { name: '대화 요약' }).click()
+      await p.getByText('대화 요약을 요청했습니다.').waitFor()
+      await p.getByLabel('사이드바 열기').click()
+      await p.getByLabel('대화 삭제').click()
+      await p.getByRole('dialog').getByRole('button', { name: '삭제', exact: true }).click()
+      await p.waitForFunction(() => document.querySelector('h1')?.textContent === '새 대화')
+      assert.deepEqual((await (await fetch(demo.url + '/api/conversations')).json()).data, [])
+    } finally {
+      await plain.close()
+    }
+  })
+  assert.deepEqual(errors, [])
+  assert.deepEqual(badAssets, [])
+})

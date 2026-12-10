@@ -1,6 +1,6 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { OpenCodeClient, Session, Message, Location } from '@agent-office/opencode-adapter'
-import { body, HttpError, json, string } from './transport.js'
+import { body, HttpError, isObject, json, string } from './transport.js'
 
 const scope = (session: Session, location: Location) =>
   session.location.directory === location.directory &&
@@ -15,13 +15,19 @@ const summarize = (s: Session) => ({
   time: { created: s.time.created, updated: s.time.updated },
 })
 function project(m: Message) {
-  if (m.type === 'user') return { id: m.id, type: m.type, text: m.text }
+  if (m.type === 'user') return { id: m.id, type: m.type, text: m.text, created: m.time?.created }
   if (m.type === 'assistant')
     return {
       id: m.id,
       type: m.type,
       agent: m.agent,
+      created: m.time?.created,
       tokens: m.tokens,
+      tools: m.content?.flatMap((part) => {
+        if (part.type !== 'tool' || typeof part.name !== 'string' || typeof part.id !== 'string') return []
+        const state = isObject(part.state) ? part.state.status : undefined
+        return [{ id: part.id, name: part.name, status: typeof state === 'string' ? state : undefined }]
+      }),
       text: m.content
         ?.filter((p) => p.type === 'text')
         .map((p) => p.text ?? '')
@@ -72,9 +78,20 @@ export async function conversationRoute(
   if (!scope(session, location)) throw new HttpError(404, 'Conversation not found')
   if (!op && req.method === 'GET') {
     const page = await client.messages(id, { cursor })
+    const observed = page.data
+      .filter((m) => m.type === 'assistant' && m.model)
+      .sort((a, b) => (b.time?.created ?? 0) - (a.time?.created ?? 0))[0]
+    const model = (observed?.model ?? session.model) as { id?: string; providerID?: string } | undefined
+    const contextLimit =
+      model?.id && model.providerID
+        ? (await client.models().catch(() => [])).find(
+            (m) => m.id === model.id && m.providerID === model.providerID,
+          )?.limit?.context
+        : undefined
     canRead()
     return json(res, 200, {
       ...summarize(session),
+      contextLimit,
       messages: page.data.map(project).filter(Boolean),
       cursor: page.cursor,
     })

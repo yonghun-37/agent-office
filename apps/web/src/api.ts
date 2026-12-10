@@ -1,0 +1,110 @@
+import type { SceneSnapshot } from '@agent-office/world/scene'
+export interface Tokens {
+  input: number
+  output: number
+  reasoning: number
+  cache: { read: number; write: number }
+}
+export interface Step {
+  id: string
+  kind: string
+  sessionID: string
+  rootSessionID?: string
+  parentSessionID?: string
+  messageID?: string
+  callID?: string
+  stepId?: string
+  agent?: string
+  childAgent?: string
+  tool?: string
+  server?: string
+  timelineKind?: string
+  phase?: string
+  text?: string
+  created: number
+  lot?: string
+  tokens?: Tokens
+}
+export type Display = SceneSnapshot & { timeline: Step[] }
+export interface Snapshot {
+  scene: Display
+  sequence: number
+  project: string
+  local: boolean
+  capabilities: { version?: string; compact: boolean }
+}
+export interface Session {
+  id: string
+  title: string
+  time: { created: number; updated: number }
+}
+export interface Message {
+  id: string
+  type: string
+  agent?: string
+  text?: string
+  tokens?: Tokens
+  created?: number
+  tools?: { id: string; name: string; status?: string }[]
+}
+export interface Details extends Session {
+  messages: Message[]
+  contextLimit?: number
+  cursor: { next?: string }
+}
+export class ApiError extends Error {
+  constructor(readonly status: number) {
+    super(
+      (
+        {
+          401: '관리자 비밀번호를 확인하세요.',
+          403: '이 대화는 비공개입니다.',
+          404: '대화를 찾을 수 없습니다.',
+          409: '작업이 끝난 뒤 다시 시도하세요.',
+          501: '이 서버에서 지원하지 않는 기능입니다.',
+        } as Record<number, string>
+      )[status] ?? '브리지에 연결하지 못했습니다. 다시 시도하세요.',
+    )
+  }
+}
+export async function api<T>(path: string, method = 'GET', data?: unknown, password = ''): Promise<T> {
+  const r = await fetch('/api/' + path, {
+    method,
+    headers: {
+      ...(password
+        ? {
+            authorization:
+              'Basic ' +
+              btoa(
+                'admin:' +
+                  Array.from(new TextEncoder().encode(password), (c) => String.fromCharCode(c)).join(''),
+              ),
+          }
+        : {}),
+      ...(data !== undefined ? { 'content-type': 'application/json' } : {}),
+    },
+    body: data === undefined ? undefined : JSON.stringify(data),
+  })
+  if (!r.ok) throw new ApiError(r.status)
+  return r.status === 204 ? (undefined as T) : await r.json()
+}
+export interface Change {
+  path: string[]
+  value?: unknown
+  remove?: boolean
+  append?: unknown[]
+}
+export function applyPatch(scene: Display, patch: Change[]): Display {
+  const next = structuredClone(scene)
+  for (const change of patch) {
+    if (!change.path.length || change.path.some((k) => ['__proto__', 'constructor', 'prototype'].includes(k)))
+      throw new Error('잘못된 기록을 받았습니다.')
+    let parent = next as unknown as Record<string, unknown>
+    for (const part of change.path.slice(0, -1)) parent = parent[part] as Record<string, unknown>
+    const key = change.path.at(-1)!
+    if (change.remove) delete parent[key]
+    else if (change.append) (parent[key] as unknown[]).push(...change.append)
+    else parent[key] = change.value
+  }
+  return next
+}

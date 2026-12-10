@@ -1,0 +1,22 @@
+{
+  "name": "@agent-office/web",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "svelte-check --tsconfig ./tsconfig.json && vite build",
+    "test": "node --test --test-concurrency=1 test/*.test.mjs"
+  },
+  "dependencies": {
+    "svelte": "^5.35.0",
+    "@agent-office/scene": "0.1.0",
+    "@agent-office/world": "0.1.0",
+    "@fontsource/ibm-plex-sans-kr": "5.3.1"
+  },
+  "devDependencies": {
+    "@sveltejs/vite-plugin-svelte": "^5.1.1",
+    "vite": "^6.3.5",
+    "svelte-check": "^4.2.0",
+    "playwright": "1.65.2"
+  }
+}

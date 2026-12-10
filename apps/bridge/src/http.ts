@@ -1,5 +1,6 @@
 import { createServer } from 'node:http'
-import { resolve } from 'node:path'
+import { basename, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { OpenCodeClient, OpenCodeError, type ConnectionOptions } from '@agent-office/opencode-adapter'
 import { FileConflict, ProjectFiles } from '@agent-office/opencode-adapter/files'
@@ -69,7 +70,21 @@ export async function openBridge(options: BridgeOptions, upstream?: OpenCodeClie
       const method = req.method
       if (!url.pathname.startsWith('/api/')) {
         if (method !== 'GET' && method !== 'HEAD') throw new HttpError(405, 'Unsupported method')
-        return serveStatic(res, options.staticDir, decodeURIComponent(url.pathname), method === 'HEAD')
+        const path = decodeURIComponent(url.pathname)
+        if (path.startsWith('/assets/'))
+          return serveStatic(
+            res,
+            fileURLToPath(new URL('../../../poc/web/public/assets/', import.meta.url)),
+            path.slice(7),
+            method === 'HEAD',
+          )
+        const shell = /^\/settings(?:\/[a-z-]+)?\/?$/.test(path)
+        return serveStatic(
+          res,
+          options.staticDir ?? fileURLToPath(new URL('../../web/dist/', import.meta.url)),
+          shell ? '/' : path,
+          method === 'HEAD',
+        )
       }
       const admin = authenticated(req, options.adminPassword)
       const requireAdmin = () => {
@@ -81,10 +96,19 @@ export async function openBridge(options: BridgeOptions, upstream?: OpenCodeClie
       }
       refresh()
       if (url.pathname === '/api/snapshot' && method === 'GET')
-        return json(res, 200, { ...feed.snapshot(), capabilities })
+        return json(res, 200, {
+          ...feed.snapshot(),
+          capabilities,
+          project: basename(location.directory),
+          local: localHost,
+        })
       if (url.pathname === '/api/stream' && method === 'GET') {
         const cursor = req.headers['last-event-id'] ?? url.searchParams.get('since') ?? undefined
         return feed.attach(res, Array.isArray(cursor) ? undefined : cursor)
+      }
+      if (url.pathname === '/api/login' && method === 'POST') {
+        requireAdmin()
+        return json(res, 200, { authenticated: true })
       }
       if (url.pathname === '/api/office') {
         if (method === 'GET') return json(res, 200, state.office, state.etag)

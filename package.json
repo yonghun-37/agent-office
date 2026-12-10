@@ -5,15 +5,18 @@
   "workspaces": [
     "packages/opencode-adapter",
     "packages/world",
-    "apps/bridge"
+    "apps/bridge",
+    "packages/scene",
+    "apps/web"
   ],
   "engines": {
     "node": ">=22.18.0"
   },
   "scripts": {
-    "build": "tsc -b --force",
+    "build": "tsc -b --force && npm run build -w @agent-office/web",
     "test": "npm run build && npm test --workspaces",
-    "prepare": "npm run build"
+    "prepare": "npm run build",
+    "demo": "npm run build && node scripts/viewer-demo.mjs"
   },
   "devDependencies": {
     "typescript": "5.8.3",

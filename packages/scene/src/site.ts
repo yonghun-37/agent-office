@@ -1,0 +1,259 @@
+import * as T from 'three'
+import {
+  deriveOht,
+  equipmentDock,
+  isInstrumentType,
+  equipmentTag,
+  transform,
+  type Office,
+  type Position,
+} from '@agent-office/world/scene'
+import { box, loadModel } from './models.js'
+import { buildFurnitureProp, chairs, floorTexture } from './furniture.js'
+import { OfficeFurnitureModels } from './props/furniture-models.js'
+import {
+  at,
+  catalogShelf,
+  libraryShelf,
+  consoleDesk,
+  evidenceBoard,
+  packageModel,
+  sign,
+  configureProp,
+} from './office-props.js'
+import { hasStationSeat } from './props/catalog.js'
+import { Airlock } from './airlock.js'
+import { queryTool, stocker, equipmentPad, trolleyModel, railModel } from './hardware.js'
+import { OhtFleet } from './oht-fleet.js'
+import { queryDelivery, QueryShuttle } from './query-shuttle.js'
+import { ProcessHoist } from './process-hoist.js'
+
+export function buildSite(scene: T.Scene, office: Office, shadowChanged: () => void) {
+  const entities = new Map<string, T.Object3D>()
+  const locks = new Map<string, Airlock>()
+  const equipment = new Map<string, { lamps: T.MeshBasicMaterial[]; mixer?: T.AnimationMixer }>()
+  const furniture = new OfficeFurnitureModels(shadowChanged)
+  for (const room of Object.values(office.world.rooms)) {
+    const [x, z, r, b] = room.bounds
+    const floor = box(
+      scene,
+      '#ffffff',
+      [r - x, 0.18, b - z],
+      [(x + r) / 2, room.parent ? -0.071 : -0.1, (z + b) / 2],
+    )
+    floor.material.map = floorTexture(room.finish)
+    floor.material.map.repeat.set((r - x) / 3, (b - z) / 3)
+    if (room.kind === 'cleanroom') floor.material.color.set('#e1f1fd')
+  }
+  for (const wall of Object.values(office.world.walls)) {
+    const [x, z] = wall.from,
+      dx = wall.to[0] - x,
+      dz = wall.to[1] - z,
+      length = Math.hypot(dx, dz)
+    let start = 0
+    const part = (end: number) => {
+      if (end <= start) return
+      const mount = at(scene, [
+        x + (dx * (end + start)) / 2 / length,
+        0,
+        z + (dz * (end + start)) / 2 / length,
+      ])
+      mount.rotation.y = -Math.atan2(dz, dx)
+      const width = end - start
+      box(mount, '#91a8a7', [width, 0.48, 0.16], [0, 0.24, 0])
+      if (wall.kind === 'low') return
+      const pane = box(mount, '#a4cbd3', [width, 1.3, 0.065], [0, 1.13, 0])
+      pane.material.transparent = true
+      pane.material.opacity = 0.32
+      pane.material.depthWrite = false
+      box(mount, '#647e80', [width, 0.07, 0.13], [0, 1.8, 0])
+      const count = Math.ceil(width / 2.6)
+      for (let j = 0; j <= count; j++)
+        box(mount, '#647e80', [0.06, 1.32, 0.1], [width * (j / count - 0.5), 1.13, 0])
+    }
+    for (const o of [...wall.openings].sort((a, b) => a.at - b.at)) {
+      part(o.at - o.width / 2)
+      start = o.at + o.width / 2
+    }
+    part(length)
+  }
+  for (const [id, bay] of Object.entries(office.world.bays)) {
+    const [x, z, r, b] = bay.bounds
+    const mount = at(scene, [(x + r) / 2, 0.025, (z + b) / 2])
+    entities.set(id, mount)
+    mount.userData.entity = id
+    const color = id === 'pkg' ? '#a19169' : id === 'hbm' ? '#608d93' : '#8c829b'
+    for (const side of [-1, 1]) {
+      box(mount, color, [r - x, 0.012, 0.08], [0, 0, (side * (b - z)) / 2])
+      box(mount, color, [0.08, 0.012, b - z], [(side * (r - x)) / 2, 0, 0])
+    }
+    sign(mount, 5, 0.72, 0, 0.08, (b - z) / 2 - 0.4, color, '#ffffff', bay.label, -Math.PI / 2)
+  }
+  const commonPods = new Map<string, T.Group>()
+  const seats: { pose: Position; yaw: number }[] = []
+  const decor: Record<string, (g: T.Group) => unknown> = {
+    catalogShelf,
+    libraryShelf,
+    kiosk: consoleDesk,
+    evidenceBoard,
+    structureTable: packageModel,
+    queryTool,
+  }
+  for (const [id, item] of Object.entries(office.world.items)) {
+    const p = item.pose.slice(0, 3) as Position
+    const lock = item.capabilities.includes('gown')
+      ? new Airlock(scene, { position: p, asset: item.asset })
+      : undefined
+    const mount = lock?.root ?? at(scene, p)
+    mount.rotation.y = T.MathUtils.degToRad(item.pose[3])
+    mount.scale.set(...(item.scale ?? [1, 1, 1]))
+    mount.userData.entity = id
+    entities.set(id, mount)
+    if (lock) {
+      locks.set(id, lock)
+      continue
+    }
+    if (item.capabilities.includes('seat') || hasStationSeat(item.type))
+      for (const spot of item.workSpots)
+        seats.push({
+          pose: transform(spot.offset, item.pose, item.scale),
+          yaw: T.MathUtils.degToRad(item.pose[3] + spot.yawDeg),
+        })
+    const fab =
+      !!equipmentTag(item.type) || isInstrumentType(item.type) || ['queryTool', 'stocker'].includes(item.type)
+    const lampState: { lamps: T.MeshBasicMaterial[]; mixer?: T.AnimationMixer } = { lamps: [] }
+    if (fab) {
+      if (item.footprint) equipmentPad(mount, item.footprint)
+      equipment.set(id, lampState)
+      for (let i = 0; i < 3; i++) {
+        const mat = new T.MeshBasicMaterial({ color: '#67757a' })
+        const lens = new T.Mesh(new T.CylinderGeometry(0.13, 0.13, 0.17, 10), mat)
+        lens.position.set(1.05, 2.57 + i * 0.21, 0.4)
+        mount.add(lens)
+        lampState.lamps.push(mat)
+      }
+    }
+    const match = /^(pkg|hbm|rt)-(.+)$/.exec(item.type)
+    const asset =
+      item.asset ??
+      (item.type === 'officeChair' ? '/assets/office-chair.glb' : undefined) ??
+      (match
+        ? '/assets/' + (match[1] === 'rt' ? 'reltest' : match[1]) + '/' + match[2] + '.glb'
+        : isInstrumentType(item.type)
+          ? '/assets/instruments/' + item.type + '.glb'
+          : undefined)
+    if (asset?.startsWith('/assets/')) {
+      void loadModel(asset)
+        .then((source) => {
+          const model = source.scene.clone(true)
+          model.traverse((part) => {
+            if (part instanceof T.Mesh) {
+              part.castShadow = part.receiveShadow = true
+            }
+          })
+          shadowChanged()
+          configureProp(model, { colors: item.style, accent: item.style?.accent })
+          mount.add(model)
+          if (source.animations.length) {
+            const mixer = new T.AnimationMixer(model)
+            mixer.clipAction(source.animations[0]).play()
+            lampState.mixer = mixer
+          }
+        })
+        .catch(console.warn)
+    } else if (item.type === 'stocker') {
+      const pod = stocker(mount, item)
+      if (pod) commonPods.set(id, pod)
+    } else if (decor[item.type]) decor[item.type](mount)
+    else
+      buildFurnitureProp(
+        mount,
+        { type: item.type, params: { label: item.label, colors: item.style, accent: item.style?.accent } },
+        item.deskOwner ?? item.label,
+        furniture,
+      )
+    if (fab || item.deskOwner)
+      sign(
+        mount,
+        fab ? 3.8 : 1.9,
+        fab ? 0.46 : 0.27,
+        0,
+        0.1,
+        fab ? 2.3 : 1.65,
+        '#456069',
+        '#fff',
+        item.label,
+        -1.1,
+      )
+  }
+  chairs(scene, '/assets/office-chair.glb', seats)
+  const network = deriveOht(office),
+    fleet = new OhtFleet(network)
+  const docks = new Map<string, T.Group>(),
+    wafers = new Set<string>()
+  for (const n of network.nodes)
+    if (n.port) {
+      const item = office.world.items[n.port],
+        dock = equipmentDock(n.port, item)
+      if (!dock) continue
+      const mount = at(scene, dock.position)
+      mount.rotation.y = Math.atan2(dock.approach[0] - dock.position[0], dock.approach[2] - dock.position[2])
+      docks.set(n.port, mount)
+      if (
+        item.type.startsWith('hbm-') ||
+        [
+          'rt-wafer-prober',
+          'rt-laser-repair',
+          'pkg-back-grinder',
+          'pkg-wafer-mounter',
+          'pkg-dicing-saw',
+        ].includes(item.type)
+      )
+        wafers.add(n.port)
+    }
+  const shuttles = new Map<string, QueryShuttle>()
+  const rails = [...network.polylines]
+  for (const [shelf, pod] of commonPods) {
+    const delivery = queryDelivery(office, shelf)
+    if (!delivery || shuttles.has(delivery.terminal)) continue
+    rails.push(delivery.path)
+    const shuttle = new QueryShuttle(scene, pod, delivery)
+    shuttles.set(delivery.terminal, shuttle)
+    entities.set(shelf + '/shuttle', shuttle.car)
+    entities.set(shelf + '/carrier', pod)
+  }
+  scene.add(railModel(rails))
+  const cars = fleet.poses.map((_, i) => {
+    const car = trolleyModel()
+    scene.add(car)
+    const hoist = new ProcessHoist(car, 'LOT ' + (i + 1), '#495f65')
+    void hoist.load().catch(console.warn)
+    entities.set('oht-' + (i + 1), car)
+    car.userData.entity = 'oht-' + (i + 1)
+    return hoist
+  })
+  return {
+    entities,
+    locks,
+    update(dt: number, reduced: boolean, lights: Record<string, string>, attending: (id: string) => boolean) {
+      for (const [place, shuttle] of shuttles) shuttle.update(attending(place), dt, reduced)
+      furniture.update(dt, reduced)
+      fleet.update(dt, reduced)
+      for (const [i, pose] of fleet.poses.entries())
+        cars[i].update(
+          pose,
+          wafers.has(pose.carrierPort) ? 'wafer-frame-cassette' : 'magazine',
+          docks.get(pose.port ?? pose.carrierPort),
+        )
+      for (const [id, e] of equipment) {
+        const state = lights[id] ?? 'idle'
+        if (!reduced && state === 'run') e.mixer?.update(dt)
+        e.lamps.forEach((m, i) =>
+          m.color.set(
+            state === ['run', 'idle', 'down'][i] ? ['#2f9e5f', '#e2ac27', '#db483c'][i] : '#65767b',
+          ),
+        )
+      }
+    },
+  }
+}

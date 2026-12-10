@@ -14,7 +14,7 @@ function loadPort(type: string) {
 export function hasDock(type: string) {
   return type === 'stocker' || Boolean(loadPort(type));
 }
-function dock(id: string, item: Item): OhtPort | undefined {
+export function equipmentDock(id: string, item: Item): OhtPort | undefined {
   if (!item.oht || item.tags.some((t) => t === 'analysis' || t === 'metrology')) return;
   if (item.type === 'stocker') {
     const slots = item.slots?.map((slot) => slot.offset[0]);
@@ -32,6 +32,9 @@ function dock(id: string, item: Item): OhtPort | undefined {
     front = port.side === 'front';
   const dx = front ? Math.sin(angle) : -Math.cos(angle),
     dz = front ? Math.cos(angle) : Math.sin(angle);
+  return { id, position, approach: dockApproach(item, position, dx, dz) };
+}
+export function dockApproach(item: Item, position: OhtPort['position'], dx: number, dz: number): OhtPort['position'] {
   const [w, n, e, s] = itemBounds(item),
     [x, y, z] = position;
   const distance = Math.max(
@@ -41,7 +44,7 @@ function dock(id: string, item: Item): OhtPort | undefined {
       dz > 0 ? (s + 0.95 - z) / dz : dz < 0 ? (n - 0.95 - z) / dz : Infinity,
     ),
   );
-  return { id, position, approach: [x + dx * distance, y, z + dz * distance] };
+  return [x + dx * distance, y, z + dz * distance];
 }
 export function deriveOht(office: Office): OhtNetwork {
   const result: OhtNetwork = { nodes: [], edges: [], links: [], polylines: [] };
@@ -52,7 +55,7 @@ export function deriveOht(office: Office): OhtNetwork {
         item.room === roomId ||
         (office.world.rooms[item.room].parent === roomId && zoneOf(office, item.room) === 'cleanroom'),
     );
-    const ports = items.flatMap(([id, item]) => dock(id, item) ?? []);
+    const ports = items.flatMap(([id, item]) => equipmentDock(id, item) ?? []);
     const obstacles = items.filter(([, i]) => i.footprint).map(([id, i]) => ({ id, bounds: itemBounds(i) }));
     const network = buildOhtNetwork(ports, r.bounds, obstacles),
       base = result.nodes.length;
