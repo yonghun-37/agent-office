@@ -16,6 +16,7 @@ import {
 import { memberIds, ProjectAgents } from './agents.js'
 import { writeAgent } from './agent-edits.js'
 import { assembleEvidence } from '../history/evidence.js'
+import { savePartTeams } from './part-teams.js'
 import { artifactRoute, privateArtifactTokens } from '../artifacts/routes.js'
 import { archiveArtifactMessages } from '../artifacts/archive.js'
 import { turnCaptures } from '../artifacts/capture.js'
@@ -285,12 +286,23 @@ export async function openProject(
           return await testMcp(req, res, client, nativeFiles, feed.tools())
         if (method === 'POST' && url.pathname === '/api/native/permission-confirm')
           return await confirmPermissions(req, res, nativeFiles, adminPassword, confirmations)
-        const result = await projectRoute(req, res, url, nativeFiles, admin, confirmations,
-          async () => {
-            if (capabilities.plugin) return (await client.inventory()).tools
-            if (capabilities.rpc || capabilities.source === 'probe') return (await toolRegistry(client))?.tools ?? []
-            return []
-          },
+        const permissionTools = async () => {
+          if (capabilities.plugin) return (await client.inventory()).tools
+          if (capabilities.rpc || capabilities.source === 'probe') return (await toolRegistry(client))?.tools ?? []
+          return []
+        }
+        if (method === 'POST' && url.pathname === '/api/native/part-teams') {
+          const expected = ifMatch(req)
+          const input = await body(req)
+          const tools = await permissionTools()
+          await agents.refresh()
+          refresh()
+          const saved = savePartTeams(nativeFiles, agents, state, expected, input, tools, save)
+          state = { ...saved, members: JSON.stringify(members()) }
+          publish()
+          return json(res, 200, state.office, state.etag)
+        }
+        const result = await projectRoute(req, res, url, nativeFiles, admin, confirmations, permissionTools,
           (path, old, text, input) => {
             agents.refreshFiles()
             refresh()

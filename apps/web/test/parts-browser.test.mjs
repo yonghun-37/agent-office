@@ -81,6 +81,8 @@ test(
       await page.getByLabel('관리자 비밀번호').fill(demo.adminPassword)
       await button('로그인').click()
       const wizard = page.getByRole('dialog', { name: '레이아웃 만들기' })
+      // Exercise redistribution of the five existing agents across four parts.
+      await wizard.getByLabel('기본 팀 구성 (5명)').uncheck()
       await wizard.getByLabel('회의실 수').fill('2')
       await wizard.getByLabel('휴게실 수').fill('1')
       await wizard.getByLabel('사무 공간 수').fill('4')

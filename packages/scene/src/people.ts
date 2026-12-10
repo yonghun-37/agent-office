@@ -5,15 +5,17 @@ import {
   zoneOf,
   type Assignment,
   type Office,
+  type Item,
   type Position,
 } from '@agent-office/world/scene'
+import { planTeamActivity, preparationGown, teamPose, teamTime, type TeamActivity, type TeamQuestion } from './team-activity.js'
 import type { OfficeMonitors } from './monitors.js'
 import { hasStationSeat } from './props/catalog.js'
 import { TeamCharacter } from './models.js'
 import { loadAvatarCatalog, savedLook } from './avatar.js'
 import { suitAt, workAnimation } from './logic.js'
 
-type Action = {
+export type Action = {
   phase: string
   point?: Position
   clip?: string
@@ -35,6 +37,18 @@ export class People {
   readonly actors = new Map<string, ReturnType<People['spawn']>>()
   private nav: ReturnType<typeof deriveNavigation>
   private assignments = new Map<string, Assignment>()
+  private activeByActor = new Map<string, Assignment>()
+  private claimedSpots = new Map<string, string>()
+  private question?: TeamQuestion
+  private tracks?: ReturnType<typeof planTeamActivity>
+  private readonly prepRoutes = new Map<string, Action[]>()
+  private readonly chambers = new Map<string, [string, Item]>()
+  private poses = new Map<string, NonNullable<ReturnType<typeof teamPose>>>()
+  private turnWorkers = new Set<string>()
+  private turnSpots = new Set<string>()
+  private turnLocks = new Set<string>()
+  private reservationsDirty = true
+  readonly teamActivity: TeamActivity[] = []
   private seen = new Set<string>()
   private office: Office
   private clock = 0
@@ -52,8 +66,11 @@ export class People {
   private members?: Set<string>
   constructor(office: Office, private badgeMaterial?: Material, private monitors?: OfficeMonitors) {
     this.office = office
-    for (const [id, item] of Object.entries(office.world.items))
+    for (const [id, item] of Object.entries(office.world.items)) {
       if (item.gateFor && item.gateSide) this.showerGates.set(item.gateFor + '/' + item.gateSide, id)
+      if (item.capabilities.includes('gown'))
+        for (const spot of item.workSpots) this.chambers.set(id + '/' + spot.id, [id, item])
+    }
     this.nav = deriveNavigation(office)
     for (const id of residentActorIds(office)) this.actors.set(id, this.spawn(id))
   }
@@ -115,6 +132,7 @@ export class People {
       elapsed: 0,
       current: '',
       idle: id.length * 3,
+      errand: false,
     }
   }
   filterMembers(ids?: string[]) {
@@ -167,8 +185,69 @@ export class People {
       if (id.startsWith('agent/') && !this.actors.has(id)) this.actors.set(id, this.spawn(id))
     for (const [id, actor] of this.actors) actor.model.object.visible = actor.resident || present.has(id)
   }
+  setTeamQuestion(question?: TeamQuestion) {
+    const prev = this.question
+    this.question = question
+    this.reservationsDirty = true
+    if (prev?.id === question?.id && prev?.partId === question?.partId && prev?.startedAt === question?.startedAt) return
+    this.tracks = undefined
+  }
+  private preparationWalk(from: string, to: string, gown?: Assignment['gowning']) {
+    const key = JSON.stringify([from, to, !!gown])
+    let route = this.prepRoutes.get(key)
+    if (!route) {
+      route = this.walk(from, to, gown)
+      this.prepRoutes.set(key, route)
+    }
+    return route
+  }
+  private prepareTracks(question: TeamQuestion) {
+    return planTeamActivity(this.office, question, this.actors, this.nav.nodes, (from, to, gown) =>
+      this.preparationWalk(from, to, gown))
+  }
+  private reserveTurnWork() {
+    this.turnWorkers.clear()
+    this.turnSpots.clear()
+    this.turnLocks.clear()
+    if (!this.question || this.office.display.teamActivity === false) return
+    const reservePassage = (job: Assignment) => {
+      const home = this.actors.get(job.actor)?.home
+      if (!job.gowning || !home || !job.spot) return
+      for (const action of this.preparationWalk(home, job.spot, preparationGown)) {
+        if (action.place) this.turnLocks.add(action.place)
+      }
+    }
+    for (const id of this.question.workIds ?? []) {
+      const job = this.assignments.get(id)
+      if (!job?.spot) continue
+      this.turnWorkers.add(job.actor)
+      this.turnSpots.add(job.spot)
+      reservePassage(job)
+    }
+    for (const job of this.activeByActor.values()) reservePassage(job)
+  }
+  workLabel(id: string) {
+    const actor = this.actors.get(id)
+    const job = this.activeByActor.get(id) ?? this.assignments.get(actor?.current || actor?.jobs[0] || '')
+    if (!job) return
+    return job.label && job.tool && job.label !== job.tool ? job.label + ' · ' + job.tool : job.tool ?? job.label
+  }
+  tooltip(id: string) {
+    const actor = this.actors.get(id)
+    if (!actor) return ''
+    const name = this.office.avatars[id]?.displayName ?? id.slice(6)
+    return name + ' · ' + (this.workLabel(id) ?? actor.state.phase)
+  }
   sync(assignments: Assignment[], initial: boolean) {
+    this.activeByActor.clear()
+    this.claimedSpots.clear()
+    for (const job of assignments) {
+      if (!job.spot || !['running', 'started'].includes(job.status)) continue
+      this.activeByActor.set(job.actor, job)
+      this.claimedSpots.set(job.spot, job.actor)
+    }
     this.assignments = new Map(assignments.map((a) => [a.id, a]))
+    this.reservationsDirty = true
     for (const id of this.seen) if (!this.assignments.has(id)) this.seen.delete(id)
     for (const a of assignments) {
       if (!a.actor.startsWith('agent/') || !a.spot || a.status === 'waiting' || this.seen.has(a.id)) continue
@@ -183,53 +262,59 @@ export class People {
       actor.jobs.push(a.id)
     }
   }
+  private walk(from: string, to: string, gowning?: Assignment['gowning']): Action[] {
+    const queue: Action[] = []
+    for (const next of this.nav.route(from, to, !!gowning)) {
+      const chamber = this.chambers.get(next)
+      const lock = chamber && from.startsWith(chamber[0] + '/') ? chamber : undefined
+      const entering =
+        !!lock && next === lock[0] + '/' + lock[1].workSpots.find((s) => s.use === 'exit')?.id
+      const approach = lock && this.showerGates.get(lock[0] + (entering ? '/entry' : '/exit'))
+      const departure = lock && this.showerGates.get(lock[0] + (entering ? '/exit' : '/entry'))
+      if (lock && gowning) {
+        const point = lock[1].pose.slice(0, 3) as Position
+        if (approach) {
+          const reader = this.office.world.items[approach]
+          queue.push({ phase: '출입증 확인', clip: 'scan_badge', duration: 1, place: lock[0],
+            gate: approach, yaw: MathUtils.degToRad(reader.pose[3] + 180) })
+        }
+        queue.push(
+          { phase: entering ? 'outer-entry' : 'inner-exit', point, place: lock[0], gate: approach },
+          {
+            phase: entering ? 'shower' : 'exit-shower',
+            clip: entering ? gowning.entryShower : gowning.exitShower,
+            duration: 2.5,
+            place: lock[0],
+            yaw: 0.45,
+          },
+          {
+            phase: '환복',
+            clip: entering ? gowning.gown : gowning.ungown,
+            suit: entering,
+            place: lock[0],
+            yaw: 0.45,
+          },
+        )
+      }
+      queue.push({
+        phase: lock ? (entering ? 'inner-entry' : 'outer-exit') : '이동',
+        place: lock?.[0],
+        gate: departure,
+        point: this.nav.nodes[next],
+        node: next,
+      })
+      from = next
+    }
+    return queue
+  }
   private plan(actor: ReturnType<People['spawn']>, a: Assignment) {
     let from = actor.node
     const queue = actor.queue
+    const gowning = a.gowning ?? (actor.state.suited ? preparationGown : undefined)
     const walk = (node: string) => {
-      for (const next of this.nav.route(from, node, !!a.gowning)) {
-        const lock = Object.entries(this.office.world.items).find(
-          ([id, item]) =>
-            item.capabilities.includes('gown') && next.startsWith(id + '/') && from.startsWith(id + '/'),
-        )
-        const entering =
-          !!lock && next === lock[0] + '/' + lock[1].workSpots.find((s) => s.use === 'exit')?.id
-        const approach = lock && this.showerGates.get(lock[0] + (entering ? '/entry' : '/exit'))
-        const departure = lock && this.showerGates.get(lock[0] + (entering ? '/exit' : '/entry'))
-        if (lock && a.gowning) {
-          const point = lock[1].pose.slice(0, 3) as Position
-          if (approach) {
-            const reader = this.office.world.items[approach]
-            queue.push({ phase: '출입증 확인', clip: 'scan_badge', duration: 1, place: lock[0],
-              gate: approach, yaw: MathUtils.degToRad(reader.pose[3] + 180) })
-          }
-          queue.push(
-            { phase: entering ? 'outer-entry' : 'inner-exit', point, place: lock[0], gate: approach },
-            {
-              phase: entering ? 'shower' : 'exit-shower',
-              clip: entering ? a.gowning.entryShower : a.gowning.exitShower,
-              duration: 2.5,
-              place: lock[0],
-              yaw: 0.45,
-            },
-            {
-              phase: '환복',
-              clip: entering ? a.gowning.gown : a.gowning.ungown,
-              suit: entering,
-              place: lock[0],
-              yaw: 0.45,
-            },
-          )
-        }
-        queue.push({
-          phase: lock ? (entering ? 'inner-entry' : 'outer-exit') : '이동',
-          place: lock?.[0],
-          gate: departure,
-          point: this.nav.nodes[next],
-          node: next,
-        })
-        from = next
-      }
+      const route = this.walk(from, node, gowning)
+      queue.push(...route)
+      if (route.at(-1)?.node === node) from = node
       return from === node
     }
     for (const place of [...new Set([...a.tour, ...(a.place ? [a.place] : [])])]) {
@@ -254,7 +339,9 @@ export class People {
   private idleErrand() {
     if (this.clock < this.nextBreak) return
     this.nextBreak = this.clock + 38
-    const candidates = [...this.actors.values()].filter((a) => a.resident && a.desk && !a.queue.length && !a.jobs.length)
+    const candidates = [...this.actors].filter(([id, a]) =>
+      a.resident && a.desk && !a.queue.length && !a.jobs.length && !this.poses.has(id))
+      .map(([, actor]) => actor)
     const places = Object.entries(this.office.world.items).filter(
       ([, i]) =>
         i.visitable !== false &&
@@ -270,6 +357,7 @@ export class People {
       back = route(spot, actor.home)
     if (!outward.length || !back.length) return
     actor.current = ''
+    actor.errand = true
     actor.queue.push(
       ...outward,
       {
@@ -282,19 +370,92 @@ export class People {
       ...back,
     )
   }
-  update(dt: number, reduced: boolean, replay = false) {
+  private releasePreparation(id: string, actor: ReturnType<People['spawn']>, returnHome: boolean) {
+    const pose = this.poses.get(id)
+    if (!pose) return
+    this.poses.delete(id)
+    const action = pose.action
+    // Follow the rest of the current nav edge before dispatching the native job.
+    // Inside a shower, the safe endpoint is on the side matching the current outfit.
+    let node = pose.node, gate = action?.gate, phase = '이동'
+    if (action?.place && this.office.world.items[action.place]?.capabilities.includes('gown')) {
+      const side = pose.suited ? 'exit' : 'entry'
+      const spot = this.office.world.items[action.place].workSpots.find(s => s.use === side)
+      if (spot) node = action.place + '/' + spot.id
+      gate = this.showerGates.get(action.place + '/' + side)
+      phase = pose.suited ? 'inner-entry' : 'outer-exit'
+    } else if (action?.node) node = action.node
+    const endpoint = this.nav.nodes[node]
+    if (endpoint && actor.model.object.position.distanceTo(this.destination.set(...endpoint)) > 0.01)
+      actor.queue.push({ phase, point: endpoint, node, place: action?.place, gate })
+    else actor.node = node
+    if (returnHome) actor.queue.push(...this.walk(node, actor.home, pose.suited ? preparationGown : undefined))
+    actor.transit = actor.queue.length > 0
+    actor.elapsed = 0
+  }
+  update(dt: number, reduced: boolean, replay = false, now = Date.now(), reducePreparation = reduced && !replay) {
     this.clock += dt
     this.openGates.clear()
     if (reduced) this.gateHolder = ''
     const passages = new Map<string, { phase: string; progress: number }>()
     if (reduced) this.lockHolders.clear()
-    if (!reduced) this.idleErrand()
+    const time = teamTime(this.question, now)
+    if (time !== undefined && this.question && this.office.display.teamActivity !== false) {
+      this.tracks ??= this.prepareTracks(this.question)
+      if (this.reservationsDirty) {
+        this.reserveTurnWork()
+        this.reservationsDirty = false
+      }
+    }
+    this.teamActivity.length = 0
+    if (time === undefined && !reduced) this.idleErrand()
     for (const [id, actor] of this.actors) {
       const { model, queue } = actor
+      const job = this.activeByActor.get(id)
+      const track = this.office.display.teamActivity === false ? undefined : this.tracks?.get(id)
+      const spot = track?.legs.at(-1)?.node
+      const claimed = spot && this.claimedSpots.has(spot) && this.claimedSpots.get(spot) !== id
+      const native = job ?? (!replay ? this.assignments.get(actor.current || actor.jobs[0]) : undefined)
+      if (native) this.teamActivity.push({ actor: id, kind: 'work', place: native.place ?? undefined, motion: native.motion })
+      const reserved = claimed || (spot && this.turnSpots.has(spot)) ||
+        (this.turnLocks.size > 0 && track?.locks.some(lock => this.turnLocks.has(lock)))
+      const eligible = time !== undefined && track && !native && !this.turnWorkers.has(id)
+      // Yield native destinations and access chambers. A displaced preparer continues at their own desk.
+      if (eligible && reserved && !reduced && this.poses.get(id)?.action)
+        this.releasePreparation(id, actor, true)
+      const returning = reserved && !reduced && actor.transit && queue.length > 0
+      const pose = eligible && !returning ? teamPose(track, time, reducePreparation || !!reserved) : undefined
+      if (pose && track) {
+        const place = reserved || reducePreparation ? track.home.slice(0, track.home.lastIndexOf('/')) : track.place
+        actor.errand = false
+        if (replay) actor.jobs.length = 0
+        this.poses.set(id, pose)
+        if (this.gateHolder === id) this.gateHolder = ''
+        actor.transit = false
+        actor.queue.length = 0
+        actor.current = ''
+        actor.elapsed = 0
+        actor.node = pose.node
+        actor.state = { phase: '준비 중', place, suited: pose.suited }
+        model.object.visible = true
+        model.object.position.set(pose.x, pose.y, pose.z)
+        model.object.rotation.y = pose.yaw
+        void model.setSuit(pose.suited)
+        void model.setProp(null)
+        model.setState(pose.motion)
+        const duration = model.getMotion(pose.motion)?.clip.duration
+        model.tick(reduced ? 0 : dt, duration ? pose.elapsed % duration : undefined)
+        const action = pose.action
+        if (action?.gate && (action.point || pose.elapsed >= 0.75)) this.openGates.add(action.gate)
+        if (action?.place && this.office.world.items[action.place]?.capabilities.includes('gown')) {
+          passages.set(action.place, { phase: action.phase, progress: pose.progress })
+          this.lockHolders.set(action.place, id)
+        }
+        this.teamActivity.push({ actor: id, kind: 'ambient', place, motion: pose.motion })
+        continue
+      }
       if (reduced) {
-        const job = [...this.assignments.values()].find(
-          (a) => a.actor === id && a.spot && a.status === 'running',
-        )
+        this.poses.delete(id)
         const node = job?.spot ?? actor.home
         actor.transit = false
         if (!replay) model.object.visible = actor.resident || !!job || Date.now() < actor.speakingUntil
@@ -314,6 +475,18 @@ export class People {
         actor.jobs.length = 0
         continue
       }
+      // Finish an existing coffee/shelf errand at its next waypoint and head back to the desk.
+      if (actor.errand && (time !== undefined || native)) {
+        actor.errand = false
+        const edge = actor.elapsed && queue[0]?.node ? queue[0] : undefined
+        queue.length = 0
+        actor.elapsed = 0
+        if (edge) queue.push(edge)
+        const from = edge?.node ?? actor.node
+        if (!native) queue.push(...this.walk(from, actor.home))
+        actor.transit = !!edge && !!native
+      }
+      this.releasePreparation(id, actor, !native)
       if (this.wasReduced && actor.current) actor.jobs.push(actor.current)
       if (!actor.transit && !actor.current && actor.jobs.length && actor.elapsed === 0) queue.length = 0
       if (
@@ -435,10 +608,16 @@ export class People {
         }
         if (!queue.length) {
           actor.transit = false
+          actor.errand = false
           actor.current = ''
         }
         actor.elapsed = 0
       }
+    }
+    for (const [lock, holder] of this.lockHolders) {
+      const pose = this.poses.get(holder)
+      if ((pose && pose.action?.place !== lock) || (!pose && !this.actors.get(holder)?.queue.some(a => a.place === lock)))
+        this.lockHolders.delete(lock)
     }
     this.wasReduced = reduced
     this.workingPlaces.clear()

@@ -43,6 +43,7 @@ export interface Assignment {
   partId?: string;
   activity: string;
   label?: string;
+  tool?: string;
   place: string | null;
   spot: string | null;
   tour: string[];
@@ -149,11 +150,18 @@ function ownedDesk(office: Office, actor?: string) {
   return actor && Object.entries(office.world.items).find(([, i]) => i.deskOwner === actor && i.visitable !== false && i.workSpots.length)?.[0];
 }
 
-export function motionCardAvailable(office: Office, card: MotionCardId, actorId = defaultActorId(office)) {
+export function motionCardPlaces(office: Office, card: MotionCardId, actorId = defaultActorId(office)) {
   const a = Object.values(office.activities).find(a => a.motionCard === card) ?? cardActivity(card);
-  if (card === 'desk' && !a.places.length && !a.main) return !!ownedDesk(office, actorId);
+  if (card === 'desk' && !a.places.length && !a.main) {
+    const desk = ownedDesk(office, actorId);
+    return desk ? [desk] : [];
+  }
   const part = office.parts.find(p => !!actorId && p.memberIds.includes(actorId));
-  return activityPool(office, a, activityBays(a, activityLines(office, a, part))).length > 0;
+  return activityPool(office, a, activityBays(a, activityLines(office, a, part)));
+}
+
+export function motionCardAvailable(office: Office, card: MotionCardId, actorId = defaultActorId(office)) {
+  return motionCardPlaces(office, card, actorId).length > 0;
 }
 /** Show an equipment tour from a part that can actually perform it in this layout. */
 export function motionPreviewActor(office: Office, card: MotionCardId) {
@@ -476,6 +484,7 @@ export function createInterpreter(office: Office, seed: string | number = 0) {
           session: s.sessionID,
           activity,
           label,
+          ...(s.tool && { tool: s.tool }),
           place,
           spot: null,
           tour,

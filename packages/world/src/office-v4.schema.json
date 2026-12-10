@@ -237,6 +237,7 @@
         "nightFollowsTheme": {
           "type": "boolean"
         },
+        "teamActivity": { "type": "boolean" },
         "bubbles": { "enum": ["full", "compact", "off"] },
         "shareText": {
           "type": "boolean"

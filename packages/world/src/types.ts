@@ -133,6 +133,7 @@ export interface Office {
     monitorScreen?: 'random' | 'claude' | 'opencode' | 'codex' | 'windows' | 'off';
     housingCutaway?: HousingCutaway;
     shareText: boolean;
+    teamActivity?: boolean;
     bubbles?: 'full' | 'compact' | 'off';
     themeDefault?: string;
     nightFollowsTheme?: boolean;

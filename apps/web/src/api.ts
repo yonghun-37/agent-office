@@ -17,6 +17,7 @@ export interface Step {
   callID?: string
   stepId?: string
   agent?: string
+  partId?: string
   childAgent?: string
   tool?: string
   server?: string

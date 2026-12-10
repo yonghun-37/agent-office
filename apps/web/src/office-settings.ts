@@ -23,6 +23,7 @@ export const gowns = {
 export function restoreDisplay(draft: Office, defaults: Office) {
   draft.brand = { ...defaults.brand }
   draft.display.titles = { ...defaults.display.titles }
+  draft.display.teamActivity = defaults.display.teamActivity ?? true
   draft.display.bubbles = defaults.display.bubbles
   draft.display.lighting = { ...defaults.display.lighting }
   draft.display.monitorScreen = defaults.display.monitorScreen ?? 'random'

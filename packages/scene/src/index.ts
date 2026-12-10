@@ -8,6 +8,8 @@ import { sceneLighting, type LightMode } from './lighting.js'
 export type { LightMode } from './lighting.js'
 import { recentBubble, WorkBubbles, type Bubble } from './bubbles.js'
 export type { Bubble } from './bubbles.js'
+import type { TeamActivity, TeamQuestion } from './team-activity.js'
+export type { TeamActivity, TeamQuestion } from './team-activity.js'
 import { People } from './people.js'
 import { cameraExtent, clampTarget, pickedEntity } from './logic.js'
 
@@ -18,6 +20,8 @@ export interface SceneStatus {
   phase: string
   place?: string
   suited?: boolean
+  workLabel?: string
+  teamActivity?: TeamActivity[]
 }
 export function createScene(
   host: HTMLElement,
@@ -54,6 +58,8 @@ export function createScene(
   const bubbles = new WorkBubbles(host, onBubble)
   scene.add(people.group)
   let replayTime: number | undefined
+  let playbackRate = 0, playbackAnchor = 0, anchorTime = 0
+  const questionClock = () => replayTime === undefined ? Date.now() : anchorTime + (performance.now() - playbackAnchor) * playbackRate
   const sky = new T.HemisphereLight('#ffffff', '#a4afa8', 1.9),
     sun = new T.DirectionalLight('#fff4db', 1.8)
   scene.add(sky, sun, sun.target)
@@ -202,29 +208,49 @@ export function createScene(
     const r = canvas.getBoundingClientRect()
     pointer.set(((x - r.left) / r.width) * 2 - 1, 1 - ((y - r.top) / r.height) * 2)
   }
-  function pick(hover: boolean) {
+  const actorCenter = new T.Vector3()
+  function nearPeople() {
+    ray.setFromCamera(pointer, camera)
+    const near: T.Object3D[] = []
+    for (const actor of people.actors.values()) {
+      const body = actor.model.object
+      if (!body.parent || !body.visible) continue
+      actorCenter.copy(body.position)
+      actorCenter.y += 1.1
+      if (ray.ray.distanceSqToPoint(actorCenter) <= 1.55 ** 2) near.push(body)
+    }
+    return near
+  }
+  function pick(hover: boolean, nearby: T.Object3D[] = []) {
     ray.setFromCamera(pointer, camera)
     let roots = pickRoots
     if (hover) {
       let nearInteractive = false
       roots = pickRoots.filter((root) => {
-        const bounds = actionBounds.get(root) ?? site.housingBounds.get(root)
+        if (root === people.group) return false
+        const action = actionBounds.get(root)
+        const bounds = action ?? site.housingBounds.get(root)
         if (!bounds) return true
         if (!ray.ray.intersectsBox(bounds)) return false
-        nearInteractive = true
+        if (action || (office.display.housingCutaway ?? 'working') === 'working') nearInteractive = true
         return true
       })
-      if (!nearInteractive) return ''
+      if (!nearInteractive && !nearby.length) return ''
+      roots.push(...nearby)
     }
     const hit = ray.intersectObjects(roots, true)[0]
     return hit ? pickedEntity(hit.object) ?? '' : ''
   }
   function showHover(id: string) {
+    const action = interactiveObjects && officeObjectAction(office.world.items[id]?.type)
+    const title = action ? officeObjectLabels[action] : people.tooltip(id)
+    if (canvas.title !== title) {
+      if (title) canvas.title = title
+      else canvas.removeAttribute('title')
+    }
     if (hovered === id) return
     hovered = id
-    const action = interactiveObjects && officeObjectAction(office.world.items[id]?.type)
     canvas.style.cursor = action ? 'pointer' : ''
-    canvas.title = action ? officeObjectLabels[action] : ''
     outline.visible = !!action
     const root = action && site.entities.get(id)
     if (root) outline.box.setFromObject(root).expandByScalar(0.035)
@@ -256,7 +282,7 @@ export function createScene(
     'pointermove',
     (e) => {
       if (start && Math.hypot(start.x - e.clientX, start.y - e.clientY) > 5) drag = true
-      if (!e.buttons && e.pointerType !== 'touch' && (interactiveObjects || (office.display.housingCutaway ?? 'working') === 'working')) {
+      if (!e.buttons && e.pointerType !== 'touch') {
         aimPointer(e.clientX, e.clientY)
         pointerOver = hoverDirty = true
       }
@@ -346,7 +372,7 @@ export function createScene(
     const dt = replayTime !== undefined ? 0 : Math.min(0.25, (time - (lastTime || time)) / 1000)
     lastTime = time
     const stationary = reduced.matches || replayTime !== undefined
-    const passages = people.update(dt, stationary, replayTime !== undefined)
+    const passages = people.update(dt, stationary, replayTime !== undefined, questionClock(), reduced.matches)
     for (const [id, gate] of site.gates) gate.update(people.openGates.has(id), dt, stationary)
     for (const [id, lock] of site.locks) {
       const passage = passages.get(id)
@@ -399,16 +425,21 @@ export function createScene(
               .phase ?? '닫힘')
           : '',
       ...people.actors.get(selected)?.state,
+      workLabel: people.workLabel(selected),
+      teamActivity: people.teamActivity,
     }
     const key = JSON.stringify(status)
     if (key !== last) {
       last = key
-      onStatus(status)
+      onStatus({ ...status, teamActivity: [...people.teamActivity] })
     }
     controls.update()
-    if (hoverDirty && time - lastPick >= 80) {
-      showHover(pick(true))
-      hoverDirty = false
+    if (pointerOver && time - lastPick >= 100) {
+      const nearby = nearPeople()
+      if (hoverDirty || nearby.length || people.actors.has(hovered)) {
+        showHover(pick(true, nearby))
+        hoverDirty = false
+      }
       lastPick = time
     }
     site.updateHousing(towardCamera.subVectors(camera.position, controls.target).normalize(), focusedHousing)
@@ -429,6 +460,13 @@ export function createScene(
     renderer.render(scene, camera)
   })
   return {
+    setPlaybackRate(rate: number) {
+      if (playbackRate === rate) return
+      anchorTime = questionClock()
+      playbackAnchor = performance.now()
+      playbackRate = rate
+    },
+    setTeamQuestion(question?: TeamQuestion) { people.setTeamQuestion(question) },
     setBubbles(next: Bubble[]) {
       entries = next
       bubbles.sync(entries)
@@ -436,6 +474,8 @@ export function createScene(
     },
     setState(s: SceneSnapshot, at?: number) {
       replayTime = at
+      playbackAnchor = performance.now()
+      anchorTime = at ?? 0
       state = s
       site.monitors.setAssignments(s.assignments)
       people.sync(s.assignments, first && at === undefined)

@@ -207,6 +207,14 @@
       </div>
     </section>
     <section class="form-card">
+      <h2>팀 활동</h2>
+      <label class="switch-line">
+        <span><strong>질문 중 팀 활동 표시</strong><small>담당 파트가 작업을 준비하는 모습을 현장과 다시 보기에 표시합니다.</small></span>
+        <input type="checkbox" role="switch" disabled={!writable} checked={draft.display.teamActivity ?? true}
+          onchange={(e) => (draft.display.teamActivity = e.currentTarget.checked)} />
+      </label>
+    </section>
+    <section class="form-card">
       <h2>작업 말풍선</h2>
       <label>표시 방식
         <select

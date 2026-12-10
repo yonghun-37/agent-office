@@ -7,9 +7,10 @@
     type LayoutRecipe,
     type LineTemplateId,
   } from '@agent-office/world/layout'
+  import { partTeamMembers } from '@agent-office/world/part-team'
   import { nextEntityId, nativeMembers, memberName } from './part-roster'
 
-  let { office, onapply, oncancel }: { office: Office; onapply: (o: Office) => void; oncancel: () => void } =
+  let { office, onapply, oncancel }: { office: Office; onapply: (o: Office, teamParts: string[]) => void; oncancel: () => void } =
     $props()
   const base = untrack(() => office)
   const templates = Object.keys(lineTemplateNames) as LineTemplateId[]
@@ -24,6 +25,8 @@
   let native = $state<string[]>([]),
     rosterLoading = $state(true),
     rosterError = $state(false)
+  let createTeams = $state(true),
+    teamParts = $state<string[]>([])
   let preview = $state.raw<Office>(),
     error = $state(''),
     loading = $state(false)
@@ -73,7 +76,7 @@
         lineIds: line ? [line.id] : [],
       }
     })
-    const retainTeam = base.parts.length === parts.length
+    const retainTeam = createTeams || base.parts.length === parts.length
     native.forEach((id, i) => {
       const prior = retainTeam && base.parts.find((p) => p.memberIds.includes(id))
       const target = prior && parts.find((p) => p.id === prior.id)
@@ -88,6 +91,14 @@
           : p.memberIds[0]
       if (lead) p.leadAgent = lead
     })
+    teamParts = []
+    if (createTeams) {
+      for (const part of parts.filter(p => !p.memberIds.length)) {
+        part.memberIds = partTeamMembers(part).map(member => 'agent/' + member.id)
+        part.leadAgent = part.memberIds[0]
+        teamParts.push(part.id)
+      }
+    }
     const recipe: LayoutRecipe = { meetingRooms: meeting, lounges: lounge, analysis, parts, lines }
     error = ''
     loading = true
@@ -208,11 +219,12 @@
             · 담당 {memberName(preview, p.leadAgent)}{/if}
         </li>{/each}
     </ul>
+    {#if teamParts.length}<p>배치 저장 시 {teamParts.length}개 파트의 에이전트 {teamParts.length * 5}명 생성을 확인합니다.</p>{/if}
     <p>적용하면 현재 배치 초안을 교체합니다. 편집기에서 실행 취소하거나 배치를 저장할 수 있습니다.</p>
     <footer>
       <button onclick={() => (preview = undefined)}>이전</button><button
         class="primary"
-        onclick={() => onapply(preview!)}>배치 적용</button
+        onclick={() => onapply(preview!, teamParts)}>배치 적용</button
       >
     </footer>
   {:else}
@@ -243,6 +255,8 @@
               >파트 {i + 1} 이름<input required maxlength="64" bind:value={names[i]} /></label
             >{/each}
         </div>
+        <label class="check"><input type="checkbox" bind:checked={createTeams} />기본 팀 구성 (5명)</label>
+        <p>구성원이 없는 파트에 리더와 분석 담당자 4명을 배치합니다.</p>
         <label class="check"><input type="checkbox" bind:checked={analysis} />분석 구역 포함</label>
       </fieldset>
       <fieldset disabled={loading}>
