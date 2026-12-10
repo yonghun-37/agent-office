@@ -1,5 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import inventory from '../plugin/inventory.mjs'
 import plugin from '../plugin/agent-office.mjs'
 
 test('reports hook-only evidence and omits a reused parent ID on OpenCode 2.3.0', async () => {
@@ -78,4 +79,17 @@ test('registry returns only boolean MCP permission hints exposed by the host', a
   assert.deepEqual(tools[0].annotations, { readOnlyHint: true, destructiveHint: false })
   assert.ok(!('annotations' in tools[1]))
   assert.ok(!('annotations' in tools[2]))
+})
+
+test('inventory-only managed observer lists tools without registering execution hooks', async () => {
+  let list
+  await inventory.setup({
+    mcp: { transform: async fn => fn({ list: () => [['factory', {}]] }) },
+    rpc: { register: async (_, methods) => { list = methods.list; return { dispose() {} } } },
+    tool: {
+      hook: () => assert.fail('inventory does not need execution hooks'),
+      list: async () => [{ id: 'factory_scan', description: 'Scan wafers' }],
+    },
+  })
+  assert.deepEqual((await list()).tools, [{ server: 'factory', tool: 'scan', description: 'Scan wafers' }])
 })

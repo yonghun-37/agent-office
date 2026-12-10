@@ -2,6 +2,7 @@ import type { ChildProcess } from 'node:child_process'
 import { once } from 'node:events'
 import { createServer } from 'node:net'
 import { setTimeout as delay } from 'node:timers/promises'
+import { editJson, parseConfig } from '@agent-office/opencode-adapter/files'
 import { opencodeBinary, spawnOpenCode, stopChild } from '../../bin/opencode-process.mjs'
 import { HttpError } from '../transport.js'
 import { validateFolder } from './folders.js'
@@ -37,6 +38,17 @@ function launch(folder: string, password: string, port: number) {
     ...process.env,
     OPENCODE_USERNAME: 'opencode',
     OPENCODE_PASSWORD: password,
+  }
+  // OpenCode accepts a plugin package directory in the child process's inline config.
+  const inline = env.OPENCODE_CONFIG_CONTENT || '{}'
+  try {
+    const { plugins = [] } = parseConfig(inline)
+    if (Array.isArray(plugins)) {
+      const inventoryPackage = new URL('../', import.meta.resolve('@agent-office/opencode-adapter/server')).href
+      env.OPENCODE_CONFIG_CONTENT = editJson(inline, ['plugins'], [inventoryPackage, ...plugins])
+    }
+  } catch {
+    // Let OpenCode expand or diagnose inline text that is not a standalone JSONC document.
   }
   // Native project plugins and tools inherit this environment. Bridge credentials
   // belong to the parent, while normal provider and opencode settings belong here.

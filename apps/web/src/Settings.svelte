@@ -50,7 +50,7 @@
     {
       title: '현장 · Agent Office',
       items: [
-        ['activities', '활동 · 장소'],
+        ['animations', '애니메이션'],
         ['routing', '라우팅'],
         ['space', '공간 꾸미기'],
         ['display', '화면 · 제목'],

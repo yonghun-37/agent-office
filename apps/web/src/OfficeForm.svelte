@@ -1,9 +1,10 @@
 <script lang="ts">
   import { untrack } from 'svelte'
   import { renameSpace } from '@agent-office/world/decor'
-  import type { Office } from '@agent-office/world/scene'
+  import type { Office, MotionCardId } from '@agent-office/world/scene'
   import RoutingForm from './RoutingForm.svelte'
   import { companyLogo } from './company-logo'
+  import MotionPreview from './MotionPreview.svelte'
   import ActivityForm from './ActivityForm.svelte'
   import { restoreDisplay, ruleError, selectorError, titleFields } from './office-settings'
   import { api } from './api'
@@ -27,15 +28,16 @@
   let dirty = $derived(JSON.stringify(draft) !== JSON.stringify(office))
   let kind = $state<'rooms' | 'bays' | 'items'>('rooms'),
     nameFilter = $state('')
+  let preview = $state.raw<{ office: Office; card: MotionCardId }>()
   async function save() {
     if (!writable || busy) return
     fault = ''
     notice = ''
-    if (page === 'activities' && draft.rules.some((r) => ruleError(r.match))) {
+    if (page === 'animations' && draft.rules.some((r) => ruleError(r.match))) {
       fault = '규칙의 입력값을 확인하세요.'
       return
     }
-    if (page === 'activities') {
+    if (page === 'animations') {
       const invalid = Object.values(draft.activities).find((a) =>
         [...a.places, ...(a.main ? [a.main] : [])].some((value) => selectorError(draft, value)),
       )
@@ -125,7 +127,7 @@
       {notice}
     </p>{/if}
   {#if page === 'routing'}<RoutingForm {draft} {writable} />
-  {:else if page === 'activities'}<ActivityForm {draft} {writable} />
+  {:else if page === 'animations'}<ActivityForm {draft} {writable} onpreview={(card) => (preview = { card, office: $state.snapshot(draft) })} />
   {:else if page === 'privacy'}
     <section class="form-card">
       <label class="switch-line"
@@ -325,3 +327,7 @@
     <button class="fit" type="button" disabled={!writable} onclick={defaults}>화면·제목 기본값 복원</button>
   {/if}
 </form>
+
+{#if preview}
+  <MotionPreview office={preview.office} card={preview.card} onclose={() => (preview = undefined)} />
+{/if}

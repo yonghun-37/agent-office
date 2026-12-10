@@ -14,7 +14,7 @@ import { Feed } from '../feed.js'
 import { confirmPermissions, ifMatch, projectRoute } from '../project-routes.js'
 import { PermissionConfirmations } from '../permission-confirmation.js'
 import { nativeCatalog } from '../native-catalog.js'
-import { runtime, remoteView, testProvider, testMcp } from '../settings-routes.js'
+import { runtime, remoteView, testProvider, testMcp, toolRegistry } from '../settings-routes.js'
 import { updateJsonText } from '../native-edits.js'
 import { conversationRoute } from '../conversation-routes.js'
 import { HttpError, body, json } from '../transport.js'
@@ -200,7 +200,7 @@ export async function openProject(
       if (url.pathname === '/api/settings/catalog' && method === 'GET')
         return json(res, 200, await nativeCatalog(client, location.directory, nativeFiles?.root))
       if (url.pathname === '/api/settings/runtime' && method === 'GET')
-        return json(res, 200, await runtime(client, feed.tools()))
+        return json(res, 200, await runtime(client, feed.tools(), location.directory, nativeFiles?.root))
       if (url.pathname === '/api/office/defaults' && method === 'GET')
         return json(res, 200, createDefaultOffice(members()))
       if (url.pathname === '/api/snapshot' && method === 'GET')
@@ -249,7 +249,11 @@ export async function openProject(
         if (method === 'POST' && url.pathname === '/api/native/permission-confirm')
           return await confirmPermissions(req, res, nativeFiles, adminPassword, confirmations)
         const result = await projectRoute(req, res, url, nativeFiles, admin, confirmations,
-          async () => capabilities.plugin ? (await client.inventory()).tools : [],
+          async () => {
+            if (capabilities.plugin) return (await client.inventory()).tools
+            if (capabilities.rpc || capabilities.source === 'probe') return (await toolRegistry(client))?.tools ?? []
+            return []
+          },
           (path, old, text, input) => {
             agents.refreshFiles()
             refresh()

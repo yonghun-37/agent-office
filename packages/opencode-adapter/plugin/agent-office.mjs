@@ -28,52 +28,56 @@ const hook = {
     resultChars: { type: 'integer', minimum: 0 },
   },
 }
-export default {
-  id: 'agent-office-observer',
-  async setup(ctx) {
-    let servers = []
-    const executing = new Map()
-    const nested = new Map()
-    await ctx.mcp.transform((editor) => {
-      servers = editor
-        .list()
-        .map(([id]) => ({ id, prefix: id.replace(/[^a-zA-Z0-9_-]/g, '_') + '_' }))
-        .sort((a, b) => b.prefix.length - a.prefix.length)
-    })
-    const registration = await ctx.rpc.register(
-      {
-        id: 'agent-office-observer',
-        events: { hook: { schema: hook } },
-        methods: {
-          list: {
-            input: { type: 'object', additionalProperties: false },
-            output: {
-              type: 'object',
-              required: ['tools'],
-              properties: { tools: { type: 'array', items: toolRow } },
-            },
+export async function registerToolInventory(ctx, id, events = {}) {
+  let servers = []
+  await ctx.mcp.transform((editor) => {
+    servers = editor
+      .list()
+      .map(([id]) => ({ id, prefix: id.replace(/[^a-zA-Z0-9_-]/g, '_') + '_' }))
+      .sort((a, b) => b.prefix.length - a.prefix.length)
+  })
+  return ctx.rpc.register(
+    {
+      id,
+      events,
+      methods: {
+        list: {
+          input: { type: 'object', additionalProperties: false },
+          output: {
+            type: 'object',
+            required: ['tools'],
+            properties: { tools: { type: 'array', items: toolRow } },
           },
         },
       },
-      {
-        list: async () => ({
-          tools: (await ctx.tool.list()).map((entry) => {
-            const server = servers.find((s) => entry.id.startsWith(s.prefix))
-            const annotations = {}
-            for (const key of ['readOnlyHint', 'destructiveHint']) {
-              if (server && typeof entry.annotations?.[key] === 'boolean')
-                annotations[key] = entry.annotations[key]
-            }
-            return {
-              ...(Object.keys(annotations).length && { annotations }),
-              server: server?.id ?? null,
-              tool: server ? entry.id.slice(server.prefix.length) : entry.id,
-              description: entry.description.slice(0, 480),
-            }
-          }),
+    },
+    {
+      list: async () => ({
+        tools: (await ctx.tool.list()).map((entry) => {
+          const server = servers.find((s) => entry.id.startsWith(s.prefix))
+          const annotations = {}
+          for (const key of ['readOnlyHint', 'destructiveHint']) {
+            if (server && typeof entry.annotations?.[key] === 'boolean')
+              annotations[key] = entry.annotations[key]
+          }
+          return {
+            ...(Object.keys(annotations).length && { annotations }),
+            server: server?.id ?? null,
+            tool: server ? entry.id.slice(server.prefix.length) : entry.id,
+            description: entry.description.slice(0, 480),
+          }
         }),
-      },
-    )
+      }),
+    },
+  )
+}
+
+export default {
+  id: 'agent-office-observer',
+  async setup(ctx) {
+    const registration = await registerToolInventory(ctx, 'agent-office-observer', { hook: { schema: hook } })
+    const executing = new Map()
+    const nested = new Map()
     await ctx.tool.hook('execute.before', async (event) => {
       const key = JSON.stringify([event.sessionID, event.messageID])
       if (event.tool === 'execute') {

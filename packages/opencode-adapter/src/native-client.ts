@@ -69,6 +69,7 @@ export interface ConnectionOptions {
 }
 const endpoints = {
   location: ['GET', '/api/location'],
+  rpc: ['POST', '/api/rpc/{rpcID}/{method}'],
   agents: ['GET', '/api/agent'],
   config: ['GET', '/api/config'],
   providers: ['GET', '/api/provider'],
@@ -230,7 +231,7 @@ export class OpenCodeClient {
     let plugin = false
     if (this.options.plugin) {
       try {
-        plugin = Array.isArray((await this.inventory()).tools)
+        plugin = Array.isArray((await this.readInventory('agent-office-observer')).tools)
       } catch (e) {
         if (!(e instanceof OpenCodeError && [400, 404, 405, 415, 503].includes(e.status))) throw e
       }
@@ -344,10 +345,22 @@ export class OpenCodeClient {
     return this.operation<void>('delete', id)
   }
   async inventory() {
-    if (!this.options.plugin) throw new OpenCodeError(501, 'plugin')
+    // Inventory is a read-only, location-scoped RPC. Event hook processing stays opt-in.
+    if (!this.options.plugin) {
+      const caps = await this.detect()
+      if (caps.source === 'openapi' && !caps.rpc) throw new OpenCodeError(501, 'plugin')
+    }
+    try {
+      return await this.readInventory('agent-office-observer')
+    } catch (error) {
+      if (!(error instanceof OpenCodeError && [400, 404].includes(error.status))) throw error
+      return this.readInventory('agent-office-inventory')
+    }
+  }
+  private async readInventory(id: 'agent-office-observer' | 'agent-office-inventory') {
     const result = await this.json<{
       output: { tools: InventoryTool[] }
-    }>('/api/rpc/agent-office-observer/list', 'POST', this.loc(), { input: {} })
+    }>('/api/rpc/' + id + '/list', 'POST', this.loc(), { input: {} })
     const tools = result.output.tools.map(({ server, tool, description, annotations }) => {
       const hints: NonNullable<PermissionTool['annotations']> = {}
       if (typeof annotations?.readOnlyHint === 'boolean') hints.readOnlyHint = annotations.readOnlyHint

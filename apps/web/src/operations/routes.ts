@@ -4,7 +4,8 @@ export function projectId() {
 export function currentPath() {
   const pathname = location.pathname.replace(/^\/p\/[\w-]+(?:\/|$)/, '/')
   const oldAppearance = /^\/settings\/avatars\/?$/.test(pathname)
-  const path = (oldAppearance ? '/settings/agents' : pathname) + location.search
+  const canonical = oldAppearance ? '/settings/agents' : pathname.replace(/^\/settings\/activities\/?$/, '/settings/animations')
+  const path = canonical + location.search
   const url = projectLink(path) + (oldAppearance ? '#appearance' : location.hash)
   if (url !== location.pathname + location.search + location.hash)
     history.replaceState(history.state, '', url)

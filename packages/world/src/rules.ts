@@ -1,3 +1,5 @@
+import type { MotionTarget, Rule } from './types.js';
+
 /** Only '*' is special. Match literal segments in order without regex backtracking. */
 export function globMatcher(pattern: string) {
   const [prefix, ...segments] = pattern.split('*');
@@ -33,4 +35,23 @@ export function compileRule(pattern: string) {
   const keyword = pattern.slice(8).trim().toLowerCase();
   return (key: string, description: string) =>
     !!keyword && (key.slice(key.indexOf(':') + 1) + ' ' + description).toLowerCase().includes(keyword);
+}
+
+export function motionPattern({ server, tool }: MotionTarget) {
+  return server === null ? tool! : server + ':' + (tool ?? '*');
+}
+
+/** An advanced pattern edit opts this row back into the ordinary ordered matcher. */
+export function exactTarget(rule: Rule) {
+  return rule.target && motionPattern(rule.target) === rule.match ? rule.target : undefined;
+}
+
+export function compileOfficeRule(rule: Rule) {
+  const target = exactTarget(rule);
+  if (target)
+    return (server: string | null | undefined, name: string, _description: string) =>
+      target.server === (server ?? null) && (target.tool === undefined || target.tool === name);
+  const test = compileRule(rule.match);
+  return (server: string | null | undefined, name: string, description: string) =>
+    test(toolKey(server, name), description);
 }

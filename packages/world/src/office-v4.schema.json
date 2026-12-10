@@ -663,6 +663,7 @@
     "activity": {
       "type": "object",
       "properties": {
+        "motionCard": { "enum": ["query", "document", "catalog", "glossary", "structure", "equipment", "metrology", "meeting", "desk"] },
         "label": {
           "type": "string",
           "minLength": 1,
@@ -742,6 +743,16 @@
     "rule": {
       "type": "object",
       "properties": {
+        "target": {
+          "type": "object",
+          "properties": {
+            "server": { "type": ["string", "null"], "minLength": 1 },
+            "tool": { "type": "string", "minLength": 1 }
+          },
+          "required": ["server"],
+          "anyOf": [{ "required": ["tool"] }, { "properties": { "server": { "type": "string" } } }],
+          "additionalProperties": false
+        },
         "match": {
           "type": "string",
           "minLength": 1,

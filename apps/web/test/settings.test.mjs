@@ -181,3 +181,15 @@ test('work bubbles link grouped tools to their row and redact targets and speech
   assert.equal(hidden[1].bubble.text, '발화')
   assert.equal(hidden[2].bubble.text, '작업 위임')
 })
+
+test('an old animation bookmark redirects within the same project and keeps its query and fragment', async (t) => {
+  const { currentPath } = await import('../src/operations/routes.ts')
+  Object.defineProperty(globalThis, 'location', { configurable: true,
+    value: new URL('http://localhost/p/second/settings/activities/?tab=a#rules') })
+  let redirected
+  Object.defineProperty(globalThis, 'history', { configurable: true,
+    value: { state: {}, replaceState: (_, __, url) => { redirected = url } } })
+  t.after(() => { delete globalThis.location; delete globalThis.history })
+  assert.equal(currentPath(), '/settings/animations?tab=a')
+  assert.equal(redirected, '/p/second/settings/animations?tab=a#rules')
+})
