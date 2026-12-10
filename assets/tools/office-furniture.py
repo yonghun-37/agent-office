@@ -20,6 +20,7 @@ BLUE = "#7296AC"
 CORAL = "#C98368"
 GOLD = "#DCB679"
 ACCENT = "Accent"
+GLASS = "Tinted glass"
 TAU = math.tau
 
 
@@ -41,10 +42,15 @@ def material(key, accent):
         return cached
     mat = bpy.data.materials.new(key)
     mat.use_nodes = True
-    mat.diffuse_color = rgba(accent if key == ACCENT else key)
+    color = {ACCENT: accent, GLASS: "#90C8CB"}.get(key, key)
+    mat.diffuse_color = rgba(color)
     bsdf = mat.node_tree.nodes.get("Principled BSDF")
     bsdf.inputs["Base Color"].default_value = mat.diffuse_color
     bsdf.inputs["Roughness"].default_value = .72
+    if key == GLASS:
+        bsdf.inputs["Alpha"].default_value = .45
+        bsdf.inputs["Roughness"].default_value = .22
+        mat.surface_render_method = 'BLENDED'
     return mat
 
 
@@ -244,6 +250,95 @@ def partition(s,m):
     s.box(0,.43,.063,2.32,.086,.14,STEEL)
 
 
+def screen_feet(s, offset, depth, height):
+    for x in [-offset, offset]:
+        s.box(x,.042,0,.17,.084,depth,INK)
+        s.box(x,height/2,0,.065,height,.075,STEEL)
+
+
+def desk_screen(s,m):
+    screen_feet(s,.88,.38,1.1)
+    s.box(0,.79,0,2.06,.72,.11,ACCENT)
+    s.box(0,.435,0,2.07,.046,.12,STEEL)
+    for face in [-1,1]:
+        s.box(0,1.08,face*.056,1.98,.018,.007,"#BED0C0")
+
+
+def glass_screen(s,m):
+    screen_feet(s,1.06,.44,1.56)
+    s.box(0,.55,0,2.19,.86,.12,ACCENT)
+    s.box(0,.99,0,2.19,.045,.13,STEEL)
+    s.box(0,1.266,0,2.07,.51,.038,GLASS)
+    s.box(0,1.536,0,2.19,.039,.075,STEEL)
+    # A broken visibility stripe across both faces of the clear top light.
+    for i in range(9):
+        s.box((i-4)*.23,1.29,0,.16,.021,.041,PAPER,.002)
+
+
+def acoustic_screen(s,m):
+    screen_feet(s,.94,.50,1.50)
+    s.box(0,.94,0,2.18,1.52,.14,"#8B6256")
+    for i in range(9):
+        x = (i-4)*.236
+        s.box(x,.94,0,.218,1.48,.19,ACCENT,.06)
+    for x in [-.49,.49]:
+        # The timber handrail caps stop short of the centre join.
+        s.box(x,1.707,0,.95,.045,.15,OAK)
+
+
+def planter_screen(s,m):
+    s.box(0,.075,0,2.04,.15,.46,INK)
+    s.box(0,.40,0,2.20,.56,.52,ACCENT,.075)
+    s.box(0,.69,0,2.23,.065,.55,OAK)
+    s.box(0,.726,0,2.06,.018,.42,"#564D40")
+    for i in range(7):
+        x = (i-3)*.29
+        for j in range(6):
+            a = TAU*j/6 + i*.79
+            dx, dz = math.cos(a), math.sin(a)
+            spread = .12 + .035*((i+j)%3)
+            height = .40 + .13*((i+2*j)%4)
+            stem = Vector((x,.72,((i%2)-.5)*.09))
+            tip = stem + Vector((spread*dx,height,spread*dz))
+            mid = stem.lerp(tip,.58) + Vector((.035*dx,.06,.035*dz))
+            edge = Vector((-.053*dz,0,.053*dx))
+            keel = mid - Vector((.032*dx,0,.032*dz))
+            s.solid([stem,mid+edge,keel,tip,mid-edge],
+                    [(0,2,1),(1,2,3),(0,4,2),(2,4,3)],
+                    ["#547F6B","#79996D","#3E705E"][(i+j)%3])
+
+
+def speed_gate(s,m):
+    for side in [-1,1]:
+        x = side*.84
+        s.box(x,.065,0,.31,.13,1.34,INK)
+        s.box(x,.56,0,.30,.94,1.40,STEEL,.085)
+        s.box(x,1.04,0,.32,.11,1.44,INK,.05)
+        # Reader windows, contactless-card symbol and orientation chevrons.
+        for end in [-1,1]:
+            z = end*.53
+            s.box(x,1.099,z,.195,.014,.23,"#29444B")
+            s.box(x,1.111,z-.018,.099,.009,.075,PAPER)
+            s.box(x,1.118,z-.003,.075,.006,.012,STEEL)
+            s.stroke([(x-.05,1.104,end*.34),(x,1.104,end*.27),
+                      (x+.05,1.104,end*.34)],.012,ACCENT)
+        hinge = side*.68
+        s.rod((hinge,.19,0),(hinge,.99,0),.048,INK)
+        wing = Solids()
+        # Beveled free corners define the glass even against a light floor.
+        outline = [(hinge,.29),(side*.13,.29),(side*.035,.39),
+                   (side*.035,.84),(side*.12,.93),(hinge,.93)]
+        wing.loft([[(xx,hh,z) for xx,hh in outline] for z in [-.021,.021]],GLASS)
+        wing.box(side*.345,.76,0,.57,.035,.045,ACCENT)
+        wing.box(hinge,.62,0,.077,.73,.077,STEEL)
+        obj = wing.finish("WingLeft" if side < 0 else "WingRight","#67C7B0",(hinge,0,0))
+        for frame,angle in [(1,0),(13,side*math.radians(84))]:
+            obj.rotation_euler.z = angle
+            obj.keyframe_insert(data_path='rotation_euler',frame=frame)
+    bpy.context.scene.frame_end = 13
+    bpy.context.scene.frame_set(1)
+
+
 def coat_rack(s,m):
     s.lathe(0,0,[(0,.33),(.045,.37),(.09,.33),(.135,.12)],INK)
     s.lathe(0,0,[(.10,.076),(1.93,.057),(1.97,.036)],ACCENT,12)
@@ -423,6 +518,11 @@ MODELS = {
     "staffLockers": (lockers,"#7497A1","Staff lockers"),
     "fileCabinet": (cabinet,"#859B8A","Filing cabinet"),
     "pinPartition": (partition,"#BE9474","Pinboard partition"),
+    "deskScreen": (desk_screen,"#78A596","Low desk screen"),
+    "glassPartition": (glass_screen,"#7A9A9D","Glazed screen"),
+    "acousticPartition": (acoustic_screen,"#BD8573","Acoustic screen"),
+    "planterPartition": (planter_screen,"#78978B","Planter screen"),
+    "speedGate": (speed_gate,"#67C7B0","Speed gate"),
     "coatRack": (coat_rack,"#BD916D","Coat rack"),
     "wallClock": (clock,"#CB856D","Wall clock"),
     "tallPalm": (palm,"#66957B","Tall palm"),
@@ -469,6 +569,7 @@ def build_models(out):
             bpy.context.scene.frame_end = keys[-1][0]
             bpy.context.scene.frame_set(1)
         bpy.ops.export_scene.gltf(filepath=str(out/(name+'.glb')),export_format='GLB',
+                                 export_nla_strips_merged_animation_name='Open' if name == 'speedGate' else 'Animation',
                                  export_animation_mode='ACTIVE_ACTIONS',export_force_sampling=False,
                                  export_texcoords=False,export_cameras=False,export_lights=False)
 
@@ -487,7 +588,8 @@ def contact_sheet(out, path):
     right, up = orientation @ Vector((1,0,0)), orientation @ Vector((0,1,0))
     camera.location = facing*18
     camera_data.type = 'ORTHO'
-    camera_data.ortho_scale = 13.4
+    rows = math.ceil(len(MODELS)/4)
+    camera_data.ortho_scale = max(13.4, rows*3.3)
     text_mat = material(INK,"#000000")
     def caption(label,position):
         font = bpy.data.curves.new(label,'FONT')
@@ -500,7 +602,7 @@ def contact_sheet(out, path):
     for i,(name,(_,_,label)) in enumerate(MODELS.items()):
         bpy.ops.import_scene.gltf(filepath=str(out/(name+'.glb')))
         root_nodes = [o for o in bpy.context.selected_objects if o.parent is None]
-        offset = right*((i%4-1.5)*3.25)+up*((1.5-i//4)*2.90-.90)
+        offset = right*((i%4-1.5)*3.25)+up*(((rows-1)/2-i//4)*2.90-.90)
         for obj in root_nodes:
             # Keep animation tracks in exported assets, freeze their rest pose for this sheet.
             if obj.animation_data:

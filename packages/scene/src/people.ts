@@ -37,9 +37,13 @@ export class People {
   private clock = 0
   private nextBreak = 42
   private errand = 0
+  private gateHolder = ''
+  private gateReady = 0
+  gateOpen = false
   private wasReduced = false
   private destination = new Vector3()
   readonly workingPlaces = new Set<string>()
+  private lockHolders = new Map<string, string>()
 
   constructor(office: Office) {
     this.office = office
@@ -86,18 +90,60 @@ export class People {
     model.object.rotation.y = yaw
     model.object.userData.entity = id
     this.group.add(model.object)
+    const outside = this.nav.nodes['entrance/outside']
+    const arrivals = outside && home ? this.walkEntrance('entrance/outside', home) : []
+    if (arrivals.length) model.object.position.set(...outside)
     return {
       model,
       home,
       yaw,
       desk: !!desk,
-      node: home,
-      queue: [] as Action[],
+      speakingUntil: 0,
+      resident: desk?.[1].deskOwner === id,
+      transit: arrivals.length > 0,
+      node: arrivals.length ? 'entrance/outside' : home,
+      queue: arrivals,
       jobs: [] as string[],
       state: { phase: '대기', suited: false } as PersonState,
       elapsed: 0,
       current: '',
       idle: id.length * 3,
+    }
+  }
+  private walkEntrance(from: string, to: string): Action[] {
+    const queue: Action[] = []
+    for (const node of this.nav.route(from, to, false)) {
+      const crossing = from.startsWith('entrance/') && node.startsWith('entrance/')
+      if (crossing)
+        queue.push({
+          phase: '사원증 태그',
+          place: 'entrance',
+          clip: 'scan_badge',
+          duration: 1.1,
+          yaw: Math.atan2(
+            this.nav.nodes[node][0] - this.nav.nodes[from][0],
+            this.nav.nodes[node][2] - this.nav.nodes[from][2],
+          ),
+        })
+      queue.push({
+        phase: crossing ? '게이트 통과' : '이동',
+        point: this.nav.nodes[node],
+        node,
+        place: crossing ? 'entrance' : undefined,
+      })
+      from = node
+    }
+    return queue
+  }
+  speaker(id: string, time: number) {
+    if (!this.actors.has(id)) this.actors.set(id, this.spawn(id))
+    const actor = this.actors.get(id)!
+    if (actor.speakingUntil >= time + 6500) return
+    actor.speakingUntil = time + 6500
+    if (!actor.model.object.visible && actor.node === 'entrance/outside' && !actor.queue.length) {
+      actor.queue = this.walkEntrance(actor.node, actor.home)
+      actor.transit = true
+      actor.model.object.visible = true
     }
   }
   sync(assignments: Assignment[], initial: boolean) {
@@ -108,20 +154,26 @@ export class People {
       this.seen.add(a.id)
       if (initial && !['running', 'started'].includes(a.status)) continue
       if (!this.actors.has(a.actor)) this.actors.set(a.actor, this.spawn(a.actor))
-      this.actors.get(a.actor)!.jobs.push(a.id)
+      const actor = this.actors.get(a.actor)!
+      if (!actor.model.object.visible && actor.node === 'entrance/outside') {
+        actor.queue = this.walkEntrance(actor.node, actor.home)
+        actor.transit = true
+      }
+      actor.jobs.push(a.id)
     }
   }
   private plan(actor: ReturnType<People['spawn']>, a: Assignment) {
     let from = actor.node
     const queue = actor.queue
     const walk = (node: string) => {
-      for (const next of this.nav.route(from, node)) {
+      for (const next of this.nav.route(from, node, !!a.gowning)) {
         const lock = Object.entries(this.office.world.items).find(
           ([id, item]) =>
             item.capabilities.includes('gown') && next.startsWith(id + '/') && from.startsWith(id + '/'),
         )
+        const entering =
+          !!lock && next === lock[0] + '/' + lock[1].workSpots.find((s) => s.use === 'exit')?.id
         if (lock && a.gowning) {
-          const entering = next === lock[0] + '/' + lock[1].workSpots.find((s) => s.use === 'exit')?.id
           const point = lock[1].pose.slice(0, 3) as Position
           queue.push(
             { phase: '출입증 확인', clip: 'scan_badge', duration: 1, place: lock[0] },
@@ -143,7 +195,8 @@ export class People {
           )
         }
         queue.push({
-          phase: lock ? (next.endsWith('/exit') ? 'inner-entry' : 'outer-exit') : '이동',
+          phase: lock ? (entering ? 'inner-entry' : 'outer-exit') : '이동',
+          place: lock?.[0],
           point: this.nav.nodes[next],
           node: next,
         })
@@ -184,7 +237,7 @@ export class People {
       [place, item] = places[this.errand++ % places.length]
     const spot = place + '/' + (item.workSpots[0]?.id ?? 'work')
     const route = (a: string, b: string): Action[] =>
-      this.nav.route(a, b).map((node) => ({ phase: '이동', point: this.nav.nodes[node], node }))
+      this.nav.route(a, b, false).map((node) => ({ phase: '이동', point: this.nav.nodes[node], node }))
     const outward = route(actor.node, spot),
       back = route(spot, actor.home)
     if (!outward.length || !back.length) return
@@ -203,7 +256,10 @@ export class People {
   }
   update(dt: number, reduced: boolean) {
     this.clock += dt
-    let passage = { phase: 'office', progress: 0, place: '' }
+    this.gateOpen = false
+    if (reduced) this.gateHolder = ''
+    const passages = new Map<string, { phase: string; progress: number }>()
+    if (reduced) this.lockHolders.clear()
     if (!reduced) this.idleErrand()
     for (const [id, actor] of this.actors) {
       const { model, queue } = actor
@@ -212,6 +268,8 @@ export class People {
           (a) => a.actor === id && a.spot && a.status === 'running',
         )
         const node = job?.spot ?? actor.home
+        actor.transit = false
+        model.object.visible = actor.resident || !!job || Date.now() < actor.speakingUntil
         if (this.nav.nodes[node]) model.object.position.set(...this.nav.nodes[node])
         model.object.rotation.y = job?.place
           ? MathUtils.degToRad(this.office.world.items[job.place].pose[3] + 180)
@@ -229,13 +287,36 @@ export class People {
         continue
       }
       if (this.wasReduced && actor.current) actor.jobs.push(actor.current)
-      if (!actor.current && actor.jobs.length && actor.elapsed === 0) queue.length = 0
+      if (!actor.transit && !actor.current && actor.jobs.length && actor.elapsed === 0) queue.length = 0
+      if (
+        !queue.length &&
+        !actor.resident &&
+        Date.now() >= actor.speakingUntil &&
+        !actor.jobs.length &&
+        actor.node !== 'entrance/outside' &&
+        this.nav.nodes['entrance/outside']
+      ) {
+        queue.push(...this.walkEntrance(actor.node, 'entrance/outside'))
+        actor.transit = true
+      }
       if (!queue.length && actor.jobs.length) {
+        if (actor.node === 'entrance/outside') {
+          queue.push(...this.walkEntrance(actor.node, actor.home))
+          actor.transit = true
+          model.object.visible = true
+          if (queue.length) continue
+        }
         const job = this.assignments.get(actor.jobs.shift()!)
         if (job) this.plan(actor, job)
       }
       const action = queue[0]
       if (!action) {
+        if (!actor.resident && actor.node === 'entrance/outside') {
+          this.group.remove(model.object)
+          model.dispose()
+          this.actors.delete(id)
+          continue
+        }
         actor.state = { phase: '대기', suited: false }
         model.object.rotation.y = actor.yaw
         const clips = actor.desk
@@ -247,18 +328,44 @@ export class People {
         model.tick(dt)
         continue
       }
+      const lock =
+        action.place && this.office.world.items[action.place]?.capabilities.includes('gown')
+          ? action.place
+          : undefined
+      if (lock) {
+        const holder = this.lockHolders.get(lock)
+        if (passages.has(lock) || (holder && holder !== id)) {
+          actor.state.phase = '출입 대기'
+          actor.state.place = lock
+          model.setState('idle')
+          model.tick(dt)
+          continue
+        }
+        this.lockHolders.set(lock, id)
+      }
       if (
         action.suit !== undefined &&
         actor.state.suited !== action.suit &&
         model.prepareSuit(action.suit) === 'loading'
       )
         continue
+      if (action.place === 'entrance') {
+        if ((this.gateHolder && this.gateHolder !== id) || this.clock < this.gateReady) {
+          if (actor.node === 'entrance/outside') model.object.visible = false
+          model.setState('idle')
+          continue
+        }
+        this.gateHolder = id
+        model.object.visible = true
+        this.gateOpen = action.phase === '게이트 통과' || actor.elapsed >= 0.75
+      }
       actor.elapsed += dt
       void model.setProp(null)
       const duration = action.duration ?? model.getMotion(action.clip ?? '')?.clip.duration ?? 3
       actor.state.phase = action.phase
       actor.state.place = action.place
       let done = actor.elapsed >= duration
+      let progress = Math.min(1, actor.elapsed / duration)
       if (action.point) {
         this.destination.set(...action.point)
         const p = model.object.position,
@@ -268,6 +375,7 @@ export class People {
         done = distance <= dt * 5
         if (done) p.copy(this.destination)
         else p.lerp(this.destination, (dt * 5) / distance)
+        if (lock) progress = done ? 1 : actor.elapsed / (actor.elapsed + p.distanceTo(this.destination) / 5)
         model.setState('walk')
       } else {
         if (action.yaw !== undefined) model.object.rotation.y = action.yaw
@@ -286,16 +394,20 @@ export class People {
         const job = this.assignments.get(actor.current)
         if (action.phase === '작업' && action.place === job?.place && job?.status === 'running') done = false
       }
-      if (action.place && this.office.world.items[action.place]?.capabilities.includes('gown'))
-        passage = {
-          phase: action.phase,
-          progress: Math.min(1, actor.elapsed / duration),
-          place: action.place,
-        }
+      if (lock) passages.set(lock, { phase: action.phase, progress })
       model.tick(dt, action.suit !== undefined ? Math.min(duration, actor.elapsed) : undefined)
       if (done) {
         if (action.node) actor.node = action.node
         queue.shift()
+        if (lock && queue[0]?.place !== lock) this.lockHolders.delete(lock)
+        if (action.phase === '게이트 통과') {
+          this.gateHolder = ''
+          this.gateReady = this.clock + 0.45
+        }
+        if (!queue.length) {
+          actor.transit = false
+          actor.current = ''
+        }
         actor.elapsed = 0
       }
     }
@@ -304,7 +416,7 @@ export class People {
     for (const actor of this.actors.values()) {
       if (actor.state.phase === '작업' && actor.state.place) this.workingPlaces.add(actor.state.place)
     }
-    return passage
+    return passages
   }
   attending(place: string) {
     for (const actor of this.actors.values()) {

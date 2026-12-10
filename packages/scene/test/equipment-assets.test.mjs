@@ -5,7 +5,7 @@ import test from 'node:test';
 import { AnimationMixer, Box3, Matrix4, Triangle, Vector3 } from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
-import { isFurnitureModel } from '../dist/props/catalog.js';
+import { furnitureModelTypes, isFurnitureModel } from '../dist/props/catalog.js';
 import { createDefaultOffice } from '@agent-office/world';
 import { equipmentDock, itemBounds, OHT_HEIGHT } from '@agent-office/world/scene';
 const office = createDefaultOffice();
@@ -158,7 +158,13 @@ test('deployed furnishings and working machines stay inside their default naviga
     const mm = .002;
     assert.ok(sweep.min.x >= west - mm && sweep.max.x <= east + mm &&
       sweep.min.z >= north - mm && sweep.max.z <= south + mm, id + ' exceeds its pad');
+    if (item.tags.includes('partition')) {
+      const actual = [sweep.min.x, sweep.min.z, sweep.max.x, sweep.max.z];
+      assert.ok(item.footprint && [west, north, east, south].every((value, i) =>
+        Math.abs(value - actual[i]) < mm), id + ' footprint must match the modeled base');
+      assert.equal(item.visitable, false);
+    }
   }
   assert.equal(machines, 52);
-  assert.equal(furniture.size, 16);
+  assert.deepEqual(furniture, new Set(furnitureModelTypes));
 });

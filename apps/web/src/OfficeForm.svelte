@@ -142,13 +142,30 @@
       </div>
     </section>
     <section class="form-card">
+      <h2>작업 말풍선</h2>
+      <label>표시 방식
+        <select
+          disabled={!writable}
+          value={draft.display.bubbles ?? 'full'}
+          onchange={(e) => (draft.display.bubbles = e.currentTarget.value as Office['display']['bubbles'])}
+        >
+          <option value="full">활동과 대상</option>
+          <option value="compact">활동만</option>
+          <option value="off">끄기</option>
+        </select>
+      </label>
+    </section>
+    <section class="form-card">
       <h2>현장 조명</h2>
-      <label
-        >낮·밤 전환<select disabled={!writable} bind:value={draft.display.lighting.mode}
-          ><option value="day">낮</option><option value="night">밤</option><option value="auto">자동</option
-          ></select
-        ></label
-      >
+      <label>시간대
+        <select disabled={!writable} bind:value={draft.display.lighting.mode}>
+          <option value="day">낮</option>
+          <option value="sunset">노을</option>
+          <option value="night">밤</option>
+          <option value="dawn">새벽</option>
+          <option value="auto">자동 · 현지 시각</option>
+        </select>
+      </label>
       {#if draft.display.lighting.mode === 'auto'}<div class="field-grid">
           <label
             >일출 시각<input

@@ -22,6 +22,7 @@ export const gowns = {
 }
 export function restoreDisplay(draft: Office, defaults: Office) {
   draft.display.titles = { ...defaults.display.titles }
+  draft.display.bubbles = defaults.display.bubbles
   draft.display.lighting = { ...defaults.display.lighting }
   draft.display.housingCutaway = defaults.display.housingCutaway ?? 'working'
   for (const group of ['rooms', 'bays', 'items'] as const) {
@@ -45,10 +46,18 @@ export function placeChoices(office: Office) {
     item.tags.forEach((tag) => values.add('tag:' + tag))
     item.capabilities.forEach((cap) => values.add('cap:' + cap))
   }
+  for (const room of Object.values(office.world.rooms)) {
+    values.add('room-type:' + room.kind)
+    room.tags?.forEach(tag => values.add('room-tag:' + tag))
+  }
+  for (const bay of Object.values(office.world.bays)) {
+    values.add('room-type:bay')
+    bay.tags?.forEach(tag => values.add('room-tag:' + tag))
+  }
   return [...values].sort()
 }
 
 export function selectorError(office: Office, value: string) {
-  if (Object.hasOwn(office.world.items, value) || /^(?:type|tag|cap):\S.*$/.test(value)) return ''
+  if (Object.hasOwn(office.world.items, value) || /^(?:type|tag|cap|room-type|room-tag):\S.*$/.test(value)) return ''
   return '장비 ID를 선택하거나 type:종류 또는 tag:태그를 입력하세요.'
 }

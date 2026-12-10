@@ -3,6 +3,7 @@ import { mergeLayout } from './v1-layout/overlay.js';
 import { convertLegacyOffice } from './convert.js';
 import type { LegacyInput, Manifest, Layout } from './legacy-types.js';
 import type { Office } from './types.js';
+import { migratePlaceSelectors } from './migrate.js';
 import { assertOffice } from './validate.js';
 
 const read = (p: string): unknown => JSON.parse(readFileSync(new URL(p, import.meta.url), 'utf8'));
@@ -60,6 +61,7 @@ export function officeFromLegacy(input: Stores): Office {
         },
       ];
     });
+  migratePlaceSelectors(office);
   assertOffice(office);
   return office;
 }

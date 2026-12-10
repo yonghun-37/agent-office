@@ -7,7 +7,8 @@
     ".": "./dist/index.js",
     "./avatar": "./dist/avatar.js",
     "./avatar-preview": "./dist/avatar-preview.js",
-    "./editor": "./dist/editor.js"
+    "./editor": "./dist/editor.js",
+    "./plan-editor": "./dist/plan-editor.js"
   },
   "types": "./dist/index.d.ts",
   "scripts": {

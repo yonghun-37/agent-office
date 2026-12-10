@@ -3,8 +3,7 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import * as THREE from 'three';
 import { loadModel } from '../dist/models.js';
-test('two placements of an authored clock share a download and independently tint and animate', async t => {
-  const { OfficeFurnitureModels } = await import('../dist/props/furniture-models.js');
+function mockAssets(t) {
   globalThis.document = { baseURI: 'https://office.invalid/' };
   globalThis.location = new URL(document.baseURI);
   const NativeRequest = globalThis.Request;
@@ -18,6 +17,12 @@ test('two placements of an authored clock share a download and independently tin
     requests.push(path);
     return new Response(readFileSync(new URL('../../../assets/runtime/' + path.slice('/assets/'.length), import.meta.url)));
   });
+  return requests;
+}
+
+test('two placements of an authored clock share a download and independently tint and animate', async t => {
+  const { OfficeFurnitureModels } = await import('../dist/props/furniture-models.js');
+  const requests = mockAssets(t);
   const furniture = new OfficeFurnitureModels(() => {});
   const first = new THREE.Group(), second = new THREE.Group();
   const path = '/assets/furniture/wallClock.glb';
@@ -52,4 +57,31 @@ test('two placements of an authored clock share a download and independently tin
   assert.deepEqual(pose(), rest, 'reduced motion freezes the clock');
   furniture.update(1.0, false);
   assert.notDeepEqual(pose(), rest, 'the clock hands advance');
+});
+
+test('the gate clip clears the passage, reverses on approach and snaps with reduced motion', async t => {
+  const { SpeedGate } = await import('../dist/speed-gate.js');
+  mockAssets(t);
+  const mount = new THREE.Group();
+  const gate = new SpeedGate(mount, () => {});
+  await loadModel('/assets/furniture/speedGate.glb');
+  const wings = ['WingLeft', 'WingRight'].map(name => mount.getObjectByName(name));
+  function clearance() {
+    const bounds = wings.map(wing => new THREE.Box3().setFromObject(wing, true));
+    return bounds[1].min.x - bounds[0].max.x;
+  }
+  const closed = clearance();
+  assert.ok(closed < 0.1);
+  gate.update(true, 1, false);
+  const open = clearance();
+  assert.ok(open > 1, 'more than one metre of clear passage');
+  gate.update(false, 0.25, false);
+  const closing = clearance();
+  assert.ok(closing > closed && closing < open);
+  gate.update(true, 0.1, false);
+  assert.ok(clearance() > closing);
+  gate.update(false, 0, true);
+  assert.equal(clearance(), closed);
+  gate.update(true, 0, true);
+  assert.equal(clearance(), open);
 });

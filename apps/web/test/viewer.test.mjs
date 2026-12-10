@@ -23,7 +23,7 @@ async function login(page, password) {
   await d.getByRole('button', { name: '로그인', exact: true }).click()
   await d.waitFor({ state: 'hidden' })
 }
-test('real OpenCode viewer', { timeout: 240000 }, async (t) => {
+test('real OpenCode viewer', { timeout: 360000 }, async (t) => {
   const demo = await startDemo('viewer-test-password')
   t.after(() => demo.close())
   const status = await (await fetch(demo.url + '/api/snapshot')).json()
@@ -40,6 +40,14 @@ test('real OpenCode viewer', { timeout: 240000 }, async (t) => {
   })
   await page.goto(demo.url)
   await page.getByText('사무실 5명', { exact: true }).waitFor()
+  await t.test('staff tap their badge and cross the speed gate before it closes', async () => {
+    await locate(page, 'entrance')
+    const phase = page.locator('.callout small')
+    await phase.filter({ hasText: '사원증 태그' }).waitFor()
+    await phase.filter({ hasText: '게이트 통과' }).waitFor()
+    await shot(page, 'speed-gate')
+    await phase.filter({ hasText: '닫힘' }).waitFor({ timeout: 30000 })
+  })
   const editor = page.getByLabel('후속 질문'),
     question = '몰드 보이드 증가 원인을 조사해줘'
   const row = page.getByRole('button').filter({ hasText: 'plant_clickhouse.clickhouse_query' }).first()
@@ -72,12 +80,39 @@ test('real OpenCode viewer', { timeout: 240000 }, async (t) => {
       )
       assert.equal(await row.getAttribute('class').then((v) => v.includes('chosen')), true)
       await shot(page, 'equipment')
+      const bubble = page.locator('.work-bubble[data-actor="cast/query"][data-visible="true"]')
+      await bubble.waitFor({ timeout: 30000 })
+      assert.match(await bubble.textContent(), /조회/)
+      await bubble.focus()
+      await bubble.press('Enter')
+      assert.ok((await row.getAttribute('class')).includes('chosen'))
+      await shot(page, 'work-bubble')
       const snapshot = await (await fetch(demo.url + '/api/snapshot')).json()
       assert.ok(
         snapshot.scene.assignments.find((a) => a.actor === 'cast/query' && a.gowning && a.tour.length),
       )
     },
   )
+  await t.test('the office renderer has four distinct lighting phases', async () => {
+    await page.emulateMedia({ reducedMotion: 'reduce' })
+    await page.getByRole('button', { name: '사무실', exact: true }).click()
+    const selector = page.getByLabel('현장 시간대')
+    const backgrounds = []
+    for (const phase of ['day', 'sunset', 'night', 'dawn']) {
+      await selector.selectOption(phase)
+      const rgb = await page.locator('.site canvas').evaluate(async (canvas) => {
+        await new Promise(requestAnimationFrame)
+        await new Promise(requestAnimationFrame)
+        const gl = canvas.getContext('webgl2')
+        return Array.from(gl.getParameter(gl.COLOR_CLEAR_VALUE)).slice(0, 3).join(',')
+      })
+      backgrounds.push(rgb)
+      await shot(page, phase)
+    }
+    assert.equal(new Set(backgrounds).size, 4)
+    await selector.selectOption('')
+    await page.emulateMedia({ reducedMotion: 'no-preference' })
+  })
   await t.test('same session follow-up, history, search, rename, themes and navigation', async () => {
     const list = async () => (await (await fetch(demo.url + '/api/conversations')).json()).data
     const [before] = await list()

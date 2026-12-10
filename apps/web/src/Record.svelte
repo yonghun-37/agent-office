@@ -63,6 +63,12 @@
       if (!frozen) frozen = rows
     } else frozen = null
   }
+  export async function reveal(id: string) {
+    frozen = null
+    chosen = id
+    await tick()
+    list?.querySelector('.chosen')?.scrollIntoView({ block: 'nearest' })
+  }
   function showNew() {
     frozen = null
     void tick().then(() => (list.scrollTop = list.scrollHeight))

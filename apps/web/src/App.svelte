@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte'
+  import type { Bubble } from '@agent-office/scene'
   import type { Office } from '@agent-office/world/scene'
   import Sidebar from './Sidebar.svelte'
   import ScenePane from './ScenePane.svelte'
@@ -56,6 +57,33 @@
     scene.timeline.filter((s) => (active ? s.rootSessionID === active || s.sessionID === active : !fresh)),
   )
   let rows = $derived(fresh && !active ? [] : records(scene, office, active, detail?.messages ?? []))
+  let bubbles = $derived.by(() => {
+    if (!office || office.display.bubbles === 'off') return []
+    const mode = office.display.bubbles
+    const roots = new Set(scene.timeline.map((step) => step.rootSessionID ?? step.sessionID))
+    const result: Bubble[] = []
+    for (const root of roots) {
+      const conversation = root === active ? rows : records(scene, office, root, [])
+      for (const row of conversation) {
+        if (!row.bubble) continue
+        result.push({
+          ...row.bubble,
+          actor: row.actor,
+          row: row.id,
+          text: mode === 'compact' ? row.bubble.label : row.bubble.text,
+        })
+      }
+    }
+    return result
+  })
+  let recordPanel = $state<RecordPanel>()
+  async function bubbleClick(b: Bubble) {
+    if (active !== b.session && (office?.display.shareText || password)) await choose(b.session)
+    selected = b.actor
+    tab = 'record'
+    await tick()
+    recordPanel?.reveal(b.row)
+  }
   let question = $derived(latestQuestion(steps, detail?.messages ?? []) ?? '')
   let latest = $derived(
     steps.filter((s) => s.tokens && (!active || s.sessionID === active)).at(-1)?.tokens ??
@@ -477,10 +505,10 @@
         >
       </div>
       <div class="workspace" data-tab={tab}>
-        {#if office}<ScenePane bind:this={pane} {office} {scene} {selected} {dark} {pick} />{:else}<section
+        {#if office}<ScenePane bind:this={pane} {office} {scene} {selected} {dark} {pick} {bubbles} {bubbleClick} />{:else}<section
             class="site"
           ></section>{/if}
-        {#key office?.display.shareText}<RecordPanel
+        {#key office?.display.shareText}<RecordPanel bind:this={recordPanel}
             {rows}
             {selected}
             {question}
@@ -530,6 +558,7 @@
             >{/each}
           {#each Object.entries(office?.world.items ?? {}) as [id, i]}<option value={id}>{i.label}</option
             >{/each}
+          <option value="entrance">사원 출입구</option>
           <option value="oht-1">OHT 1호차</option></select
         ></label
       >

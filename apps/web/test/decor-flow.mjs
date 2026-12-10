@@ -1,8 +1,15 @@
 import assert from 'node:assert/strict'
+import { mkdir } from 'node:fs/promises'
+import { join } from 'node:path'
 
 // Use the editor's visible wall handles to locate a floor point in its top view.
 // Reading the persisted document verifies the native save independently of the UI.
 export async function runDecorFlow(page, viewer) {
+  // Observe the live place picker from the record tab while this browser edits the map.
+  await viewer.setViewportSize({ width: 720, height: 640 })
+  const sidebar = viewer.getByRole('button', { name: '사이드바 접기' })
+  if (await sidebar.isVisible()) await sidebar.click()
+  await viewer.getByRole('button', { name: '조사 기록', exact: true }).click()
   await page.getByRole('link', { name: '공간 꾸미기' }).click()
   const native = async () => (await page.request.get(new URL('/api/office', page.url()).href)).json()
   const before = await native()
@@ -73,5 +80,51 @@ export async function runDecorFlow(page, viewer) {
     assert.equal(await reloaded.locator('.nametag').textContent(), 'R3 와이어 본더')
   } finally {
     await reloaded.close()
+  }
+  await cat.selectOption('사무 가구')
+  await page.getByLabel('편집 구역').selectOption('lounge')
+  await page.getByRole('button', { name: '벽·모서리', exact: true }).click()
+  const loungeWest = page.getByRole('button', {
+    name: before.world.rooms.lounge.label + ' 서쪽 벽',
+    exact: true,
+  })
+  await loungeWest.press('Shift+ArrowLeft')
+  await loungeWest.press('Shift+ArrowLeft')
+  await page.getByRole('button', { name: '배치 저장' }).click()
+  await page.getByText('배치를 저장했습니다.', { exact: true }).waitFor()
+  const expanded = await native()
+  assert.ok(expanded.world.rooms.lounge.bounds[0] < before.world.rooms.office.bounds[0])
+  assert.ok(expanded.world.rooms.office.bounds[0] <= expanded.world.rooms.lounge.bounds[0])
+  await page.getByLabel('추가할 공간 종류').selectOption('meeting')
+  await page.getByRole('button', { name: '공간 추가', exact: true }).click()
+  const added = await page.getByLabel('편집 구역').inputValue()
+  assert.ok(!expanded.world.rooms[added])
+  const roomLabel = await page.getByLabel('편집 구역').locator('option:checked').innerText()
+  const topLeft = await pixel(roomLabel + ' 북서 모서리')
+  const bottomRight = await pixel(roomLabel + ' 남동 모서리')
+  const stage = await canvas.boundingBox()
+  await page.getByRole('button', { name: '가구·설비', exact: true }).click()
+  const panel = page.locator('[data-type="deskScreen"]')
+  await panel.dragTo(canvas, {
+    targetPosition: {
+      x: topLeft.x + (bottomRight.x - topLeft.x) * 0.3 - stage.x,
+      y: topLeft.y + (bottomRight.y - topLeft.y) * 0.16 - stage.y,
+    },
+  })
+  await page.waitForFunction(() =>
+    document.querySelector('[aria-label="배치 항목 선택"]').value.startsWith('deskScreen-'),
+  )
+  const panelId = await itemSelect.inputValue()
+  await page.getByRole('button', { name: '배치 저장' }).click()
+  await page.getByText('배치를 저장했습니다.', { exact: true }).waitFor()
+  const withRoom = await native()
+  assert.equal(withRoom.world.rooms[added].kind, 'meeting')
+  assert.ok(Object.values(withRoom.world.items).some((i) => i.room === added && i.type === 'meetingTable'))
+  assert.equal(withRoom.world.items[panelId].room, added)
+  assert.ok(withRoom.world.items[panelId].tags.includes('partition'))
+  const shots = process.env.AGENT_OFFICE_SCREENSHOTS
+  if (shots) {
+    await mkdir(shots, { recursive: true })
+    await page.screenshot({ path: join(shots, 'space-editor.png') })
   }
 }

@@ -1,5 +1,5 @@
 {
-  "schemaVersion": 1,
+  "schemaVersion": 2,
   "assetSet": "office-assets-v1",
   "world": {
     "rooms": {
@@ -12,7 +12,10 @@
           0,
           15.13
         ],
-        "finish": "tile"
+        "finish": "tile",
+        "tags": [
+          "office"
+        ]
       },
       "cleanroom": {
         "kind": "cleanroom",
@@ -23,7 +26,10 @@
           50,
           60.5
         ],
-        "finish": "tile"
+        "finish": "tile",
+        "tags": [
+          "cleanroom"
+        ]
       },
       "work": {
         "label": "업무 구역",
@@ -34,8 +40,11 @@
           14.925
         ],
         "finish": "carpet",
-        "kind": "office",
-        "parent": "office"
+        "kind": "work",
+        "parent": "office",
+        "tags": [
+          "work"
+        ]
       },
       "meeting": {
         "label": "회의실",
@@ -47,7 +56,10 @@
         ],
         "finish": "carpet",
         "kind": "meeting",
-        "parent": "office"
+        "parent": "office",
+        "tags": [
+          "meeting"
+        ]
       },
       "lounge": {
         "label": "라운지",
@@ -59,7 +71,10 @@
         ],
         "finish": "wood",
         "kind": "lounge",
-        "parent": "office"
+        "parent": "office",
+        "tags": [
+          "lounge"
+        ]
       },
       "archive": {
         "label": "자료실",
@@ -71,7 +86,10 @@
         ],
         "finish": "tile",
         "kind": "archive",
-        "parent": "office"
+        "parent": "office",
+        "tags": [
+          "archive"
+        ]
       }
     },
     "items": {
@@ -3937,6 +3955,102 @@
           2.17
         ],
         "bay": "metrology"
+      },
+      "work-desk-screen": {
+        "type": "deskScreen",
+        "label": "낮은 책상 파티션",
+        "room": "work",
+        "pose": [
+          -13.475,
+          0,
+          0.81,
+          90
+        ],
+        "tags": [
+          "partition"
+        ],
+        "capabilities": [],
+        "workSpots": [],
+        "visitable": false,
+        "oht": false,
+        "footprint": [
+          -1.035,
+          -0.19,
+          1.035,
+          0.19
+        ]
+      },
+      "work-glazed-screen": {
+        "type": "glassPartition",
+        "label": "유리 상단 파티션",
+        "room": "work",
+        "pose": [
+          -13.888,
+          0,
+          -2.25,
+          0
+        ],
+        "tags": [
+          "partition"
+        ],
+        "capabilities": [],
+        "workSpots": [],
+        "visitable": false,
+        "oht": false,
+        "footprint": [
+          -1.145,
+          -0.22,
+          1.145,
+          0.22
+        ]
+      },
+      "work-acoustic-screen": {
+        "type": "acousticPartition",
+        "label": "흡음 파티션",
+        "room": "work",
+        "pose": [
+          -15.71,
+          0,
+          4.185,
+          0
+        ],
+        "tags": [
+          "partition"
+        ],
+        "capabilities": [],
+        "workSpots": [],
+        "visitable": false,
+        "oht": false,
+        "footprint": [
+          -1.09,
+          -0.25,
+          1.09,
+          0.25
+        ]
+      },
+      "work-planter-screen": {
+        "type": "planterPartition",
+        "label": "플랜터 파티션",
+        "room": "work",
+        "pose": [
+          -13.475,
+          0,
+          7.56,
+          90
+        ],
+        "tags": [
+          "partition"
+        ],
+        "capabilities": [],
+        "workSpots": [],
+        "visitable": false,
+        "oht": false,
+        "footprint": [
+          -1.115,
+          -0.275,
+          1.115,
+          0.275
+        ]
       }
     },
     "walls": {
@@ -4062,6 +4176,9 @@
           5.7,
           46.6,
           28.8
+        ],
+        "tags": [
+          "pkg"
         ]
       },
       "hbm": {
@@ -4078,6 +4195,9 @@
           0.09,
           51.6,
           0
+        ],
+        "tags": [
+          "hbm"
         ]
       },
       "reltest": {
@@ -4094,6 +4214,9 @@
           0.09,
           -41,
           0
+        ],
+        "tags": [
+          "reltest"
         ]
       },
       "metrology": {
@@ -4110,6 +4233,9 @@
           0.09,
           2.7,
           0
+        ],
+        "tags": [
+          "metrology"
         ]
       }
     }
@@ -4120,9 +4246,9 @@
       "verb": "용어 확인",
       "zone": "office",
       "places": [
-        "resource-glossary"
+        "type:kiosk"
       ],
-      "main": "resource-glossary",
+      "main": "type:kiosk",
       "owner": "cast/steward"
     },
     "catalog": {
@@ -4130,9 +4256,9 @@
       "verb": "자료 조사",
       "zone": "office",
       "places": [
-        "resource-catalog"
+        "type:catalogShelf"
       ],
-      "main": "resource-catalog",
+      "main": "type:catalogShelf",
       "owner": "cast/steward"
     },
     "library": {
@@ -4140,9 +4266,9 @@
       "verb": "문서 검토",
       "zone": "office",
       "places": [
-        "resource-library"
+        "type:libraryShelf"
       ],
-      "main": "resource-library",
+      "main": "type:libraryShelf",
       "owner": "cast/research"
     },
     "structure": {
@@ -4150,9 +4276,9 @@
       "verb": "구조 분석",
       "zone": "office",
       "places": [
-        "resource-structure"
+        "type:structureTable"
       ],
-      "main": "resource-structure",
+      "main": "type:structureTable",
       "owner": "cast/structure"
     },
     "terminal": {
@@ -4162,7 +4288,7 @@
       "places": [
         "tag:fab"
       ],
-      "main": "instrument-terminal",
+      "main": "type:queryTool",
       "owner": "cast/query",
       "tour": "balanced",
       "indicators": [
@@ -4260,7 +4386,7 @@
       "places": [
         "tag:fab"
       ],
-      "main": "instrument-validation",
+      "main": "type:validation",
       "owner": "cast/steward",
       "tour": "balanced",
       "indicators": [
@@ -4358,7 +4484,7 @@
       "places": [
         "tag:fab"
       ],
-      "main": "instrument-histogram",
+      "main": "type:histogram",
       "owner": "cast/structure",
       "tour": "balanced",
       "indicators": [
@@ -4456,7 +4582,7 @@
       "places": [
         "tag:fab"
       ],
-      "main": "instrument-anomaly",
+      "main": "type:anomaly",
       "owner": "cast/research",
       "tour": "balanced",
       "indicators": [

@@ -255,3 +255,27 @@ test('legacy migration rejects inline credentials and undeclared write permissio
     assert.deepEqual(await readdir(state), inputs)
   }
 })
+
+test('native v1-only project dry run preserves custom rooms, backs up the original, and upgrades once', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'r5-office-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const dir = join(root, '.agent-office'),
+    path = join(dir, 'office.json')
+  await mkdir(dir)
+  const o = JSON.parse(await source('packages/world/data/office.json'))
+  o.schemaVersion = 1
+  o.world.rooms.meeting.label = '설계 회의실'
+  o.activities.terminal.main = 'instrument-terminal'
+  const original = '// 현장 설정\n' + JSON.stringify(o, null, 2)
+  await writeFile(path, original)
+  const preview = await migrateProject(root)
+  assert.equal(preview.diff.length, 1)
+  assert.equal(await readFile(path, 'utf8'), original)
+  const applied = await migrateProject(root, { apply: true, expectedDiff: preview.diff })
+  assert.equal(await readFile(join(root, applied.backup, '.agent-office/office.json'), 'utf8'), original)
+  const result = parseConfig(await readFile(path, 'utf8'))
+  assert.equal(result.schemaVersion, 2)
+  assert.equal(result.activities.terminal.main, 'type:queryTool')
+  assert.equal(result.world.rooms.meeting.label, '설계 회의실')
+  assert.deepEqual((await migrateProject(root, { apply: true })).diff, [])
+})

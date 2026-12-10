@@ -8,7 +8,11 @@ export class OfficeFurnitureModels {
   private mixers: THREE.AnimationMixer[] = []
   private onLoad: () => void
 
-  constructor(onLoad: () => void) {
+  constructor(
+    onLoad: () => void,
+    private lampShade: (material: THREE.MeshStandardMaterial) => THREE.MeshStandardMaterial = (material) =>
+      material,
+  ) {
     this.onLoad = onLoad
   }
 
@@ -18,7 +22,14 @@ export class OfficeFurnitureModels {
     const model = asset.scene.clone(true)
     configureProp(model, { colors: params?.colors, accent: params?.accent })
     model.traverse((node) => {
-      if (node instanceof THREE.Mesh) node.castShadow = node.receiveShadow = true
+      if (!(node instanceof THREE.Mesh)) return
+      node.castShadow = node.receiveShadow = true
+      if (
+        type === 'floorLamp' &&
+        node.material instanceof THREE.MeshStandardMaterial &&
+        node.material.name === 'Accent'
+      )
+        node.material = this.lampShade(node.material)
     })
     mount.add(model)
     if (asset.animations.length) {

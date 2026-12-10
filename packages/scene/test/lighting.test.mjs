@@ -1,0 +1,50 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { daylightWeights } from '../dist/lighting.js'
+
+test('local sunrise and sunset anchor the four lighting phases, including midnight sunrise', () => {
+  const samples = [
+    [3, 'night'],
+    [7, 'dawn'],
+    [12, 'day'],
+    [19, 'sunset'],
+    [23, 'night'],
+  ]
+  for (const [hour, phase] of samples) assert.equal(daylightWeights(hour, 7, 19)[phase], 1)
+  assert.equal(daylightWeights(0, 0, 18).dawn, 1)
+  assert.ok(daylightWeights(23.8, 0, 18).dawn > 0.4)
+})
+
+test('twilight blends continuously and remains normalized even for a one-hour day', () => {
+  for (const [sunrise, sunset] of [
+    [7, 19],
+    [8, 9],
+    [0, 23],
+  ]) {
+    for (let m = 0; m < 1440; m++) {
+      const a = daylightWeights(m / 60, sunrise, sunset)
+      const b = daylightWeights((m + 1) / 60, sunrise, sunset)
+      assert.ok(Math.abs(Object.values(a).reduce((x, y) => x + y, 0) - 1) < 1e-8)
+      for (const phase in a) assert.ok(a[phase] >= 0 && Math.abs(a[phase] - b[phase]) < 0.16)
+    }
+  }
+})
+
+test('late GLB and outfit attachments inherit the fab fill and recover their original office materials', async () => {
+  const T = await import('three')
+  const { CleanroomLight } = await import('../dist/cleanroom-light.js')
+  const lamp = new CleanroomLight(),
+    fab = new T.Group(),
+    person = new T.Group()
+  const coat = new T.Mesh(new T.BoxGeometry(), new T.MeshStandardMaterial())
+  const shared = coat.material
+  lamp.set(fab, true)
+  fab.add(coat.clone())
+  lamp.set(person, true)
+  person.add(coat)
+  assert.notEqual(coat.material, shared)
+  assert.equal(coat.material, fab.children[0].material)
+  lamp.set(person, false)
+  assert.equal(coat.material, shared)
+  assert.notEqual(fab.children[0].material, shared)
+})

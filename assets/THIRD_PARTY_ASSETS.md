@@ -14,7 +14,7 @@ assets/reltest/의 메모리 테스트 장비 8종과 신뢰성 장비 9종의 �
 
 assets/metrology/의 후공정 · HBM 계측 장비 12종과 가동 동작은 Agent Office가 Blender로 직접 제작했습니다. Agent Office original, our own work.
 
-assets/furniture/의 사무실 가구 GLB 16종과 동작은 Agent Office가 Blender로 직접 제작했습니다. 웨이퍼 액자는 웹 코드로 그립니다. Agent Office original, our own work.
+assets/furniture/의 파티션과 스피드 게이트를 포함한 사무실 GLB 21종과 동작은 Agent Office가 Blender로 직접 제작했습니다. 웨이퍼 액자는 웹 코드로 그립니다. Agent Office original, our own work.
 
 | File | Original title | Author | URL | Exact license | Modifications | Date |
 | --- | --- | --- | --- | --- | --- | --- |

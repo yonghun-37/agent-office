@@ -104,10 +104,7 @@ test('avatar edits preserve independent slots, accessories and a preset shared b
   const catalog = JSON.parse(
     await (
       await import('node:fs/promises')
-    ).readFile(
-      new URL('../../../assets/runtime/characters/avatar-catalog.json', import.meta.url),
-      'utf8',
-    ),
+    ).readFile(new URL('../../../assets/runtime/characters/avatar-catalog.json', import.meta.url), 'utf8'),
   )
   const modified = savedLook(catalog, {
     preset: 'generic',
@@ -119,4 +116,52 @@ test('avatar edits preserve independent slots, accessories and a preset shared b
   assert.deepEqual(modified.accessories, ['earrings'])
   assert.equal(modified.colors.hair, '#abcdef')
   assert.notEqual(savedLook(catalog, { preset: 'generic' }).colors.hair, '#abcdef')
+})
+
+test('work bubbles link grouped tools to their row and redact targets and speech when private', () => {
+  const office = createDefaultOffice()
+  const timeline = [
+    { id: '1', stepId: '1', sessionID: 'root', kind: 'tool.start', created: 100 },
+    { id: '2', stepId: '2', sessionID: 'root', kind: 'tool.start', created: 110 },
+    {
+      id: '3',
+      sessionID: 'root',
+      kind: 'text',
+      timelineKind: 'speech',
+      text: '단면을 확인했어요.',
+      created: 120,
+    },
+    {
+      id: '4',
+      stepId: '4',
+      sessionID: 'root',
+      kind: 'delegation',
+      agent: 'chief',
+      childAgent: 'worker',
+      created: 130,
+    },
+  ]
+  const scene = {
+    timeline,
+    assignments: ['1', '2', '4'].map((id) => ({
+      id,
+      session: 'root',
+      actor: 'cast/query',
+      activity: 'terminal',
+      place: 'instrument-terminal',
+      status: 'running',
+    })),
+  }
+  const check = () => records(scene, office, 'root', [])
+  const [work, speech, delegation] = check()
+  assert.equal(work.bubble?.job, '2')
+  assert.match(work.bubble.text, /조회 장비/)
+  assert.equal(speech.bubble.text, '단면을 확인했어요.')
+  assert.equal(delegation.actor, 'agent/chief')
+  assert.match(delegation.bubble.text, /worker에게 요청/)
+  office.display.shareText = false
+  const hidden = check()
+  assert.equal(hidden[0].bubble.text, office.activities.terminal.verb)
+  assert.equal(hidden[1].bubble.text, '발화')
+  assert.equal(hidden[2].bubble.text, '작업 위임')
 })

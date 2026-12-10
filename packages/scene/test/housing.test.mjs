@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { BoxGeometry, Group, Mesh, MeshStandardMaterial, Vector3 } from 'three'
+import { CleanroomLight } from '../dist/cleanroom-light.js'
 import { equipmentHousing } from '../dist/housing.js'
 
 const geometry = new BoxGeometry()
@@ -85,5 +86,30 @@ test('focus fades one instance across faces, keeps original glass and shadow sta
   shell.update('always', false, view)
   assert.equal(frame.material.opacity, 0.2)
   assert.equal(glass.visible, true)
+  shell.dispose()
+})
+
+test('late equipment keeps the cleanroom ceiling light on the cutaway shell and signal', () => {
+  const mount = new Group()
+  new CleanroomLight().set(mount, true)
+  const model = prototype()
+  mount.add(model)
+  const frame = model.getObjectByName('housing_frame_front').children[0]
+  const original = frame.material
+  const shell = equipmentHousing(model, 0)
+  const view = new Vector3(0, 1, 1).normalize()
+  function shaderFor(material) {
+    const shader = { fragmentShader: '#include <lights_fragment_end>' }
+    material.onBeforeCompile(shader)
+    return shader.fragmentShader
+  }
+  const lit = shaderFor(original)
+  assert.match(lit, /ceilingDirection/)
+  for (const [mode, opacity] of [['working', 0.34], ['always', 0.2], ['off', 1]]) {
+    shell.update(mode, false, view)
+    assert.equal(frame.material.opacity, opacity)
+    assert.equal(shaderFor(frame.material), lit)
+    assert.equal(shaderFor(shell.signal), lit)
+  }
   shell.dispose()
 })

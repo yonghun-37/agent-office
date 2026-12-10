@@ -4,6 +4,13 @@ import type { HousingCutaway } from '@agent-office/world/scene'
 const faceBits = { front: 1, back: 2, right: 4, left: 8, roof: 16 }
 const allFaces = 32
 
+// Three.js does not copy shader hooks when cloning a cleanroom material.
+function cloneMaterial<M extends Material>(source: M): M {
+  const clone = source.clone()
+  clone.onBeforeCompile = source.onBeforeCompile
+  return clone
+}
+
 /** Named GLB nodes may be meshes or groups of material primitives. Index them once on the clone. */
 export function equipmentHousing(model: Object3D, yaw: number) {
   const parts: { mesh: Mesh; face: number; original: Material | Material[]; castShadow: boolean }[] = []
@@ -12,7 +19,7 @@ export function equipmentHousing(model: Object3D, yaw: number) {
     // Each safety window is a single two-sided sheet. A second back-face pass adds no detail.
     if (material.name === 'housing-safety-glass') material.forceSinglePass = true
     if (material.name === 'pkg-signal' && material instanceof MeshStandardMaterial)
-      return (signal ??= material.clone())
+      return (signal ??= cloneMaterial(material))
     return material
   }
   function index(node: Object3D, inherited = 0) {
@@ -34,7 +41,7 @@ export function equipmentHousing(model: Object3D, yaw: number) {
     const cache = full ? active : near
     let material = cache.get(original)
     if (!material) {
-      material = original.clone()
+      material = cloneMaterial(original)
       material.opacity *= full ? 0.2 : 0.34
       material.transparent = true
       // Sort by each primitive's actual depth; translucent skins never fill the depth buffer.
