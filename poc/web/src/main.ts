@@ -208,8 +208,7 @@ async function start() {
     question.title = question.textContent;
     question.parentElement!.hidden = !question.textContent;
     const source = element('lot-source');
-    source.textContent = lot?.agentId === 'opencode' ? 'opencode' :
-      lot?.agentId === 'agent_office_anomaly_analyst' ? 'Open WebUI' : '';
+    source.textContent = lot?.agentId === 'opencode' ? 'opencode' : '';
     source.hidden = !source.textContent;
     element('lot-caption').textContent = !lot ? turn?.status ?? '사무실과 데이터 팹' :
       lotLabel(lot.runId);

@@ -18,10 +18,7 @@ function parser() {
 }
 
 const slug = /^[a-z0-9][a-z0-9_-]{0,127}$/
-function sourceFile(id, ref, teamPath) {
-  if (!slug.test(id) || ref !== 'agents/' + id + '.md') {
-    throw new Error('에이전트 파일 경로는 agents/<ID>.md 형식이어야 합니다.')
-  }
+function sourceFile(ref, teamPath) {
   const path = resolve(dirname(teamPath), ref)
   try {
     if (realpathSync(path) === path && statSync(path).size <= 256 * 1024) {
@@ -31,7 +28,7 @@ function sourceFile(id, ref, teamPath) {
   throw new Error('에이전트 Markdown 파일 경로와 크기를 확인하세요.')
 }
 
-export function expandAgents(team, teamPath) {
+export function expandAgents(team, teamPath, readAgent = ref => sourceFile(ref, teamPath)) {
   if (!team?.agents || typeof team.agents !== 'object' || Array.isArray(team.agents)) {
     throw new Error('팀의 agents 객체를 확인하세요.')
   }
@@ -42,7 +39,10 @@ export function expandAgents(team, teamPath) {
       agents[id] = source
       continue
     }
-    const document = sourceFile(id, source, teamPath)
+    if (!slug.test(id) || source !== 'agents/' + id + '.md') {
+      throw new Error('에이전트 파일 경로는 agents/<ID>.md 형식이어야 합니다.')
+    }
+    const document = readAgent(source)
     const parts = /^---[ \t]*\r?\n([\s\S]*?)^---[ \t]*(?:\r?\n|$)([\s\S]*)/m.exec(document)
     if (!parts || parts.index !== 0) throw new Error('에이전트 YAML 헤더를 --- 줄로 감싸세요.')
     try {

@@ -1,0 +1,188 @@
+import { contains, corners, itemBounds, transform, zoneOf } from './geometry.js';
+import type { Bounds, Office, Position, Zone } from './types.js';
+
+type Block = { id: string; box: Bounds };
+type Node = { id: string; position: Position; owner?: string };
+const radius = 0.18;
+function interval(a: Position, b: Position, box: Bounds): [number, number] | undefined {
+  let enter = 0,
+    exit = 1;
+  for (const axis of [0, 2] as const) {
+    const low = axis === 0 ? box[0] : box[1],
+      high = axis === 0 ? box[2] : box[3],
+      d = b[axis] - a[axis];
+    if (Math.abs(d) < 1e-9) {
+      if (a[axis] < low || a[axis] > high) return;
+      continue;
+    }
+    const u = (low - a[axis]) / d,
+      v = (high - a[axis]) / d;
+    enter = Math.max(enter, Math.min(u, v));
+    exit = Math.min(exit, Math.max(u, v));
+    if (enter > exit) return;
+  }
+  return [enter, exit];
+}
+function wallPieces(w: Office['world']['walls'][string]): Bounds[] {
+  const [x, z] = w.from,
+    [ex, ez] = w.to,
+    length = Math.hypot(ex - x, ez - z);
+  const dx = (ex - x) / length,
+    dz = (ez - z) / length,
+    half = (w.thickness ?? 0.12) / 2;
+  const pieces: Bounds[] = [];
+  const add = (start: number, end: number) => {
+    if (start >= end) return;
+    pieces.push([
+      Math.min(x + dx * start, x + dx * end) - half,
+      Math.min(z + dz * start, z + dz * end) - half,
+      Math.max(x + dx * start, x + dx * end) + half,
+      Math.max(z + dz * start, z + dz * end) + half,
+    ]);
+  };
+  let at = 0;
+  for (const o of w.openings.slice().sort((a, b) => a.at - b.at)) {
+    add(at, o.at - o.width / 2);
+    at = Math.max(at, o.at + o.width / 2);
+  }
+  add(at, length);
+  return pieces;
+}
+export function deriveNavigation(office: Office) {
+  const nodes: Record<string, Position> = Object.create(null),
+    edges: [string, string][] = [];
+  const links = new Map<string, { id: string; distance: number }[]>();
+  const edge = (a: string, b: string) => {
+    const from = nodes[a],
+      to = nodes[b],
+      distance = Math.hypot(from[0] - to[0], from[2] - to[2]);
+    edges.push([a, b]);
+    links.get(a)!.push({ id: b, distance });
+    links.get(b)!.push({ id: a, distance });
+  };
+  const airlocks = Object.entries(office.world.items).filter(([, i]) => i.capabilities.includes('gown'));
+  for (const zone of ['office', 'cleanroom'] as Zone[]) {
+    const floors = Object.entries(office.world.rooms)
+      .filter(([id]) => zoneOf(office, id) === zone)
+      .map(([, r]) => r.bounds);
+    const points: Node[] = [],
+      blocks: Block[] = [];
+    function point(id: string, p: Position, owner?: string) {
+      if (!floors.some((b) => contains(b, p[0], p[2]))) return;
+      points.push({ id, position: p, owner });
+      nodes[id] = p;
+      links.set(id, []);
+    }
+    function obstacle(id: string, box: Bounds) {
+      const [l, n, r, s] = box;
+      blocks.push({ id, box: [l - radius, n - radius, r + radius, s + radius] });
+    }
+    for (const [id, w] of Object.entries(office.world.walls))
+      if (zoneOf(office, w.room) === zone) wallPieces(w).forEach((box, i) => obstacle(id + '/' + i, box));
+    for (const [id, i] of Object.entries(office.world.items)) {
+      if (i.capabilities.includes('gown')) {
+        const spot = i.workSpots.find((s) => s.use === (zone === 'office' ? 'entry' : 'exit'));
+        if (spot) point(id + '/' + spot.id, transform(spot.offset, i.pose, i.scale));
+        continue;
+      }
+      if (zoneOf(office, i.room) !== zone) continue;
+      const box = itemBounds(i);
+      if (i.footprint) obstacle(id, box);
+      if (i.visitable === false) continue;
+      if (i.workSpots.length)
+        for (const s of i.workSpots) point(id + '/' + s.id, transform(s.offset, i.pose, i.scale), id);
+      else point(id + '/work', [i.pose[0], i.pose[1], box[3] + radius + 0.03], id);
+    }
+    for (const block of blocks) {
+      const [l, n, r, s] = block.box;
+      corners([l - 0.02, n - 0.02, r + 0.02, s + 0.02]).forEach((p, i) => {
+        if (!blocks.some((other) => contains(other.box, p[0], p[2])))
+          point('corner/' + block.id + '/' + i, p);
+      });
+    }
+    function visible(a: Node, b: Node) {
+      for (const block of blocks) {
+        // A work point inside its own padded seat/cabinet is a terminal
+        // spur. Permit its approach only on the nearest side of that pad.
+        const [l, n, r, s] = block.box;
+        const onApproach = (node: Node) =>
+          node.owner &&
+          contains(block.box, node.position[0], node.position[2]) &&
+          (node.owner === block.id ||
+            !contains([l + radius, n + radius, r - radius, s - radius], node.position[0], node.position[2]));
+        const start = onApproach(a),
+          end = onApproach(b);
+        if (start || end) {
+          const p = (start ? a : b).position,
+            q = (start ? b : a).position;
+          const nearest = Math.min(p[0] - l, p[2] - n, r - p[0], s - p[2]);
+          if (
+            (nearest === p[0] - l && q[0] <= l) ||
+            (nearest === p[2] - n && q[2] <= n) ||
+            (nearest === r - p[0] && q[0] >= r) ||
+            (nearest === s - p[2] && q[2] >= s)
+          )
+            continue;
+        }
+        if (interval(a.position, b.position, block.box)) return false;
+      }
+      const ranges = floors
+        .flatMap((f) => {
+          const span = interval(a.position, b.position, f);
+          return span ? [span] : [];
+        })
+        .sort((l, r) => l[0] - r[0]);
+      let covered = 0;
+      for (const [start, end] of ranges) {
+        if (start > covered + 0.00001) break;
+        covered = Math.max(covered, end);
+      }
+      return covered >= 0.99999;
+    }
+    for (let i = 0; i < points.length; i++)
+      for (let j = i + 1; j < points.length; j++)
+        if (visible(points[i], points[j])) edge(points[i].id, points[j].id);
+  }
+  for (const [id, item] of airlocks) {
+    const a = id + '/' + item.workSpots.find((s) => s.use === 'entry')?.id,
+      b = id + '/' + item.workSpots.find((s) => s.use === 'exit')?.id;
+    if (nodes[a] && nodes[b]) edge(a, b);
+  }
+  // Weighted shortest walk, as in v1 OfficePaths.route. Unreachable
+  // destinations have an empty path, and cannot teleport an actor.
+  function route(from: string, to: string): string[] {
+    if (!nodes[from] || !nodes[to] || from === to) return [];
+    const pending = new Set([from]),
+      costs = new Map([[from, 0]]),
+      previous = new Map<string, string>();
+    while (pending.size) {
+      let current = from,
+        best = Infinity;
+      for (const n of pending) {
+        const cost = costs.get(n)!;
+        if (cost < best) {
+          current = n;
+          best = cost;
+        }
+      }
+      if (current === to) {
+        const path = [];
+        while (current !== from) {
+          path.push(current);
+          current = previous.get(current)!;
+        }
+        return path.reverse();
+      }
+      pending.delete(current);
+      for (const next of links.get(current) ?? []) {
+        const cost = best + next.distance;
+        if (cost >= (costs.get(next.id) ?? Infinity)) continue;
+        costs.set(next.id, cost);
+        previous.set(next.id, current);
+        pending.add(next.id);
+      }
+    }
+    return [];
+  }
+  return { nodes, edges, route };
+}

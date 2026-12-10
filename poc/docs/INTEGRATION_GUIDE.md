@@ -1,13 +1,9 @@
 # Agent Office 연결 가이드
 
-기존 사내 Open WebUI 모델이 Workspace Python과 외부 OpenAPI·MCP 도구를 직접 호출하면 [회사 Open WebUI 연동 가이드](COMPANY_GUIDE.md)를 따른다. 모델에 필터 하나를 연결해 같은 LOT에서 세 종류를 관찰할 수 있다.
-
-이상감지 분석의 기본 연동은 [Open WebUI 네이티브 설치 가이드](../../openwebui/README.md)를 따릅니다. Open WebUI에 커스텀 모델, Python 도구, 모델 전용 Filter를 등록하면 조회, 근거 검토, 최종 답변을 Agent Office 이벤트로 보냅니다.
-
-아래는 별도의 사내 **OpenAI 호환 에이전트 서버**(tool·MCP 포함)가 실행을 소유하는 경우에 사용하는 SDK 연동입니다. 리더의 최종 판정 예제는 11장에 있습니다.
+사내 **OpenAI 호환 에이전트 서버**(tool·MCP 포함)가 실행을 소유하는 경우에 사용하는 SDK 연동입니다. 리더의 최종 판정 예제는 11장에 있습니다.
 
 ```
-[Open WebUI] ──chat/completions──▶ [사내 에이전트 서버] ──tool / MCP 호출
+[채팅 클라이언트] ──chat/completions──▶ [사내 에이전트 서버] ──tool / MCP 호출
                                          │
                                          │ emitter.step()/span()   (비동기 큐, 실패해도 무시)
                                          ▼
@@ -82,25 +78,14 @@ office = Emitter(
 
 `run_id`는 **사용자 요청 1건(assistant 응답 1개)** 단위로 새로 만듭니다. 화면에는 이 값이 로트 번호로 표시되므로 짧고 고유한 값이 좋습니다.
 
-### 방법 A — Open WebUI의 메시지 ID 사용 (권장)
-Open WebUI 관리자 화면의 **연결(Connections) → 해당 OpenAI 연결 → 커스텀 헤더**에 아래처럼 템플릿 변수를 넣으면 요청마다 채팅·메시지 ID를 받을 수 있습니다.
-
-```json
-{ "X-Chat-Id": "{{CHAT_ID}}", "X-Message-Id": "{{MESSAGE_ID}}" }
-```
-
-> 리서치 단계에서 Open WebUI v0.13.5 소스(`backend/open_webui/utils/headers.py`)로 확인한 내용이며, **실제 인스턴스에서는 아직 검증하지 않았습니다.** 적용 후 서버 로그로 헤더가 들어오는지 먼저 확인하세요. 버전에 따라 헤더 설정 위치나 변수 이름이 다를 수 있습니다.
+요청을 받을 때 한 번 만든 ID를 같은 요청의 이벤트에 사용합니다.
 
 ```python
-def make_run_id(headers) -> str:
-    msg_id = headers.get("x-message-id")
-    if msg_id and "{{" not in msg_id:          # 치환이 안 된 경우 대비
-        return f"LOT-{msg_id.replace('-', '')[:8].upper()}"
+import uuid
+
+def make_run_id() -> str:
     return f"LOT-{uuid.uuid4().hex[:8].upper()}"
 ```
-
-### 방법 B — 서버에서 직접 생성
-헤더를 쓸 수 없으면 요청을 받을 때마다 `uuid4()`로 만듭니다(위 함수의 fallback과 같습니다).
 
 ---
 
@@ -182,7 +167,7 @@ async def run_agent(messages, run_id):
 
 ### 스트리밍 응답일 때 (`stream=True`)
 
-Open WebUI는 보통 스트리밍으로 요청합니다. 제너레이터 안에서는 `with office.span()` 대신 **같은 `step_id`로 `step()`을 직접 호출**하는 편이 안전합니다. 클라이언트가 중간에 연결을 끊으면 `GeneratorExit`나 `CancelledError`가 들어오는데, 이 경우를 `cancelled`로 구분해서 기록할 수 있습니다.
+제너레이터 안에서는 `with office.span()` 대신 **같은 `step_id`로 `step()`을 직접 호출**하는 편이 안전합니다. 클라이언트가 중간에 연결을 끊으면 `GeneratorExit`나 `CancelledError`가 들어오는데, 이 경우를 `cancelled`로 구분해서 기록할 수 있습니다.
 
 ```python
 async def stream_answer(run_id, turn_id, llm_stream):
@@ -241,7 +226,7 @@ curl -sS -X POST http://127.0.0.1:8000/events -H 'Content-Type: application/json
   "tool_kind": "sql", "stage": 3, "artifact": {"kind": "sql", "title": "로트 집계 조회"},
   "occurred_at": "2026-12-07T05:00:00Z" }'
 
-# 3) 스트림 관찰 (다른 터미널에서 Open WebUI로 질문을 보내 본다)
+# 3) 스트림 관찰 (다른 터미널에서 에이전트에 질문을 보내 본다)
 curl -N http://127.0.0.1:8000/stream
 ```
 
@@ -262,12 +247,12 @@ curl -N http://127.0.0.1:8000/stream
 
 - [ ] collector를 띄우고 서버에서 `/healthz` 접근 확인
 - [ ] `emitter.py`를 복사하고 프로세스당 1회 초기화
-- [ ] 요청마다 `run_id` 생성 (Open WebUI 헤더 또는 uuid)
+- [ ] 요청마다 `run_id` 생성 (uuid)
 - [ ] `turn` 시작·종료 (스트리밍이면 제너레이터 `finally`에서 종료)
 - [ ] tool / MCP 디스패처를 `span(..., "tool", tool_call_id=tc.id)`로 감싸기
 - [ ] (선택) LLM 호출 `thinking`, RAG `retrieval`, 검증 `verify`, 답변 `answer`
 - [ ] `tool_kind`를 등록하고 `label`, `summary`, `artifact`와 표시용 식별자에서 민감정보를 제거
-- [ ] Open WebUI에서 질문해 보고 화면에서 흐름 확인
+- [ ] 질문을 보내고 화면에서 흐름 확인
 
 ## 11. 이상감지 분석 시나리오 연결
 
@@ -285,7 +270,7 @@ curl -N http://127.0.0.1:8000/stream
 
 아티팩트의 필수 필드는 문자열 `kind`와 `title`입니다. `items`는 최대 6개의 문자열입니다. `metrics`의 `rows`와 `rows_scanned`는 음수가 아닌 정수입니다. `ms`와 `freshness_hours`는 음수가 아닌 유한한 수, `score`는 유한한 수를 사용합니다. `sql`은 최대 300자, `error`는 최대 160자입니다. 전체 객체는 공백 없는 UTF-8 JSON 기준 2,048바이트 이하여야 합니다. SQL은 값과 주석을 제거한 조회 예시를 사용하고 오류는 공개 가능한 정규화 코드만 보냅니다.
 
-팀 대화의 첫 메시지와 상단 질문에는 부모 `turn`을 시작할 때 보낸 공개 `label`을 사용합니다. 현재 기본 Open WebUI 필터는 원문 대신 공개 업무 제목을 전달합니다. 최초 연결이 조사 종료 후이고 스냅샷의 최근 이벤트에서도 시작 제목이 사라졌다면 원래 질문을 복원할 수 없습니다. `answer`의 공개 `artifact.kind="verdict"`와 판정 제목으로 회의실 화면과 판정 카드를 표시합니다. 재시도임을 전달하려면 재시작한 단계나 재조회임을 밝힌 공개 제목을 사용합니다.
+팀 대화의 첫 메시지와 상단 질문에는 부모 `turn`을 시작할 때 보낸 공개 `label`을 사용합니다. 최초 연결이 조사 종료 후이고 스냅샷의 최근 이벤트에서도 시작 제목이 사라졌다면 원래 질문을 복원할 수 없습니다. `answer`의 공개 `artifact.kind="verdict"`와 판정 제목으로 회의실 화면과 판정 카드를 표시합니다. 재시도임을 전달하려면 재시작한 단계나 재조회임을 밝힌 공개 제목을 사용합니다.
 
 스토커 슬롯에는 `agent_office_world` 카탈로그의 테이블명이 지정되어 있습니다. 조회 시작 이벤트에 공개 SQL을 포함하면 OHT가 처음부터 해당 테이블의 FOUP를 운반합니다. SQL에서 확인할 수 없으면 아티팩트 제목에서 테이블명을 찾고, 둘 다 없으면 공용 캐리어를 사용합니다. 카탈로그의 테이블 제목과 `metrics.freshness_hours`를 함께 보내면 24시간을 넘긴 테이블의 보류 표시도 재현됩니다. 조회 종료 시 `metrics.rows`, `metrics.ms`를 보내면 장비에 결과가 표시됩니다.
 

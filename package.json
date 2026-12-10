@@ -1,0 +1,22 @@
+{
+  "name": "agent-office-workspace",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "packages/opencode-adapter",
+    "packages/world",
+    "apps/bridge"
+  ],
+  "engines": {
+    "node": ">=22.18.0"
+  },
+  "scripts": {
+    "build": "tsc -b --force",
+    "test": "npm run build && npm test --workspaces",
+    "prepare": "npm run build"
+  },
+  "devDependencies": {
+    "typescript": "5.8.3",
+    "@types/node": "^22.15.0"
+  }
+}

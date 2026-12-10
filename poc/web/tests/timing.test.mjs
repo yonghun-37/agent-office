@@ -22,5 +22,5 @@ test('distinguishes browser buffering, pre-collector batches and regular live de
 });
 
 test('detects collapsed output after a separately delivered inlet', () => {
-  assert.match(run([[0, 0, 1], [30000, 30000, 30001], [30002, 30004, 30005], [30005, 30007, 30008]]), /필터 발행 집중/);
+  assert.match(run([[0, 0, 1], [30000, 30000, 30001], [30002, 30004, 30005], [30005, 30007, 30008]]), /이벤트 발생 집중/);
 });

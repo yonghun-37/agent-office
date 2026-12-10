@@ -107,8 +107,8 @@ class TimingTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_cli_verdicts_cover_terminal_cluster_upstream_and_sustained_arrivals(self):
         cases = [
-            ("collapsed", [0, .02, .08], [0, .05, .1], "필터가 응답이 끝난 뒤 한꺼번에 보냄"),
-            ("terminal", [0, 20, 20.01, 20.03], [0, 20.1, 20.2, 20.3], "필터가 응답이 끝난 뒤 한꺼번에 보냄"),
+            ("collapsed", [0, .02, .08], [0, .05, .1], "이벤트 발생 시각이 몰림"),
+            ("terminal", [0, 20, 20.01, 20.03], [0, 20.1, 20.2, 20.3], "이벤트 발생 시각이 몰림"),
             ("spread", [0, 2, 5], [0, 2, 5], "수집기까지는 정상(실시간 수신) → 화면이 한꺼번에 바뀐다면 브라우저까지의 프록시 버퍼링 확인"),
             ("upstream", [0, 2, 5], [0, .01, .03], "수집기 도착 전에"),
             ("short", [0, 1], [0, 1], "정상"),

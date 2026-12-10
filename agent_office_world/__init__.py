@@ -1,4 +1,4 @@
-"""Deterministic, synthetic back-end packaging world. This file is inlined into the Open WebUI Tool."""
+"""Deterministic, synthetic back-end packaging world."""
 
 import json
 import re

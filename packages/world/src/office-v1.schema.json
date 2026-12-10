@@ -1,0 +1,925 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Agent Office v1",
+  "type": "object",
+  "properties": {
+    "schemaVersion": {
+      "const": 1
+    },
+    "assetSet": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^[^\\u0000-\\u001f\\u007f]+$"
+    },
+    "world": {
+      "type": "object",
+      "properties": {
+        "rooms": {
+          "type": "object",
+          "propertyNames": {
+            "pattern": "^(?!__proto__$|constructor$|prototype$)[^\\u0000-\\u001f]+$"
+          },
+          "additionalProperties": {
+            "$ref": "#/definitions/room"
+          }
+        },
+        "walls": {
+          "type": "object",
+          "propertyNames": {
+            "pattern": "^(?!__proto__$|constructor$|prototype$)[^\\u0000-\\u001f]+$"
+          },
+          "additionalProperties": {
+            "$ref": "#/definitions/wall"
+          }
+        },
+        "bays": {
+          "type": "object",
+          "propertyNames": {
+            "pattern": "^(?!__proto__$|constructor$|prototype$)[^\\u0000-\\u001f]+$"
+          },
+          "additionalProperties": {
+            "$ref": "#/definitions/bay"
+          }
+        },
+        "items": {
+          "type": "object",
+          "propertyNames": {
+            "pattern": "^(?!__proto__$|constructor$|prototype$)[^\\u0000-\\u001f]+$"
+          },
+          "additionalProperties": {
+            "$ref": "#/definitions/item"
+          }
+        }
+      },
+      "required": [
+        "rooms",
+        "walls",
+        "bays",
+        "items"
+      ],
+      "additionalProperties": false
+    },
+    "activities": {
+      "type": "object",
+      "propertyNames": {
+        "pattern": "^(?!__proto__$|constructor$|prototype$)[^\\u0000-\\u001f]+$"
+      },
+      "additionalProperties": {
+        "$ref": "#/definitions/activity"
+      }
+    },
+    "rules": {
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/rule"
+      }
+    },
+    "avatars": {
+      "type": "object",
+      "propertyNames": {
+        "type": "string",
+        "pattern": "^(agent|cast)/[^\\u0000-\\u001f]+$"
+      },
+      "additionalProperties": {
+        "$ref": "#/definitions/avatar"
+      }
+    },
+    "display": {
+      "type": "object",
+      "properties": {
+        "lighting": {
+          "type": "object",
+          "properties": {
+            "mode": {
+              "enum": [
+                "auto",
+                "day",
+                "night"
+              ]
+            },
+            "sunrise": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 23
+            },
+            "sunset": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 23
+            }
+          },
+          "required": [
+            "mode",
+            "sunrise",
+            "sunset"
+          ],
+          "additionalProperties": false
+        },
+        "titles": {
+          "type": "object",
+          "properties": {
+            "pageTitle": {
+              "type": "string",
+              "minLength": 1,
+              "pattern": "^[^\\u0000-\\u001f\\u007f]+$"
+            },
+            "subtitle": {
+              "type": "string",
+              "minLength": 1,
+              "pattern": "^[^\\u0000-\\u001f\\u007f]+$"
+            },
+            "browserTitle": {
+              "type": "string",
+              "minLength": 1,
+              "pattern": "^[^\\u0000-\\u001f\\u007f]+$"
+            },
+            "product": {
+              "type": "string",
+              "minLength": 1,
+              "pattern": "^[^\\u0000-\\u001f\\u007f]+$"
+            },
+            "teamName": {
+              "type": "string",
+              "minLength": 1,
+              "pattern": "^[^\\u0000-\\u001f\\u007f]+$"
+            },
+            "countFormat": {
+              "type": "string",
+              "minLength": 1,
+              "pattern": "^[^\\u0000-\\u001f\\u007f]+$"
+            },
+            "chatTitle": {
+              "type": "string",
+              "minLength": 1,
+              "pattern": "^[^\\u0000-\\u001f\\u007f]+$"
+            },
+            "stage1": {
+              "type": "string",
+              "minLength": 1,
+              "pattern": "^[^\\u0000-\\u001f\\u007f]+$"
+            },
+            "stage2": {
+              "type": "string",
+              "minLength": 1,
+              "pattern": "^[^\\u0000-\\u001f\\u007f]+$"
+            },
+            "stage3": {
+              "type": "string",
+              "minLength": 1,
+              "pattern": "^[^\\u0000-\\u001f\\u007f]+$"
+            },
+            "stage4": {
+              "type": "string",
+              "minLength": 1,
+              "pattern": "^[^\\u0000-\\u001f\\u007f]+$"
+            },
+            "stage5": {
+              "type": "string",
+              "minLength": 1,
+              "pattern": "^[^\\u0000-\\u001f\\u007f]+$"
+            },
+            "stage6": {
+              "type": "string",
+              "minLength": 1,
+              "pattern": "^[^\\u0000-\\u001f\\u007f]+$"
+            },
+            "stage7": {
+              "type": "string",
+              "minLength": 1,
+              "pattern": "^[^\\u0000-\\u001f\\u007f]+$"
+            }
+          },
+          "required": [],
+          "additionalProperties": false
+        },
+        "cameraPreset": {
+          "enum": [
+            "front",
+            "iso",
+            "top"
+          ]
+        },
+        "themeDefault": {
+          "enum": [
+            "light",
+            "dark",
+            "system"
+          ]
+        },
+        "nightFollowsTheme": {
+          "type": "boolean"
+        },
+        "shareText": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "lighting",
+        "titles",
+        "cameraPreset",
+        "shareText"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "required": [
+    "schemaVersion",
+    "assetSet",
+    "world",
+    "activities",
+    "rules",
+    "avatars",
+    "display"
+  ],
+  "additionalProperties": false,
+  "definitions": {
+    "room": {
+      "type": "object",
+      "properties": {
+        "label": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^[^\\u0000-\\u001f\\u007f]+$"
+        },
+        "kind": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^[^\\u0000-\\u001f\\u007f]+$"
+        },
+        "bounds": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 4,
+          "maxItems": 4
+        },
+        "finish": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^[^\\u0000-\\u001f\\u007f]+$"
+        },
+        "parent": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^[^\\u0000-\\u001f\\u007f]+$"
+        },
+        "scaleTable": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "label",
+        "kind",
+        "bounds",
+        "finish"
+      ],
+      "additionalProperties": false
+    },
+    "wall": {
+      "type": "object",
+      "properties": {
+        "room": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^[^\\u0000-\\u001f\\u007f]+$"
+        },
+        "kind": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^[^\\u0000-\\u001f\\u007f]+$"
+        },
+        "thickness": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "from": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "to": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "openings": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "at": {
+                "type": "number"
+              },
+              "width": {
+                "type": "number"
+              },
+              "toRoom": {
+                "type": "string",
+                "minLength": 1,
+                "pattern": "^[^\\u0000-\\u001f\\u007f]+$"
+              }
+            },
+            "required": [
+              "at",
+              "width",
+              "toRoom"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "room",
+        "kind",
+        "from",
+        "to",
+        "openings"
+      ],
+      "additionalProperties": false
+    },
+    "bay": {
+      "type": "object",
+      "properties": {
+        "room": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^[^\\u0000-\\u001f\\u007f]+$"
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^[^\\u0000-\\u001f\\u007f]+$"
+        },
+        "bounds": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 4,
+          "maxItems": 4
+        },
+        "signPose": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 4,
+          "maxItems": 4
+        }
+      },
+      "required": [
+        "room",
+        "label",
+        "bounds"
+      ],
+      "additionalProperties": false
+    },
+    "item": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^[^\\u0000-\\u001f\\u007f]+$"
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^[^\\u0000-\\u001f\\u007f]+$"
+        },
+        "room": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^[^\\u0000-\\u001f\\u007f]+$"
+        },
+        "bay": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^[^\\u0000-\\u001f\\u007f]+$"
+        },
+        "pose": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 4,
+          "maxItems": 4
+        },
+        "scale": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 3,
+          "maxItems": 3
+        },
+        "footprint": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 4,
+          "maxItems": 4
+        },
+        "style": {
+          "type": "object",
+          "propertyNames": {
+            "pattern": "^(?!__proto__$|constructor$|prototype$)[^\\u0000-\\u001f]+$"
+          },
+          "additionalProperties": {
+            "type": "string",
+            "pattern": "^#[0-9a-fA-F]{6}$"
+          }
+        },
+        "tags": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "^[^\\u0000-\\u001f\\u007f]+$"
+          }
+        },
+        "capabilities": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "^[^\\u0000-\\u001f\\u007f]+$"
+          }
+        },
+        "workSpots": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1,
+                "pattern": "^[^\\u0000-\\u001f\\u007f]+$"
+              },
+              "offset": {
+                "type": "array",
+                "items": {
+                  "type": "number"
+                },
+                "minItems": 3,
+                "maxItems": 3
+              },
+              "yawDeg": {
+                "type": "number"
+              },
+              "use": {
+                "type": "string",
+                "minLength": 1,
+                "pattern": "^[^\\u0000-\\u001f\\u007f]+$"
+              }
+            },
+            "required": [
+              "id",
+              "offset",
+              "yawDeg",
+              "use"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "oht": {
+          "type": "boolean"
+        },
+        "deskOwner": {
+          "type": "string",
+          "pattern": "^(agent|cast)/[^\\u0000-\\u001f]+$"
+        },
+        "processFrom": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^[^\\u0000-\\u001f\\u007f]+$"
+        },
+        "visitable": {
+          "type": "boolean"
+        },
+        "slots": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "tableLabel": {
+                "type": "string",
+                "minLength": 1,
+                "pattern": "^[^\\u0000-\\u001f\\u007f]+$"
+              },
+              "offset": {
+                "type": "array",
+                "items": {
+                  "type": "number"
+                },
+                "minItems": 3,
+                "maxItems": 3
+              }
+            },
+            "required": [
+              "offset"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "asset": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "type",
+        "label",
+        "room",
+        "pose",
+        "tags",
+        "capabilities",
+        "workSpots",
+        "oht"
+      ],
+      "additionalProperties": false
+    },
+    "motions": {
+      "type": "object",
+      "properties": {
+        "working": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^[^\\u0000-\\u001f\\u007f]+$"
+        },
+        "success": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^[^\\u0000-\\u001f\\u007f]+$"
+        },
+        "error": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^[^\\u0000-\\u001f\\u007f]+$"
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "activity": {
+      "type": "object",
+      "properties": {
+        "label": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^[^\\u0000-\\u001f\\u007f]+$"
+        },
+        "verb": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^[^\\u0000-\\u001f\\u007f]+$"
+        },
+        "zone": {
+          "enum": [
+            "office",
+            "cleanroom"
+          ]
+        },
+        "owner": {
+          "type": "string",
+          "pattern": "^(agent|cast)/[^\\u0000-\\u001f]+$"
+        },
+        "places": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "^[^\\u0000-\\u001f\\u007f]+$"
+          }
+        },
+        "main": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^[^\\u0000-\\u001f\\u007f]+$"
+        },
+        "tour": {
+          "enum": [
+            "ordered",
+            "balanced"
+          ]
+        },
+        "indicators": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "at": {
+                "type": "string",
+                "minLength": 1,
+                "pattern": "^[^\\u0000-\\u001f\\u007f]+$"
+              },
+              "targets": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1,
+                  "pattern": "^[^\\u0000-\\u001f\\u007f]+$"
+                }
+              }
+            },
+            "required": [
+              "at",
+              "targets"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "motions": {
+          "$ref": "#/definitions/motions"
+        }
+      },
+      "required": [
+        "label",
+        "verb",
+        "zone",
+        "places"
+      ],
+      "additionalProperties": false
+    },
+    "rule": {
+      "type": "object",
+      "properties": {
+        "match": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^[^\\u0000-\\u001f\\u007f]+$"
+        },
+        "activity": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^[^\\u0000-\\u001f\\u007f]+$"
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^[^\\u0000-\\u001f\\u007f]+$"
+        },
+        "motions": {
+          "$ref": "#/definitions/motions"
+        }
+      },
+      "required": [
+        "match",
+        "activity"
+      ],
+      "additionalProperties": false
+    },
+    "avatar": {
+      "type": "object",
+      "properties": {
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^[^\\u0000-\\u001f\\u007f]+$"
+        },
+        "preset": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^[^\\u0000-\\u001f\\u007f]+$"
+        },
+        "legacySuit": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^[^\\u0000-\\u001f\\u007f]+$"
+        },
+        "gowning": {
+          "enum": [
+            "random",
+            "gown_classic",
+            "gown_hop",
+            "gown_check",
+            "gown_boots",
+            "gown_wave"
+          ]
+        },
+        "parts": {
+          "type": "object",
+          "properties": {
+            "body": {
+              "enum": [
+                "slim",
+                "regular",
+                "broad"
+              ]
+            },
+            "eyes": {
+              "enum": [
+                "bright",
+                "narrow",
+                "wide",
+                "soft",
+                "round"
+              ]
+            },
+            "brows": {
+              "enum": [
+                "arched",
+                "low",
+                "raised",
+                "gentle",
+                "straight"
+              ]
+            },
+            "mouth": {
+              "enum": [
+                "smile",
+                "calm",
+                "grin"
+              ]
+            },
+            "hair": {
+              "enum": [
+                "bob",
+                "side-part",
+                "pixie",
+                "combed",
+                "ponytail",
+                "swept",
+                "buzz",
+                "low-ties",
+                "fringe",
+                "grey-bun",
+                "undercut",
+                "short",
+                "cropped",
+                "blunt-bob",
+                "curly",
+                "bun",
+                "pigtails",
+                "long-straight",
+                "crew-cut",
+                "silver-part",
+                "braids",
+                "bald",
+                "mohawk",
+                "punk-spikes",
+                "long-dreads",
+                "dread-bun",
+                "afro",
+                "cornrows",
+                "box-braids",
+                "space-buns",
+                "high-pigtails",
+                "two-tone-pony",
+                "pompadour",
+                "man-bun",
+                "hime",
+                "wolf-cut",
+                "shaved-lines"
+              ]
+            },
+            "facialHair": {
+              "enum": [
+                "none",
+                "moustache",
+                "beard",
+                "sideburns",
+                "goatee"
+              ]
+            },
+            "top": {
+              "enum": [
+                "blazer",
+                "overshirt",
+                "shirt",
+                "cardigan",
+                "knit",
+                "v-neck",
+                "vest",
+                "work-shirt",
+                "zip-hoodie",
+                "button-cardigan",
+                "mockneck",
+                "jacket",
+                "rolled-shirt",
+                "esd-smock",
+                "hoodie",
+                "scarf-blazer",
+                "crewneck",
+                "lab-coat",
+                "coveralls",
+                "suit-jacket"
+              ]
+            },
+            "bottom": {
+              "enum": [
+                "slacks",
+                "straight",
+                "wide",
+                "tapered"
+              ]
+            },
+            "shoes": {
+              "enum": [
+                "loafers",
+                "sneakers",
+                "boots"
+              ]
+            },
+            "accessories": {
+              "type": "array",
+              "items": {
+                "enum": [
+                  "square-glasses",
+                  "round-glasses",
+                  "safety-glasses",
+                  "tablet-holster",
+                  "headset",
+                  "headphones",
+                  "clean-cap",
+                  "backpack",
+                  "tool-belt",
+                  "cap",
+                  "beanie",
+                  "lanyard",
+                  "pom-beanie",
+                  "bucket-hat",
+                  "bandana",
+                  "earrings",
+                  "oversize-headphones",
+                  "round-sunglasses"
+                ]
+              },
+              "uniqueItems": true
+            }
+          },
+          "required": [],
+          "additionalProperties": false
+        },
+        "colors": {
+          "type": "object",
+          "properties": {
+            "skin": {
+              "type": "string",
+              "pattern": "^#[0-9a-fA-F]{6}$"
+            },
+            "hair": {
+              "type": "string",
+              "pattern": "^#[0-9a-fA-F]{6}$"
+            },
+            "hairAccent": {
+              "type": "string",
+              "pattern": "^#[0-9a-fA-F]{6}$"
+            },
+            "top": {
+              "type": "string",
+              "pattern": "^#[0-9a-fA-F]{6}$"
+            },
+            "topAccent": {
+              "type": "string",
+              "pattern": "^#[0-9a-fA-F]{6}$"
+            },
+            "bottom": {
+              "type": "string",
+              "pattern": "^#[0-9a-fA-F]{6}$"
+            },
+            "shoes": {
+              "type": "string",
+              "pattern": "^#[0-9a-fA-F]{6}$"
+            },
+            "accessory": {
+              "type": "string",
+              "pattern": "^#[0-9a-fA-F]{6}$"
+            }
+          },
+          "required": [],
+          "additionalProperties": false
+        },
+        "recolor": {
+          "type": "object",
+          "properties": {
+            "primary": {
+              "type": "string",
+              "pattern": "^#[0-9a-fA-F]{6}$"
+            },
+            "secondary": {
+              "type": "string",
+              "pattern": "^#[0-9a-fA-F]{6}$"
+            },
+            "accent": {
+              "type": "string",
+              "pattern": "^#[0-9a-fA-F]{6}$"
+            }
+          },
+          "required": [],
+          "additionalProperties": false
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    }
+  }
+}

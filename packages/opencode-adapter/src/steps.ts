@@ -1,0 +1,453 @@
+import { modelRef, number, object, string, tokenTotal } from './protocol.js'
+
+export type Phase = 'started' | 'progress' | 'completed' | 'failed' | 'cancelled'
+export interface Usage {
+  input: number
+  output: number
+  reasoning: number
+  cache: { read: number; write: number }
+}
+export interface Step {
+  id: string
+  kind:
+    | 'tool.start'
+    | 'tool.end'
+    | 'tool.detail'
+    | 'delegation'
+    | 'text'
+    | 'todo'
+    | 'session.status'
+    | 'error'
+    | 'usage'
+  sessionID: string
+  created: number
+  directory?: string
+  agent?: string
+  childAgent?: string
+  parentSessionID?: string
+  messageID?: string
+  callID?: string
+  parentCallID?: string
+  tool?: string
+  server?: string
+  text?: string
+  status?: string
+  stepId?: string
+  timelineKind?: TimelineStep['kind']
+  phase?: TimelineStep['phase']
+  parentStep?: string
+  resultChars?: number
+  tokens?: Usage
+  todo?: { status: string; content?: string }[]
+  childSessionID?: string
+  inboxID?: string
+  lot?: string
+  rootSessionID?: string
+}
+
+interface TimelineStep {
+  scope: string
+  rootSession: string
+  session: string
+  lot?: string
+  stepId: string
+  parentStep?: string
+  nativeEventId?: string
+  actor: string
+  caller?: string
+  recipient?: string
+  time: number
+  kind:
+    | 'session'
+    | 'prompt'
+    | 'execution'
+    | 'delegation'
+    | 'tool'
+    | 'speech'
+    | 'compaction'
+    | 'gap'
+    | 'todo'
+    | 'usage'
+    | 'error'
+  phase: Phase
+  tool?: string
+  server?: string
+  publicText?: string
+  observedModel?: string
+  metrics?: { total?: number; completed?: number; tokens?: number }
+  todos?: Step['todo']
+  hookCallId?: string
+}
+interface KnownSession {
+  id: string
+  parentID?: string
+  agent?: string
+}
+const states = {
+  started: 'started',
+  progress: 'running',
+  completed: 'succeeded',
+  failed: 'failed',
+  cancelled: 'cancelled',
+} as const
+const terminal = (p: Phase) => p === 'completed' || p === 'failed' || p === 'cancelled'
+
+/** State belongs to one registered location and one observer, including across reconnects. */
+export class StepNormalizer {
+  private readonly sessions = new Map<string, KnownSession>()
+  private readonly active = new Map<string, string>()
+  private readonly pending = new Map<string, string>()
+  private readonly childOwner = new Map<string, { lot?: string; step?: string }>()
+  private readonly run = new Map<string, string>()
+  private readonly compactions = new Map<string, string>()
+  private readonly names = new Map<string, string>()
+  private readonly phases = new Map<string, Phase>()
+  private readonly seen = new Set<string>()
+  private readonly maxSeen = 16384
+  private readonly scope: string
+  private readonly servers: readonly string[]
+  private readonly publicText: boolean
+  private readonly plugin: boolean
+  constructor(servers?: string[], plugin?: boolean)
+  constructor(scope: string, servers: readonly string[], publicText?: boolean)
+  constructor(
+    scopeOrServers: string | string[] = [],
+    config: boolean | readonly string[] = false,
+    publicText = false,
+  ) {
+    this.scope = typeof scopeOrServers === 'string' ? scopeOrServers : 'opencode'
+    const servers =
+      typeof scopeOrServers === 'string' ? (Array.isArray(config) ? config : []) : scopeOrServers
+    this.servers = [...servers].sort((a, b) => b.length - a.length)
+    this.publicText = typeof scopeOrServers === 'string' ? publicText : true
+    this.plugin = config === true
+  }
+  seedSession(id: string, agent?: string, parentID?: string) {
+    const prior = this.sessions.get(id)
+    this.register({ id, agent: agent ?? prior?.agent, parentID: parentID ?? prior?.parentID })
+  }
+  register(s: KnownSession) {
+    this.sessions.set(s.id, s)
+  }
+  has(id: string) {
+    return this.sessions.has(id)
+  }
+  root(id: string): string | undefined {
+    const seen = new Set<string>()
+    let session = this.sessions.get(id)
+    while (session?.parentID) {
+      if (seen.has(session.id)) return
+      seen.add(session.id)
+      session = this.sessions.get(session.parentID)
+    }
+    return session?.id
+  }
+  private tool(name: string) {
+    const qualified = name.replace(/^tools\./, '')
+    for (const server of this.servers) {
+      const prefix = server.replace(/[^a-zA-Z0-9_-]/g, '_')
+      for (const sep of ['.', '_', ':'])
+        if (qualified.startsWith(prefix + sep)) return { server, tool: qualified.slice(prefix.length + 1) }
+    }
+    return { tool: qualified.replace(/^opencode\./, '') }
+  }
+  apply(value: unknown): TimelineStep[] {
+    const e = object(value),
+      d = object(e.data),
+      session = string(d.sessionID),
+      eid = string(e.id),
+      type = string(e.type)
+    if (!type || !eid || !session || !this.sessions.has(session) || this.seen.has(eid)) return []
+    this.seen.add(eid)
+    if (this.seen.size > this.maxSeen) this.seen.delete(this.seen.values().next().value!)
+    const s = this.sessions.get(session)!,
+      root = this.root(session)
+    if (!root) return []
+    const output: TimelineStep[] = []
+    let lot = s.parentID ? this.childOwner.get(session)?.lot : this.active.get(session)
+    const basic = {
+      scope: this.scope,
+      rootSession: root,
+      session,
+      actor: s.agent ?? 'unknown',
+      nativeEventId: eid,
+      time: number(e.created) ?? 0,
+    }
+    const emit = (
+      kind: TimelineStep['kind'],
+      phase: Phase,
+      stepId: string,
+      extra: Partial<TimelineStep> = {},
+    ) => {
+      const old = this.phases.get(stepId)
+      if (old && (terminal(old) || (old === phase && phase !== 'progress'))) return
+      this.phases.set(stepId, phase)
+      if (this.phases.size > this.maxSeen) this.phases.delete(this.phases.keys().next().value!)
+      output.push({
+        ...basic,
+        lot,
+        parentStep: this.childOwner.get(session)?.step,
+        kind,
+        phase,
+        stepId,
+        ...extra,
+      })
+    }
+    const msg = string(d.assistantMessageID),
+      call = string(d.id),
+      inbox = string(d.inboxID)
+    const key = JSON.stringify([session, msg, call])
+    const item = object(d.item),
+      payload = object(item.payload),
+      metadata = object(d.metadata)
+    if (type === 'session.created') {
+      emit('session', 'started', session)
+    } else if (type === 'session.deleted') {
+      emit('session', 'cancelled', session)
+      this.sessions.delete(session)
+      this.active.delete(session)
+      this.childOwner.delete(session)
+      this.run.delete(session)
+      this.compactions.delete(session)
+    } else if (type === 'session.inbox.enqueued' && inbox && item.type === 'user' && !s.parentID) {
+      lot = root + ':' + inbox
+      this.pending.set(inbox, lot)
+      emit('prompt', 'started', lot, {
+        actor: 'user',
+        publicText: this.publicText ? string(payload.text) : undefined,
+      })
+    } else if (type === 'session.inbox.enqueued' && item.type === 'synthetic') {
+      const report = object(payload.metadata),
+        child = string(report.childID)
+      if (report.source === 'subagent' && child && this.childOwner.has(child)) {
+        const owner = this.childOwner.get(child)!
+        lot = owner.lot
+        const partial = string(payload.text)?.startsWith(
+          '<subagent sessionID="' + child + '" state="running" ',
+        )
+        const phase = partial
+          ? 'progress'
+          : (
+              {
+                running: 'progress',
+                error: 'failed',
+                failed: 'failed',
+                cancelled: 'cancelled',
+                completed: 'completed',
+              } as Record<string, Phase>
+            )[String(report.state)]
+        if (owner.step && phase)
+          emit('delegation', phase, owner.step, { recipient: this.sessions.get(child)?.agent })
+      }
+    } else if (type === 'session.inbox.delivered' && inbox && this.pending.has(inbox)) {
+      this.active.set(session, this.pending.get(inbox)!)
+      this.pending.delete(inbox)
+    } else if (type === 'session.inbox.cancelled' && inbox && this.pending.has(inbox)) {
+      lot = this.pending.get(inbox)
+      this.pending.delete(inbox)
+      emit('prompt', 'cancelled', lot!)
+    } else if (type.startsWith('session.execution.')) {
+      const state = type.slice('session.execution.'.length)
+      if (state === 'started') this.run.set(session, eid)
+      const id = this.run.get(session) ?? eid
+      const phase = (
+        { started: 'started', succeeded: 'completed', failed: 'failed', interrupted: 'cancelled' } as Record<
+          string,
+          Phase
+        >
+      )[state]
+      if (phase) emit('execution', phase, session + ':run:' + id)
+      if (phase === 'failed') emit('error', 'failed', eid + ':error')
+    } else if (type.startsWith('session.step.')) {
+      if (d.agent && typeof d.agent === 'string') s.agent = d.agent
+      const tokens = tokenTotal(d.tokens),
+        model = modelRef(d.model)
+      if (tokens !== undefined) emit('usage', 'completed', session + ':usage:' + msg, { metrics: { tokens } })
+      if (model)
+        emit('session', 'progress', session + ':model:' + msg, {
+          observedModel: model.providerID + '/' + model.id,
+          actor: s.agent ?? 'unknown',
+        })
+      if (type === 'session.step.failed') emit('error', 'failed', session + ':error:' + msg)
+    } else if (type.startsWith('session.text.') && msg && typeof d.ordinal === 'number') {
+      const phase = (
+        {
+          'session.text.started': 'started',
+          'session.text.ended': 'completed',
+          'session.text.delta': 'progress',
+        } as Record<string, Phase>
+      )[type]
+      if (phase)
+        emit('speech', phase, JSON.stringify([session, msg, d.ordinal]), {
+          publicText: this.publicText ? string(d.text ?? d.delta) : undefined,
+        })
+    } else if (type.startsWith('session.compaction.')) {
+      if (type.endsWith('.started')) this.compactions.set(session, eid)
+      const phase = (
+        {
+          'session.compaction.started': 'started',
+          'session.compaction.ended': 'completed',
+          'session.compaction.failed': 'failed',
+        } as Record<string, Phase>
+      )[type]
+      if (phase) emit('compaction', phase, session + ':compact:' + (this.compactions.get(session) ?? eid))
+    } else if (type.startsWith('session.tool.') && msg && call) {
+      if (type === 'session.tool.input.started' && typeof d.name === 'string') this.names.set(key, d.name)
+      const name = this.names.get(key)
+      if (!name) return output
+      const tool = this.tool(name),
+        args = object(d.input)
+      const delegated = tool.tool === 'subagent'
+      const child = string(metadata.sessionID)
+      if (delegated && child && metadata.status === 'running') this.childOwner.set(child, { step: key, lot })
+      const todo = (input: unknown, id: string) => {
+        const list = object(input).todos
+        if (Array.isArray(list)) {
+          const todos = list
+            .map(object)
+            .flatMap((t) =>
+              typeof t.status === 'string'
+                ? [{ status: t.status, content: this.publicText ? string(t.content) : undefined }]
+                : [],
+            )
+          emit('todo', 'completed', id + ':todo', {
+            todos,
+            metrics: { total: list.length, completed: todos.filter((t) => t.status === 'completed').length },
+          })
+        }
+      }
+      if (tool.tool === 'todowrite' && type === 'session.tool.called') todo(args, key)
+      if (type === 'session.tool.called' && delegated)
+        emit('delegation', 'progress', key, { ...tool, caller: basic.actor, recipient: string(args.agent) })
+      const phase: Phase | undefined =
+        type === 'session.tool.input.started'
+          ? 'started'
+          : type === 'session.tool.failed'
+            ? 'failed'
+            : type === 'session.tool.success'
+              ? metadata.error === true
+                ? 'failed'
+                : delegated && this.childOwner.has(child ?? '')
+                  ? 'progress'
+                  : 'completed'
+              : undefined
+      if (tool.tool === 'execute' && Array.isArray(metadata.toolCalls))
+        metadata.toolCalls.forEach((v, i) => {
+          const row = object(v),
+            nestedName = string(row.tool)
+          const p = (
+            {
+              running: 'started',
+              completed: 'completed',
+              error: 'failed',
+              interrupted: 'cancelled',
+            } as Record<string, Phase>
+          )[String(row.status)]
+          if (nestedName && p) {
+            const inner = this.tool(nestedName),
+              id = key + ':' + i
+            if (terminal(p) && !this.phases.has(id))
+              emit('tool', 'started', id, { ...inner, parentStep: key })
+            emit('tool', p, id, { ...inner, parentStep: key })
+            if (inner.tool === 'todowrite') todo(row.input, id)
+          }
+        })
+      if (phase) emit(delegated ? 'delegation' : 'tool', phase, key, tool)
+      if (type === 'session.tool.success' || type === 'session.tool.failed') this.names.delete(key)
+    } else if (
+      type === 'rpc.agent-office-observer.hook' &&
+      typeof d.callID === 'string' &&
+      typeof d.tool === 'string'
+    ) {
+      // Supplemental evidence is keyed separately from counted native tool rows.
+      // No native parent/ordinal is promised for concurrent Code Mode executions.
+      emit('session', 'progress', JSON.stringify([session, d.messageID, d.callID, 'hook']), {
+        ...this.tool(d.tool),
+        hookCallId: d.callID,
+      })
+    }
+    return output
+  }
+  normalize(input: unknown): Step[] {
+    const e = object(input),
+      d = object(e.data),
+      sessionID = string(d.sessionID),
+      type = string(e.type)
+    if (!sessionID || !type || typeof e.id !== 'string') return []
+    if (type.startsWith('rpc.') && !this.plugin) return []
+    if (!this.has(sessionID) || type === 'session.created' || type === 'session.step.started')
+      this.seedSession(sessionID, string(d.agent), string(d.parentID))
+    const projected = this.apply(input)
+    const steps: Step[] = []
+    for (const item of projected) {
+      let kind: Step['kind']
+      if (item.hookCallId) kind = 'tool.detail'
+      else if (item.kind === 'tool') kind = item.phase === 'started' ? 'tool.start' : 'tool.end'
+      else if (item.kind === 'speech') {
+        if (item.phase !== 'completed') continue
+        kind = 'text'
+      } else if (
+        item.kind === 'delegation' ||
+        item.kind === 'todo' ||
+        item.kind === 'error' ||
+        item.kind === 'usage'
+      )
+        kind = item.kind
+      else kind = 'session.status'
+      const childID =
+        string(object(d.metadata).sessionID) ??
+        string(object(object(object(d.item).payload).metadata).childID)
+      const step: Step = {
+        kind,
+        id: e.id + '/' + steps.length,
+        sessionID,
+        created: item.time,
+        directory: string(object(e.location).directory),
+        agent: item.actor,
+        parentSessionID: this.sessions.get(sessionID)?.parentID,
+        childAgent: item.recipient ?? (childID ? this.sessions.get(childID)?.agent : undefined),
+        childSessionID: childID,
+        messageID: string(d.assistantMessageID) ?? string(d.messageID),
+        callID: item.hookCallId ?? string(d.id),
+        stepId: item.stepId,
+        timelineKind: item.kind,
+        phase: item.phase,
+        parentStep: item.parentStep,
+        tool: item.tool,
+        server: item.server,
+        status: states[item.phase],
+        text: item.publicText,
+        lot: item.lot,
+        rootSessionID: item.rootSession,
+        inboxID: string(d.inboxID),
+      }
+      if (item.todos) step.todo = item.todos
+      if (kind === 'usage') step.tokens = d.tokens as Usage
+      if (kind === 'tool.detail') {
+        step.status = string(d.status) ?? step.status
+        step.parentCallID = string(d.parentCallID)
+        if (typeof d.resultChars === 'number') step.resultChars = d.resultChars
+      }
+      if (kind === 'tool.end' && (!item.parentStep || !item.stepId.startsWith(item.parentStep + ':'))) {
+        const meta = object(d.metadata),
+          error = object(d.error)
+        if (error.type === 'aborted') step.status = 'cancelled'
+        if (
+          item.tool === 'shell' &&
+          ((typeof meta.exit === 'number' && meta.exit !== 0) || meta.timeout || meta.signal)
+        )
+          step.status = 'failed'
+      }
+      if (
+        (kind === 'tool.start' || kind === 'tool.end') &&
+        item.parentStep &&
+        item.stepId.startsWith(item.parentStep + ':')
+      ) {
+        step.parentCallID = step.callID
+        step.callID = item.stepId
+      }
+      steps.push(step)
+    }
+    return steps
+  }
+}

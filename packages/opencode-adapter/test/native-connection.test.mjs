@@ -1,0 +1,143 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { OpenCodeClient } from '../dist/native-client.js'
+const url = 'https://example.invalid/mount/'
+const event = (id, seq, type, data) => ({
+  id,
+  type,
+  data: { sessionID: 's', ...data },
+  created: seq,
+  durable: { seq },
+  location: { directory: '/p' },
+})
+const sse = (...events) =>
+  new Response(events.map((e) => 'data: ' + JSON.stringify(e) + '\r\n\r\n').join(''), {
+    headers: { 'content-type': 'text/event-stream' },
+  })
+const json = (body) => Response.json(body)
+const session = {
+  id: 's',
+  location: { directory: '/p' },
+  agent: 'lead',
+  projectID: 'p',
+  time: { created: 1, updated: 1 },
+}
+test('reconnects once, repairs the durable gap and deduplicates overlapping live frames', async () => {
+  let opened = 0,
+    replayed = 0
+  const start = event('one', 1, 'session.tool.input.started', {
+    assistantMessageID: 'm',
+    id: 'c',
+    name: 'read',
+  })
+  const end = event('two', 2, 'session.tool.success', { assistantMessageID: 'm', id: 'c' })
+  const final = event('three', 3, 'session.text.ended', { assistantMessageID: 'm', ordinal: 0, text: 'done' })
+  const paths = {
+    '/api/event': { get: {} },
+    '/api/session': { get: {} },
+    '/api/experimental/session/{sessionID}/log': { get: {} },
+  }
+  const fetcher = async (value, init) => {
+    assert.equal(init.headers.get('Authorization'), 'Basic ' + Buffer.from('user:pass').toString('base64'))
+    assert.equal(init.redirect, 'error')
+    const req = new URL(value)
+    switch (req.pathname) {
+      case '/mount/openapi.json':
+        return json({ openapi: '3.1.0', paths })
+      case '/mount/api/info':
+        return json({ version: '2.3.2' })
+      case '/mount/api/session':
+        return json({ data: [session], cursor: {} })
+      case '/mount/api/event':
+        return ++opened === 1 ? sse(start) : sse(end, final)
+      case '/mount/api/experimental/session/s/log':
+        assert.equal(req.searchParams.get('after'), '1')
+        replayed++
+        return sse(end)
+      default:
+        throw new Error('Unexpected ' + req.pathname)
+    }
+  }
+  const client = new OpenCodeClient({
+    url,
+    directory: '/p',
+    username: 'user',
+    password: 'pass',
+    fetch: fetcher,
+  })
+  const stop = new AbortController(),
+    seen = []
+  for await (const step of client.steps(stop.signal)) {
+    seen.push(step.kind)
+    if (step.kind === 'text') {
+      stop.abort()
+      break
+    }
+  }
+  assert.deepEqual(seen, ['tool.start', 'tool.end', 'text'])
+  assert.equal(opened, 2)
+  assert.equal(replayed, 1)
+})
+
+test('probes when OpenAPI is hidden, rejecting HTML shells and unadvertised commands', async () => {
+  const fetcher = async (input, init) => {
+    assert.equal(init.method, 'GET')
+    const path = new URL(input).pathname.slice('/mount'.length)
+    if (path === '/api/event') return sse({ type: 'server.connected', data: {}, id: 'hello' })
+    if (path === '/api/info') return json({ version: '2.3.2' })
+    if (path === '/api/agent') return json({ data: [{ id: 'build' }], location: { directory: '/p' } })
+    return new Response('<html/>', { headers: { 'Content-Type': 'text/html' } })
+  }
+  const client = new OpenCodeClient({ url, fetch: fetcher })
+  const caps = await client.detect()
+  assert.equal(caps.agents, true)
+  assert.equal(caps.config, false)
+  assert.equal(caps.eventPath, '/api/event')
+  assert.equal(caps.source, 'probe')
+  assert.deepEqual(await client.agents(), [{ id: 'build' }])
+  await assert.rejects(client.create(), (e) => e.status === 501)
+})
+
+test('attaching mid-run primes live tool names from the active session log', async () => {
+  const start = event('name', 1, 'session.tool.input.started', {
+    assistantMessageID: 'm',
+    id: 'c',
+    name: 'read',
+  })
+  const end = event('end', 2, 'session.tool.success', { assistantMessageID: 'm', id: 'c' })
+  const paths = {
+    '/api/event': { get: {} },
+    '/api/session': { get: {} },
+    '/api/session/active': { get: {} },
+    '/api/experimental/session/{sessionID}/log': { get: {} },
+  }
+  const fetcher = async (input) => {
+    switch (new URL(input).pathname) {
+      case '/mount/openapi.json':
+        return json({ openapi: '3.1.0', paths })
+      case '/mount/api/info':
+        return json({ version: '2.3.2' })
+      case '/mount/api/session':
+        return json({ data: [session], cursor: {} })
+      case '/mount/api/session/active':
+        return json({ data: { s: { type: 'running' } } })
+      case '/mount/api/experimental/session/s/log':
+        return sse(start)
+      case '/mount/api/event':
+        return sse(end)
+      default:
+        throw new Error('unexpected route')
+    }
+  }
+  const client = new OpenCodeClient({ url, fetch: fetcher, directory: '/p' })
+  const signal = AbortSignal.timeout(1200)
+  const got = []
+  for await (const s of client.steps(signal)) {
+    got.push([s.kind, s.tool])
+    if (s.kind === 'tool.end') break
+  }
+  assert.deepEqual(got, [
+    ['tool.start', 'read'],
+    ['tool.end', 'read'],
+  ])
+})

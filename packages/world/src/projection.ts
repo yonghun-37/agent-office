@@ -1,0 +1,379 @@
+import { matches, zoneOf } from './geometry.js';
+import { compileRule, toolKey } from './rules.js';
+import type { Activity, Office, Motions } from './types.js';
+
+const metricLabels = {
+  rows: ['결과', '행'],
+  rows_scanned: ['스캔', '행'],
+  ms: ['소요 시간', 'ms'],
+  score: ['검색 점수', ''],
+  freshness_hours: ['갱신 경과', '시간'],
+} as const;
+type Metrics = Partial<Record<keyof typeof metricLabels, number>>;
+const numbers = new Intl.NumberFormat('ko-KR', { maximumFractionDigits: 6 });
+interface InputStep {
+  id: string;
+  stepId?: string;
+  kind: string;
+  sessionID: string;
+  created: number;
+  agent?: string;
+  childAgent?: string;
+  tool?: string;
+  server?: string;
+  messageID?: string;
+  callID?: string;
+  inboxID?: string;
+  lot?: string;
+  text?: string;
+  status?: string;
+  parentStep?: string;
+  timelineKind?: string;
+  metrics?: Metrics;
+  description?: string;
+  todo?: { status: string; content?: string }[];
+}
+export interface Assignment {
+  id: string;
+  session: string;
+  actor: string;
+  caller: string;
+  activity: string;
+  place: string | null;
+  spot: string | null;
+  tour: string[];
+  status: string;
+  motion: string;
+  gowning?: { gown: string; ungown: string; entryShower: string; exitShower: string };
+}
+export interface ChatLine {
+  id: string;
+  session: string;
+  kind: string;
+  speaker: string;
+  text: string;
+}
+export interface SceneSnapshot {
+  assignments: Assignment[];
+  chat: ChatLine[];
+  lights: Record<string, 'run' | 'down' | 'idle'>;
+}
+export function sceneHash(text: string) {
+  let value = 2166136261;
+  for (const c of text) value = Math.imul(value ^ c.charCodeAt(0), 16777619);
+  return value >>> 0;
+}
+const actorKey = (name: string | undefined) => (!name ? 'cast/leader' : 'agent/' + name);
+function selected(office: Office, definition: Activity, selectors: string[]) {
+  const out = new Set<string>();
+  for (const s of selectors)
+    for (const [id, item] of Object.entries(office.world.items)) {
+      if (item.visitable !== false && zoneOf(office, item.room) === definition.zone && matches(id, item, s))
+        out.add(id);
+    }
+  return [...out];
+}
+export function tourPool(office: Office, activity: string) {
+  const a = office.activities[activity];
+  return a
+    ? selected(office, a, a.tour === 'ordered' ? a.places : [...(a.main ? [a.main] : []), ...a.places])
+    : [];
+}
+const finished = (v: string) => ['succeeded', 'failed', 'cancelled'].includes(v);
+interface Work {
+  assignment: Assignment;
+  label: string;
+  motions: Motions;
+  order: number;
+  started: number;
+  metrics?: Metrics;
+  burst: ChatLine;
+  status: string;
+}
+function summarize(work: Work[]) {
+  const labels = new Map<string, number>();
+  for (const w of work) labels.set(w.label, (labels.get(w.label) ?? 0) + 1);
+  const failed = work.filter((w) => w.status === 'failed').length,
+    cancelled = work.filter((w) => w.status === 'cancelled').length;
+  const counts = [...labels].slice(0, 3).map(([label, count]) => label + ' ' + count + '건');
+  if (labels.size > 3) counts.push('외 ' + (labels.size - 3) + '종');
+  const detail = counts.join(', ');
+  const summary = work.some((w) => !finished(w.status))
+    ? '조사 중인 작업은 ' + detail + '이에요'
+    : detail + (failed || cancelled ? '을 기록했어요' : '을 마쳤어요');
+  const successful = work.filter((w) => w.status === 'succeeded' && w.metrics).map((w) => w.metrics!);
+  const rows = successful.flatMap((m) => (m.rows === undefined ? [] : [m.rows]));
+  let detailMetric: string | undefined;
+  for (const m of successful) {
+    const key = (Object.keys(metricLabels) as (keyof Metrics)[]).find((k) => Number.isFinite(m[k]));
+    if (key) detailMetric = metricLabels[key][0] + ' ' + numbers.format(m[key]!) + metricLabels[key][1];
+  }
+  return [
+    summary,
+    failed && failed + '건 실패',
+    cancelled && cancelled + '건 취소',
+    rows.length ? '결과 ' + numbers.format(rows.reduce((a, b) => a + b, 0)) + '행' : detailMetric,
+  ]
+    .filter(Boolean)
+    .join('. ');
+}
+export function createInterpreter(office: Office, seed: string | number = 0) {
+  const work = new Map<string, Work>(),
+    seen = new Set<string>(),
+    usage = new Map<string, number>();
+  const desks = new Map<string, string>(),
+    delegations = new Map<string, ChatLine>();
+  const chat: ChatLine[] = [],
+    lastBurst = new Map<string, ChatLine>();
+  const rules = office.rules.map((rule) => ({ rule, test: compileRule(rule.match) }));
+  let order = 0;
+  function reserve(assignment: Assignment) {
+    if (!assignment.place) return;
+    const item = office.world.items[assignment.place];
+    const ids = item.workSpots.length ? item.workSpots.map((s) => s.id) : ['work'];
+    const active = [...work.values()].filter(
+      (w) => w.assignment !== assignment && !finished(w.status) && w.assignment.spot,
+    );
+    const free =
+      !active.some((w) => w.assignment.actor === assignment.actor) &&
+      ids.find((s) => !active.some((w) => w.assignment.spot === assignment.place + '/' + s));
+    if (free) assignment.spot = assignment.place + '/' + free;
+  }
+  function releaseWaiting() {
+    for (const candidate of work.values())
+      if (candidate.assignment.status === 'waiting') {
+        reserve(candidate.assignment);
+        if (candidate.assignment.spot) {
+          candidate.assignment.status = 'running';
+          candidate.assignment.motion = candidate.motions.working ?? 'think';
+        }
+      }
+  }
+  function finish(w: Work, status: string, metrics?: Metrics) {
+    w.status = status;
+    w.order = ++order;
+    w.metrics = metrics;
+    w.assignment.status = status;
+    w.assignment.motion =
+      status === 'failed'
+        ? (w.motions.error ?? 'error_shock')
+        : status === 'cancelled'
+          ? 'idle'
+          : (w.motions.success ?? 'cheer');
+  }
+  function snapshot(): SceneSnapshot {
+    const lights: SceneSnapshot['lights'] = {};
+    const affected = new Map<string, Work[]>();
+    for (const [id, item] of Object.entries(office.world.items))
+      if (zoneOf(office, item.room) === 'cleanroom') lights[id] = 'idle';
+    for (const w of work.values()) {
+      const a = w.assignment;
+      if (!a.place || (!a.spot && !finished(w.status))) continue;
+      const group = new Set([a.place]);
+      for (const i of office.activities[a.activity].indicators ?? [])
+        if (matches(a.place, office.world.items[a.place], i.at))
+          for (const [id, item] of Object.entries(office.world.items))
+            if (i.targets.some((s) => matches(id, item, s))) group.add(id);
+      for (const id of group) {
+        const ar = affected.get(id) ?? [];
+        ar.push(w);
+        affected.set(id, ar);
+      }
+    }
+    for (const [id, ws] of affected) {
+      const last = ws.reduce((a, b) => (a.order > b.order ? a : b));
+      const failure = ws.some((w) => w.status === 'failed' && w.order >= last.started);
+      lights[id] = failure ? 'down' : ws.some((w) => !finished(w.status)) ? 'run' : 'idle';
+    }
+    return {
+      assignments: [...work.values()].map((w) => ({
+        ...w.assignment,
+        ...(w.assignment.gowning ? { gowning: { ...w.assignment.gowning } } : {}),
+        tour: [...w.assignment.tour],
+      })),
+      chat: chat.map((c) => ({ ...c })),
+      lights,
+    };
+  }
+  function apply(s: InputStep): SceneSnapshot {
+    if (seen.has(s.id)) return snapshot();
+    seen.add(s.id);
+    // Separate events for concurrent sessions can use the same message/call IDs.
+    const scope = s.lot ?? s.sessionID;
+    const id = s.stepId ?? JSON.stringify([s.sessionID, s.messageID ?? '', s.callID ?? s.id]);
+    const speaker = s.agent === 'user' ? 'user' : actorKey(s.agent);
+    const add = (kind: string, who: string, text: string) => {
+      const row = { id: s.id + '/' + kind, kind, speaker: who, text, session: s.sessionID };
+      chat.push(row);
+      return row;
+    };
+    function closeBursts(actor: string) {
+      for (const [id, row] of lastBurst)
+        if (row.session === s.sessionID && row.speaker === actor) lastBurst.delete(id);
+    }
+    const key = toolKey(s.server, s.tool ?? '');
+    const matched = rules.find((r) => r.test(key, s.description ?? ''))?.rule;
+    if (
+      s.kind === 'tool.start' ||
+      s.kind === 'tool.end' ||
+      (s.kind === 'delegation' && (matched || work.has(id)))
+    ) {
+      let w = work.get(id);
+      if (w && finished(w.status)) return snapshot();
+      if (!w) {
+        const rule = matched;
+        const activity = rule?.activity ?? 'other',
+          a = office.activities[activity];
+        const actor = a.owner ?? speaker;
+        let desk =
+          Object.entries(office.world.items).find(([, i]) => i.deskOwner === actor)?.[0] ?? desks.get(actor);
+        if (!desk && !rule) {
+          desk = Object.entries(office.world.items).find(
+            ([id, i]) =>
+              !i.deskOwner && ['desk', 'workstation'].includes(i.type) && ![...desks.values()].includes(id),
+          )?.[0];
+          if (desk) desks.set(actor, desk);
+        }
+        const pool = tourPool(office, activity);
+        const main = a.main ? selected(office, a, [a.main])[0] : undefined;
+        const choices = pool
+          .slice()
+          .sort(
+            (l, r) =>
+              (usage.get(l) ?? 0) - (usage.get(r) ?? 0) ||
+              sceneHash(seed + '/' + scope + '/' + id + '/' + l) -
+                sceneHash(seed + '/' + scope + '/' + id + '/' + r),
+          );
+        const place = !rule ? (desk ?? null) : (main ?? choices[0] ?? null);
+        const draw = sceneHash(seed + '/' + scope + '/' + id) % 16;
+        const extra = choices.filter((v) => v !== place).slice(0, draw === 0 ? 1 : draw < 3 ? 2 : 3);
+        const tour =
+          a.tour === 'ordered' ? pool : place ? (a.zone === 'cleanroom' ? [...extra, place] : [place]) : [];
+        for (const stop of tour) usage.set(stop, (usage.get(stop) ?? 0) + 1);
+        const type = place ? office.world.items[place].type : '';
+        const defaults: Record<string, string> = {
+          queryTool: 'typing',
+          kiosk: 'mouse_click',
+          validation: 'take_notes',
+          other: 'typing',
+          workstation: 'typing',
+        };
+        const working =
+          type.startsWith('pkg-') || type.startsWith('hbm-') || type.startsWith('rt-')
+            ? 'operate_panel'
+            : /board|visualization/i.test(type)
+              ? 'write_whiteboard'
+              : /shelf|library|bookcase/i.test(type)
+                ? 'read_screen'
+                : (defaults[type] ?? 'think');
+        const motions = { working, success: 'nod_yes', error: 'error_shock', ...a.motions, ...rule?.motions },
+          label = rule?.label ?? a.verb;
+        const burstKey = JSON.stringify([scope, actor, speaker, s.parentStep ?? '']);
+        let row = lastBurst.get(burstKey);
+        if (!row) {
+          if (s.kind === 'tool.start' && actor !== speaker)
+            add(
+              'assignment',
+              speaker,
+              (office.avatars[actor]?.displayName ?? actor) + '님, ‘' + label + '’ 작업을 맡아 주세요.',
+            );
+          row = add('work', actor, '');
+          lastBurst.set(burstKey, row);
+        }
+        const assignment: Assignment = {
+          id,
+          actor,
+          caller: speaker,
+          session: s.sessionID,
+          activity,
+          place,
+          spot: null,
+          tour,
+          status: 'running',
+          motion: motions.working ?? 'think',
+        };
+        if (place && a.zone === 'cleanroom') {
+          const variants = ['gown_classic', 'gown_hop', 'gown_check', 'gown_boots', 'gown_wave'];
+          const showers = ['air_shower_turn', 'air_shower_jog', 'air_shower_shake'];
+          const ticket = JSON.stringify([actor, scope, id, seed]);
+          const selected = office.avatars[actor]?.gowning;
+          const gown =
+            selected && selected !== 'random'
+              ? selected
+              : variants[sceneHash(ticket + '/gown') % variants.length];
+          assignment.gowning = {
+            gown,
+            ungown: 'de' + gown,
+            entryShower: showers[sceneHash(ticket + '/entry') % showers.length],
+            exitShower: showers[sceneHash(ticket + '/exit') % showers.length],
+          };
+        }
+        w = { assignment, status: 'running', label, motions, order: ++order, started: order, burst: row };
+        reserve(assignment);
+        if (!assignment.spot) {
+          assignment.status = 'waiting';
+          assignment.motion = 'idle';
+        }
+        work.set(id, w);
+      }
+      if (s.kind === 'tool.end' || (s.kind === 'delegation' && finished(s.status ?? ''))) {
+        const status = s.status ?? 'succeeded';
+        finish(w, status, s.metrics);
+        if (status === 'failed' || status === 'cancelled')
+          add(
+            status,
+            w.assignment.actor,
+            status === 'failed' ? '이번 작업 중 오류를 만났어요.' : '이번 작업 도중 취소됐어요.',
+          );
+        releaseWaiting();
+      }
+      w.burst.text = summarize([...work.values()].filter((v) => v.burst === w.burst));
+    } else if (s.timelineKind === 'execution' && (s.status === 'cancelled' || s.status === 'failed')) {
+      for (const w of work.values())
+        if (w.assignment.session === s.sessionID && !finished(w.status)) {
+          finish(w, s.status);
+          w.burst.text = summarize([...work.values()].filter((other) => other.burst === w.burst));
+        }
+      releaseWaiting();
+      add(s.status, speaker, s.status === 'cancelled' ? '요청이 취소됐어요.' : '실행 오류');
+      closeBursts(speaker);
+    } else if (s.kind === 'delegation' && s.childAgent) {
+      const delegationKey = s.stepId ?? JSON.stringify([scope, s.sessionID, s.childAgent, s.callID ?? '']);
+      const report = finished(s.status ?? '');
+      const key = delegationKey + (report ? '/report' : '/start');
+      if (!delegations.has(key)) {
+        const person = actorKey(s.childAgent),
+          name = office.avatars[person]?.displayName ?? s.childAgent;
+        const label = report
+          ? s.status === 'failed'
+            ? '위임 작업 실패'
+            : s.status === 'cancelled'
+              ? '위임 작업 취소'
+              : '위임 작업 완료'
+          : name + '님, 이 부분을 맡아 주세요.';
+        delegations.set(key, add(report ? 'reply' : 'delegation', report ? person : speaker, label));
+        closeBursts(person);
+        closeBursts(speaker);
+      }
+    } else if (
+      s.kind === 'text' ||
+      s.kind === 'error' ||
+      s.kind === 'todo' ||
+      (s.kind === 'session.status' && s.text)
+    ) {
+      const text =
+        s.text ??
+        (s.kind === 'todo' && s.todo
+          ? '할 일 ' + s.todo.filter((t) => t.status === 'completed').length + '/' + s.todo.length
+          : s.kind === 'error'
+            ? '실행 오류'
+            : '');
+      if (text) {
+        add(s.timelineKind === 'prompt' ? 'question' : s.kind, speaker, text);
+        closeBursts(speaker);
+      }
+    }
+    return snapshot();
+  }
+  return { apply, snapshot };
+}

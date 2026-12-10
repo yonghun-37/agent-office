@@ -10,15 +10,15 @@ from urllib.request import urlopen
 def verdict(run):
     if (run.get("terminal_status") == "failed" and run.get("tool_event_count") == 0
             and run.get("terminal_elapsed_s") is not None and run["terminal_elapsed_s"] <= 5):
-        return "도구가 실행되지 않고 끝남 → Open WebUI 스트리밍이 꺼져 있거나 API 클라이언트가 chat_id 없이 호출함. 웹 화면에서 스트리밍을 켜고 다시 확인"
+        return "도구가 실행되지 않고 끝남 → 에이전트 서버의 실패 사유와 도구 설정 확인"
     count = run["event_count"]
     occurred = run["occurred_span_s"]
     received = run["received_span_s"]
     tail = run["outlet_tail_span_s"]
     if (count >= 3 and occurred <= 0.5) or (count >= 4 and tail is not None and tail <= 0.5):
-        return "필터가 응답이 끝난 뒤 한꺼번에 보냄 → Open WebUI 스트리밍이 꺼져 있는지 확인"
+        return "이벤트 발생 시각이 몰림 → 송신 서버의 실행 시각과 계측 시점 확인"
     if count >= 3 and occurred >= 2 and received <= 0.5:
-        return "수집기 도착 전에 이벤트가 모였음 → 필터에서 수집기까지의 전송 경로 확인"
+        return "수집기 도착 전에 이벤트가 모였음 → 송신 서버에서 수집기까지의 전송 경로 확인"
     if received >= 2 and run["spaced_receive_gaps"] >= 2:
         return "수집기까지는 정상(실시간 수신) → 화면이 한꺼번에 바뀐다면 브라우저까지의 프록시 버퍼링 확인"
     return "정상 (수집기에서 뚜렷한 버스트 징후 없음)"

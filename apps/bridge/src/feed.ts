@@ -1,0 +1,210 @@
+import type { ServerResponse } from 'node:http'
+import { isDeepStrictEqual } from 'node:util'
+import { createInterpreter, type Office } from '@agent-office/world'
+import type { Step } from '@agent-office/opencode-adapter'
+
+type Fields = Record<string, unknown>
+type Change = { path: string[]; value?: unknown; remove?: true; append?: unknown[] }
+function fields(v: unknown): v is Fields {
+  return !!v && typeof v === 'object' && !Array.isArray(v)
+}
+function changes(previous: Fields, next: Fields): Change[] {
+  const patch: Change[] = []
+  const visit = (a: unknown, b: unknown, path: string[]) => {
+    if (isDeepStrictEqual(a, b)) return
+    if (fields(a) && fields(b)) {
+      for (const k of new Set([...Object.keys(a), ...Object.keys(b)])) {
+        if (Object.hasOwn(b, k)) visit(a[k], b[k], [...path, k])
+        else patch.push({ path: [...path, k], remove: true })
+      }
+    } else if (
+      Array.isArray(a) &&
+      Array.isArray(b) &&
+      b.length > a.length &&
+      isDeepStrictEqual(a, b.slice(0, a.length))
+    ) {
+      patch.push({ path, append: b.slice(a.length) })
+    } else patch.push({ path, value: b })
+  }
+  visit(previous, next, [])
+  return patch
+}
+function timeline(step: Step) {
+  const {
+    id,
+    kind,
+    sessionID,
+    created,
+    parentSessionID,
+    rootSessionID,
+    messageID,
+    callID,
+    parentCallID,
+    agent,
+    childAgent,
+    childSessionID,
+    server,
+    tool,
+    status,
+    text,
+    tokens,
+    lot,
+    todo,
+    stepId,
+    phase,
+    timelineKind,
+    resultChars,
+  } = step
+  return {
+    id,
+    kind,
+    sessionID,
+    created,
+    parentSessionID,
+    rootSessionID,
+    messageID,
+    callID,
+    parentCallID,
+    agent,
+    childAgent,
+    childSessionID,
+    server,
+    tool,
+    status,
+    text,
+    lot,
+    stepId,
+    phase,
+    timelineKind,
+    resultChars,
+    tokens: tokens && {
+      input: tokens.input,
+      output: tokens.output,
+      reasoning: tokens.reasoning,
+      cache: { read: tokens.cache?.read, write: tokens.cache?.write },
+    },
+    todo: todo?.map((t) => ({ status: t.status })),
+  }
+}
+function send(res: ServerResponse, frame: string) {
+  if (res.writableLength > 1024 * 1024) {
+    res.destroy()
+    return
+  }
+  res.write(frame)
+}
+export class Feed {
+  private interpreter: ReturnType<typeof createInterpreter>
+  private history: Step[] = []
+  private openCalls = new Map<string, Step>()
+  private visible: Fields
+  private sequence = Date.now() * 1000
+  private ring: { seq: number; frame: string }[] = []
+  private clients = new Set<ServerResponse>()
+  constructor(private office: Office) {
+    this.interpreter = createInterpreter(office)
+    this.visible = this.project()
+  }
+  private project(): Fields {
+    const scene = this.interpreter.snapshot()
+    return structuredClone({
+      ...scene,
+      chat: this.office.display.shareText ? scene.chat : [],
+      timeline: this.history.map(timeline),
+    })
+  }
+  snapshot() {
+    return { sequence: this.sequence, scene: this.visible }
+  }
+  private publish(type: string, data: unknown) {
+    this.sequence++
+    const frame = this.frame(type, data)
+    this.ring.push({ seq: this.sequence, frame })
+    if (this.ring.length > 512) this.ring.shift()
+    for (const client of this.clients) send(client, frame)
+  }
+  private frame(type: string, data: unknown) {
+    return (
+      'id: ' +
+      this.sequence +
+      '\nevent: ' +
+      type +
+      '\ndata: ' +
+      JSON.stringify({ sequence: this.sequence, ...(data as Fields) }) +
+      '\n\n'
+    )
+  }
+  private retain(step: Step): Step {
+    if (this.office.display.shareText && !(step.timelineKind === 'prompt' && step.parentSessionID))
+      return step
+    const { text: _, todo, ...visible } = step
+    return { ...visible, todo: todo?.map((t) => ({ status: t.status })) }
+  }
+  private rebuild() {
+    this.interpreter = createInterpreter(this.office)
+    const recent = new Set(this.history.map((step) => step.id))
+    for (const start of this.openCalls.values()) if (!recent.has(start.id)) this.interpreter.apply(start)
+    for (const step of this.history) this.interpreter.apply(step)
+  }
+  apply(input: Step) {
+    const step = this.retain(input)
+    const key = JSON.stringify([
+      step.sessionID,
+      step.stepId ?? step.messageID,
+      step.stepId ?? step.callID ?? step.id,
+    ])
+    if (step.kind === 'tool.start' || (step.kind === 'delegation' && step.status === 'started'))
+      this.openCalls.set(key, step)
+    if (
+      step.kind === 'tool.end' ||
+      (step.kind === 'delegation' && ['succeeded', 'failed', 'cancelled'].includes(step.status ?? ''))
+    ) {
+      this.openCalls.delete(key)
+    }
+    if (step.timelineKind === 'execution' && (step.status === 'cancelled' || step.status === 'failed')) {
+      for (const [id, start] of this.openCalls)
+        if (start.sessionID === step.sessionID) this.openCalls.delete(id)
+    }
+    this.history.push(step)
+    if (this.history.length > 1024) {
+      this.history = this.history.slice(-512)
+      this.rebuild()
+    } else this.interpreter.apply(step)
+    const next = this.project()
+    const patch = changes(this.visible, next)
+    this.visible = next
+    if (patch.length) this.publish('delta', { patch })
+  }
+  update(office: Office) {
+    this.office = office
+    this.history = this.history.map((step) => this.retain(step))
+    for (const [key, step] of this.openCalls) this.openCalls.set(key, this.retain(step))
+    this.rebuild()
+    this.visible = this.project()
+    this.ring = []
+    this.publish('snapshot', { scene: this.visible })
+  }
+  attach(res: ServerResponse, cursor: string | undefined) {
+    res.writeHead(200, {
+      'content-type': 'text/event-stream',
+      'cache-control': 'no-store',
+      'x-accel-buffering': 'no',
+    })
+    res.flushHeaders()
+    const seq = cursor && /^\d+$/.test(cursor) ? Number(cursor) : -1
+    const first = this.ring[0]?.seq ?? this.sequence + 1
+    if (seq < first - 1 || seq > this.sequence) send(res, this.frame('snapshot', { scene: this.visible }))
+    else for (const item of this.ring) if (item.seq > seq) send(res, item.frame)
+    this.clients.add(res)
+    const timer = setInterval(() => send(res, ': heartbeat\n\n'), 15000)
+    timer.unref()
+    res.once('close', () => {
+      clearInterval(timer)
+      this.clients.delete(res)
+    })
+  }
+  close() {
+    for (const client of this.clients) client.end()
+    this.clients.clear()
+  }
+}

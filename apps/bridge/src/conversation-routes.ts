@@ -1,0 +1,99 @@
+import type { IncomingMessage, ServerResponse } from 'node:http'
+import type { OpenCodeClient, Session, Message, Location } from '@agent-office/opencode-adapter'
+import { body, HttpError, json, string } from './transport.js'
+
+const scope = (session: Session, location: Location) =>
+  session.location.directory === location.directory &&
+  session.projectID === location.project.id &&
+  !session.parentID &&
+  !session.fork &&
+  session.metadata?.['agent-office'] === true
+const summarize = (s: Session) => ({
+  id: s.id,
+  title: s.title,
+  agent: s.agent,
+  time: { created: s.time.created, updated: s.time.updated },
+})
+function project(m: Message) {
+  if (m.type === 'user') return { id: m.id, type: m.type, text: m.text }
+  if (m.type === 'assistant')
+    return {
+      id: m.id,
+      type: m.type,
+      agent: m.agent,
+      tokens: m.tokens,
+      text: m.content
+        ?.filter((p) => p.type === 'text')
+        .map((p) => p.text ?? '')
+        .join(''),
+    }
+  if (m.type === 'compaction') return { id: m.id, type: m.type, status: m.status }
+  return undefined
+}
+export async function conversationRoute(
+  req: IncomingMessage,
+  res: ServerResponse,
+  url: URL,
+  client: OpenCodeClient,
+  location: Location,
+  admin: boolean,
+  visible: () => boolean,
+) {
+  const canRead = () => {
+    if (!admin && !visible()) throw new HttpError(403, 'Conversations are private')
+  }
+  canRead()
+  if (req.method !== 'GET' && !admin) throw new HttpError(401, 'Administrator password required')
+  const match = /^\/api\/conversations(?:\/([^/]+)(?:\/(prompt|abort|compact))?)?$/.exec(url.pathname)
+  if (!match) throw new HttpError(404, 'Unknown conversation operation')
+  const id = match[1] && decodeURIComponent(match[1]),
+    op = match[2]
+  const cursor = url.searchParams.get('cursor') ?? undefined
+  if (!id && req.method === 'GET') {
+    const page = await client.sessions({ directory: location.directory, parentID: null, cursor })
+    canRead()
+    return json(res, 200, {
+      data: page.data.filter((s) => scope(s, location)).map(summarize),
+      cursor: page.cursor,
+    })
+  }
+  if (!id && req.method === 'POST') {
+    const input = await body(req)
+    const created = await client.create({
+      title: input.title === undefined ? undefined : string(input.title, 256),
+      agent: input.agent === undefined ? undefined : string(input.agent, 128),
+      metadata: { 'agent-office': true },
+    })
+    if (!scope(created, location)) throw new HttpError(502, 'Unexpected session scope')
+    return json(res, 201, summarize(created))
+  }
+  if (!id) throw new HttpError(405, 'Unsupported method')
+  const session = await client.session(id)
+  if (!scope(session, location)) throw new HttpError(404, 'Conversation not found')
+  if (!op && req.method === 'GET') {
+    const page = await client.messages(id, { cursor })
+    canRead()
+    return json(res, 200, {
+      ...summarize(session),
+      messages: page.data.map(project).filter(Boolean),
+      cursor: page.cursor,
+    })
+  }
+  if (!op && req.method === 'PATCH') {
+    const input = await body(req)
+    await client.rename(id, string(input.title, 256))
+  } else if (!op && req.method === 'DELETE') await client.delete(id)
+  else if (req.method === 'POST' && op === 'prompt') {
+    const input = await body(req)
+    const result = await client.prompt(id, string(input.text, 100000))
+    return json(res, 202, { id: result.id })
+  } else if (req.method === 'POST' && op === 'abort') {
+    const result = await client.abort(id)
+    return json(res, 200, { interrupted: result.interrupted })
+  } else if (req.method === 'POST' && op === 'compact') {
+    const result = await client.compact(id)
+    return json(res, 202, { id: result.id })
+  } else throw new HttpError(405, 'Unsupported method')
+  res.writeHead(204, { 'cache-control': 'no-store' })
+  res.end()
+}

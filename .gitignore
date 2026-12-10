@@ -20,3 +20,8 @@ poc/assets-src/
 # Offline build inputs
 /offline/
 /.dev-archive/
+
+# Rebuild workspace compiler output
+/packages/*/dist/
+/apps/*/dist/
+*.tsbuildinfo

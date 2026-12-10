@@ -1,0 +1,4 @@
+{
+  "files": [],
+  "references": [{"path":"packages/opencode-adapter"},{"path":"packages/world"},{"path":"apps/bridge"}]
+}

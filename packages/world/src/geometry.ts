@@ -1,0 +1,60 @@
+import type { Bounds, Item, OfficeDocument, Position, Zone } from './types.js';
+
+export const degrees = (a: number) => (a * 180) / Math.PI;
+export function transform(p: Position, pose: Item['pose'], scale: Position = [1, 1, 1]): Position {
+  const a = (pose[3] * Math.PI) / 180,
+    x = p[0] * scale[0],
+    z = p[2] * scale[2];
+  return [
+    pose[0] + x * Math.cos(a) + z * Math.sin(a),
+    pose[1] + p[1] * scale[1],
+    pose[2] - x * Math.sin(a) + z * Math.cos(a),
+  ];
+}
+export function local(p: Position, pose: Item['pose'], scale: Position = [1, 1, 1]): Position {
+  const q = transform([p[0] - pose[0], p[1] - pose[1], p[2] - pose[2]], [0, 0, 0, -pose[3]]);
+  return [q[0] / scale[0], q[1] / scale[1], q[2] / scale[2]];
+}
+export function envelope(points: Position[]): Bounds {
+  const xs = points.map((p) => p[0]),
+    zs = points.map((p) => p[2]);
+  return [Math.min(...xs), Math.min(...zs), Math.max(...xs), Math.max(...zs)];
+}
+export function corners([l, n, r, s]: Bounds): Position[] {
+  return [
+    [l, 0, n],
+    [l, 0, s],
+    [r, 0, n],
+    [r, 0, s],
+  ];
+}
+export function itemBounds(item: Item): Bounds {
+  return envelope(
+    corners(item.footprint ?? [-0.5, -0.5, 0.5, 0.5]).map((p) => transform(p, item.pose, item.scale)),
+  );
+}
+export function contains(b: Bounds, x: number, z: number) {
+  return x >= b[0] && x <= b[2] && z >= b[1] && z <= b[3];
+}
+export function zoneOf(office: OfficeDocument, roomId: string): Zone {
+  const seen = new Set<string>();
+  while (!seen.has(roomId)) {
+    seen.add(roomId);
+    const room = office.world.rooms[roomId];
+    if (room?.kind === 'cleanroom') return 'cleanroom';
+    if (!room?.parent) break;
+    roomId = room.parent;
+  }
+  return 'office';
+}
+export function matches(id: string, item: Item, selector: string) {
+  if (selector.startsWith('type:'))
+    return (
+      item.type === selector.slice(5) ||
+      (selector === 'type:bookshelf' &&
+        ['catalogShelf', 'libraryShelf', 'binderBookcase'].includes(item.type))
+    );
+  if (selector.startsWith('tag:')) return item.tags.includes(selector.slice(4));
+  if (selector.startsWith('cap:')) return item.capabilities.includes(selector.slice(4));
+  return id === selector;
+}

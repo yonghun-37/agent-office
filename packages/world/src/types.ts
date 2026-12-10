@@ -1,0 +1,87 @@
+export type Position = [number, number, number];
+export type Point = [number, number];
+export type Bounds = [number, number, number, number];
+export type Pose = [number, number, number, number];
+export type Motions = Partial<Record<'working' | 'success' | 'error', string>>;
+export type Zone = 'cleanroom' | 'office';
+export type ActorKey = string;
+export interface Room {
+  label: string;
+  kind: string;
+  bounds: Bounds;
+  parent?: string;
+  finish: string;
+  scaleTable?: boolean;
+}
+export interface Item {
+  label: string;
+  type: string;
+  room: string;
+  pose: Pose;
+  tags: string[];
+  capabilities: string[];
+  workSpots: { id: string; offset: Position; yawDeg: number; use: string }[];
+  oht: boolean;
+  footprint?: Bounds;
+  bay?: string;
+  processFrom?: string;
+  visitable?: boolean;
+  deskOwner?: string;
+  style?: Record<string, string>;
+  asset?: string;
+  scale?: Position;
+  slots?: { tableLabel?: string; offset: Position }[];
+}
+export interface Activity {
+  label: string;
+  verb: string;
+  zone: 'cleanroom' | 'office';
+  places: string[];
+  main?: string;
+  owner?: string;
+  tour?: 'balanced' | 'ordered';
+  indicators?: { at: string; targets: string[] }[];
+  motions?: Motions;
+}
+export interface Avatar {
+  displayName?: string;
+  preset?: string;
+  legacySuit?: string;
+  gowning?: string;
+  parts?: Record<string, string | string[]>;
+  colors?: Record<string, string>;
+  recolor?: Record<string, string>;
+}
+export interface Office {
+  schemaVersion: 1;
+  assetSet: string;
+  world: {
+    rooms: Record<string, Room>;
+    walls: Record<
+      string,
+      {
+        room: string;
+        from: Point;
+        to: Point;
+        kind: string;
+        thickness?: number;
+        openings: { at: number; width: number; toRoom: string }[];
+      }
+    >;
+    bays: Record<string, { room: string; label: string; bounds: Bounds; signPose?: Pose }>;
+    items: Record<string, Item>;
+  };
+  activities: Record<string, Activity>;
+  rules: { match: string; activity: string; label?: string; motions?: Motions }[];
+  avatars: Record<string, Avatar>;
+  display: {
+    titles: Record<string, string>;
+    lighting: { mode: 'auto' | 'day' | 'night'; sunrise: number; sunset: number };
+    cameraPreset: string;
+    shareText: boolean;
+    themeDefault?: string;
+    nightFollowsTheme?: boolean;
+  };
+}
+export type OfficeDocument = Office;
+export type Rule = Office['rules'][number];

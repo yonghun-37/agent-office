@@ -472,24 +472,23 @@ test('own speech and delegation split a burst; a late tool result updates its or
   assert.equal(rows.filter(row => row.speechKind).length, 1);
 });
 
-test('one activity owner groups different catalog labels on both event paths', () => {
+test('one activity owner groups different catalog labels for opencode events', () => {
   const config = {
     catalog: [{id: 'query', station: 'terminal', label: '데이터 조회', motions: {}},
       {id: 'review', station: 'library', label: '문서 검토', motions: {}}],
     choices: {research: {role: 'research', activities: ['query', 'review']}},
     mapping: [{match: 'lookup', activity: 'query'}, {match: 'read', activity: 'review'}],
   };
-  for (const agent_id of ['opencode', 'openwebui']) {
-    const router = memberRouter(manifest, undefined, config);
-    const events = [{...open, agent_id}];
-    for (const tool_name of ['lookup', 'read', 'lookup']) {
-      const call = {step_id: 'call-' + events.length, tool_name, agent_id, parent_step_id:'turn'};
-      events.push(event(events.length + 1, 'tool', 'started', call));
-      events.push(event(events.length + 1, 'tool', 'succeeded', call));
-    }
-    const rows = conversation(events, router).messages;
-    assert.deepEqual(rows.map(row => row.kind), ['question', 'assignment', 'work']);
-    assert.equal(rows[2].memberId, 'research');
-    assert.match(rows[2].text, /데이터 조회 2건, 문서 검토 1건을 마쳤어요/);
+  const agent_id = 'opencode';
+  const router = memberRouter(manifest, undefined, config);
+  const events = [{...open, agent_id}];
+  for (const tool_name of ['lookup', 'read', 'lookup']) {
+    const call = {step_id: 'call-' + events.length, tool_name, agent_id, parent_step_id:'turn'};
+    events.push(event(events.length + 1, 'tool', 'started', call));
+    events.push(event(events.length + 1, 'tool', 'succeeded', call));
   }
+  const rows = conversation(events, router).messages;
+  assert.deepEqual(rows.map(row => row.kind), ['question', 'assignment', 'work']);
+  assert.equal(rows[2].memberId, 'research');
+  assert.match(rows[2].text, /데이터 조회 2건, 문서 검토 1건을 마쳤어요/);
 });

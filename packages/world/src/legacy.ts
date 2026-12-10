@@ -1,0 +1,74 @@
+import { readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { convertLegacyOffice } from './convert.js';
+import type { LegacyInput, Manifest, Layout } from './legacy-types.js';
+import type { Office } from './types.js';
+import { assertOffice } from './validate.js';
+
+// v1 owns the overlay format. Let its editor validate, rotate and apply the
+// overlay, then translate that finalized manifest to placed items exactly once.
+const requireV1 = createRequire(new URL('../../../poc/web/src/manifest.ts', import.meta.url));
+const editor: { mergeLayout(base: Manifest, layout: Layout): Manifest } = requireV1('./editor/model.ts');
+const read = (p: string): unknown => JSON.parse(readFileSync(new URL(p, import.meta.url), 'utf8'));
+interface Stores {
+  manifest?: unknown;
+  layout?: unknown;
+  team?: unknown;
+  officeConfig?: unknown;
+  activities?: unknown;
+  activityMap?: unknown;
+}
+
+export function officeFromLegacy(input: Stores): Office {
+  const base = (input.manifest ?? read('../../../poc/web/public/manifest.json')) as Manifest;
+  const layout = input.layout as Layout | undefined;
+  const { signs, ...geometry } = layout ?? { version: 1, items: {} };
+  const edits: Layout['items'] = {};
+  for (const [id, edit] of Object.entries(geometry.items)) {
+    if (!edit) {
+      edits[id] = null;
+      continue;
+    }
+    const { label, ...rest } = edit;
+    edits[id] = rest;
+  }
+  const m = editor.mergeLayout(base, { ...geometry, items: edits });
+  const { office, warnings } = convertLegacyOffice({
+    manifest: m,
+    team: input.team as LegacyInput['team'],
+    config: input.officeConfig as LegacyInput['config'],
+    activities: input.activities as LegacyInput['activities'],
+    activityMap: (input.activityMap ??
+      read('../../../opencode/activity-map.example.json')) as LegacyInput['activityMap'],
+    layout: { version: 1, items: geometry.items, signs },
+  });
+  if (warnings.length) throw new Error(warnings.join('\n'));
+  // Seats and elevations computed by the v1 editor include precisely-sized
+  // furniture, rotated work points and additions without a preexisting spot.
+  const nodes = m.office.navigation.nodes;
+  const airlock = office.world.items.airlock;
+  if (airlock)
+    airlock.workSpots = ['airlock-entry', 'fab-entry'].flatMap((name, i) => {
+      const p = nodes[name];
+      if (!p) return [];
+      return [
+        {
+          id: i ? 'exit' : 'entry',
+          offset: [p[0] - airlock.pose[0], p[1] - airlock.pose[1], p[2] - airlock.pose[2]] as [
+            number,
+            number,
+            number,
+          ],
+          yawDeg: i ? -90 : 90,
+          use: i ? 'exit' : 'entry',
+        },
+      ];
+    });
+  assertOffice(office);
+  return office;
+}
+let baseline: Office | undefined;
+export function createDefaultOffice(): Office {
+  baseline ??= officeFromLegacy({});
+  return structuredClone(baseline);
+}

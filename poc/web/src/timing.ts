@@ -63,7 +63,7 @@ export class TimingDebug {
     run.last = sample;
     const collapsed = run.count >= 3 && run.tailMax - run.tailMin <= 500;
     const finished = event.step_type === 'turn' && ['succeeded', 'failed', 'cancelled'].includes(event.status);
-    const hint = run.buffered ? '브라우저까지의 버퍼링 확인' : collapsed ? '필터 발행 집중' :
+    const hint = run.buffered ? '브라우저까지의 버퍼링 확인' : collapsed ? '이벤트 발생 집중' :
       run.upstream ? '수집기 이전 전송 경로 확인' : finished ? '정상' : '수신 중';
     this.output.textContent = lotLabel(id) + ' · ' + hint + ' · 발생 / 수집 / 브라우저 간격 (최근 순) · ' +
       run.gaps.toReversed().join('  |  ');

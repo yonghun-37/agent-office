@@ -1,0 +1,443 @@
+import { setTimeout as sleep } from 'node:timers/promises'
+import { frames } from './sse.js'
+import { StepNormalizer, type Step, type Usage } from './steps.js'
+import { object as record } from './protocol.js'
+
+type Fields = Record<string, unknown>
+export interface Agent extends Fields {
+  id: string
+  description?: string
+  mode?: string
+}
+export interface Provider extends Fields {
+  id: string
+  name?: string
+}
+export interface Model extends Fields {
+  id: string
+  providerID: string
+  name?: string
+  limit?: { context: number }
+}
+export interface McpServer {
+  name: string
+  status: { status: string }
+}
+export interface Location {
+  directory: string
+  project: { id: string; directory: string; canonical: string }
+}
+export interface Session extends Fields {
+  id: string
+  title?: string
+  agent?: string
+  parentID?: string
+  fork?: { sessionID: string }
+  location: { directory: string }
+  projectID: string
+  metadata?: Fields
+  time: { created: number; updated: number }
+  tokens?: Usage
+}
+export interface Message extends Fields {
+  id: string
+  type: string
+  text?: string
+  agent?: string
+  content?: ({ type: string; text?: string; name?: string } & Fields)[]
+  tokens?: Usage
+  time: { created: number }
+}
+export type ConfigEntry =
+  | { type: 'directory'; path: string }
+  | { type: 'document'; path?: string; info: Fields }
+export interface Page<T> {
+  data: T[]
+  cursor: { next?: string; previous?: string }
+}
+export interface ConnectionOptions {
+  url: string
+  directory?: string
+  username?: string
+  password?: string
+  plugin?: boolean
+  fetch?: typeof fetch
+}
+const endpoints = {
+  location: ['GET', '/api/location'],
+  agents: ['GET', '/api/agent'],
+  config: ['GET', '/api/config'],
+  providers: ['GET', '/api/provider'],
+  models: ['GET', '/api/model'],
+  mcp: ['GET', '/api/mcp'],
+  sessions: ['GET', '/api/session'],
+  active: ['GET', '/api/session/active'],
+  session: ['GET', '/api/session/{sessionID}'],
+  messages: ['GET', '/api/session/{sessionID}/message'],
+  create: ['POST', '/api/session'],
+  prompt: ['POST', '/api/session/{sessionID}/prompt'],
+  abort: ['POST', '/api/session/{sessionID}/interrupt'],
+  compact: ['POST', '/api/session/{sessionID}/compact'],
+  rename: ['PATCH', '/api/session/{sessionID}'],
+  delete: ['DELETE', '/api/session/{sessionID}'],
+  sessionLog: ['GET', '/api/experimental/session/{sessionID}/log'],
+} as const
+type Feature = keyof typeof endpoints
+export type Capabilities = Record<Feature, boolean> & {
+  version?: string
+  eventPath?: string
+  source: 'openapi' | 'probe'
+  plugin: boolean
+}
+export class OpenCodeError extends Error {
+  constructor(
+    public readonly status: number,
+    operation: string,
+  ) {
+    super('OpenCode ' + operation + ' (' + status + ')')
+  }
+}
+
+export class OpenCodeClient {
+  private readonly base: URL
+  private readonly headers: Headers
+  private capabilities?: Promise<Capabilities>
+  constructor(private readonly options: ConnectionOptions) {
+    const base = new URL(options.url)
+    if (
+      !['http:', 'https:'].includes(base.protocol) ||
+      base.username ||
+      base.password ||
+      base.search ||
+      base.hash
+    )
+      throw new Error('Expected an HTTP(S) server URL')
+    this.base = new URL(base.href.replace(/\/?$/, '/'))
+    this.headers = new Headers({ Accept: 'application/json' })
+    if (options.password !== undefined)
+      this.headers.set(
+        'Authorization',
+        'Basic ' + Buffer.from((options.username ?? 'opencode') + ':' + options.password).toString('base64'),
+      )
+  }
+  private async request(
+    path: string,
+    method = 'GET',
+    query: Record<string, string | undefined> = {},
+    body?: unknown,
+    signal?: AbortSignal,
+    stream = false,
+  ) {
+    const url = new URL(path.slice(1), this.base)
+    for (const [k, v] of Object.entries(query)) if (v !== undefined) url.searchParams.set(k, v)
+    const headers = new Headers(this.headers)
+    if (body !== undefined) headers.set('Content-Type', 'application/json')
+    if (stream) headers.set('Accept', 'text/event-stream')
+    const response = await (this.options.fetch ?? fetch)(url, {
+      method,
+      headers,
+      body: body === undefined ? undefined : JSON.stringify(body),
+      signal: signal ?? AbortSignal.timeout(15000),
+      redirect: 'error',
+    })
+    if (!response.ok) {
+      await response.body?.cancel()
+      throw new OpenCodeError(response.status, method)
+    }
+    return response
+  }
+  private async json<T>(
+    path: string,
+    method = 'GET',
+    query: Record<string, string | undefined> = {},
+    body?: unknown,
+  ): Promise<T> {
+    const response = await this.request(path, method, query, body)
+    if (response.status === 204) return undefined as T
+    if (!response.headers.get('content-type')?.includes('json')) {
+      await response.body?.cancel()
+      throw new OpenCodeError(415, method)
+    }
+    return response.json() as Promise<T>
+  }
+  private loc() {
+    return { 'location[directory]': this.options.directory }
+  }
+  private async discover(): Promise<Capabilities> {
+    let paths: Fields | undefined
+    for (const path of ['/openapi.json', '/doc']) {
+      try {
+        const doc = await this.json<Fields>(path)
+        if (typeof doc.openapi === 'string' && doc.paths) {
+          paths = record(doc.paths)
+          break
+        }
+      } catch (e) {
+        if (!(e instanceof OpenCodeError && [404, 405, 415, 401, 403].includes(e.status))) throw e
+      }
+    }
+    const results = {} as Record<Feature, boolean>
+    let eventPath: string | undefined
+    if (paths) {
+      for (const [feature, [method, path]] of Object.entries(endpoints))
+        results[feature as Feature] = !!record(paths[path])[method.toLowerCase()]
+      if (record(paths['/api/event']).get) eventPath = '/api/event'
+      // Some mounts expose v2 records under /event. A v1 properties/part stream
+      // has a different wire format, so verify the handshake before advertising it.
+      else if (record(paths['/event']).get) eventPath = await this.probeEvent(['/event'])
+    } else {
+      // Without a published schema only advertise operations verified by a safe read.
+      await Promise.all(
+        Object.entries(endpoints).map(async ([feature, [method, path]]) => {
+          let available = false
+          if (method === 'GET' && !path.includes('{')) {
+            try {
+              const result = await this.json<unknown>(
+                path,
+                method,
+                feature === 'sessions' ? { limit: '1' } : this.loc(),
+              )
+              available =
+                feature === 'config'
+                  ? Array.isArray(result)
+                  : feature === 'location'
+                    ? typeof record(result).directory === 'string'
+                    : feature === 'active'
+                      ? typeof record(result).data === 'object' && record(result).data !== null
+                      : Array.isArray(record(result).data)
+            } catch (e) {
+              if (!(e instanceof OpenCodeError && [404, 405, 415].includes(e.status))) throw e
+            }
+          }
+          results[feature as Feature] = available
+        }),
+      )
+      eventPath = await this.probeEvent(['/api/event', '/event'])
+    }
+    let version: string | undefined
+    try {
+      version = (await this.json<{ version?: string }>('/api/info')).version
+    } catch (e) {
+      if (!(e instanceof OpenCodeError && [404, 405, 415].includes(e.status))) throw e
+    }
+    let plugin = false
+    if (this.options.plugin) {
+      try {
+        plugin = Array.isArray((await this.inventory()).tools)
+      } catch (e) {
+        if (!(e instanceof OpenCodeError && [400, 404, 405, 415, 503].includes(e.status))) throw e
+      }
+    }
+    return { ...results, eventPath, version, source: paths ? 'openapi' : 'probe', plugin }
+  }
+  private async probeEvent(paths: string[]) {
+    for (const path of paths) {
+      try {
+        const response = await this.request(path, 'GET', {}, undefined, AbortSignal.timeout(4000), true)
+        for await (const frame of frames(response)) {
+          const value = record(frame)
+          if (value.type === 'server.connected' && typeof value.id === 'string' && 'data' in value)
+            return path
+          break
+        }
+      } catch (e) {
+        if (e instanceof OpenCodeError && ![404, 405, 415].includes(e.status)) throw e
+      }
+    }
+    return undefined
+  }
+  detect(refresh = false) {
+    if (refresh) this.capabilities = undefined
+    this.capabilities ??= this.discover().catch((error) => {
+      this.capabilities = undefined
+      throw error
+    })
+    return this.capabilities
+  }
+  private async operation<T>(
+    feature: Feature,
+    id?: string,
+    query: Record<string, string | undefined> = {},
+    body?: unknown,
+  ) {
+    if (!(await this.detect())[feature]) throw new OpenCodeError(501, feature)
+    const [method, path] = endpoints[feature]
+    if (id !== undefined && (!id || /[\/\\?#\x00-\x1f]/.test(id) || id === '.' || id === '..'))
+      throw new OpenCodeError(400, feature)
+    return this.json<T>(path.replace('{sessionID}', encodeURIComponent(id ?? '')), method, query, body)
+  }
+  private async list<T>(feature: Feature): Promise<T[]> {
+    const envelope = await this.operation<{ data: T[] }>(feature, undefined, this.loc())
+    if (!Array.isArray(envelope.data)) throw new OpenCodeError(502, feature)
+    return envelope.data
+  }
+  location() {
+    return this.operation<Location>('location', undefined, this.loc())
+  }
+  agents() {
+    return this.list<Agent>('agents')
+  }
+  providers() {
+    return this.list<Provider>('providers')
+  }
+  models() {
+    return this.list<Model>('models')
+  }
+  mcp() {
+    return this.list<McpServer>('mcp')
+  }
+  config() {
+    return this.operation<ConfigEntry[]>('config', undefined, this.loc())
+  }
+  sessions(query: { cursor?: string; parentID?: string | null; directory?: string; limit?: string } = {}) {
+    return this.operation<Page<Session>>('sessions', undefined, {
+      directory: this.options.directory,
+      ...query,
+      parentID: query.parentID === null ? 'null' : query.parentID,
+    })
+  }
+  async session(id: string) {
+    return (await this.operation<{ data: Session }>('session', id)).data
+  }
+  messages(id: string, query: { cursor?: string } = {}) {
+    return this.operation<Page<Message>>('messages', id, query)
+  }
+  async create(input: { title?: string; agent?: string; metadata?: Fields } = {}) {
+    const location = this.options.directory ? { directory: this.options.directory } : undefined
+    return (await this.operation<{ data: Session }>('create', undefined, {}, { ...input, location })).data
+  }
+  async prompt(id: string, text: string) {
+    return (await this.operation<{ data: { id: string; sessionID: string } }>('prompt', id, {}, { text }))
+      .data
+  }
+  abort(id: string) {
+    return this.operation<{ interrupted: boolean }>('abort', id, {}, {})
+  }
+  async compact(id: string) {
+    return (await this.operation<{ data: { id: string; sessionID: string } }>('compact', id, {}, {})).data
+  }
+  rename(id: string, title: string) {
+    return this.operation<void>('rename', id, {}, { title })
+  }
+  async updateMetadata(id: string, fields: Fields) {
+    const current = await this.session(id)
+    await this.operation<void>('rename', id, {}, { metadata: { ...current.metadata, ...fields } })
+  }
+  delete(id: string) {
+    return this.operation<void>('delete', id)
+  }
+  async inventory() {
+    if (!this.options.plugin) throw new OpenCodeError(501, 'plugin')
+    const result = await this.json<{
+      output: { tools: { server: string | null; tool: string; description: string }[] }
+    }>('/api/rpc/agent-office-observer/list', 'POST', this.loc(), { input: {} })
+    return result.output
+  }
+  async *steps(signal: AbortSignal, onReady?: () => void): AsyncGenerator<Step> {
+    const caps = await this.detect()
+    if (!caps.eventPath) throw new OpenCodeError(501, 'events')
+    const servers = caps.mcp ? (await this.mcp()).map((s) => s.name) : []
+    const normalizer = new StepNormalizer(servers, !!this.options.plugin)
+    const directories = new Map<string, string>()
+    const positions = new Map<string, number>()
+    const updated = new Map<string, number>()
+    let connection = 0
+    let reconnect = false
+    let delay = 200
+    const accept = (input: unknown, logSession?: Session): Step[] => {
+      const event = record(input)
+      const data = record(event.data)
+      if (typeof data.sessionID !== 'string') return []
+      const id = data.sessionID
+      const directory =
+        record(event.location).directory ??
+        record(data.location).directory ??
+        logSession?.location.directory ??
+        directories.get(id)
+      if (typeof directory !== 'string' || (this.options.directory && directory !== this.options.directory))
+        return []
+      directories.set(id, directory)
+      const seq = record(event.durable).seq
+      if (typeof seq === 'number') {
+        if (seq <= (positions.get(id) ?? -1)) return []
+        positions.set(id, seq)
+      }
+      return normalizer.normalize({ ...event, location: { directory } })
+    }
+    while (!signal.aborted) {
+      try {
+        // Open live first. fetch/HTTP backpressure holds concurrent frames during finite log replay.
+        const live = await this.request(caps.eventPath, 'GET', {}, undefined, signal, true)
+        try {
+          connection++
+          if (caps.sessions) {
+            const active = caps.active
+              ? (await this.operation<{ data: Record<string, unknown> }>('active')).data
+              : {}
+            const recover: Session[] = []
+            let cursor: string | undefined
+            do {
+              const page: Page<Session> = await this.sessions({ cursor })
+              for (const session of page.data) {
+                if (this.options.directory && session.location.directory !== this.options.directory) continue
+                const changed = updated.get(session.id) !== session.time.updated
+                const needsHistory =
+                  Object.hasOwn(active, session.id) || (reconnect && (changed || positions.has(session.id)))
+                directories.set(session.id, session.location.directory)
+                normalizer.seedSession(session.id, session.agent, session.parentID)
+                updated.set(session.id, session.time.updated)
+                if (needsHistory) recover.push(session)
+              }
+              cursor = page.cursor.next
+            } while (cursor && !signal.aborted)
+            for (const session of recover.sort((a, b) => a.time.created - b.time.created)) {
+              if (!caps.sessionLog) {
+                if (reconnect)
+                  yield {
+                    kind: 'session.status',
+                    id: 'gap/' + connection + '/' + session.id,
+                    sessionID: session.id,
+                    directory: session.location.directory,
+                    created: session.time.updated,
+                    agent: session.agent,
+                    status: 'gap',
+                    timelineKind: 'gap',
+                  }
+                continue
+              }
+              const seq = positions.get(session.id)
+              let log: Response
+              try {
+                log = await this.request(
+                  '/api/experimental/session/' + encodeURIComponent(session.id) + '/log',
+                  'GET',
+                  { after: seq?.toString(), follow: 'false' },
+                  undefined,
+                  signal,
+                  true,
+                )
+              } catch (error) {
+                if (error instanceof OpenCodeError && error.status === 404) continue
+                throw error
+              }
+              for await (const frame of frames(log)) yield* accept(frame, session)
+            }
+          }
+          onReady?.()
+          for await (const frame of frames(live)) {
+            delay = 200
+            yield* accept(frame)
+          }
+        } finally {
+          await live.body?.cancel().catch(() => {})
+        }
+      } catch (e) {
+        if (signal.aborted) return
+        if (e instanceof OpenCodeError && [401, 403, 404].includes(e.status)) throw e
+      }
+      reconnect = true
+      await sleep(delay, undefined, { signal }).catch(() => {})
+      delay = Math.min(delay * 2, 5000)
+    }
+  }
+}

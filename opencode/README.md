@@ -46,7 +46,7 @@ opencode를 시작할 셸이나 서비스에 설정한다. 참 값은 대소문�
 |---|---|---|
 | `AGENT_OFFICE_COLLECTOR_URL` | `http://127.0.0.1:8790` | opencode에서 도달할 수 있는 수집기 기준 주소. 플러그인이 끝에 `/events`를 붙인다. |
 | `AGENT_OFFICE_ENABLED` | `true` | `false`로 설정하고 재시작하면 송신을 끈다. |
-| `AGENT_OFFICE_TOOL_KIND_MAP` | `[]` | Open WebUI 필터와 같은 순서의 JSON 규칙 배열. 첫 일치 규칙을 사용한다. |
+| `AGENT_OFFICE_TOOL_KIND_MAP` | `[]` | 도구 이름의 패턴·분류·표시 제목을 담은 JSON 규칙 배열. 첫 일치 규칙을 사용한다. |
 | `AGENT_OFFICE_SHARE_LABELS` | `true` | `0`으로 끄면 에이전트의 발언·설명·할 일 제목·파일 도구 제목을 생략한다. 팀 대화에는 도구별 기본 문구나 회사 표시명을 쓴다. |
 | `AGENT_OFFICE_SHARE_SPEECH` | `true` | 리더의 중간 발언·최종 답변과 조사원의 보고를 팀 대화에 공유한다. `0`이면 기존 작업 문구를 표시한다. `AGENT_OFFICE_SHARE_LABELS=0`이면 이 설정과 관계없이 발언 공유를 끈다. |
 | `AGENT_OFFICE_SHARE_THINKING` | `false` | 발언 공유가 켜져 있고 공급자가 명시적인 추론 요약을 제공할 때만 그 요약을 최대 200자까지 공유한다. |
@@ -101,7 +101,7 @@ export AGENT_OFFICE_TOOL_KIND_MAP='[{"pattern":"warehouse:lookup","tool_kind":"c
 }
 ```
 
-`match`는 대소문자를 구분하고 `*`는 임의 길이의 문자열에 대응한다. 위에서 처음 일치한 규칙을 쓰므로 세부 도구를 서버 전체 규칙보다 위에 둔다. 예를 들어 이벤트의 서버가 `plant_docs`, 도구가 `plant_docs_doc_search`이면 키는 `plant_docs:doc_search`다. 내장 도구와 서버 정보가 없는 Open WebUI 호출에는 공개된 `tool_name`을 그대로 쓴다. 예를 들어 `keyword:outlier`는 도구 이름이나 검색된 설명에 outlier가 있는지 대소문자를 구분하지 않고 검사한다. 미매핑 도구는 `other`(책상 작업)를 수행한다. 위임·인계는 전용 절차를 따른다.
+`match`는 대소문자를 구분하고 `*`는 임의 길이의 문자열에 대응한다. 위에서 처음 일치한 규칙을 쓰므로 세부 도구를 서버 전체 규칙보다 위에 둔다. 예를 들어 이벤트의 서버가 `plant_docs`, 도구가 `plant_docs_doc_search`이면 키는 `plant_docs:doc_search`다. 내장 도구와 서버 정보가 없는 호출에는 공개된 `tool_name`을 그대로 쓴다. 예를 들어 `keyword:outlier`는 도구 이름이나 검색된 설명에 outlier가 있는지 대소문자를 구분하지 않고 검사한다. 미매핑 도구는 `other`(책상 작업)를 수행한다. 위임·인계는 전용 절차를 따른다.
 
 `activity`에는 아래 ID를 쓴다.
 

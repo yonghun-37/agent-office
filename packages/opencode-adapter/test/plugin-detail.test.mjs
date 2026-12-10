@@ -1,0 +1,51 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import plugin from '../plugin/agent-office.mjs'
+
+test('reports hook-only evidence and omits a reused parent ID on OpenCode 2.3.0', async () => {
+  const hooks = {},
+    emitted = []
+  const ctx = {
+    mcp: { transform: async (fn) => fn({ list: () => [['fab', {}]] }) },
+    tool: {
+      hook: async (name, fn) => {
+        hooks[name] = fn
+      },
+      list: async () => [
+        { id: 'fab_inspect', description: 'Inspect', options: { codemode: true } },
+        { id: 'read', description: 'Read', options: { codemode: false } },
+      ],
+    },
+    rpc: {
+      register: async () => ({
+        events: {
+          emit: async (_, e) => {
+            emitted.push(e)
+          },
+        },
+        dispose: async () => {},
+      }),
+    },
+  }
+  await plugin.setup(ctx)
+  const common = { sessionID: 's', messageID: 'm' }
+  const run = (kind, tool, id, more) => hooks['execute.' + kind]({ ...common, tool, id, ...more })
+  await run('before', 'execute', 'outer')
+  await run('before', 'fab_inspect', 'outer', { input: { secret: 'private' } })
+  await run('before', 'read', 'parallel')
+  await run('before', 'fab_inspect', 'host-id', { input: { secret: 'private' } })
+  await run('after', 'fab_inspect', 'host-id', {
+    status: 'completed',
+    result: { content: [{ type: 'text', text: 'secret' }] },
+  })
+  await run('after', 'execute', 'outer', { status: 'completed' })
+  assert.deepEqual(
+    emitted.map((e) => [e.callID, e.status, e.resultChars]),
+    [
+      ['host-id', 'started', undefined],
+      ['host-id', 'succeeded', 6],
+    ],
+  )
+  assert.ok(!JSON.stringify(emitted).includes('private'))
+  assert.ok(!JSON.stringify(emitted).includes('secret'))
+})

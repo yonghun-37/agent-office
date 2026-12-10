@@ -25,7 +25,7 @@ function displayText(value: string, limit: number) {
 }
 
 function glob(pattern: string) {
-  // Filter valves use shell globs including ?, [abc] and [!abc].
+  // Tool classification rules use shell globs including ?, [abc] and [!abc].
   return '^' + (pattern.match(/\[(?:!|\^)?\]?[^\]]*\]|\*|\?|[\s\S]/g) ?? []).map(token => {
     if (token === '*') return '.*'
     if (token === '?') return '.'
@@ -48,7 +48,7 @@ function parseRules(value?: string) {
           label: displayText(String(rule.label || ''), 80) })
       } catch { /* An invalid expression doesn't hide later rules. */ }
     }
-  } catch { /* Use built-ins when a valve is malformed. */ }
+  } catch { /* Use built-ins when a rule is malformed. */ }
   return rules
 }
 
