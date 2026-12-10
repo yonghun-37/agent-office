@@ -49,3 +49,33 @@ test('reports hook-only evidence and omits a reused parent ID on OpenCode 2.3.0'
   assert.ok(!JSON.stringify(emitted).includes('private'))
   assert.ok(!JSON.stringify(emitted).includes('secret'))
 })
+
+test('registry returns only boolean MCP permission hints exposed by the host', async () => {
+  let list
+  const ctx = {
+    mcp: { transform: async (fn) => fn({ list: () => [['db', {}]] }) },
+    rpc: {
+      register: async (_, methods) => {
+        list = methods.list
+        return {}
+      },
+    },
+    tool: {
+      hook: async () => {},
+      list: async () => [
+        {
+          id: 'db_search',
+          description: '',
+          annotations: { readOnlyHint: true, destructiveHint: false, title: 'private' },
+        },
+        { id: 'db_old', description: '' },
+        { id: 'db_invalid', description: '', annotations: { readOnlyHint: 'true' } },
+      ],
+    },
+  }
+  await plugin.setup(ctx)
+  const { tools } = await list()
+  assert.deepEqual(tools[0].annotations, { readOnlyHint: true, destructiveHint: false })
+  assert.ok(!('annotations' in tools[1]))
+  assert.ok(!('annotations' in tools[2]))
+})

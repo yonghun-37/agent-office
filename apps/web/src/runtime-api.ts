@@ -8,8 +8,17 @@ export interface Source {
   etag: string
 }
 export interface RuntimeApi {
-  request<T>(path: string, method?: string, data?: unknown, etag?: string): Promise<{ data: T; etag: string }>
-  save(edits: Edit[], secret?: { provider: string; value: string }): Promise<void>
+  request<T>(
+    path: string,
+    method?: string,
+    data?: unknown,
+    etag?: string,
+  ): Promise<{ data: T; etag: string }>
+  save(
+    edits: Edit[],
+    secret?: { provider: string; value: string },
+    confirmationToken?: string,
+  ): Promise<void>
   refresh(): Promise<Runtime>
 }
 export function runtimeRequest(password: () => string): RuntimeApi['request'] {
@@ -22,7 +31,6 @@ export function runtimeRequest(password: () => string): RuntimeApi['request'] {
       }
     } catch (e) {
       if (e instanceof ApiError && e.status === 422) throw new FieldError(e.field ?? '', e.message)
-      if (e instanceof ApiError && e.status === 403) throw new Error('이 프로젝트는 읽기 전용입니다.')
       throw e
     }
   }

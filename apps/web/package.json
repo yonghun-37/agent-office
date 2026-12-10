@@ -9,6 +9,7 @@
   },
   "dependencies": {
     "svelte": "^5.35.0",
+    "@agent-office/opencode-adapter": "0.1.0",
     "@agent-office/scene": "0.1.0",
     "@agent-office/world": "0.1.0",
     "@fontsource/ibm-plex-sans-kr": "5.3.1"

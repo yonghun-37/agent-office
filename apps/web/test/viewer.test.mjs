@@ -30,8 +30,10 @@ test('real OpenCode viewer', { timeout: 360000 }, async (t) => {
   assert.match(status.capabilities.version, /^2\./)
   const browser = await chromium.launch({ args: ['--enable-unsafe-swiftshader'] })
   t.after(() => browser.close())
-  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } })
-  page.setDefaultTimeout(15000)
+  const page = await browser.newPage({
+    viewport: { width: 1440, height: 900 },
+    deviceScaleFactor: shots ? 1 : 0.5,
+  })
   const errors = [],
     badAssets = []
   page.on('pageerror', (e) => errors.push(e.message))
@@ -217,12 +219,15 @@ test('real OpenCode viewer', { timeout: 360000 }, async (t) => {
     assert.ok(!still.equals(await canvas.screenshot()), 'wheel zoom changes the scene in reduced motion')
     await page.getByRole('button', { name: '관리자 설정' }).click()
     await page.getByRole('heading', { name: '에이전트', level: 1, exact: true }).waitFor()
-    await page.getByRole('link', { name: '외형', exact: true }).click()
-    assert.ok(page.url().endsWith('/settings/avatars'))
+    assert.equal(await page.getByRole('link', { name: '외형', exact: true }).count(), 0)
+    await page.goto(demo.url + '/settings/avatars')
+    await page.getByLabel('머리', { exact: true }).waitFor()
+    assert.ok(page.url().endsWith('/settings/agents#appearance'))
+    assert.equal(await page.getByLabel('머리', { exact: true }).inputValue(), 'mohawk')
     await page.reload()
-    await page.getByRole('heading', { name: '외형' }).waitFor()
-    assert.equal(await page.getByRole('button', { name: '변경 저장' }).isDisabled(), true)
-    assert.ok(page.url().endsWith('/settings/avatars'))
+    await page.getByLabel('수염', { exact: true }).waitFor()
+    assert.equal(await page.getByLabel('수염', { exact: true }).inputValue(), 'goatee')
+    assert.equal(await page.getByLabel('수염', { exact: true }).isDisabled(), true)
   })
   await page.close()
   await t.test('WebGL disabled, mobile, reduced motion, keyboard focus and delete', async () => {

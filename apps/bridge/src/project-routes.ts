@@ -1,11 +1,37 @@
 import { randomUUID } from 'node:crypto'
 import { dirname, relative } from 'node:path'
+import { isDeepStrictEqual } from 'node:util'
 import { agentMarkdown } from './agent-markdown.js'
 import { editsOf, fieldValue, updateJsonText } from './native-edits.js'
 import { editJson, FileConflict, ProjectFiles, parseConfig } from '@agent-office/opencode-adapter/files'
+import { needsFullConfirmation } from '@agent-office/opencode-adapter/permissions-confirm'
+import type { PermissionTool } from '@agent-office/opencode-adapter/permissions'
 import type { IncomingMessage, ServerResponse } from 'node:http'
-import { HttpError, isObject, object, body, json } from './transport.js'
+import { HttpError, isObject, object, body, json, matchesPassword } from './transport.js'
 import { agentSettings, masked, settingsConfig } from './config-view.js'
+import type { PermissionConfirmations } from './permission-confirmation.js'
+
+const configPath = /^(?:\.opencode\/)?opencode\.jsonc?$/
+const agentPath = /^\.opencode\/agents?\/(?:[a-zA-Z0-9][\w.-]*\/)*[a-zA-Z0-9][\w.-]*\.md$/
+
+export async function confirmPermissions(
+  req: IncomingMessage,
+  res: ServerResponse,
+  files: ProjectFiles,
+  password: string,
+  confirmations: PermissionConfirmations,
+) {
+  const input = await body(req)
+  if (!matchesPassword(input.password, password)) throw new HttpError(403, '관리자 비밀번호를 확인하세요.')
+  const { target, etag } = input
+  if (typeof target !== 'string' || !(configPath.test(target) || agentPath.test(target)))
+    throw new HttpError(400, '올바르지 않은 권한 설정 파일입니다.')
+  if (typeof etag !== 'string') throw new HttpError(400, '파일 ETag가 필요합니다.')
+  const current = files.read(target)
+  if (current.etag !== etag) throw new FileConflict(current.etag)
+  return json(res, 200, { token: confirmations.issue(target, etag) })
+}
+
 function checkMaskedFields(value: unknown, path: (string | number)[] = []) {
   if (
     JSON.stringify(masked(value, path, false)) !== JSON.stringify(value) ||
@@ -16,7 +42,7 @@ function checkMaskedFields(value: unknown, path: (string | number)[] = []) {
 }
 export function configSource(files: ProjectFiles, selected?: unknown) {
   const path = selected || files.configs()[0] || 'opencode.json'
-  if (typeof path !== 'string' || !/^(?:\.opencode\/)?opencode\.jsonc?$/.test(path))
+  if (typeof path !== 'string' || !configPath.test(path))
     throw new HttpError(400, 'Invalid configuration source')
   return path
 }
@@ -76,6 +102,8 @@ export async function projectRoute(
   url: URL,
   files: ProjectFiles,
   admin: boolean,
+  confirmations: PermissionConfirmations,
+  permissionTools: () => Promise<PermissionTool[]>,
 ) {
   const route = decodeURIComponent(url.pathname)
   if (route === '/api/native/agents' && req.method === 'GET') return json(res, 200, { files: files.agents() })
@@ -87,11 +115,11 @@ export async function projectRoute(
     path = configSource(files, url.searchParams.get('file'))
   } else {
     const match = /^\/api\/native\/agents\/(.+)$/.exec(route)
-    if (!match || !match[1].split('/').every((s) => /^[\w-][\w.-]*$/.test(s)))
-      throw new HttpError(404, 'Unknown agent path')
+    if (!match) throw new HttpError(404, 'Unknown agent path')
     const folder = url.searchParams.get('folder') ?? 'agents'
     if (!['agents', 'agent'].includes(folder)) throw new HttpError(400, 'Unknown agent directory')
     path = '.opencode/' + folder + '/' + match[1] + '.md'
+    if (!agentPath.test(path)) throw new HttpError(404, 'Unknown agent path')
   }
   const old = files.read(path)
   if (req.method === 'GET') {
@@ -124,6 +152,13 @@ export async function projectRoute(
   }
   if (req.method !== 'PUT') throw new HttpError(405, 'Unsupported method')
   const input = await body(req)
+  const checkPermissions = async (changes: [unknown, unknown][]) => {
+    const modified = changes.filter(([a, b]) => !isDeepStrictEqual(a, b))
+    if (!modified.length) return
+    const tools = await permissionTools()
+    if (modified.some(([before, after]) => needsFullConfirmation(before, after, tools)))
+      confirmations.consume(input.confirmationToken, path, expected)
+  }
   let text = old.text ?? '{}\n'
   let newSecret: { path: string; etag: string } | undefined
   if (config) {
@@ -138,7 +173,16 @@ export async function projectRoute(
         edit.path,
       )
     }
-    assertCredentialChanges(parseConfig(old.text ?? '{}'), parseConfig(text), input.secret)
+    const before = parseConfig(old.text ?? '{}')
+    const after = parseConfig(text)
+    assertCredentialChanges(before, after, input.secret)
+    const oldAgents = fields(before.agents)
+    const nextAgents = fields(after.agents)
+    const agentIds = new Set([...Object.keys(oldAgents), ...Object.keys(nextAgents)])
+    const changes: [unknown, unknown][] = [[before.permissions, after.permissions]]
+    for (const id of agentIds)
+      changes.push([fields(oldAgents[id]).permissions, fields(nextAgents[id]).permissions])
+    await checkPermissions(changes)
     if (input.secret !== undefined) {
       const { provider, value } = object(input.secret)
       if (
@@ -162,7 +206,16 @@ export async function projectRoute(
   } else {
     if (typeof input.text === 'string') text = input.text
     else text = agentMarkdown(old.text ?? '').update(editsOf(input.edits ?? []), input.prompt, input.template)
-    checkMaskedFields(agentMarkdown(text).metadata)
+    const next = agentMarkdown(text).metadata
+    checkMaskedFields(next)
+    let previous: unknown
+    try {
+      previous = agentMarkdown(old.text ?? '').metadata.permissions
+    } catch (err) {
+      // A raw edit can repair invalid frontmatter. Treat its previous permissions as unknown.
+      if (!(err instanceof HttpError && err.status === 422)) throw err
+    }
+    await checkPermissions([[previous, next.permissions]])
   }
   try {
     const saved = files.write(path, expected, text)

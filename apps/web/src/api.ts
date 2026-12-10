@@ -96,7 +96,7 @@ export async function request(path: string, method = 'GET', data?: unknown, pass
     body: data === undefined ? undefined : JSON.stringify(data),
   })
   if (!r.ok) {
-    if (r.status === 422) {
+    if (r.status === 422 || (r.status === 403 && path.startsWith('native/'))) {
       const body = await r.json().catch(() => ({}))
       throw new ApiError(
         r.status,
@@ -121,7 +121,10 @@ export interface Change {
 export function applyPatch(scene: Display, patch: Change[]): Display {
   const next = structuredClone(scene)
   for (const change of patch) {
-    if (!change.path.length || change.path.some((k) => ['__proto__', 'constructor', 'prototype'].includes(k)))
+    if (
+      !change.path.length ||
+      change.path.some((k) => ['__proto__', 'constructor', 'prototype'].includes(k))
+    )
       throw new Error('잘못된 기록을 받았습니다.')
     let parent = next as unknown as Record<string, unknown>
     for (const part of change.path.slice(0, -1)) parent = parent[part] as Record<string, unknown>

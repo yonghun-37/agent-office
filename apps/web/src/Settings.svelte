@@ -32,7 +32,6 @@
     authenticated: boolean
     writable: boolean
   }>()
-  let actor = $state('')
   let generation = 0,
     content: HTMLElement
   const groups = [
@@ -50,7 +49,6 @@
       items: [
         ['activities', '활동 · 장소'],
         ['space', '공간 꾸미기'],
-        ['avatars', '외형'],
         ['display', '화면 · 제목'],
         ['privacy', '공개 범위'],
       ],
@@ -89,23 +87,21 @@
       stopped = true
     }
   })
-  async function saveOffice(next: Office) {
+  async function saveOffice(next: Office, expected = etag) {
     const opened = generation
     try {
-      const res = await request('office', 'PUT', next, password, etag)
+      const res = await request('office', 'PUT', next, password, expected)
       const saved = await res.json()
+      const revision = res.headers.get('etag')!
       if (opened === generation) {
-        etag = res.headers.get('etag')!
+        etag = revision
         office = saved
       }
+      return revision
     } catch (e) {
       if (opened === generation && e instanceof ApiError && e.status === 412) conflict = true
       throw e
     }
-  }
-  function onAppearance(id: string) {
-    actor = id.startsWith('agent/') ? id : 'agent/' + id
-    navigate('/settings/avatars')
   }
 </script>
 
@@ -163,7 +159,6 @@
           {password}
           {office}
           {saveOffice}
-          {onAppearance}
         />
       {:else if active[0] === 'space'}{#await import('./Decorator.svelte') then module}<module.default
             {office}
@@ -176,7 +171,6 @@
           {office}
           writable={access.writable}
           {saveOffice}
-          initialActor={actor}
         />{/if}
     {:else}<p class="loading" role="status">설정을 불러오는 중…</p>{/if}
   </main>

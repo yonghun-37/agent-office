@@ -1,7 +1,7 @@
 import { dirname, posix } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import type { IncomingMessage, ServerResponse } from 'node:http'
-import { OpenCodeClient, OpenCodeError } from '@agent-office/opencode-adapter'
+import { OpenCodeClient, OpenCodeError, type InventoryTool } from '@agent-office/opencode-adapter'
 import { parseConfig, ProjectFiles } from '@agent-office/opencode-adapter/files'
 import { agentSettings, select, settingsConfig } from './config-view.js'
 import { configSource } from './project-routes.js'
@@ -15,8 +15,7 @@ function modelSelection(value: unknown) {
     ? { providerID: m.providerID, model: m.id, ...(typeof m.variant === 'string' && { variant: m.variant }) }
     : value
 }
-type Tool = { server: string | null; tool: string; description: string }
-export async function runtime(client: OpenCodeClient, observed: Tool[]) {
+export async function runtime(client: OpenCodeClient, observed: InventoryTool[]) {
   // An optional registry can be absent; a transport failure should reach the form.
   const inventory = async () => {
     try {
@@ -48,10 +47,11 @@ export async function runtime(client: OpenCodeClient, observed: Tool[]) {
       model: modelSelection(a.model),
     })),
     registry: !!registry,
-    tools: (registry?.tools ?? observed).map(({ server, tool, description }) => ({
+    tools: (registry?.tools ?? observed).map(({ server, tool, description, annotations }) => ({
       server,
       tool,
       description,
+      ...(annotations && { annotations }),
     })),
   }
 }
@@ -155,7 +155,7 @@ export async function testMcp(
   res: ServerResponse,
   client: OpenCodeClient,
   files: ProjectFiles,
-  observed: Tool[],
+  observed: InventoryTool[],
 ) {
   const { id, file } = await body(req)
   if (typeof id !== 'string' || !/^[\w.-]+$/.test(id)) throw new HttpError(422, 'MCP 서버 ID를 확인하세요.')

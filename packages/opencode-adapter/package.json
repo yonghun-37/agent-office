@@ -6,6 +6,8 @@
   "exports": {
     ".": "./dist/index.js",
     "./files": "./dist/files.js",
+    "./permissions": "./dist/permissions.js",
+    "./permissions-confirm": "./dist/permissions-confirm.js",
     "./plugin": "./plugin/agent-office.mjs"
   },
   "scripts": {

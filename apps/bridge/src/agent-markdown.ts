@@ -9,6 +9,8 @@ import { changes, fieldValue, type Edit } from './native-edits.js'
 const templateMarker = /^# agent-office-template: ([a-f0-9]{64}) (.+)\r?\n/m
 const digest = (text: string) => createHash('sha256').update(text).digest('hex')
 export function agentMarkdown(text: string) {
+  const bom = text.startsWith('\uFEFF') ? '\uFEFF' : ''
+  text = text.slice(bom.length)
   const match = /^---[ \t]*\r?\n([\s\S]*?)^---[ \t]*(?:\r?\n|$)/m.exec(text)
   if ((!match || match.index !== 0) && text.startsWith('---'))
     throw new HttpError(422, '에이전트 머리말의 닫는 구분선을 확인하세요.')
@@ -49,9 +51,11 @@ export function agentMarkdown(text: string) {
       if (!edits.length) {
         if (header) {
           const lines = header[0].indexOf('\n') + 1
-          return header[0].slice(0, lines) + comment + yaml + header[0].slice(lines + source.length) + body
+          return (
+            bom + header[0].slice(0, lines) + comment + yaml + header[0].slice(lines + source.length) + body
+          )
         }
-        return comment ? '---' + nl + comment + '{}' + nl + '---' + nl + body : body
+        return bom + (comment ? '---' + nl + comment + '{}' + nl + '---' + nl + body : body)
       }
       if (!header && isMap(doc.contents)) doc.contents.flow = false
       try {
@@ -65,7 +69,9 @@ export function agentMarkdown(text: string) {
       } catch {
         throw new HttpError(422, '에이전트 설정 필드를 수정할 수 없습니다.')
       }
-      return '---' + nl + comment + doc.toString({ lineWidth: 0 }).replace(/\n/g, nl) + '---' + nl + body
+      return (
+        bom + '---' + nl + comment + doc.toString({ lineWidth: 0 }).replace(/\n/g, nl) + '---' + nl + body
+      )
     },
   }
 }

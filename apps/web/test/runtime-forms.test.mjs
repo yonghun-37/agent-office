@@ -6,7 +6,6 @@ import {
   modelChoices,
   mcpDraft,
   mcpEdits,
-  editRules,
   allows,
   agentDraft,
   agentEdits,
@@ -49,14 +48,13 @@ test('MCP form leaves existing masked arguments untouched on toggle and retains 
   })
 })
 
-test('rules preserve wildcard and scoped permissions and change only the last matching outcome', () => {
+test('tool summaries follow the last matching native wildcard or scoped permission', () => {
   const rules = [
     { action: '*', resource: '*', effect: 'deny' },
     { action: 'lab_*', resource: '*', effect: 'allow' },
     { action: 'read', resource: 'private/*', effect: 'deny' },
   ]
-  const next = editRules(rules, 'lab_search', false)
-  assert.deepEqual(next.slice(0, 3), rules)
+  const next = [...rules, { action: 'lab_search', resource: '*', effect: 'deny' }]
   assert.equal(allows(next, 'lab_search'), false)
   assert.equal(allows(next, 'lab_scan'), true)
 })
@@ -92,7 +90,7 @@ test('agent office assignment moves a desk and keeps custom avatar parts', () =>
     world: { items: { d1: { deskOwner: 'agent/qa' }, d2: {} } },
     avatars: { 'agent/qa': { parts: { hair: 'bold' } } },
   }
-  const next = officeAssignment(office, 'qa', {
+  const next = officeAssignment(office, 'agent/qa', {
     displayName: '분석',
     preset: 'generic',
     gowning: 'gown_check',
@@ -150,4 +148,13 @@ test('switching MCP transport removes incompatible settings and keeps untouched 
   assert.deepEqual(mcpEdits(editing, local), [
     { path: ['mcp', 'servers', 'lab', 'environment', 'OTHER'], value: '{env:OTHER}' },
   ])
+})
+
+test('replacing a custom rule with a level also removes fields absent from the preset', async () => {
+  const { permissionEdits } = await import('../src/runtime-forms.ts')
+  const custom = [{ action: '*', resource: '*', effect: 'allow', futureField: true }]
+  assert.deepEqual(permissionEdits(custom, [{ action: '*', resource: '*', effect: 'allow' }]), [
+    { path: ['permissions', 0, 'futureField'], remove: true },
+  ])
+  assert.deepEqual(permissionEdits(custom, custom), [])
 })
