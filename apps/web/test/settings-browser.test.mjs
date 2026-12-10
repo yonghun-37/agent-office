@@ -106,6 +106,9 @@ test('R3 settings on real opencode, stub provider and demo MCP', { timeout: 3300
         .filter({ hasText: /사무실 [1-9]/ })
         .waitFor({ timeout: 60000 })
       await visit(page, 'display')
+      const monitor = page.getByLabel('모니터 화면')
+      assert.equal(await monitor.inputValue(), 'random')
+      await monitor.selectOption('codex')
       const cutaway = page.getByLabel('설비 내부 보기')
       assert.equal(await cutaway.inputValue(), 'working')
       await cutaway.selectOption('off')
@@ -150,6 +153,7 @@ test('R3 settings on real opencode, stub provider and demo MCP', { timeout: 3300
       await page.getByText('에이전트를 저장했습니다.', { exact: true }).waitFor()
       assert.equal(await readFile(workerFile, 'utf8'), workerMarkdown)
       const saved = await office()
+      assert.equal(saved.display.monitorScreen, 'codex')
       assert.equal(saved.display.housingCutaway, 'off')
       const actor = saved.avatars['agent/r3-worker']
       assert.equal(actor.colors.top, '#88aacc')

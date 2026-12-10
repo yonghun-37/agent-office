@@ -178,14 +178,16 @@ test('same server serves two scoped feeds over one subscription and preserves re
     const primary = await api('office')
     primary.data.display.bubbles = 'off'
     primary.data.display.housingCutaway = 'off'
+    primary.data.display.monitorScreen = 'windows'
     assert.equal((await api('office', 'PUT', primary.data, true, primary.headers.etag)).statusCode, 200)
-    for (const [route, bubbles, cutaway] of [
-      ['projects/default/office', 'off', 'off'],
-      [path, 'compact', 'always'],
+    for (const [route, bubbles, cutaway, monitor] of [
+      ['projects/default/office', 'off', 'off', 'windows'],
+      [path, 'compact', 'always', undefined],
     ]) {
       const { display } = (await api(route)).data
       assert.equal(display.bubbles, bubbles)
       assert.equal(display.housingCutaway, cutaway)
+      assert.equal(display.monitorScreen, monitor)
     }
   })
   await t.test('permission grants are project-specific even when target and ETag match', async () => {

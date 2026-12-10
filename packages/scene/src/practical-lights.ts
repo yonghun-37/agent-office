@@ -4,7 +4,6 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { deskAccessories } from './props/catalog.js'
 
 export function practicalLights(scene: T.Scene, office: Office) {
-  const screen = new T.MeshStandardMaterial({ roughness: 0.44, emissive: '#66b4b0', emissiveIntensity: 0.07 })
   const diffuser = new T.MeshStandardMaterial({ color: '#785f48', emissive: '#ffce91', emissiveIntensity: 0, roughness: 1 })
   const bronze = new T.MeshStandardMaterial({ color: '#78624e', roughness: 0.65 })
   const shades = new Set<T.MeshStandardMaterial>([diffuser])
@@ -133,7 +132,6 @@ export function practicalLights(scene: T.Scene, office: Office) {
   if (geometry) scene.add(new T.Mesh(geometry, pool))
 
   return {
-    screen,
     diffuser,
     shade(material: T.MeshStandardMaterial) {
       const result = material.clone()
@@ -143,7 +141,6 @@ export function practicalLights(scene: T.Scene, office: Office) {
       return result
     },
     setLampPower(power: number) {
-      screen.emissiveIntensity = 0.07 + 0.55 * power
       for (const shade of shades) shade.emissiveIntensity = 0.72 * power
       pool.uniforms.power.value = 0.22 * power
       for (const fill of fills) fill.intensity = 28 * power
@@ -151,7 +148,6 @@ export function practicalLights(scene: T.Scene, office: Office) {
     dispose() {
       for (const mesh of batches) mesh.dispose()
       for (const mat of shades) mat.dispose()
-      screen.dispose()
       bronze.dispose()
       drum.dispose()
       geometry?.dispose()

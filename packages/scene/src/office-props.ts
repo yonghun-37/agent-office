@@ -1,3 +1,4 @@
+import type { MonitorFace } from './monitors.js'
 import * as THREE from 'three'
 import { box, material } from './models.js'
 import type { Artifact, Position } from './types.js'
@@ -145,7 +146,7 @@ export function desk(parent: THREE.Group, width = 2.4, accent = metal) {
   }
 }
 
-export function consoleDesk(parent: THREE.Group, params?: PropParams) {
+export function consoleDesk(parent: THREE.Group, face: MonitorFace) {
   box(parent, '#53665e', [1.16, 0.1, 0.86], [0, 0.07, 0])
   box(parent, '#937b61', [0.76, 0.72, 0.58], [0, 0.46, -0.06])
   box(parent, '#507c70', [0.8, 0.55, 0.08], [0, 0.48, 0.26])
@@ -155,12 +156,9 @@ export function consoleDesk(parent: THREE.Group, params?: PropParams) {
   const panel = at(parent, [0, 1.24, -0.12])
   panel.rotation.x = -0.18
   box(panel, ink, [1.35, 0.79, 0.11], [0, 0, 0])
-  box(panel, '#254b52', [1.24, 0.69, 0.023], [0, 0, 0.066])
-  box(panel, params?.accent ?? '#87baa6', [0.89, 0.05, 0.012], [-0.06, 0.2, 0.087])
-  for (let i = 0; i < 3; i++) {
-    box(panel, '#d3c89d', [0.12, 0.11, 0.014], [-0.45, 0.037 - i * 0.13, 0.088])
-    box(panel, '#75a6a2', [0.52 - i * 0.07, 0.034, 0.014], [-0.03, 0.037 - i * 0.13, 0.088])
-  }
+  const screen = face(1.24, 0.69)
+  screen.position.z = 0.058
+  panel.add(screen)
 }
 
 // Shelves consist of fixed, opaque, identically lit boxes. Batch only those

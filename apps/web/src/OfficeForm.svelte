@@ -252,6 +252,23 @@
         </div>{/if}
     </section>
     <section class="form-card">
+      <h2>사무실 모니터</h2>
+      <label>
+        모니터 화면
+        <select
+          disabled={!writable}
+          bind:value={() => draft.display.monitorScreen ?? 'random', (mode) => (draft.display.monitorScreen = mode)}
+        >
+          <option value="random">무작위(기본)</option>
+          <option value="claude">Claude</option>
+          <option value="opencode">opencode</option>
+          <option value="codex">Codex</option>
+          <option value="windows">Windows</option>
+          <option value="off">끄기</option>
+        </select>
+      </label>
+    </section>
+    <section class="form-card">
       <h2>장비 외장</h2>
       <label>
         설비 내부 보기

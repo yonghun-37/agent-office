@@ -42,7 +42,7 @@ export function createScene(
   controls.enableDamping = false
   const scene = new T.Scene(),
     site = buildSite(scene, office, () => (renderer.shadowMap.needsUpdate = true)),
-    people = new People(office, site.badgeMaterial)
+    people = new People(office, site.badgeMaterial, site.monitors)
   scene.traverse((part) => {
     if (part instanceof T.Mesh && part.material instanceof T.MeshStandardMaterial) {
       part.castShadow = !part.material.transparent
@@ -321,6 +321,7 @@ export function createScene(
       const passage = passages.get(id)
       lock.update(passage?.phase ?? 'office', passage?.progress ?? 0, replayTime ?? time, stationary)
     }
+    site.monitors.update(replayTime ?? time, reduced.matches)
     site.update(dt, stationary, state.lights, attending)
     const entity = object(selected)
     ring.visible = !!entity
@@ -407,6 +408,7 @@ export function createScene(
     setState(s: SceneSnapshot, at?: number) {
       replayTime = at
       state = s
+      site.monitors.setAssignments(s.assignments)
       people.sync(s.assignments, first && at === undefined)
       if (at !== undefined) syncSpeakers()
       first = false

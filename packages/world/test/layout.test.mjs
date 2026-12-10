@@ -24,6 +24,7 @@ test('v2 migration retains edited geometry and groups the roster and existing ba
   const source = world.createDefaultOffice()
   for (const key of ['parts', 'lines', 'routing', 'brand']) delete source[key]
   source.schemaVersion = 2
+  source.display.monitorScreen = 'claude'
   source.world.bays.pkg.label = 'A동 패키징'
   const migrated = world.migrateOffice(source, ['agent/a'])
   assert.equal(migrated.parts.length, 1)
@@ -32,6 +33,7 @@ test('v2 migration retains edited geometry and groups the roster and existing ba
   assert.ok(migrated.parts[0].memberIds.includes('cast/query'))
   assert.ok(migrated.lines.some((l) => l.name === 'A동 패키징' && l.bayIds.includes('pkg')))
   assert.deepEqual(migrated.world, source.world)
+  assert.deepEqual(migrated.display, source.display)
   assert.deepEqual(world.migrateOffice(JSON.parse(JSON.stringify(migrated))), migrated)
 })
 

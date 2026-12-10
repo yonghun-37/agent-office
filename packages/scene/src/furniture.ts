@@ -1,3 +1,4 @@
+import { attachLaptopScreen, type MonitorFace } from './monitors.js'
 import type { Position, TeamMember } from './types.js'
 import * as THREE from 'three'
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js'
@@ -15,7 +16,6 @@ const trim = '#6c8686'
 const cream = '#e8e3cd'
 const geometries = {
   box: new THREE.BoxGeometry(),
-  screen: new THREE.BoxGeometry(),
   round: new RoundedBoxGeometry(1, 1, 1, 1, 0.1),
   lens: new THREE.CylinderGeometry(0.5, 0.5, 1, 16),
   drum: new THREE.CylinderGeometry(0.5, 0.5, 1, 16),
@@ -54,10 +54,10 @@ class FurnitureBatch {
     this.shapes.set(shape, instances)
   }
 
-  finish(scene: THREE.Object3D, screen: THREE.MeshStandardMaterial, diffuser: THREE.MeshStandardMaterial) {
+  finish(scene: THREE.Object3D, diffuser: THREE.MeshStandardMaterial) {
     for (const [shape, instances] of this.shapes) {
       const material =
-        shape === 'screen' ? screen : shape === 'lens' ? diffuser : new THREE.MeshStandardMaterial({ roughness: 0.76 })
+        shape === 'lens' ? diffuser : new THREE.MeshStandardMaterial({ roughness: 0.76 })
       const mesh = new THREE.InstancedMesh(geometries[shape], material, instances.length)
       instances.forEach(({ matrix, color }, i) => {
         mesh.setMatrixAt(i, matrix)
@@ -141,23 +141,19 @@ function plant(b: FurnitureBatch, x = 0, y = 0, z = 0, s = 1) {
   }
 }
 
-function screenStand(b: FurnitureBatch, x: number, y: number, z: number, w: number, accent: string) {
+function screenStand(
+  b: FurnitureBatch, parent: THREE.Object3D, face: MonitorFace,
+  x: number, y: number, z: number, w: number, slot?: string,
+) {
   b.piece('round', ink, [0.5, 0.045, 0.27], [x, y + 0.023, z])
   b.piece('box', ink, [0.075, 0.27, 0.095], [x, y + 0.14, z])
   b.piece('round', '#263a43', [w, 0.59, 0.085], [x, y + 0.53, z])
-  b.piece('screen', '#284953', [w - 0.08, 0.5, 0.012], [x, y + 0.53, z + 0.049])
-  b.piece('box', accent, [w * 0.62, 0.033, 0.015], [x - w * 0.11, y + 0.7, z + 0.058])
-  for (let i = 0; i < 4; i++) {
-    b.piece(
-      'box',
-      i % 2 ? '#72a498' : '#a5b8a4',
-      [w * (0.18 + 0.11 * (i % 3)), 0.025, 0.016],
-      [x - w * 0.22, y + 0.59 - i * 0.068, z + 0.058],
-    )
-  }
+  const panel = face(w - 0.08, 0.5, slot)
+  panel.position.set(x, y + 0.53, z + 0.045)
+  parent.add(panel)
 }
 
-function workstation(b: FurnitureBatch, member: TeamMember, leader: boolean) {
+function workstation(b: FurnitureBatch, parent: THREE.Object3D, face: MonitorFace, member: TeamMember, leader: boolean) {
   const w = leader ? 2.8 : 2.5
   const d = leader ? 1.18 : 1.13
   for (const xx of [-w / 2 + 0.16, w / 2 - 0.16]) {
@@ -168,7 +164,7 @@ function workstation(b: FurnitureBatch, member: TeamMember, leader: boolean) {
   b.piece('round', leader ? '#ae8157' : '#c49e74', [w, 0.08, d], [0, 0.815, 0])
   b.piece('round', member.color, [0.68, 0.2, 0.05], [-w * 0.29, 0.85, d / 2 - 0.025])
   b.piece('box', member.color, [w * 0.82, 0.28, 0.055], [0, 0.84, -d / 2 + 0.01])
-  screenStand(b, leader ? -0.17 : -0.16, 0.86, -0.19, leader ? 1.33 : 0.99, member.color)
+  screenStand(b, parent, face, leader ? -0.17 : -0.16, 0.86, -0.19, leader ? 1.33 : 0.99)
   b.piece('round', '#52666b', [0.55, 0.035, 0.21], [0, 0.873, 0.38])
   b.piece('round', '#35464b', [0.1, 0.05, 0.15], [0.41, 0.88, 0.38])
   const { left, right } = deskAccessories(member.id)
@@ -220,7 +216,7 @@ function workstation(b: FurnitureBatch, member: TeamMember, leader: boolean) {
   }
   const rx = w / 2 - 0.25
   if (right === 'monitor') {
-    screenStand(b, rx - 0.13, 0.86, -0.16, 0.61, member.color)
+    screenStand(b, parent, face, rx - 0.13, 0.86, -0.16, 0.61, 'secondary')
   } else if (right === 'trays') {
     for (const y of [0.875, 0.985]) {
       b.piece('round', '#62777c', [0.44, 0.04, 0.42], [rx, y, -0.05])
@@ -237,7 +233,7 @@ function workstation(b: FurnitureBatch, member: TeamMember, leader: boolean) {
   }
 }
 
-function meetingTable(b: FurnitureBatch) {
+function meetingTable(b: FurnitureBatch, parent: THREE.Object3D, face: MonitorFace) {
   for (const z of [-0.89, 0.89]) {
     b.piece('round', '#60726f', [1.28, 0.7, 0.29], [0, 0.37, z])
     b.piece('round', ink, [1.48, 0.07, 0.44], [0, 0.07, z])
@@ -245,12 +241,16 @@ function meetingTable(b: FurnitureBatch) {
   b.piece('round', '#8b6a50', [2.05, 0.14, 3.12], [0, 0.77, 0])
   b.piece('round', '#cba57e', [2.05, 0.07, 3.12], [0, 0.845, 0])
   b.piece('round', ink, [0.19, 0.023, 0.46], [0, 0.893, 0])
-  for (const [x, z] of [
-    [-0.62, -0.91],
-    [0.61, 0.77],
-  ]) {
-    b.piece('box', '#294b57', [0.39, 0.034, 0.47], [x, 0.9, z], [0, 0.12, 0])
-    b.piece('box', '#7eaaa2', [0.29, 0.01, 0.32], [x, 0.923, z], [0, 0.12, 0])
+  for (const [x, z, yaw] of [[-0.62, -0.91, 0.12], [0.61, 0.77, Math.PI + 0.12]]) {
+    const laptop = at(parent, [x, 0.9, z])
+    laptop.rotation.y = yaw
+    laptop.scale.setScalar(1.35)
+    const fallback = new THREE.Group()
+    box(fallback, ink, [0.45, 0.03, 0.28], [0, 0, 0])
+    const lid = box(fallback, ink, [0.44, 0.27, 0.014], [0, 0.164, -0.155])
+    lid.rotation.x = -0.18
+    laptop.add(new Asset({ asset: '/assets/characters/props/laptop.glb' }, fallback).object)
+    attachLaptopScreen(laptop, face, x < 0 ? 'laptop-left' : 'laptop-right')
   }
 }
 
@@ -306,13 +306,13 @@ function coffeeTable(b: FurnitureBatch) {
   b.piece('drum', '#594636', [0.14, 0.012, 0.14], [0.24, 0.777, -0.12])
 }
 
-function reception(b: FurnitureBatch) {
+function reception(b: FurnitureBatch, parent: THREE.Object3D, face: MonitorFace) {
   b.piece('round', '#645b4d', [3.04, 0.16, 1.11], [0, 0.12, 0])
   b.piece('round', teal, [3.12, 0.87, 1.17], [0, 0.64, 0])
   for (let i = 0; i < 17; i++)
     b.piece('round', '#b39570', [0.072, 0.75, 0.09], [-1.42 + i * 0.12, 0.64, 0.58])
   b.piece('round', '#e1d4b7', [3.16, 0.13, 1.25], [0, 1.12, 0])
-  screenStand(b, -0.67, 1.19, -0.12, 0.86, '#77b4a5')
+  screenStand(b, parent, face, -0.67, 1.19, -0.12, 0.86)
   plant(b, 1.12, 1.19, 0, 0.4)
 }
 
@@ -351,67 +351,6 @@ export function chairs(scene: THREE.Scene, asset: string, seats: Seat[]) {
   new Asset({ asset }, fallback, instance)
 }
 
-function meetingScreen(
-  scene: THREE.Object3D,
-  b: FurnitureBatch,
-  position: Position,
-  yaw: number,
-  params?: PropParams,
-) {
-  const root = at(scene, position)
-  root.rotation.y = yaw
-  root.scale.set(...propScale(params?.scale))
-  b.piece('round', ink, [5.15, 2.3, 0.2], [0, 1.83, 0])
-  const canvas = document.createElement('canvas')
-  canvas.width = 800
-  canvas.height = 324
-  const ctx = canvas.getContext('2d')!
-  const map = new THREE.CanvasTexture(canvas)
-  map.colorSpace = THREE.SRGBColorSpace
-  const panel = new THREE.Mesh(new THREE.PlaneGeometry(4.99, 2.13), new THREE.MeshBasicMaterial({ map }))
-  panel.position.set(0, 1.83, 0.113)
-  root.add(panel)
-  let prev = '',
-    lastText = '',
-    lastTone = ''
-  const draw = (message: string, tone = '') => {
-    const signature = message + '|' + tone
-    if (prev === signature) return
-    prev = signature
-    lastText = message
-    lastTone = tone
-    const color =
-      message.includes('데이터 이상') || tone === 'warning'
-        ? '#f2bf69'
-        : message.includes('이상 확인') || tone === 'error'
-          ? '#ff9e80'
-          : (params?.accent ?? '#8bdbc5')
-    ctx.fillStyle = params?.colors?.['#203e48'] ?? '#203e48'
-    ctx.fillRect(0, 0, 800, 324)
-    ctx.fillStyle = color
-    ctx.fillRect(0, 0, 12, 324)
-    ctx.fillStyle = '#d6e5de'
-    ctx.font = '600 39px "IBM Plex Sans KR", sans-serif'
-    ctx.fillText(params?.label ?? '회의실   /   REVIEW', 42, 67)
-    ctx.fillStyle = '#52716f'
-    ctx.fillRect(43, 81, 707, 3)
-    ctx.fillStyle = message ? color : '#d6e4da'
-    ctx.font = '700 152px "IBM Plex Sans KR", sans-serif'
-    ctx.fillText(message || '회의 대기', 42, 258, 710)
-    for (let i = 0; i < 3; i++) {
-      ctx.fillStyle = i === 0 ? color : '#577572'
-      ctx.fillRect(44 + i * 36, 289, 22, 5)
-    }
-    map.needsUpdate = true
-  }
-  draw('')
-  void document.fonts.ready.then(() => {
-    prev = ''
-    draw(lastText, lastTone)
-  })
-  return draw
-}
-
 // Local front-face anchors on the authored models. Signs inherit their mount's scale and yaw.
 const plaqueAnchors = {
   chartBoard: [1.82, 2.0, 0.105],
@@ -426,6 +365,7 @@ function furniture(
   spec: PropSpec,
   position: Position,
   yaw: number,
+  face: MonitorFace,
   label = '',
 ) {
   const { type, params } = spec
@@ -460,33 +400,29 @@ function furniture(
       coffeeTable(b)
       break
     case 'meetingTable':
-      meetingTable(b)
+      meetingTable(b, parent, face)
       break
     case 'reception':
-      reception(b)
+      reception(b, parent, face)
       break
     case 'screen':
-      return meetingScreen(parent, b, position, yaw, params)
+    case 'wallMonitor': {
+      const meeting = type === 'screen'
+      const y = meeting ? 1.83 : 1.57
+      b.piece('round', ink, meeting ? [5.15, 2.3, 0.2] : [2.46, 1.36, 0.15], [0, y, 0])
+      const panel = face(meeting ? 4.99 : 2.31, meeting ? 2.13 : 1.21)
+      panel.position.set(0, y, meeting ? 0.103 : 0.078)
+      parent.add(panel)
+      break
+    }
     case 'workstation':
-      workstation(b, { id: label, color: params?.accent ?? teal }, false)
+      workstation(b, parent, face, { id: label, color: params?.accent ?? teal }, false)
       break
     case 'desk':
-    case 'wallMonitor':
     case 'glb': {
       const root = at(parent, position)
       root.rotation.y = yaw
       if (type === 'desk') desk(root, 2.4, params?.accent)
-      if (type === 'wallMonitor') {
-        const accent = params?.accent ?? '#61c4af'
-        box(root, '#263e49', [2.46, 1.36, 0.15], [0, 1.57, 0])
-        box(root, '#214950', [2.31, 1.21, 0.035], [0, 1.57, 0.088])
-        box(root, accent, [2.3, 0.06, 0.04], [0, 2.13, 0.11])
-        sign(root, 2.19, 0.32, 0, 1.91, 0.115, '', '#e8faf1', params?.label ?? label)
-        for (const y of [1.3, 1.49, 1.68]) box(root, '#38646a', [2.03, 0.012, 0.014], [0, y, 0.115])
-        for (const [i, height] of [0.15, 0.29, 0.22, 0.4, 0.32, 0.46, 0.38, 0.49].entries()) {
-          box(root, accent, [0.15, height, 0.016], [-0.91 + i * 0.26, 1.24 + height / 2, 0.12])
-        }
-      }
       if (type === 'glb') {
         const model = new Asset({ asset: params?.asset }, new THREE.Group(), (object) =>
           configureProp(object, { colors: params?.colors }),
@@ -504,10 +440,10 @@ export function buildFurnitureProp(
   spec: PropSpec,
   label: string,
   models: OfficeFurnitureModels,
-  screen: THREE.MeshStandardMaterial,
+  face: MonitorFace,
   diffuser: THREE.MeshStandardMaterial,
 ) {
   const batch = new FurnitureBatch()
-  furniture(root, batch, models, spec, [0, 0, 0], 0, label)
-  batch.finish(root, screen, diffuser)
+  furniture(root, batch, models, spec, [0, 0, 0], 0, face, label)
+  batch.finish(root, diffuser)
 }

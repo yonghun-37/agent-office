@@ -30,4 +30,4 @@ export function previewTool(office: Office, tool: Tool, agent?: string) {
 }
 
 export { siteAccess } from './access.js'
-export { createInterpreter } from './projection.js'
+export { createInterpreter, sceneHash } from './projection.js'

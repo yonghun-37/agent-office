@@ -3677,6 +3677,7 @@
   "display": {
     "titles": {},
     "cameraPreset": "front",
+    "monitorScreen": "random",
     "housingCutaway": "working",
     "shareText": true,
     "lighting": {
