@@ -24,6 +24,10 @@ export function string(value: unknown, max: number) {
     throw new HttpError(400, 'Invalid text field')
   return value
 }
+export function matchesPassword(provided: unknown, password: string) {
+  const digest = (s: string) => createHash('sha256').update(s).digest()
+  return typeof provided === 'string' && !!provided && timingSafeEqual(digest(provided), digest(password))
+}
 export function authenticated(request: IncomingMessage, password: string) {
   const header = request.headers.authorization || ''
   let provided = header.startsWith('Bearer ') ? header.slice(7) : ''
@@ -31,8 +35,7 @@ export function authenticated(request: IncomingMessage, password: string) {
     const credentials = Buffer.from(header.slice(6), 'base64').toString()
     if (credentials.includes(':')) provided = credentials.slice(credentials.indexOf(':') + 1)
   }
-  const digest = (s: string) => createHash('sha256').update(s).digest()
-  return !!provided && timingSafeEqual(digest(provided), digest(password))
+  return matchesPassword(provided, password)
 }
 export async function body(request: IncomingMessage): Promise<Fields> {
   if (!request.headers['content-type']?.startsWith('application/json'))

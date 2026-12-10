@@ -8,6 +8,11 @@ const toolRow = {
     server: { type: ['string', 'null'] },
     tool: text,
     description: text,
+    annotations: {
+      type: 'object',
+      additionalProperties: false,
+      properties: { readOnlyHint: { type: 'boolean' }, destructiveHint: { type: 'boolean' } },
+    },
   },
 }
 const hook = {
@@ -54,7 +59,13 @@ export default {
         list: async () => ({
           tools: (await ctx.tool.list()).map((entry) => {
             const server = servers.find((s) => entry.id.startsWith(s.prefix))
+            const annotations = {}
+            for (const key of ['readOnlyHint', 'destructiveHint']) {
+              if (server && typeof entry.annotations?.[key] === 'boolean')
+                annotations[key] = entry.annotations[key]
+            }
             return {
+              ...(Object.keys(annotations).length && { annotations }),
               server: server?.id ?? null,
               tool: server ? entry.id.slice(server.prefix.length) : entry.id,
               description: entry.description.slice(0, 480),

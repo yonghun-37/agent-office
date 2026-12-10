@@ -60,7 +60,7 @@ async function ready(check, label, child, signal) {
 
 // The fixture makes one read-only demo MCP call per user turn. OpenCode owns
 // tool discovery, execution, session storage, compaction and SSE delivery.
-async function respond(req, res) {
+async function respond(req, res, selectTool) {
   if (req.method === 'GET') {
     res.setHeader('content-type', 'application/json')
     res.end(JSON.stringify({ data: [{ id: 'fixture' }] }))
@@ -73,25 +73,33 @@ async function respond(req, res) {
   const turn = messages.slice(messages.findLastIndex((m) => m.role === 'user'))
   const names = (body.tools ?? []).map((t) => t.function?.name)
   const direct = names.find((n) => n?.includes('clickhouse_query'))
-  let name = turn.some((m) => m.role === 'tool')
-    ? undefined
-    : (direct ?? (names.includes('execute') ? 'execute' : undefined))
+  const needsTool = !turn.some((m) => m.role === 'tool')
+  let name = needsTool ? (direct ?? (names.includes('execute') ? 'execute' : undefined)) : undefined
   const sql = 'SELECT 1 AS verified'
   let args =
     name === 'execute'
       ? { code: 'return await tools.plant_clickhouse.clickhouse_query({sql:"' + sql + '"})' }
       : { sql }
   const prompt = JSON.stringify(turn[0]?.content ?? '')
-  if (!turn.some((m) => m.role === 'tool') && prompt.includes('R3-DELEGATE') && names.includes('subagent')) {
+  if (needsTool && prompt.includes('R3-DELEGATE') && names.includes('subagent')) {
     name = 'subagent'
-    args = { agent: 'r3-worker', description: '카탈로그 조회', prompt: 'R3-WORKER: 수율 자료를 확인하세요.' }
-  } else if (!turn.some((m) => m.role === 'tool') && prompt.includes('R3-WORKER')) {
+    args = {
+      agent: 'r3-worker',
+      description: '카탈로그 조회',
+      prompt: 'R3-WORKER: 수율 자료를 확인하세요.',
+    }
+  } else if (needsTool && prompt.includes('R3-WORKER')) {
     name =
-      names.find((n) => n?.endsWith('catalog_search')) ?? (names.includes('execute') ? 'execute' : undefined)
+      names.find((n) => n?.endsWith('catalog_search')) ??
+      (names.includes('execute') ? 'execute' : undefined)
     args =
       name === 'execute'
         ? { code: 'return await tools.r3_catalog.catalog_search({query:"yield"})' }
         : { query: 'yield' }
+  }
+  if (selectTool && needsTool) {
+    const call = selectTool(prompt, names)
+    if (call) ({ name, args } = call)
   }
   const result = name
     ? {
@@ -139,7 +147,7 @@ async function respond(req, res) {
 }
 export async function startDemo(
   adminPassword = process.env.AGENT_OFFICE_ADMIN_PASSWORD,
-  { settings = false, signal } = {},
+  { settings = false, signal, selectTool } = {},
 ) {
   const ports = await choosePorts()
   const url = 'http://' + host + ':' + ports.upstream
@@ -150,7 +158,7 @@ export async function startDemo(
     children = []
   const local = createServer(
     (req, res) =>
-      void respond(req, res).catch(() => {
+      void respond(req, res, selectTool).catch(() => {
         res.statusCode = 500
         res.end()
       }),
@@ -300,6 +308,7 @@ export async function startDemo(
     return {
       url: 'http://' + host + ':' + ports.bridge,
       providerUrl,
+      client,
       mcpUrl,
       children,
       adminPassword,

@@ -14,20 +14,19 @@
     office,
     saveOffice,
     password = '',
-    onAppearance,
   }: {
     page: string
     writable: boolean
     office: Office
-    saveOffice: (office: Office) => Promise<unknown>
+    saveOffice: (office: Office, expected?: string) => Promise<string>
     password?: string
-    onAppearance?: (id: string) => void
   } = $props()
   let source = $state.raw<Source>(),
     runtime = $state.raw<Runtime>(emptyRuntime),
     files = $state<string[]>([]),
     error = $state(''),
-    runtimeError = $state('')
+    runtimeError = $state(''),
+    inventoryReady = $state(false)
   const req = runtimeRequest(() => password)
   let runtimeRevision = 0
   async function loadSource(path = '') {
@@ -41,6 +40,7 @@
     const r = await req<Runtime>('settings/runtime')
     if (revision === runtimeRevision) {
       runtime = r.data
+      inventoryReady = true
       runtimeError = ''
     }
     return r.data
@@ -48,14 +48,14 @@
   const api: RuntimeApi = {
     request: req,
     refresh,
-    async save(edits, secret) {
+    async save(edits, secret, confirmationToken) {
       if (!source || !writable) throw new Error('이 프로젝트는 읽기 전용입니다.')
       if (edits.length || secret) {
         const path = source.path
         await req(
           'native/config?file=' + encodeURIComponent(path),
           'PUT',
-          { edits, ...(secret && { secret }) },
+          { edits, ...(secret && { secret }), confirmationToken },
           source.etag,
         )
         await loadSource(path)
@@ -94,7 +94,7 @@
         onclick={() => refresh().catch((e) => (runtimeError = e.message))}>다시 확인</button
       >
     </p>{/if}
-  {#if source}
+  {#if source && (inventoryReady || runtimeError || !['agents', 'permissions'].includes(page))}
     {#if files.length > 1 && page !== 'agents'}<label class="source-select"
         >편집할 원본<select
           value={source.path}
@@ -118,12 +118,13 @@
           reload={() => loadSource(source!.path)}
         />
       {:else if page === 'permissions'}<Permissions
+          {runtime}
           {source}
           {writable}
           {api}
           reload={() => loadSource(source!.path)}
         />
-      {:else}<Agents {source} {runtime} {writable} {api} {office} {saveOffice} {onAppearance} />{/if}
+      {:else}<Agents {source} {runtime} {writable} {api} {office} {saveOffice} />{/if}
     {/key}
   {:else if !error}<p class="r-hint">프로젝트 설정을 불러오는 중…</p>{/if}
 </div>

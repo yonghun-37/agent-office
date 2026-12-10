@@ -34,7 +34,12 @@
     side = $state(innerWidth >= 960),
     tab = $state<'record' | 'scene'>('record'),
     dark = $state(false)
-  let path = $state(location.pathname),
+  function currentPath() {
+    if (/^\/settings\/avatars\/?$/.test(location.pathname))
+      history.replaceState(history.state, '', '/settings/agents#appearance')
+    return location.pathname
+  }
+  let path = $state(currentPath()),
     settings = $derived(path.startsWith('/settings'))
   let Settings = $state.raw<typeof import('./Settings.svelte').default>()
   let pane = $state<ScenePane>(),
@@ -184,7 +189,7 @@
     }
     theme()
     mq.addEventListener('change', theme)
-    const pop = () => (path = location.pathname)
+    const pop = () => (path = currentPath())
     window.addEventListener('popstate', pop)
     void connect()
     return () => {
@@ -210,7 +215,7 @@
   })
   function navigate(p: string) {
     history.pushState(null, '', p)
-    path = p
+    path = currentPath()
   }
   function toggle() {
     dark = !dark

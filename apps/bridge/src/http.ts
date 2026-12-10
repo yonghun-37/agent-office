@@ -6,7 +6,8 @@ import { OpenCodeClient, OpenCodeError, type ConnectionOptions } from '@agent-of
 import { FileConflict, ProjectFiles, parseConfig } from '@agent-office/opencode-adapter/files'
 import { createDefaultOffice, assertOffice, type Office } from '@agent-office/world'
 import { Feed } from './feed.js'
-import { ifMatch, projectRoute } from './project-routes.js'
+import { confirmPermissions, ifMatch, projectRoute } from './project-routes.js'
+import { PermissionConfirmations } from './permission-confirmation.js'
 import { runtime, remoteView, testProvider, testMcp } from './settings-routes.js'
 import { updateJsonText } from './native-edits.js'
 import { conversationRoute } from './conversation-routes.js'
@@ -39,6 +40,7 @@ export async function openBridge(options: BridgeOptions, upstream?: OpenCodeClie
   // An explicit local workspace can own the Office layout/privacy for a
   // remote location. Only the upstream's verified local project owns native files.
   const nativeFiles = localHost && files?.root === location.directory ? files : undefined
+  const confirmations = new PermissionConfirmations()
   const client =
     !directory && !upstream ? new OpenCodeClient({ ...options, directory: location.directory }) : initial
   const capabilities = await client.detect()
@@ -157,7 +159,11 @@ export async function openBridge(options: BridgeOptions, upstream?: OpenCodeClie
           return await testProvider(req, res, nativeFiles)
         if (method === 'POST' && url.pathname === '/api/native/mcp-test')
           return await testMcp(req, res, client, nativeFiles, feed.tools())
-        return await projectRoute(req, res, url, nativeFiles, admin)
+        if (method === 'POST' && url.pathname === '/api/native/permission-confirm')
+          return await confirmPermissions(req, res, nativeFiles, password, confirmations)
+        return await projectRoute(req, res, url, nativeFiles, admin, confirmations, async () =>
+          capabilities.plugin ? (await client.inventory()).tools : [],
+        )
       }
       if (url.pathname === '/api/conversations' || url.pathname.startsWith('/api/conversations/')) {
         return await conversationRoute(req, res, url, client, location, admin, () => {

@@ -1,4 +1,5 @@
-import { globMatcher, type Office } from '@agent-office/world/scene'
+import type { PermissionTool, Rule } from '@agent-office/opencode-adapter/permissions'
+import { globMatcher, type Office, type Avatar } from '@agent-office/world/scene'
 
 export type Path = (string | number)[]
 export interface Edit {
@@ -6,7 +7,7 @@ export interface Edit {
   value?: unknown
   remove?: true
 }
-export type Rule = { action: string; resource: string; effect: 'allow' | 'ask' | 'deny' }
+export type { Rule } from '@agent-office/opencode-adapter/permissions'
 export interface AgentMetadata {
   description?: string
   mode?: string
@@ -38,9 +39,7 @@ export interface Config {
   mcp?: { servers?: Record<string, McpServer> }
   permissions?: Rule[]
 }
-export interface Tool {
-  server: string | null
-  tool: string
+export interface Tool extends PermissionTool {
   description: string
 }
 export interface Runtime {
@@ -125,7 +124,8 @@ export function providerEdits(d: ProviderDraft, p?: Provider) {
     ...fieldEdit([...prefix, 'settings', 'baseURL'], p?.settings?.baseURL, d.url.trim()),
   ]
   if (!p) edits.push({ path: [...prefix, 'package'], value: '@opencode/ai/providers/openai-compatible' })
-  if (d.clearKey && p?.settings?.apiKey) edits.push({ path: [...prefix, 'settings', 'apiKey'], remove: true })
+  if (d.clearKey && p?.settings?.apiKey)
+    edits.push({ path: [...prefix, 'settings', 'apiKey'], remove: true })
   else if (!d.secret && (env || p?.settings?.apiKey?.startsWith('{env:')))
     edits.push(...fieldEdit([...prefix, 'settings', 'apiKey'], p?.settings?.apiKey, env))
   for (const m of d.models) {
@@ -134,7 +134,8 @@ export function providerEdits(d: ProviderDraft, p?: Provider) {
       path = [...prefix, 'models', m.id]
     if (!old) edits.push({ path, value: { name: m.name || m.id, ...(!m.enabled && { disabled: true }) } })
     else {
-      if ((old.name ?? m.id) !== m.name) edits.push(...fieldEdit([...path, 'name'], old.name, m.name || m.id))
+      if ((old.name ?? m.id) !== m.name)
+        edits.push(...fieldEdit([...path, 'name'], old.name, m.name || m.id))
       if (m.enabled === !!old.disabled) edits.push({ path: [...path, 'disabled'], value: !m.enabled })
     }
   }
@@ -179,7 +180,10 @@ export function mcpEdits(d: McpDraft, m?: McpServer) {
         next.has(match[1]) ||
         (m?.environment?.[match[1]] !== match[2] && !/^\{env:[a-zA-Z_][a-zA-Z0-9_]*\}$/.test(match[2]))
       )
-        throw new FieldError('environment', '환경 변수는 NAME={env:NAME} 형식으로 한 줄에 하나씩 입력하세요.')
+        throw new FieldError(
+          'environment',
+          '환경 변수는 NAME={env:NAME} 형식으로 한 줄에 하나씩 입력하세요.',
+        )
       next.set(match[1], match[2])
     }
     for (const key of new Set([...Object.keys(m?.environment ?? {}), ...next.keys()]))
@@ -211,24 +215,6 @@ export function ruleEffect(rules: Rule[], action: string, resource = '*') {
 export function allows(rules: Rule[], action: string) {
   return ruleEffect(rules, action) === 'allow'
 }
-export function editRules(rules: Rule[], action: string, enabled: boolean): Rule[] {
-  const effect = enabled ? 'allow' : 'deny'
-  if (ruleEffect(rules, action) === effect) return rules
-  return [...rules, { action, resource: '*', effect }]
-}
-export const safeRules: Rule[] = [
-  { action: '*', resource: '*', effect: 'ask' },
-  { action: 'read', resource: '*', effect: 'allow' },
-  { action: 'edit', resource: '*', effect: 'ask' },
-  { action: 'shell', resource: '*', effect: 'ask' },
-  { action: 'webfetch', resource: '*', effect: 'ask' },
-]
-export function checkRules(rules: Rule[]) {
-  if (
-    rules.some((r) => !r.action.trim() || !r.resource.trim() || !['allow', 'deny', 'ask'].includes(r.effect))
-  )
-    throw new FieldError('permissions', '모든 규칙의 동작, 대상, 결정을 입력하세요.')
-}
 export function permissionEdits(original: Rule[] | undefined, draft: Rule[]): Edit[] {
   if (!original) return draft.length ? [{ path: ['permissions'], value: draft }] : []
   const edits: Edit[] = []
@@ -238,7 +224,7 @@ export function permissionEdits(original: Rule[] | undefined, draft: Rule[]): Ed
       path = ['permissions', index]
     if (!prev) edits.push({ path, value: next })
     else
-      for (const key of ['action', 'resource', 'effect'] as const)
+      for (const key of new Set([...Object.keys(prev), ...Object.keys(next)] as (keyof Rule)[]))
         edits.push(...fieldEdit([...path, key], prev[key], next[key]))
   }
   for (let index = original.length - 1; index >= draft.length; index--)
@@ -261,7 +247,6 @@ export function agentDraft(id: string, m: AgentMetadata = {}, prompt = '', creat
 export type AgentDraft = ReturnType<typeof agentDraft>
 export function agentEdits(d: AgentDraft, m: AgentMetadata) {
   validateId(d.id, true)
-  checkRules(d.permissions)
   const t = d.temperature === '' ? undefined : Number(d.temperature)
   if (t !== undefined && (!Number.isFinite(t) || t < 0 || t > 2))
     throw new FieldError('temperature', '온도는 0부터 2 사이로 입력하세요.')
@@ -277,25 +262,24 @@ export function agentEdits(d: AgentDraft, m: AgentMetadata) {
 export function expandPrompt(text: string, values: { team: string; tools: string; activities: string }) {
   return text.replace(/\{\{(team|tools|activities)\}\}/g, (_, key: keyof typeof values) => values[key])
 }
-export interface Appearance {
+export interface Appearance extends Avatar {
   displayName: string
   preset: string
   gowning: string
   desk: string
 }
-export function officeAppearance(office: Office, id: string): Appearance {
-  const key = 'agent/' + id,
-    a = office.avatars[key]
+export function officeAppearance(office: Office, key: string): Appearance {
+  const a = office.avatars[key]
   return {
+    ...a,
     displayName: a?.displayName ?? '',
     preset: a?.preset ?? 'generic',
     gowning: a?.gowning ?? 'random',
     desk: Object.keys(office.world.items).find((k) => office.world.items[k].deskOwner === key) ?? '',
   }
 }
-export function officeAssignment(office: Office, id: string, d: Appearance): Office {
-  const key = 'agent/' + id,
-    next: Office = JSON.parse(JSON.stringify(office))
+export function officeAssignment(office: Office, key: string, d: Appearance): Office {
+  const next: Office = JSON.parse(JSON.stringify(office))
   const target = next.world.items[d.desk]
   if (d.desk && (!target || (target.deskOwner && target.deskOwner !== key)))
     throw new FieldError('desk', '선택한 자리를 다른 구성원이 사용 중입니다.')
@@ -303,11 +287,9 @@ export function officeAssignment(office: Office, id: string, d: Appearance): Off
   if (target) target.deskOwner = key
   const a = next.avatars[key] ?? {}
   next.avatars[key] = { ...a, preset: d.preset, gowning: d.gowning }
+  if (d.parts) next.avatars[key].parts = { ...d.parts }
+  if (d.colors) next.avatars[key].colors = { ...d.colors }
   if (d.displayName) next.avatars[key].displayName = d.displayName
   else delete next.avatars[key].displayName
   return next
-}
-export function nativeTool(t: Tool) {
-  const prefix = (t.server ?? '').replace(/[^a-zA-Z0-9_-]/g, '_') + '_'
-  return !t.server || t.tool.startsWith(prefix) ? t.tool : prefix + t.tool
 }

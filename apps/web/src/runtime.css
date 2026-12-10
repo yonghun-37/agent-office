@@ -119,8 +119,7 @@
 }
 .r-row b,
 .r-row small,
-.r-tool small,
-.r-tool-check small {
+.r-tool small {
   display: block;
 }
 .r-row small {
@@ -181,18 +180,12 @@
 .r-wide {
   grid-column: 1/-1;
 }
-.runtime-settings .r-tool-check,
 .runtime-settings .r-check {
   display: flex;
   flex-direction: row;
   align-items: start;
   gap: 8px;
   overflow-wrap: anywhere;
-}
-.r-tool-check {
-  padding: 8px 10px;
-  border: 1px solid var(--line);
-  border-radius: 6px;
 }
 .r-mono,
 .r-token,
@@ -227,31 +220,10 @@
 .r-hint {
   border-color: var(--line);
 }
-.rule-grid {
-  display: grid;
-  gap: 12px;
-}
-.rule-row {
-  display: grid;
-  grid-template-columns: 1.2fr 1.2fr 0.8fr auto;
-  gap: 7px;
-  align-items: end;
-}
-.rule-row button {
-  padding: 5px 8px;
-}
 .r-detail pre {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   margin: 0;
-}
-.r-link {
-  align-self: flex-start;
-  text-decoration: underline;
-  background: transparent;
-  border: none;
-  padding: 0;
-  color: var(--blue);
 }
 .source-select {
   margin: 12px 24px;
@@ -263,9 +235,6 @@
 @media (max-width: 1100px) {
   .r-detail {
     padding: 20px 16px;
-  }
-  .rule-row {
-    grid-template-columns: 1fr 1fr;
   }
   .r-grid {
     gap: 12px;
@@ -306,5 +275,58 @@
   }
   .runtime-settings button {
     min-height: 40px;
+  }
+}
+
+.r-sections {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px;
+  border-bottom: 1px solid var(--line);
+}
+.r-sections button {
+  min-height: 42px;
+  border: 0;
+  border-bottom: 3px solid transparent;
+  border-radius: 0;
+  background: transparent;
+  color: var(--soft);
+  padding: 7px 12px;
+}
+.r-sections button[aria-pressed='true'] {
+  border-color: var(--copper);
+  color: var(--ink);
+  font-weight: 600;
+}
+.r-detail .avatar-grid {
+  grid-template-columns: minmax(0, 0.85fr) minmax(0, 1.3fr);
+}
+.avatar-part {
+  display: grid;
+  grid-template-columns: 38px minmax(0, 1fr);
+  align-items: center;
+  gap: 6px;
+}
+.avatar-part-image {
+  width: 38px;
+  height: 38px;
+  border-radius: 5px;
+}
+.r-detail .avatar-panel {
+  position: sticky;
+  top: 8px;
+}
+.r-detail .check-grid label {
+  flex-direction: row;
+}
+.r-detail .avatar-grid .form-card {
+  padding: 16px;
+}
+@media (max-width: 1100px) {
+  .r-detail .avatar-grid {
+    grid-template-columns: 1fr;
+  }
+  .r-detail .avatar-panel {
+    position: static;
   }
 }

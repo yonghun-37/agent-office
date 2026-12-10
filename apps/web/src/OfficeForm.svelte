@@ -2,7 +2,6 @@
   import { untrack } from 'svelte'
   import type { Office } from '@agent-office/world/scene'
   import ActivityForm from './ActivityForm.svelte'
-  import AvatarForm from './AvatarForm.svelte'
   import { restoreDisplay, ruleError, selectorError, titleFields } from './office-settings'
   import { api } from './api'
   let {
@@ -11,14 +10,12 @@
     office,
     writable,
     saveOffice,
-    initialActor,
   }: {
     page: string
     heading: string
     office: Office
     writable: boolean
-    saveOffice: (o: Office) => Promise<void>
-    initialActor: string
+    saveOffice: (o: Office) => Promise<unknown>
   } = $props()
   let draft = $state<Office>(structuredClone(untrack(() => office))),
     busy = $state(false),
@@ -102,7 +99,6 @@
       {notice}
     </p>{/if}
   {#if page === 'activities'}<ActivityForm {draft} {writable} />
-  {:else if page === 'avatars'}<AvatarForm {draft} {writable} {initialActor} />
   {:else if page === 'privacy'}
     <section class="form-card">
       <label class="switch-line"

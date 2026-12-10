@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { mkdir, readFile } from 'node:fs/promises'
+import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { startDemo } from '../../../scripts/viewer-demo.mjs'
 import { runDecorFlow } from './decor-flow.mjs'
@@ -12,7 +12,6 @@ const pages = {
   permissions: '권한',
   activities: '활동 · 장소',
   space: '공간 꾸미기',
-  avatars: '외형',
   display: '화면 · 제목',
   privacy: '공개 범위',
 }
@@ -40,17 +39,20 @@ test('R3 settings on real opencode, stub provider and demo MCP', { timeout: 3300
   browser = await chromium.launch({ args: ['--enable-unsafe-swiftshader'] })
   const context = await browser.newContext({
     viewport: { width: 1440, height: 900 },
+    // Keep CSS layout and hit testing at desktop size while drawing both software-rendered views.
+    deviceScaleFactor: process.env.AGENT_OFFICE_SETTINGS_SCREENSHOTS ? 1 : 0.5,
     colorScheme: 'light',
     reducedMotion: 'reduce',
   })
   const page = await context.newPage(),
     viewer = await context.newPage(),
     errs = []
-  page.on('pageerror', (e) => {
-    errs.push(e.message)
-    t.diagnostic(e.message)
-  })
-  context.setDefaultTimeout(15000)
+  for (const tab of [page, viewer]) {
+    tab.on('pageerror', (e) => {
+      errs.push(e.message)
+      t.diagnostic(e.message)
+    })
+  }
   await viewer.setViewportSize({ width: 1024, height: 640 })
   const office = async () => await (await fetch(demo.url + '/api/office')).json()
   const save = async () => {
@@ -58,7 +60,6 @@ test('R3 settings on real opencode, stub provider and demo MCP', { timeout: 3300
     await page.getByText('저장했습니다.', { exact: true }).waitFor()
   }
   await page.goto(demo.url + '/settings/display')
-  await viewer.goto(demo.url)
   await page
     .getByText('읽기 전용', { exact: true })
     .waitFor()
@@ -87,21 +88,79 @@ test('R3 settings on real opencode, stub provider and demo MCP', { timeout: 3300
     },
   )
   await t.test(
-    'display and avatar edits persist and a second viewer receives the new product name',
+    'agent appearance persists across reload and the connected viewer loads its selected parts',
     async () => {
+      await viewer.goto(demo.url)
+      await viewer
+        .locator('.scene-footer span')
+        .filter({ hasText: /사무실 [1-9]/ })
+        .waitFor({ timeout: 60000 })
       await visit(page, 'display')
       await page.getByLabel('제품명').fill('공정 조사실')
       await save()
-      await viewer.locator('.brand strong').filter({ hasText: '공정 조사실' }).waitFor()
-      await visit(page, 'avatars')
-      await page.getByLabel('머리', { exact: true }).selectOption('mohawk')
-      await page.getByLabel('수염', { exact: true }).selectOption('goatee')
+      await viewer
+        .locator('.brand strong')
+        .filter({ hasText: '공정 조사실' })
+        .waitFor()
+        .catch(async (cause) => {
+          throw new Error(
+            'Viewer did not refresh its title: ' + (await viewer.locator('body').innerText()).slice(0, 600),
+            { cause },
+          )
+        })
+      await visit(page, 'agents')
+      const choose = (id) => page.locator('[data-actor="' + id + '"]').click()
+      const field = (name) => page.getByLabel(name, { exact: true })
+      const workerFile = join(demo.project, '.opencode/agents/r3-worker.md')
+      const workerMarkdown = await readFile(workerFile, 'utf8')
+      await choose('agent/r3-worker')
+      await page.getByRole('button', { name: '외형', exact: true }).click()
+      await field('표시 이름').fill('수율 조사원')
+      await field('자리').selectOption('lounge-reading-chair')
+      await field('아바타 프리셋').selectOption('query')
+      await field('머리').selectOption('mohawk')
+      await field('수염').selectOption('goatee')
+      await page.getByRole('checkbox', { name: 'bandana', exact: true }).check()
+      await page.locator('.dyes button').first().click()
+      await field('상의 색상').fill('#88aacc')
+      await field('방진복 착용 동작').selectOption('gown_wave')
+      await page.getByRole('img', { name: '캐릭터 3D 미리보기' }).waitFor()
       await page.getByRole('button', { name: '착용 미리보기' }).click()
-      await save()
-      await visit(page, 'display')
-      await visit(page, 'avatars')
-      assert.equal(await page.getByLabel('머리', { exact: true }).inputValue(), 'mohawk')
-      assert.equal((await office()).avatars['cast/leader'].parts.facialHair, 'goatee')
+      await Promise.all([
+        ...['hair/mohawk', 'facialHair/goatee', 'accessories/bandana'].map((part) =>
+          viewer.waitForResponse((response) => response.url().endsWith('/' + part + '.glb') && response.ok(), {
+            timeout: 60000,
+          }),
+        ),
+        page.getByRole('button', { name: '에이전트 저장' }).click(),
+      ])
+      await page.getByText('에이전트를 저장했습니다.', { exact: true }).waitFor()
+      assert.equal(await readFile(workerFile, 'utf8'), workerMarkdown)
+      const saved = await office()
+      const actor = saved.avatars['agent/r3-worker']
+      assert.equal(actor.colors.top, '#88aacc')
+      assert.ok(actor.colors.hair && actor.colors.hairAccent)
+      assert.equal(actor.gowning, 'gown_wave')
+      assert.equal(saved.world.items['lounge-reading-chair'].deskOwner, 'agent/r3-worker')
+      await viewer.getByRole('button', { name: '사람 또는 장소 선택' }).click()
+      const dialog = viewer.getByRole('dialog')
+      await dialog.getByRole('combobox').selectOption('agent/r3-worker')
+      await dialog.getByRole('button', { name: '위치 보기' }).click()
+      await viewer.locator('.callout b').filter({ hasText: '수율 조사원' }).waitFor()
+      await page.reload()
+      await field('머리').waitFor()
+      assert.equal(await field('머리').inputValue(), 'mohawk')
+      assert.equal(await field('수염').inputValue(), 'goatee')
+      assert.equal(await field('자리').inputValue(), 'lounge-reading-chair')
+      assert.equal(await field('bandana').isChecked(), true)
+      await login(page, demo.adminPassword)
+      await choose('cast/leader')
+      await field('수염').selectOption('moustache')
+      await page.getByRole('button', { name: '에이전트 저장' }).click()
+      await page.getByText('에이전트를 저장했습니다.', { exact: true }).waitFor()
+      const leader = (await office()).avatars['cast/leader']
+      assert.equal(leader.parts.facialHair, 'moustache')
+      assert.equal(leader.legacySuit, saved.avatars['cast/leader'].legacySuit)
     },
   )
   await t.test(
@@ -129,7 +188,7 @@ test('R3 settings on real opencode, stub provider and demo MCP', { timeout: 3300
       await page.emulateMedia({ reducedMotion: 'no-preference' })
       await page.getByRole('link', { name: '현장으로 돌아가기' }).click()
       await page
-        .getByText('사무실 5명', { exact: true })
+        .getByText('사무실 6명', { exact: true })
         .waitFor()
         .catch(() => {})
       await page.getByLabel('후속 질문').fill('R3-DELEGATE 수율 자료를 조사해 주세요.')
@@ -167,7 +226,7 @@ test('R3 settings on real opencode, stub provider and demo MCP', { timeout: 3300
     await page.getByRole('button', { name: '관리자 설정' }).click()
   const shots = process.env.AGENT_OFFICE_SETTINGS_SCREENSHOTS
   if (shots)
-    await t.test('all nine settings screens in both color schemes', async () => {
+    await t.test('all settings screens and agent appearance in both color schemes', async () => {
       await mkdir(shots, { recursive: true })
       for (const theme of ['light', 'dark']) {
         if ((await page.locator('html').getAttribute('data-theme')) !== theme)
@@ -175,14 +234,88 @@ test('R3 settings on real opencode, stub provider and demo MCP', { timeout: 3300
         for (const slug of Object.keys(pages)) {
           await visit(page, slug)
           if (slug === 'agents') await page.locator('.r-row').filter({ hasText: 'r3-worker' }).first().click()
-          if (slug === 'avatars') await page.getByLabel('머리', { exact: true }).waitFor()
           if (slug === 'space') await page.getByRole('group', { name: '배치 지도' }).waitFor()
           await page.evaluate(() => document.fonts.ready)
-          await page.waitForTimeout(slug === 'avatars' || slug === 'space' ? 750 : 100)
+          await page.waitForTimeout(slug === 'space' ? 750 : 100)
           await page.screenshot({ path: join(shots, slug + '-' + theme + '.png') })
+          if (slug === 'agents') {
+            await page.getByRole('button', { name: '외형', exact: true }).click()
+            await page.getByRole('img', { name: '캐릭터 3D 미리보기' }).waitFor()
+            await page.screenshot({ path: join(shots, 'agents-appearance-' + theme + '.png') })
+          }
         }
       }
     })
+  await t.test('deleting a full-permission agent preserves both documents on a stale revision', async () => {
+    const id = 'r6-delete'
+    const key = 'agent/' + id
+    const file = join(demo.project, '.opencode/agents', id + '.md')
+    const markdown = [
+      '---',
+      'mode: subagent',
+      'description: 삭제 충돌 검증',
+      'permissions:',
+      "  - action: '*'",
+      "    resource: '*'",
+      '    effect: allow',
+      '---',
+      '삭제 검증을 위한 에이전트입니다.',
+      '',
+    ].join('\n')
+    await writeFile(file, markdown, { flag: 'wx' })
+    await visit(page, 'display')
+    await visit(page, 'agents')
+    const row = page.locator('[data-actor="' + key + '"]')
+    await row.click()
+    const section = (name) => page.getByRole('button', { name, exact: true }).click()
+    await section('외형')
+    await page.getByLabel('표시 이름', { exact: true }).fill('충돌 시험')
+    await page.getByLabel('자리', { exact: true }).selectOption('lounge-conversation-chair')
+    await section('에이전트 저장')
+    await page.getByText('에이전트를 저장했습니다.', { exact: true }).waitFor()
+    await section('기본 정보')
+    const assertAssignment = async () => {
+      const current = await office()
+      assert.equal(current.avatars[key]?.displayName, '충돌 시험')
+      assert.equal(current.world.items['lounge-conversation-chair'].deskOwner, key)
+    }
+    const remove = async () => {
+      page.once('dialog', (dialog) => dialog.accept())
+      await section('에이전트 삭제')
+    }
+
+    const source = await fetch(demo.url + '/api/office')
+    const external = await source.json()
+    external.display.titles.teamName = '삭제 동시 편집 검증'
+    const written = await fetch(demo.url + '/api/office', {
+      method: 'PUT',
+      headers: {
+        authorization: 'Bearer ' + demo.adminPassword,
+        'if-match': source.headers.get('etag'),
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify(external),
+    })
+    assert.equal(written.status, 200)
+    await remove()
+    await page.getByRole('button', { name: '초안 버리고 원본 다시 불러오기' }).waitFor()
+    assert.equal(await readFile(file, 'utf8'), markdown)
+    await assertAssignment()
+    await section('초안 버리고 원본 다시 불러오기')
+    await row.click()
+    await page.getByRole('button', { name: '에이전트 삭제', disabled: false }).waitFor()
+    const changed = markdown + '외부 편집\n'
+    await writeFile(file, changed)
+    await remove()
+    await page.getByRole('alert').filter({ hasText: '원본 파일이 변경됐습니다.' }).waitFor()
+    assert.equal(await readFile(file, 'utf8'), changed)
+    await assertAssignment()
+    await section('되돌리기')
+    await remove()
+    await page.getByText('에이전트를 삭제했습니다.', { exact: true }).waitFor()
+    assert.equal((await office()).avatars[key], undefined)
+    await assert.rejects(readFile(file), { code: 'ENOENT' })
+  })
   await t.test('stale office edit preserves the draft and privacy hides history', async () => {
     await visit(page, 'display')
     await page.getByLabel('제품명').fill('충돌 초안')

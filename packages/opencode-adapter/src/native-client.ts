@@ -2,6 +2,7 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { frames } from './sse.js'
 import { StepNormalizer, type Step, type Usage } from './steps.js'
 import { object as record } from './protocol.js'
+import type { PermissionTool } from './permissions.js'
 
 type Fields = Record<string, unknown>
 export interface Agent extends Fields {
@@ -18,6 +19,9 @@ export interface Model extends Fields {
   providerID: string
   name?: string
   limit?: { context: number }
+}
+export interface InventoryTool extends PermissionTool {
+  description: string
 }
 export interface McpServer {
   name: string
@@ -332,12 +336,22 @@ export class OpenCodeClient {
   async inventory() {
     if (!this.options.plugin) throw new OpenCodeError(501, 'plugin')
     const result = await this.json<{
-      output: { tools: { server: string | null; tool: string; description: string }[] }
+      output: { tools: InventoryTool[] }
     }>('/api/rpc/agent-office-observer/list', 'POST', this.loc(), { input: {} })
-    this.descriptions = new Map(
-      result.output.tools.map((t) => [JSON.stringify([t.server, t.tool]), t.description]),
-    )
-    return result.output
+    const tools = result.output.tools.map(({ server, tool, description, annotations }) => {
+      const hints: NonNullable<PermissionTool['annotations']> = {}
+      if (typeof annotations?.readOnlyHint === 'boolean') hints.readOnlyHint = annotations.readOnlyHint
+      if (typeof annotations?.destructiveHint === 'boolean')
+        hints.destructiveHint = annotations.destructiveHint
+      return {
+        server,
+        tool,
+        description,
+        ...(server && Object.keys(hints).length ? { annotations: hints } : {}),
+      }
+    })
+    this.descriptions = new Map(tools.map((t) => [JSON.stringify([t.server, t.tool]), t.description]))
+    return { tools }
   }
   async *steps(signal: AbortSignal, onReady?: () => void): AsyncGenerator<Step> {
     const caps = await this.detect()
