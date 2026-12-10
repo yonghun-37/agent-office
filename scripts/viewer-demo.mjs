@@ -76,12 +76,12 @@ async function respond(req, res) {
   let name = turn.some((m) => m.role === 'tool')
     ? undefined
     : (direct ?? (names.includes('execute') ? 'execute' : undefined))
-  const sql = 'SELECT 1 AS verified'
+  const prompt = JSON.stringify(turn[0]?.content ?? '')
+  const sql = prompt.includes('R9-FAIL') ? 'SELECT * FROM nonexistent_fixture_table' : 'SELECT 1 AS verified'
   let args =
     name === 'execute'
       ? { code: 'return await tools.plant_clickhouse.clickhouse_query({sql:"' + sql + '"})' }
       : { sql }
-  const prompt = JSON.stringify(turn[0]?.content ?? '')
   if (!turn.some((m) => m.role === 'tool') && prompt.includes('R3-DELEGATE') && names.includes('subagent')) {
     name = 'subagent'
     args = { agent: 'r3-worker', description: '카탈로그 조회', prompt: 'R3-WORKER: 수율 자료를 확인하세요.' }
@@ -139,9 +139,9 @@ async function respond(req, res) {
 }
 export async function startDemo(
   adminPassword = process.env.AGENT_OFFICE_ADMIN_PASSWORD,
-  { settings = false, signal } = {},
+  { settings = false, signal, testPorts, upstreamOnly = false } = {},
 ) {
-  const ports = await choosePorts()
+  const ports = testPorts ?? await choosePorts()
   const url = 'http://' + host + ':' + ports.upstream
   const providerUrl = 'http://' + host + ':' + ports.model + '/v1'
   const mcpUrl = 'http://' + host + ':' + ports.mcp
@@ -291,7 +291,7 @@ export async function startDemo(
       upstream,
       signal,
     )
-    bridge = await startBridge(
+    if (!upstreamOnly) bridge = await startBridge(
       { url, project, password, adminPassword, plugin: settings },
       host,
       ports.bridge,
@@ -299,6 +299,7 @@ export async function startDemo(
     signal?.throwIfAborted()
     return {
       url: 'http://' + host + ':' + ports.bridge,
+      connection: { url, password, project },
       providerUrl,
       mcpUrl,
       children,

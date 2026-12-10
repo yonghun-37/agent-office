@@ -9,15 +9,25 @@
     selected,
     dark,
     pick,
-  }: { office: Office; scene: Display; selected: string; dark: boolean; pick: (id: string) => void } =
-    $props()
+    warnings = [],
+    at,
+  }: {
+    office: Office
+    scene: Display
+    at?: number
+    warnings?: Parameters<SiteView['setWarnings']>[0]
+    selected: string
+    dark: boolean
+    pick: (id: string) => void
+  } = $props()
   let host: HTMLDivElement
   let view = $state.raw<SiteView>(),
     failed = $state(false),
     status = $state<SceneStatus>({ office: 0, fab: 0, running: 0, phase: '' })
   $effect(() => {
     const layout = office,
-      initial = untrack(() => scene)
+      initial = untrack(() => scene),
+      initialTime = untrack(() => at)
     let disposed = false,
       current: SiteView | undefined
     failed = false
@@ -31,7 +41,7 @@
           (s) => (status = s),
           () => (failed = true),
         )
-        current.setState(initial)
+        current.setState(initial, initialTime)
         view = current
       })
       .catch(() => {
@@ -43,7 +53,8 @@
       view = undefined
     }
   })
-  $effect(() => view?.setState(scene))
+  $effect(() => view?.setState(scene, at))
+  $effect(() => view?.setWarnings(warnings))
   $effect(() => view?.select(selected))
   $effect(() => view?.setDark(dark))
   export function focus(id: string) {

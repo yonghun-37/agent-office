@@ -20,7 +20,7 @@
     "start": "./scripts/run.sh",
     "typecheck": "tsc -b && svelte-check --workspace apps/web --tsconfig ./tsconfig.json",
     "test:assets": "node assets/tools/verify.mjs",
-    "test:browser": "node --test --test-concurrency=1 apps/web/test/viewer.test.mjs apps/web/test/settings-browser.test.mjs"
+    "test:browser": "node --test --test-concurrency=1 apps/web/test/viewer.test.mjs apps/web/test/settings-browser.test.mjs apps/web/test/operations.test.mjs"
   },
   "devDependencies": {
     "typescript": "5.8.3",

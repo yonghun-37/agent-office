@@ -1,0 +1,76 @@
+import type { IncomingMessage, ServerResponse } from 'node:http'
+import { body, HttpError, json } from '../transport.js'
+import { localDate, midnight, shift } from './dates.js'
+import { HistoryStore } from './store.js'
+import type { Group } from '../reports/stats.js'
+
+export { HistoryStore } from './store.js'
+export { backfillHistory } from './backfill.js'
+export async function historyRoute(
+  req: IncomingMessage,
+  res: ServerResponse,
+  url: URL,
+  history: HistoryStore,
+  requireAdmin: () => void,
+  projectId = 'default',
+  failureThreshold = 0.2,
+) {
+  const path = url.pathname,
+    query = url.searchParams
+  if (path === '/api/history/settings') {
+    requireAdmin()
+    if (req.method === 'PUT') history.setRetention((await body(req)).retentionDays)
+    else if (req.method !== 'GET') throw new HttpError(405, 'Unsupported method')
+    json(res, 200, { retentionDays: history.retentionDays })
+    return true
+  }
+  if (
+    path !== '/api/reports' &&
+    path !== '/api/stats' &&
+    path !== '/api/history' &&
+    !path.startsWith('/api/history/')
+  )
+    return false
+  if (req.method !== 'GET') throw new HttpError(405, 'Unsupported method')
+  if (path === '/api/history') json(res, 200, { sessions: history.sessions() })
+  else if (path.startsWith('/api/history/')) {
+    const id = decodeURIComponent(path.slice('/api/history/'.length))
+    const steps = history.session(id, query.get('lot') ?? undefined)
+    if (!steps.length) throw new HttpError(404, '저장된 조사 기록이 없습니다.')
+    const at = query.get('at')
+    if (at === null) json(res, 200, { steps })
+    else {
+      if (!/^\d+$/.test(at) || Number(at) > steps.length)
+        throw new HttpError(400, '재생할 단계를 확인하세요.')
+      json(res, 200, { scene: history.replay(steps, Number(at)), count: steps.length })
+    }
+  } else if (path === '/api/reports') {
+    const period = query.get('period') ?? 'day',
+      date = query.get('date') ?? localDate(history.now())
+    if (period !== 'day' && period !== 'week') throw new HttpError(400, '리포트 기간을 확인하세요.')
+    if (query.get('format') === 'markdown') {
+      const markdown = history.markdown(date, projectId, period)
+      res.writeHead(200, {
+        'content-type': 'text/markdown; charset=utf-8',
+        'cache-control': 'no-store',
+        'content-disposition': 'attachment; filename="agent-office-' + date + '-' + period + '.md"',
+      })
+      res.end(markdown)
+    } else json(res, 200, history.report(date, period))
+  } else {
+    const from = query.get('from'),
+      to = query.get('to'),
+      group = query.get('group') ?? 'detail'
+    if (!['detail', 'tool', 'equipment', 'agent'].includes(group))
+      throw new HttpError(400, '집계 기준을 확인하세요.')
+    const start = from ? midnight(from) : history.cutoff(),
+      end = to ? shift(midnight(to), 1) : history.now() + 1
+    if (start >= end) throw new HttpError(400, '조회 기간을 확인하세요.')
+    json(res, 200, {
+      rows: history.stats(start, end, group as Group, query.get('equipment') ?? undefined),
+      failureThreshold,
+      markers: history.markers(failureThreshold),
+    })
+  }
+  return true
+}

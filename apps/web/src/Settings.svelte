@@ -1,10 +1,12 @@
 <script lang="ts">
+  import { projectLink } from './operations/routes'
   import Icon from './Icon.svelte'
   import RuntimeSettings from './RuntimeSettings.svelte'
   import OfficeForm from './OfficeForm.svelte'
   import { api, request, ApiError } from './api'
   import type { Office } from '@agent-office/world/scene'
   let {
+    changed,
     path,
     password,
     navigate,
@@ -13,6 +15,7 @@
     toggle,
     dark,
   }: {
+    changed: () => void
     path: string
     password: string
     navigate: (p: string) => void
@@ -53,6 +56,8 @@
         ['avatars', '외형'],
         ['display', '화면 · 제목'],
         ['privacy', '공개 범위'],
+        ['notifications', '알림'],
+        ['projects', '프로젝트'],
       ],
     },
   ]
@@ -112,7 +117,7 @@
 <div class="settings-shell">
   <nav class="sidebar" aria-label="설정 메뉴">
     <a
-      href="/"
+      href={projectLink('/')}
       onclick={(e) => {
         e.preventDefault()
         navigate('/')
@@ -123,7 +128,7 @@
         {#each g.items as item}<a
             class:active={active === item}
             aria-current={active === item ? 'page' : undefined}
-            href={'/settings/' + item[0]}
+            href={projectLink('/settings/' + item[0])}
             onclick={(e) => {
               e.preventDefault()
               navigate('/settings/' + item[0])
@@ -141,7 +146,10 @@
     </footer>
   </nav>
   <main class="settings-content" bind:this={content}>
-    {#if access && !access.writable}<div class="read-only" role="status">
+    {#if access && !access.writable && !(['notifications', 'projects'].includes(active[0]) && password)}<div
+        class="read-only"
+        role="status"
+      >
         <b>읽기 전용</b><span
           >{!access.local
             ? '외부 URL로 연결된 현장입니다. 설정은 로컬 프로젝트에서 편집할 수 있습니다.'
@@ -157,7 +165,14 @@
       </div>{/if}
     {#if error}<p role="alert">{error} <button onclick={() => reload++}>다시 불러오기</button></p>
     {:else if office && access}
-      {#if ['connections', 'mcp', 'agents', 'permissions'].includes(active[0])}<RuntimeSettings
+      {#if active[0] === 'projects'}{#await import('./operations/Projects.svelte') then module}<module.default
+            {password}
+            {changed}
+          />{/await}
+      {:else if active[0] === 'notifications'}{#await import('./Notifications.svelte') then module}<module.default
+            {password}
+          />{/await}
+      {:else if ['connections', 'mcp', 'agents', 'permissions'].includes(active[0])}<RuntimeSettings
           page={active[0] as 'connections' | 'mcp' | 'agents' | 'permissions'}
           writable={access.writable}
           {password}
@@ -177,7 +192,11 @@
           writable={access.writable}
           {saveOffice}
           initialActor={actor}
-        />{/if}
+        />
+        {#if active[0] === 'privacy'}{#await import('./operations/Retention.svelte') then module}<module.default
+              {password}
+            />{/await}{/if}
+      {/if}
     {:else}<p class="loading" role="status">설정을 불러오는 중…</p>{/if}
   </main>
 </div>

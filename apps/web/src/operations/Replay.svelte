@@ -1,0 +1,145 @@
+<script lang="ts">
+  import { createInterpreter, type Office } from '@agent-office/world/scene'
+  import ScenePane from '../ScenePane.svelte'
+  import RecordPanel from '../Record.svelte'
+  import { api, type Step, type Display } from '../api'
+  import { latestQuestion, records } from '../records'
+  let { office, dark, path, live }: { office: Office; dark: boolean; path: string; live: () => void } =
+    $props()
+  let steps = $state.raw<Step[]>([]),
+    cursor = $state(1),
+    playing = $state(false),
+    speed = $state(1),
+    selected = $state(''),
+    draft = $state(''),
+    error = $state(''),
+    loading = $state(true),
+    tab = $state<'record' | 'scene'>('record')
+  let url = $derived(new URL(path, location.origin)),
+    session = $derived(decodeURIComponent(url.pathname.slice('/replay/'.length)))
+  $effect(() => {
+    const lot = url.searchParams.get('lot'),
+      time = url.searchParams.get('time')
+    // Refetch the privacy-filtered stream when the office policy changes.
+    void office.display.shareText
+    let current = true
+    steps = []
+    playing = false
+    error = ''
+    loading = true
+    selected = ''
+    api<{ steps: Step[] }>(
+      'history/' + encodeURIComponent(session) + (lot ? '?lot=' + encodeURIComponent(lot) : ''),
+    )
+      .then((data) => {
+        if (!current) return
+        steps = data.steps
+        const index = time === null ? -1 : steps.findIndex((s) => s.created >= Number(time))
+        cursor = Math.min(steps.length, index < 0 ? 1 : index + 1)
+      })
+      .catch((e) => {
+        if (current) error = e.message
+      })
+      .finally(() => {
+        if (current) loading = false
+      })
+    return () => {
+      current = false
+    }
+  })
+  function replayProjection(layout: Office, source: Step[]) {
+    let engine = createInterpreter(layout),
+      applied = 0
+    return (count: number): Display => {
+      if (count < applied) {
+        engine = createInterpreter(layout)
+        applied = 0
+      }
+      const snapshot = engine.applyMany(source.slice(applied, count))
+      applied = count
+      return {
+        ...snapshot,
+        chat: layout.display.shareText ? snapshot.chat : [],
+        timeline: source.slice(0, count),
+      }
+    }
+  }
+  let seek = $derived(replayProjection(office, steps))
+  let scene = $derived(seek(cursor))
+  let rows = $derived(records(scene, office, session, [])),
+    current = $derived(steps[cursor - 1])
+  $effect(() => {
+    if (!playing || cursor >= steps.length) return
+    const delay = Math.max(0, (steps[cursor].created - (current?.created ?? steps[cursor].created)) / speed)
+    const timer = setTimeout(
+      () => {
+        cursor++
+        if (cursor >= steps.length) playing = false
+      },
+      Math.min(delay, 2147483647),
+    )
+    return () => clearTimeout(timer)
+  })
+  function toggle() {
+    if (!playing && cursor >= steps.length) cursor = 0
+    playing = !playing
+  }
+</script>
+
+<div class="replay-bar">
+  <strong>다시 보기</strong><button onclick={toggle} disabled={!steps.length}
+    >{playing ? '일시 정지' : '재생'}</button
+  >
+  <label
+    >속도 <select aria-label="재생 속도" bind:value={speed}
+      >{#each [1, 4, 16] as n}<option value={n}>{n}×</option>{/each}</select
+    ></label
+  >
+  <input
+    aria-label="재생 단계"
+    type="range"
+    min="0"
+    max={steps.length}
+    bind:value={cursor}
+    oninput={() => (playing = false)}
+  />
+  <output>{cursor} / {steps.length}단계</output>
+  {#if current}<time>{new Date(current.created).toLocaleTimeString('ko-KR', { hour12: false })}</time>{/if}
+  <button onclick={live}>실시간으로 돌아가기</button>
+</div>
+{#if loading || error || !steps.length}
+  <p class="ops-message" role="status">
+    {error || (loading ? '기록을 불러오는 중…' : '저장된 단계가 없습니다.')}
+  </p>
+{:else}
+  <div class="mobile-tabs">
+    <button class:active={tab === 'record'} onclick={() => (tab = 'record')}>조사 기록</button><button
+      class:active={tab === 'scene'}
+      onclick={() => (tab = 'scene')}>3D 현장</button
+    >
+  </div>
+  <div class="workspace" data-tab={tab} data-replay-step={cursor}>
+    <ScenePane
+      {office}
+      {scene}
+      {selected}
+      {dark}
+      at={current?.created ?? steps[0].created}
+      pick={(id) => (selected = id)}
+    />
+    <RecordPanel
+      replay
+      {rows}
+      {selected}
+      question={latestQuestion(scene.timeline, []) ?? ''}
+      bind:draft
+      busy={false}
+      canCompact={false}
+      pick={(row) => (selected = row.place ?? row.actor)}
+      send={() => {}}
+      compact={() => {}}
+      {session}
+      notice=""
+    />
+  </div>
+{/if}

@@ -1,6 +1,17 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte'
   import type { Office } from '@agent-office/world/scene'
+  import {
+    apiUrl,
+    projectId,
+    projectLink,
+    localPath,
+    replayPath,
+    type Project,
+    type Marker,
+  } from './operations/routes'
+  import { openViewerNotifications } from './viewer-notifications'
+  import './operations/operations.css'
   import Sidebar from './Sidebar.svelte'
   import ScenePane from './ScenePane.svelte'
   import RecordPanel from './Record.svelte'
@@ -34,8 +45,54 @@
     side = $state(innerWidth >= 960),
     tab = $state<'record' | 'scene'>('record'),
     dark = $state(false)
-  let path = $state(location.pathname),
-    settings = $derived(path.startsWith('/settings'))
+  let projects = $state.raw<Project[]>([]),
+    archived = $state.raw<Session[]>([]),
+    markers = $state.raw<Marker[]>([])
+  let path = $state(localPath()),
+    settings = $derived(path.startsWith('/settings')),
+    report = $derived(path.startsWith('/reports')),
+    stats = $derived(path.startsWith('/stats')),
+    replay = $derived(path.startsWith('/replay/'))
+  let listed = $derived(
+    [...sessions, ...archived.filter((a) => !sessions.some((s) => s.id === a.id))].sort(
+      (a, b) => b.time.updated - a.time.updated,
+    ),
+  )
+  let warnings = $derived.by(() => {
+    const worst = new Map<string, Marker>()
+    for (const m of markers) {
+      if (m.failureRate > (worst.get(m.equipment)?.failureRate ?? -1)) worst.set(m.equipment, m)
+    }
+    return [...worst.values()].map((m) => ({
+      equipment: m.equipment,
+      label:
+        (office?.world.items[m.equipment]?.label ?? m.equipment) +
+        ' · ' +
+        m.tool +
+        ' · 도구 실패율 ' +
+        Math.round(m.failureRate * 100) +
+        '% · 통계 보기',
+      href: projectLink('/stats?equipment=' + encodeURIComponent(m.equipment)),
+    }))
+  })
+  async function loadProjects() {
+    projects = (await api<{ projects: Project[] }>('projects')).projects
+  }
+  let metricsRevision = 0
+  async function loadOperations() {
+    const rev = ++metricsRevision
+    const [h, s] = await Promise.all([
+      api<{ sessions: { id: string; title: string; started: number; ended: number }[] }>('history'),
+      api<{ markers: Marker[] }>('stats'),
+    ])
+    if (rev !== metricsRevision || stopped) return
+    archived = h.sessions.map((s) => ({
+      id: s.id,
+      title: s.title,
+      time: { created: s.started, updated: s.ended },
+    }))
+    markers = s.markers
+  }
   let Settings = $state.raw<typeof import('./Settings.svelte').default>()
   let pane = $state<ScenePane>(),
     dialog: HTMLDialogElement,
@@ -117,9 +174,10 @@
       detail = { ...page, messages: messages.sort((a, b) => (a.created ?? 0) - (b.created ?? 0)) }
   }
   function refreshHistory() {
-    if (office?.display.shareText === false && !password) return
     clearTimeout(refreshTimer)
     refreshTimer = setTimeout(() => {
+      void loadOperations().catch(fail)
+      if (office?.display.shareText === false && !password) return
       void loadList().catch(fail)
       if (active) void loadDetail(active).catch(fail)
     }, 300)
@@ -134,12 +192,14 @@
       if (JSON.stringify(office) !== JSON.stringify(layout)) office = layout
       if (!layout.display.shareText && !password) {
         sessions = []
+        archived = []
         detail = undefined
         active = ''
         listRevision++
         detailRevision++
       }
-      const source = new EventSource('/api/stream?since=' + sequence)
+      void loadOperations().catch(fail)
+      const source = new EventSource(apiUrl('stream?since=' + sequence))
       stream = source
       source.onopen = () => (online = true)
       source.onerror = () => (online = false)
@@ -184,15 +244,39 @@
     }
     theme()
     mq.addEventListener('change', theme)
-    const pop = () => (path = location.pathname)
+    if (!location.pathname.startsWith('/p/')) history.replaceState(null, '', projectLink(localPath()))
+    const pop = () => (path = localPath())
+    const closeNotifications = openViewerNotifications(apiUrl('notifications/stream'))
+    void loadProjects().catch(fail)
+    function localLink(event: MouseEvent) {
+      if (
+        event.defaultPrevented ||
+        event.button !== 0 ||
+        event.ctrlKey ||
+        event.metaKey ||
+        event.altKey ||
+        event.shiftKey
+      )
+        return
+      const a = event.target instanceof Element ? event.target.closest('a') : null
+      if (!a || a.target || a.hasAttribute('download')) return
+      const url = new URL(a.href)
+      const prefix = projectLink('/')
+      if (url.origin !== location.origin || !url.pathname.startsWith(prefix)) return
+      event.preventDefault()
+      navigate('/' + url.pathname.slice(prefix.length) + url.search)
+    }
+    document.addEventListener('click', localLink)
     window.addEventListener('popstate', pop)
     void connect()
     return () => {
+      closeNotifications()
       stopped = true
       stream?.close()
       clearTimeout(timer)
       clearTimeout(refreshTimer)
       mq.removeEventListener('change', theme)
+      document.removeEventListener('click', localLink)
       window.removeEventListener('popstate', pop)
     }
   })
@@ -204,12 +288,13 @@
   })
   $effect(() => {
     document.title =
-      (settings ? '관리자 설정' : title) +
+      (settings ? '관리자 설정' : report ? '리포트' : stats ? '도구 통계' : replay ? '다시 보기' : title) +
       ' · ' +
       (office?.display.titles.browserTitle ?? office?.display.titles.product ?? 'Agent Office')
   })
   function navigate(p: string) {
-    history.pushState(null, '', p)
+    if (settings && p === '/') void loadOperations().catch(fail)
+    history.pushState(null, '', projectLink(p))
     path = p
   }
   function toggle() {
@@ -400,6 +485,7 @@
       {navigate}
       login={() => guard(() => {})}
       {logout}
+      changed={() => void loadProjects().catch(fail)}
     />{/if}
 {:else}
   <div class="app">
@@ -407,15 +493,36 @@
       <button class="scrim" aria-label="대화 메뉴 닫기" onclick={() => (side = false)}></button>
       <Sidebar
         brand={office?.display.titles.product ?? 'Agent Office'}
-        {sessions}
-        {active}
+        sessions={listed}
+        {projects}
+        observing={info?.local === false}
+        route={path}
+        {navigate}
+        openReplay={(id) => {
+          navigate(replayPath(id))
+          closeMobile()
+        }}
+        active={replay
+          ? decodeURIComponent(new URL(path, location.origin).pathname.slice('/replay/'.length))
+          : active}
         project={info?.project ?? ''}
         connection={connected}
         {online}
         {dark}
         close={() => (side = false)}
-        {newChat}
-        pick={choose}
+        newChat={() => {
+          navigate('/')
+          newChat()
+        }}
+        pick={(id) => {
+          if (!sessions.some((s) => s.id === id)) {
+            navigate(replayPath(id))
+            closeMobile()
+          } else {
+            navigate('/')
+            void choose(id)
+          }
+        }}
         settings={() => navigate('/settings/agents')}
         {toggle}
         rename={(s) => edit(s, 'rename')}
@@ -427,76 +534,105 @@
         {#if !side}<button class="icon" aria-label="사이드바 열기" onclick={() => (side = true)}
             ><Icon name="panel" /></button
           >{/if}
-        <div class="heading">
-          <small
-            >{office?.display.titles.pageTitle ?? info?.project ?? '조사 기록'}{office?.display.titles
-              .teamName
-              ? ' · ' + office.display.titles.teamName
-              : ''} · {office?.display.titles.stage1 ?? '질문'}
-            {Math.max(
-              steps.filter((s) => s.timelineKind === 'prompt' && !s.parentSessionID).length,
-              detail?.messages.filter((m) => m.type === 'user').length ?? 0,
-            )}개</small
-          >
-          <h1>{title}</h1>
-        </div>
-        <div class="views">
-          <button
-            onclick={() =>
-              focus(
-                Object.keys(office?.world.rooms ?? {}).find(
-                  (k) => office?.world.rooms[k].kind === 'office',
-                ) ?? 'office',
-              )}
-            >{office?.world.rooms.office?.label === '분석 사무실'
-              ? '사무실'
-              : (office?.world.rooms.office?.label ?? '사무실')}</button
-          >
-          <button
-            onclick={() =>
-              focus(
-                Object.keys(office?.world.rooms ?? {}).find(
-                  (k) => office?.world.rooms[k].kind === 'cleanroom',
-                ) ?? 'cleanroom',
-              )}
-            >{office?.world.rooms.cleanroom?.label === '데이터 팹'
-              ? '팹'
-              : (office?.world.rooms.cleanroom?.label ?? '팹')}</button
-          >
-          <button class="primary" onclick={locationButton}>위치 보기</button><button
-            class="places"
-            aria-label="사람 또는 장소 선택"
-            onclick={() => openModal('places')}>⌄</button
-          >
-        </div>
+        {#if report || stats || replay}
+          <div class="heading">
+            <small>{projects.find((p) => p.id === projectId())?.name ?? info?.project}</small>
+            <h1>{report ? '리포트' : stats ? '도구 통계' : '조사 다시 보기'}</h1>
+          </div>
+          {#if report || stats}<button onclick={() => navigate('/')}>현장으로 돌아가기</button>{/if}
+        {:else}
+          <div class="heading">
+            <small
+              >{office?.display.titles.pageTitle ?? info?.project ?? '조사 기록'}{office?.display.titles
+                .teamName
+                ? ' · ' + office.display.titles.teamName
+                : ''} · {office?.display.titles.stage1 ?? '질문'}
+              {Math.max(
+                steps.filter((s) => s.timelineKind === 'prompt' && !s.parentSessionID).length,
+                detail?.messages.filter((m) => m.type === 'user').length ?? 0,
+              )}개</small
+            >
+            <h1>{title}</h1>
+          </div>
+          <div class="views">
+            <button
+              onclick={() =>
+                focus(
+                  Object.keys(office?.world.rooms ?? {}).find(
+                    (k) => office?.world.rooms[k].kind === 'office',
+                  ) ?? 'office',
+                )}
+              >{office?.world.rooms.office?.label === '분석 사무실'
+                ? '사무실'
+                : (office?.world.rooms.office?.label ?? '사무실')}</button
+            >
+            <button
+              onclick={() =>
+                focus(
+                  Object.keys(office?.world.rooms ?? {}).find(
+                    (k) => office?.world.rooms[k].kind === 'cleanroom',
+                  ) ?? 'cleanroom',
+                )}
+              >{office?.world.rooms.cleanroom?.label === '데이터 팹'
+                ? '팹'
+                : (office?.world.rooms.cleanroom?.label ?? '팹')}</button
+            >
+            <button class="primary" onclick={locationButton}>위치 보기</button><button
+              class="places"
+              aria-label="사람 또는 장소 선택"
+              onclick={() => openModal('places')}>⌄</button
+            >
+          </div>
+        {/if}
       </header>
-      <div class="mobile-tabs">
-        <button class:active={tab === 'record'} onclick={() => (tab = 'record')}>조사 기록</button><button
-          class:active={tab === 'scene'}
-          onclick={() => (tab = 'scene')}>3D 현장</button
-        >
-      </div>
-      <div class="workspace" data-tab={tab}>
-        {#if office}<ScenePane bind:this={pane} {office} {scene} {selected} {dark} {pick} />{:else}<section
-            class="site"
-          ></section>{/if}
-        {#key office?.display.shareText}<RecordPanel
-            {rows}
-            {selected}
-            {question}
-            questionLabel={office?.display.titles.stage1}
-            bind:draft
-            {busy}
-            {usage}
-            limit={detail?.contextLimit}
-            canCompact={!!active && !!info?.capabilities.compact}
-            pick={fromRow}
-            {send}
-            {compact}
-            session={active}
-            {notice}
-          />{/key}
-      </div>
+      {#if report}{#key office?.display.shareText}{#await import('./operations/Report.svelte') then module}<module.default
+              {path}
+            />{/await}{/key}
+      {:else if stats}{#key office?.display.shareText}{#await import('./operations/Stats.svelte') then module}<module.default
+              {path}
+            />{/await}{/key}
+      {:else if replay}{#if office}{#await import('./operations/Replay.svelte') then module}<module.default
+              {path}
+              {office}
+              {dark}
+              live={() => navigate('/')}
+            />{/await}{/if}
+      {:else}
+        <div class="mobile-tabs">
+          <button class:active={tab === 'record'} onclick={() => (tab = 'record')}>조사 기록</button><button
+            class:active={tab === 'scene'}
+            onclick={() => (tab = 'scene')}>3D 현장</button
+          >
+        </div>
+        <div class="workspace" data-tab={tab}>
+          {#if office}<ScenePane
+              bind:this={pane}
+              {warnings}
+              {office}
+              {scene}
+              {selected}
+              {dark}
+              {pick}
+            />{:else}<section class="site"></section>{/if}
+          {#key office?.display.shareText}<RecordPanel
+              observing={info?.local === false}
+              {rows}
+              {selected}
+              {question}
+              questionLabel={office?.display.titles.stage1}
+              bind:draft
+              {busy}
+              {usage}
+              limit={detail?.contextLimit}
+              canCompact={!!active && !!info?.capabilities.compact}
+              pick={fromRow}
+              {send}
+              {compact}
+              session={active}
+              {notice}
+            />{/key}
+        </div>
+      {/if}
     </main>
   </div>
 {/if}

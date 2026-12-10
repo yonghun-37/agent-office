@@ -23,3 +23,5 @@ export function previewTool(office: Office, tool: Tool, agent?: string) {
   const {activity, actor, place} = assignment
   return {matched, activity, actor, place, places: matched ? tourPool(office,activity) : place ? [place] : []}
 }
+
+export { createInterpreter } from './projection.js'

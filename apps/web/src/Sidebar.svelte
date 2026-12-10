@@ -1,7 +1,14 @@
 <script lang="ts">
+  import ProjectSwitcher from './operations/ProjectSwitcher.svelte'
+  import { projectLink, type Project } from './operations/routes'
   import Icon from './Icon.svelte'
   import type { Session } from './api'
   let {
+    observing,
+    projects,
+    route,
+    navigate,
+    openReplay,
     brand,
     sessions,
     active,
@@ -17,6 +24,11 @@
     rename,
     remove,
   }: {
+    observing: boolean
+    projects: Project[]
+    route: string
+    navigate: (path: string) => void
+    openReplay: (id: string) => void
     brand: string
     sessions: Session[]
     active: string
@@ -61,7 +73,7 @@
       ><Icon name="panel" /></button
     >
   </div>
-  <button class="new" onclick={newChat}><Icon name="plus" />새 대화</button>
+  {#if !observing}<button class="new" onclick={newChat}><Icon name="plus" />새 대화</button>{/if}
   <label class="search"
     ><Icon name="search" size={15} /><input
       aria-label="대화 검색"
@@ -83,7 +95,13 @@
               })}</small
             ></button
           >
-          {#if active === s.id}<div class="session-actions">
+          <button
+            class="quiet replay-link"
+            aria-label={(s.title || '대화') + ' 다시 보기'}
+            title="다시 보기"
+            onclick={() => openReplay(s.id)}>↺</button
+          >
+          {#if active === s.id && !observing}<div class="session-actions">
               <button aria-label="대화 이름 변경" class="quiet icon" onclick={() => rename(s)}
                 ><Icon name="edit" size={14} /></button
               ><button aria-label="대화 삭제" class="quiet icon" onclick={() => remove(s)}
@@ -96,8 +114,27 @@
   </div>
   <footer>
     <div class="connection">
-      <b>{project || '프로젝트'}</b><small><i class:online></i>{connection}</small>
+      <ProjectSwitcher {projects} {route} fallback={project} />
+      <small><i class:online></i>{connection}</small>
     </div>
+    <a
+      class:active={route.startsWith('/reports')}
+      href={projectLink('/reports')}
+      onclick={(e) => {
+        e.preventDefault()
+        navigate('/reports')
+        if (innerWidth < 960) close()
+      }}><Icon name="report" />리포트</a
+    >
+    <a
+      class:active={route.startsWith('/stats')}
+      href={projectLink('/stats')}
+      onclick={(e) => {
+        e.preventDefault()
+        navigate('/stats')
+        if (innerWidth < 960) close()
+      }}><Icon name="stats" />도구 통계</a
+    >
     <button class="quiet" onclick={settings}><Icon name="settings" />관리자 설정</button>
     <button class="quiet" onclick={toggle}
       ><Icon name={dark ? 'sun' : 'moon'} />{dark ? '밝은 화면' : '어두운 화면'}</button

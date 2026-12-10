@@ -1,0 +1,206 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { createServer } from 'node:http'
+import { mkdir } from 'node:fs/promises'
+import { join } from 'node:path'
+import { chromium } from 'playwright'
+import { startDemo } from '../../../scripts/viewer-demo.mjs'
+
+test(
+  'two real projects isolate questions, replay, equipment warnings and webhook delivery',
+  { timeout: 540000 },
+  async (t) => {
+    const admin = 'operations-test'
+    const a = await startDemo(admin, {
+      settings: true,
+      testPorts: { upstream: 9000, model: 9001, mcp: 9002, bridge: 9003 },
+    })
+    t.after(() => a.close())
+    const b = await startDemo(admin, {
+      settings: true,
+      upstreamOnly: true,
+      testPorts: { upstream: 9004, model: 9005, mcp: 9006 },
+    })
+    t.after(() => b.close())
+    const received = []
+    const receiver = createServer(async (req, res) => {
+      let payload = ''
+      for await (const chunk of req) payload += chunk
+      received.push(JSON.parse(payload))
+      res.writeHead(204).end()
+    })
+    await new Promise((ok, fail) => receiver.once('error', fail).listen(9007, '127.0.0.1', ok))
+    t.after(() => new Promise((ok) => receiver.close(ok)))
+    const browser = await chromium.launch({ args: ['--enable-unsafe-swiftshader'] })
+    t.after(() => browser.close())
+    const page = await browser.newPage({
+      viewport: { width: 1440, height: 900 },
+      reducedMotion: 'reduce',
+      colorScheme: 'light',
+    })
+    page.setDefaultTimeout(45000)
+    const errors = []
+    page.on('pageerror', (e) => errors.push(e.message))
+    const get = async (path) => (await fetch(a.url + '/api/' + path)).json()
+    async function login() {
+      const dialog = page.getByRole('dialog')
+      await dialog.getByLabel('관리자 비밀번호').fill(admin)
+      await dialog.getByRole('button', { name: '로그인', exact: true }).click()
+      await dialog.waitFor({ state: 'hidden' })
+    }
+    async function question(text, needsLogin) {
+      const input = page.getByLabel('후속 질문')
+      await input.fill(text)
+      await input.press('Enter')
+      if (needsLogin) await login()
+      await page.locator('.record').getByText('조회 결과를 확인했습니다.', { exact: true }).waitFor()
+    }
+    async function shots(name) {
+      const folder = process.env.AGENT_OFFICE_R9_SCREENSHOTS
+      if (!folder) return
+      await mkdir(folder, { recursive: true })
+      for (const theme of ['light', 'dark']) {
+        if ((await page.locator('html').getAttribute('data-theme')) !== theme)
+          await page.getByRole('button', { name: theme === 'light' ? '밝은 화면' : '어두운 화면' }).click()
+        await page.locator('html[data-theme=' + theme + ']').waitFor()
+        if (
+          name === 'projects' &&
+          (await page.getByLabel('프로젝트 전환').getAttribute('aria-expanded')) !== 'true'
+        )
+          await page.getByLabel('프로젝트 전환').click()
+        await page.screenshot({ path: join(folder, name + '-' + theme + '.png') })
+      }
+    }
+    assert.equal((await get('snapshot')).capabilities.version, '2.3.2')
+    await page.goto(a.url)
+    await question('A 라인 수율을 확인해 주세요', true)
+    await page.getByRole('button', { name: '관리자 설정' }).click()
+    await page.getByRole('link', { name: '프로젝트', exact: true }).click()
+    await page.getByLabel('프로젝트 이름').fill('B 생산 현장')
+    await page.getByLabel('opencode URL').fill(b.connection.url)
+    await page.getByLabel('로컬 프로젝트 경로').fill(b.project)
+    await page.getByLabel('upstream 비밀번호').fill(b.connection.password)
+    await page.getByRole('button', { name: '추가', exact: true }).click()
+    await page.getByText('프로젝트를 추가했습니다.').waitFor()
+    await page.getByRole('link', { name: '알림', exact: true }).click()
+    await page.getByLabel('채널 사용').check()
+    await page.getByLabel('웹훅 URL').fill('http://127.0.0.1:9007/receiver')
+    await page.getByLabel('최근 24시간 도구 실패율이 기준을 넘을 때').check()
+    await page.getByLabel('실패율 기준 (%)').fill('0')
+    await page.getByRole('button', { name: '알림 설정 저장' }).click()
+    await page.getByText('알림 설정을 저장했습니다.').waitFor()
+    await shots('notifications')
+    await page.getByRole('link', { name: '현장으로 돌아가기' }).click()
+    await page.getByLabel('프로젝트 전환').click()
+    await shots('projects')
+    const second = (await get('projects')).projects.find((p) => p.name === 'B 생산 현장')
+    assert.equal((await get('projects/' + second.id + '/snapshot')).capabilities.version, '2.3.2')
+    await page.getByRole('link', { name: 'B 생산 현장', exact: true }).click()
+    await page.getByRole('heading', { name: '새 대화' }).waitFor()
+    await question('B 라인 출하 이력을 확인해 주세요', true)
+    await page.getByRole('link', { name: '리포트', exact: true }).click()
+    await page
+      .locator('.ops-page')
+      .getByText('B 라인 출하 이력을 확인해 주세요', { exact: true })
+      .first()
+      .waitFor()
+    assert.ok(!(await page.locator('.ops-page').innerText()).includes('A 라인 수율'))
+    await page.getByLabel('프로젝트 전환').click()
+    await page.getByRole('link', { name: 'hbm-analysis', exact: true }).click()
+    await page
+      .locator('.ops-page')
+      .getByText('A 라인 수율을 확인해 주세요', { exact: true })
+      .first()
+      .waitFor()
+    assert.ok(!(await page.locator('.ops-page').innerText()).includes('B 라인 출하'))
+    await page.getByRole('button', { name: '현장으로 돌아가기' }).click()
+    await page.getByRole('button', { name: '새 대화', exact: true }).click()
+    await question('R9-FAIL 없는 테이블을 조회해 주세요', true)
+    await page
+      .getByRole('link', { name: /도구 실패율 .*통계 보기/ })
+      .first()
+      .waitFor()
+    assert.ok(received.some((n) => n.kind === 'tool-failure' && n.tool?.includes('clickhouse_query')))
+    await page.getByRole('link', { name: '리포트', exact: true }).click()
+    await page
+      .locator('.ops-page')
+      .getByText('R9-FAIL 없는 테이블을 조회해 주세요', { exact: true })
+      .first()
+      .waitFor()
+    await shots('report')
+    const markdown = await page.getByRole('link', { name: 'Markdown 내보내기' }).getAttribute('href')
+    const exported = await page.request.get(new URL(markdown, page.url()).href)
+    assert.match(await exported.text(), /A 라인 수율을 확인해 주세요/)
+    assert.match(await exported.text(), /\/p\/default\/replay\//)
+    await page.emulateMedia({ media: 'print' })
+    assert.equal(await page.locator('.print-period').isVisible(), true)
+    assert.equal(await page.locator('.sidebar').isVisible(), false)
+    await page.emulateMedia({ media: 'screen' })
+    await page.locator('.report-line').filter({ hasText: 'A 라인 수율을 확인해 주세요' }).first().click()
+    const slider = page.getByRole('slider', { name: '재생 단계' })
+    await slider.waitFor()
+    const max = Number(await slider.getAttribute('max'))
+    assert.ok(max > 3)
+    const seek = async (n) => {
+      await slider.evaluate((input, value) => {
+        input.value = String(value)
+        input.dispatchEvent(new Event('input', { bubbles: true }))
+      }, n)
+      await page.locator('[data-replay-step="' + n + '"]').waitFor()
+    }
+    await seek(0)
+    assert.equal(await page.locator('.record li').count(), 0)
+    const scene = page.getByRole('region', { name: '3D 현장' })
+    await scene.locator('canvas').waitFor()
+    await seek(max)
+    await page.locator('.record').getByText('조회 결과를 확인했습니다.', { exact: true }).waitFor()
+    const session = page.url().split('/replay/')[1].split('?')[0]
+    const params = new URL(page.url()).search
+    const { steps } = await get('projects/default/history/' + session + params)
+    const work = steps.findIndex((s) => s.kind === 'tool.start' && s.tool.includes('clickhouse_query'))
+    assert.ok(work >= 0)
+    await seek(work + 1)
+    await scene.getByText(/장비 [1-9]\d*대 가동/).waitFor()
+    await shots('replay')
+    const headers = { authorization: 'Bearer ' + admin, 'content-type': 'application/json' }
+    const create = await fetch(a.url + '/api/conversations', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ title: '재생 중 새 조사' }),
+    })
+    assert.equal(create.status, 201)
+    const liveSession = await create.json()
+    assert.ok(
+      (
+        await fetch(a.url + '/api/conversations/' + liveSession.id + '/prompt', {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({ text: '재생 중 새 조사' }),
+        })
+      ).ok,
+    )
+    await page.locator('.session-name').filter({ hasText: '재생 중 새 조사' }).waitFor()
+    assert.equal(await slider.inputValue(), String(work + 1))
+    await seek(0)
+    await scene.getByText(/장비 0대 가동/).waitFor()
+    await page.getByLabel('재생 속도').selectOption({ label: '16×' })
+    await page.getByRole('button', { name: '재생', exact: true }).click()
+    await page.locator('[data-replay-step="' + max + '"]').waitFor()
+    await page.getByRole('button', { name: '실시간으로 돌아가기' }).click()
+    await page
+      .getByRole('link', { name: /도구 실패율 .*통계 보기/ })
+      .first()
+      .click()
+    await page.locator('tbody tr').filter({ hasText: 'clickhouse_query' }).first().waitFor()
+    assert.ok((await get('projects/' + second.id + '/stats')).rows.every((row) => row.failures === 0))
+    await page
+      .locator('tbody tr')
+      .filter({ hasText: 'clickhouse_query' })
+      .getByText(/no such table/)
+      .waitFor()
+    await shots('stats')
+    await page.getByLabel('집계 기준').selectOption('agent')
+    await page.locator('tbody tr').filter({ hasText: 'analyst' }).first().waitFor()
+    assert.deepEqual(errors, [])
+  },
+)

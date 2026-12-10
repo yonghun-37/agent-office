@@ -1,4 +1,5 @@
 import * as T from 'three'
+import { equipmentWarnings } from './equipment-warnings.js'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import type { Bounds, Office, SceneSnapshot } from '@agent-office/world/scene'
 import { buildSite } from './site.js'
@@ -44,6 +45,8 @@ export function createScene(
     }
   })
   scene.add(people.group)
+  const warnings = equipmentWarnings(host, site.entities)
+  let replayTime: number | undefined
   const sky = new T.HemisphereLight('#ffffff', '#a4afa8', 1.9),
     sun = new T.DirectionalLight('#fff4db', 1.8)
   scene.add(sky, sun, sun.target)
@@ -242,12 +245,18 @@ export function createScene(
       lastTime = time
       return
     }
-    const dt = Math.min(0.25, (time - (lastTime || time)) / 1000)
+    const dt = replayTime !== undefined ? 0 : Math.min(0.25, (time - (lastTime || time)) / 1000)
     lastTime = time
-    const passage = people.update(dt, reduced.matches)
+    const stationary = reduced.matches || replayTime !== undefined
+    const passage = people.update(dt, stationary)
     for (const [id, lock] of site.locks)
-      lock.update(id === passage.place ? passage.phase : 'office', passage.progress, time, reduced.matches)
-    site.update(dt, reduced.matches, state.lights, (id) => people.attending(id))
+      lock.update(
+        id === passage.place ? passage.phase : 'office',
+        passage.progress,
+        replayTime ?? time,
+        stationary,
+      )
+    site.update(dt, stationary, state.lights, (id) => people.attending(id))
     const entity = object(selected)
     ring.visible = !!entity
     if (entity) {
@@ -274,7 +283,7 @@ export function createScene(
       controls.target[axis] = pos
     }
     const { mode, sunrise, sunset } = office.display.lighting,
-      hour = new Date().getHours()
+      hour = new Date(replayTime ?? Date.now()).getHours()
     const night =
       mode === 'night' ||
       (mode === 'auto' && (hour < sunrise || hour >= sunset)) ||
@@ -282,7 +291,7 @@ export function createScene(
     sky.intensity = night ? 0.9 : 1.9
     sky.color.set(night ? '#a9bfdc' : '#ffffff')
     sun.intensity = night ? 0.65 : 1.8
-    const actors = [...people.actors.values()],
+    const actors = [...people.actors.values()].filter((a) => a.model.object.visible),
       fab = actors.filter((a) => a.state.suited).length
     const status = {
       office: actors.length - fab,
@@ -310,12 +319,21 @@ export function createScene(
         (1 - projected.y) * 0.5 * host.clientHeight - 32 + 'px',
       )
     }
+    warnings.update(camera)
     renderer.render(scene, camera)
   })
   return {
-    setState(s: SceneSnapshot) {
+    setWarnings: warnings.set,
+    setState(s: SceneSnapshot, at?: number) {
+      replayTime = at
       state = s
-      people.sync(s.assignments, first)
+      people.sync(s.assignments, first && at === undefined)
+      if (at !== undefined) {
+        const present = new Set(s.assignments.map((a) => a.actor))
+        for (const [id, actor] of people.actors)
+          actor.model.object.visible =
+            present.has(id) || Object.values(office.world.items).some((item) => item.deskOwner === id)
+      }
       first = false
     },
     select(id: string) {
@@ -328,6 +346,7 @@ export function createScene(
     focus,
     zoom,
     dispose() {
+      warnings.clear()
       observer.disconnect()
       listeners.abort()
       controls.dispose()

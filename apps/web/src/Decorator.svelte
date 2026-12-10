@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { apiUrl } from "./operations/routes"
   import { onMount, untrack } from 'svelte'
   import {
     itemBounds,
@@ -139,7 +140,7 @@
   }
   onMount(() => {
     const abort = new AbortController()
-    fetch('/api/office/defaults', { signal: abort.signal })
+    fetch(apiUrl('office/defaults'), { signal: abort.signal })
       .then(async (r) => {
         if (r.ok) templates = await r.json()
       })

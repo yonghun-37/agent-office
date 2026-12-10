@@ -3,6 +3,8 @@
   import type { Row } from './records'
   let {
     rows,
+    replay = false,
+    observing = false,
     selected,
     question,
     questionLabel = '질문',
@@ -17,6 +19,8 @@
     session,
     notice,
   }: {
+    observing?: boolean
+    replay?: boolean
     rows: Row[]
     selected: string
     questionLabel?: string
@@ -59,6 +63,7 @@
       })
   })
   function scroll() {
+    if (replay) return
     if (list.scrollHeight - list.clientHeight - list.scrollTop > 32) {
       if (!frozen) frozen = rows
     } else frozen = null
@@ -73,7 +78,7 @@
 <aside class="record" aria-label="조사 기록">
   <div class="question">
     <small>{questionLabel}</small>
-    <p>{question || '무엇을 조사할까요?'}</p>
+    <p>{question || (observing || replay ? '조사 기록' : '무엇을 조사할까요?')}</p>
   </div>
   <ol bind:this={list} onscroll={scroll}>
     {#each shown as r (r.id)}
@@ -101,36 +106,37 @@
     {/each}
   </ol>
   {#if pending}<button class="new-records" onclick={showNew}>새 기록 {pending}건</button>{/if}
-  <div class="compose">
-    {#if notice}<small role="status">{notice}</small>{/if}
-    <div class="meter">
-      <span>컨텍스트</span><span class="track"
-        ><i style:width={(usage && limit ? Math.min(100, (100 * usage) / limit) : 0) + '%'}></i></span
-      ><span>{usage === undefined ? '—' : fmt(usage)} / {limit ? fmt(limit) : '—'}</span><button
-        class="text-button"
-        disabled={!canCompact || busy}
-        onclick={compact}>대화 요약</button
-      >
-    </div>
-    <form
-      onsubmit={(e) => {
-        e.preventDefault()
-        send()
-      }}
-    >
-      <textarea
-        rows="2"
-        aria-label="후속 질문"
-        placeholder={session ? '이 대화에 이어서 질문하기' : '조사할 내용을 입력하세요'}
-        bind:value={draft}
-        onkeydown={(e) => {
-          if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && e.keyCode !== 229) {
-            e.preventDefault()
-            send()
-          }
+  {#if observing && !replay}<small class="ops-message">이 현장은 관찰 전용입니다.</small
+    >{:else if !replay}<div class="compose">
+      {#if notice}<small role="status">{notice}</small>{/if}
+      <div class="meter">
+        <span>컨텍스트</span><span class="track"
+          ><i style:width={(usage && limit ? Math.min(100, (100 * usage) / limit) : 0) + '%'}></i></span
+        ><span>{usage === undefined ? '—' : fmt(usage)} / {limit ? fmt(limit) : '—'}</span><button
+          class="text-button"
+          disabled={!canCompact || busy}
+          onclick={compact}>대화 요약</button
+        >
+      </div>
+      <form
+        onsubmit={(e) => {
+          e.preventDefault()
+          send()
         }}
-      ></textarea>
-      <button class="primary" disabled={busy || !draft.trim()}>보내기</button>
-    </form>
-  </div>
+      >
+        <textarea
+          rows="2"
+          aria-label="후속 질문"
+          placeholder={session ? '이 대화에 이어서 질문하기' : '조사할 내용을 입력하세요'}
+          bind:value={draft}
+          onkeydown={(e) => {
+            if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && e.keyCode !== 229) {
+              e.preventDefault()
+              send()
+            }
+          }}
+        ></textarea>
+        <button class="primary" disabled={busy || !draft.trim()}>보내기</button>
+      </form>
+    </div>{/if}
 </aside>

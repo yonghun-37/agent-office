@@ -1,3 +1,4 @@
+import { apiUrl } from './operations/routes'
 import type { SceneSnapshot } from '@agent-office/world/scene'
 export interface Tokens {
   input: number
@@ -77,7 +78,7 @@ export class ApiError extends Error {
   }
 }
 export async function request(path: string, method = 'GET', data?: unknown, password = '', etag?: string) {
-  const r = await fetch('/api/' + path, {
+  const r = await fetch(apiUrl(path), {
     method,
     headers: {
       ...(password

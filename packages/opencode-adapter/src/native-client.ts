@@ -339,18 +339,45 @@ export class OpenCodeClient {
     )
     return result.output
   }
-  async *steps(signal: AbortSignal, onReady?: () => void): AsyncGenerator<Step> {
+  /** Finite durable log used to restore completed sessions without a second live subscription. */
+  async *sessionEvents(id: string, signal: AbortSignal) {
+    if (!id || /[/\\?#\x00-\x1f]/.test(id) || id === '.' || id === '..') throw new OpenCodeError(400, 'sessionLog')
+    const log = await this.request('/api/experimental/session/' + encodeURIComponent(id) + '/log', 'GET',
+      { follow: 'false' }, undefined, signal, true)
+    yield* frames(log, signal)
+  }
+  async *steps(
+    signal: AbortSignal,
+    onReady?: () => void,
+    projectClient?: (directory: string) => OpenCodeClient | undefined,
+  ): AsyncGenerator<Step> {
     const caps = await this.detect()
     if (!caps.eventPath) throw new OpenCodeError(501, 'events')
-    const servers = caps.mcp ? (await this.mcp()).map((s) => s.name) : []
-    const normalizer = new StepNormalizer(servers, !!this.options.plugin)
+    const contexts = new WeakMap<OpenCodeClient, { normalizer: StepNormalizer; connection: number }>()
     const directories = new Map<string, string>()
     const positions = new Map<string, number>()
     const updated = new Map<string, number>()
     let connection = 0
     let reconnect = false
     let delay = 200
-    const accept = (input: unknown, logSession?: Session): Step[] => {
+    const scope = (directory: string) => projectClient ? projectClient(directory) : this
+    const context = async (client: OpenCodeClient, refresh = false) => {
+      let value = contexts.get(client)
+      if (!value || value.connection !== connection || refresh) {
+        const servers = caps.mcp ? (await client.mcp()).map((s) => s.name) : []
+        if (!value) {
+          value = { normalizer: new StepNormalizer(servers, !!client.options.plugin), connection }
+          contexts.set(client, value)
+        } else {
+          value.normalizer.setServers(servers)
+          value.connection = connection
+        }
+        if (client.options.plugin && (reconnect || refresh))
+          await client.inventory().catch(() => client.descriptions.clear())
+      }
+      return value.normalizer
+    }
+    const accept = async (input: unknown, logSession?: Session): Promise<Step[]> => {
       const event = record(input)
       const data = record(event.data)
       if (typeof data.sessionID !== 'string') return []
@@ -362,6 +389,9 @@ export class OpenCodeClient {
         directories.get(id)
       if (typeof directory !== 'string' || (this.options.directory && directory !== this.options.directory))
         return []
+      const client = scope(directory)
+      if (!client) return []
+      const normalizer = await context(client)
       directories.set(id, directory)
       const seq = record(event.durable).seq
       if (typeof seq === 'number') {
@@ -371,7 +401,7 @@ export class OpenCodeClient {
       const normalized = normalizer.normalize({ ...event, location: { directory } })
       for (const step of normalized) {
         if (!step.tool) continue
-        const description = this.descriptions.get(JSON.stringify([step.server ?? null, step.tool]))
+        const description = client.descriptions.get(JSON.stringify([step.server ?? null, step.tool]))
         if (description) step.description = description
       }
       return normalized
@@ -382,7 +412,6 @@ export class OpenCodeClient {
         const live = await this.request(caps.eventPath, 'GET', {}, undefined, signal, true)
         try {
           connection++
-          if (reconnect && this.options.plugin) await this.inventory().catch(() => this.descriptions.clear())
           if (caps.sessions) {
             const active = caps.active
               ? (await this.operation<{ data: Record<string, unknown> }>('active')).data
@@ -393,6 +422,9 @@ export class OpenCodeClient {
               const page: Page<Session> = await this.sessions({ cursor })
               for (const session of page.data) {
                 if (this.options.directory && session.location.directory !== this.options.directory) continue
+                const client = scope(session.location.directory)
+                if (!client) continue
+                const normalizer = await context(client)
                 const changed = updated.get(session.id) !== session.time.updated
                 const needsHistory =
                   Object.hasOwn(active, session.id) || (reconnect && (changed || positions.has(session.id)))
@@ -433,7 +465,7 @@ export class OpenCodeClient {
                 if (error instanceof OpenCodeError && error.status === 404) continue
                 throw error
               }
-              for await (const frame of frames(log, signal)) yield* accept(frame, session)
+              for await (const frame of frames(log, signal)) yield* await accept(frame, session)
             }
           }
           onReady?.()
@@ -444,10 +476,11 @@ export class OpenCodeClient {
               ['config.updated', 'mcp.tools.changed'].includes(String(record(frame).type)) &&
               (!this.options.directory || record(record(frame).location).directory === this.options.directory)
             ) {
-              normalizer.setServers((await this.mcp()).map((s) => s.name))
-              if (this.options.plugin) await this.inventory().catch(() => this.descriptions.clear())
+              const directory = record(record(frame).location).directory
+              const client = typeof directory === 'string' ? scope(directory) : projectClient ? undefined : this
+              if (client) await context(client, true)
             }
-            yield* accept(frame)
+            yield* await accept(frame)
           }
         } finally {
           await live.body?.cancel().catch(() => {})
