@@ -98,9 +98,9 @@ export function validateManifest(value: unknown, schema: AnySchema): Manifest {
   for (const id of Object.keys(facing)) node(id, '/office/navigation/facing/' + id);
   const instruments = cleanroom.instruments ?? [];
   const instrumentIds = unique(instruments.map(item => item.id), '/cleanroom/instruments');
-  unique(instruments.map(item => item.spot), '/cleanroom/instruments/spot');
+  unique(instruments.flatMap(item => item.spot ? [item.spot] : []), '/cleanroom/instruments/spot');
   if (instruments.length) node('fab-entry', '/office/navigation/nodes');
-  instruments.forEach((item, i) => node(item.spot, '/cleanroom/instruments/' + i + '/spot'));
+  instruments.forEach((item, i) => item.spot && node(item.spot, '/cleanroom/instruments/' + i + '/spot'));
 
   const neighbors = new Map(Object.keys(nodes).map(id => [id, new Set<string>()]));
   edges.forEach(([a, b], index) => {
@@ -149,11 +149,14 @@ export function validateManifest(value: unknown, schema: AnySchema): Manifest {
         check(station.prop.type === primary.prop.type, path + '/prop/type', '작업 지점에 배치된 설비 타입이 필요합니다.');
       }
       check(!!primary || station.prop.type === 'queryTool' || !!station.position, path + '/position', '팹 에셋 좌표가 필요합니다.');
+      for (const field of ['fab_route', 'fab_pool'] as const) {
+        for (const id of station[field] ?? []) check(instrumentIds.has(id), path + '/' + field, `설비 '${id}'가 없습니다.`);
+      }
       if (station.fab_route) {
-        for (const id of station.fab_route) check(instrumentIds.has(id), path + '/fab_route', `설비 '${id}'가 없습니다.`);
         check(!!primary && station.fab_route.includes(primary.id), path + '/fab_route', '주 설비를 경로에 포함하세요.');
       }
     } else {
+      check(!station.fab_pool, path + '/fab_pool', '팹 스테이션에서 지정하세요.');
       check(!station.fab_route, path + '/fab_route', '팹 스테이션에서 지정하세요.');
       check(Object.hasOwn(office.zones, station.zone), path + '/zone', `구역 '${station.zone}'이 없습니다.`);
       if (typeof station.spot === 'string') node(station.spot, path + '/spot');

@@ -2,7 +2,7 @@ import { AnalystPassage, phaseLabel } from './analyst-passage.ts';
 import type { Airlock } from './airlock';
 import type { TeamCharacter } from './models';
 import type { OfficePaths, Walker } from './office-motion';
-import { isFinished, requiresCleanroom } from './team.ts';
+import { hash, isFinished, requiresCleanroom } from './team.ts';
 import type { Assignment } from './team';
 import type { Manifest, Position, Station } from './types';
 import { tableFor } from './data-tables.ts';
@@ -13,10 +13,14 @@ interface Stop {
   spot: Station['spot'];
   prop: Station['prop'];
   yaw?: number;
+  visitable?: boolean;
 }
 
 interface Job {
   task: Assignment;
+  main: Stop;
+  candidates: Stop[];
+  tourLength: number;
   table?: string;
   recalled: boolean;
 }
@@ -51,6 +55,7 @@ export class FabTours {
   private jobs = new Map<string, Job>();
   private seen = new Set<string>();
   private instruments: Map<string, Stop>;
+  private allocations = new Map<string, number>();
   private tables: string[];
   private manifest: Manifest;
   private paths: OfficePaths;
@@ -62,7 +67,10 @@ export class FabTours {
     this.manifest = manifest;
     this.gate = gate;
     this.paths = paths;
-    this.instruments = new Map(manifest.cleanroom.instruments?.map(item => [item.id, item]));
+    this.instruments = new Map();
+    for (const item of manifest.cleanroom.instruments ?? []) {
+      if (item.spot) this.instruments.set(item.id, { ...item, spot: item.spot });
+    }
     this.tables = manifest.cleanroom.stocker.slots.map(slot => slot.table);
   }
 
@@ -70,18 +78,21 @@ export class FabTours {
     this.jobs.clear();
     this.visits.clear();
     this.seen.clear();
+    this.allocations.clear();
     this.appointment = undefined;
   }
 
   pending(id: string) { return this.jobs.has(id); }
 
-  sync(tasks: Assignment[], restore: boolean, recall: boolean) {
+  sync(tasks: Assignment[], restore: boolean, recall: boolean, settled = false) {
     for (const task of tasks.filter(requiresCleanroom)) {
       let job = this.jobs.get(task.id);
       if (!job && !this.seen.has(task.id)) {
         this.seen.add(task.id);
-        if (recall || restore && isFinished(task) || task.status === 'cancelled') continue;
-        job = { task, recalled: false };
+        // Rebuild the same preferences from the run snapshot, even for calls
+        // whose completed animations must never be replayed.
+        job = this.allocate(task);
+        if (recall || settled || restore && isFinished(task) || task.status === 'cancelled') continue;
         this.jobs.set(task.id, job);
       }
       if (!job) continue;
@@ -90,7 +101,11 @@ export class FabTours {
       // A turn can close immediately after the result. Finish the operator's
       // accepted visit, but do not replay a backlog of unassigned calls.
       const accepted = this.visits.get(task.member.id)?.job === job || this.appointment?.job === job;
-      if (task.status === 'cancelled' || recall && !(accepted && isFinished(task))) job.recalled = true;
+      if (task.status === 'cancelled' || recall || settled && !(accepted && isFinished(task))) job.recalled = true;
+      if (!accepted && isFinished(task) && [...this.jobs.values()].some(other =>
+        other !== job && other.task.member.id === task.member.id && !other.recalled)) {
+        this.jobs.delete(task.id);
+      }
       if (job.recalled && this.visits.get(task.member.id)?.job !== job) this.jobs.delete(task.id);
     }
   }
@@ -105,14 +120,52 @@ export class FabTours {
     return path.at(-1)!.every((v, i) => v === stop.spot[i]) ? path : [...path, stop.spot];
   }
 
-  private plan(job: Job, reduced: boolean, compressed: boolean) {
-    const station = job.task.station!;
+  private allocate(task: Assignment): Job {
+    const station = task.station!;
     const main = [...this.instruments.values()].find(stop => stop.spot === station.spot) ?? station;
-    const route = station.fab_route?.map(id => this.instruments.get(id)!) ?? [main];
-    const stops = reduced || isFinished(job.task) ? [main] :
-      compressed && route.length > 2 ? [main, route.at(-1)!].filter((item, i) => !i || item !== main) : [...route];
+    const seed = task.event.run_id + '/' + task.id;
+    const pool = [...this.instruments.values()].filter(stop => stop.id !== main.id && stop.visitable !== false &&
+      (!station.fab_pool || station.fab_pool.includes(stop.id)));
+    let candidates: Stop[], length: number;
+    if (station.fab_route || typeof main.spot !== 'string') {
+      candidates = (station.fab_route ?? [main.id]).flatMap(id =>
+        id === main.id ? [main] : pool.filter(item => item.id === id));
+      length = candidates.length;
+    } else {
+      const usage = (stop: Stop) => this.allocations.get(stop.id) ?? 0;
+      candidates = pool.sort((a, b) => usage(a) - usage(b) || hash(seed + '/' + a.id) - hash(seed + '/' + b.id));
+      // Favor longer tours to share the three optional slots across the fab.
+      const draw = hash(seed) % 16;
+      length = Math.min(1 + pool.length, draw === 0 ? 2 : draw < 3 ? 3 : 4);
+    }
+    const preferred = station.fab_route ? candidates : [main, ...candidates.slice(0, length - 1)];
+    for (const stop of preferred) this.allocations.set(stop.id, (this.allocations.get(stop.id) ?? 0) + 1);
+    return { task, main, candidates, tourLength: length, recalled: false };
+  }
+
+  private plan(job: Job, reduced: boolean, compressed: boolean) {
+    const { main, candidates, tourLength } = job;
+    const available = (item: Stop) => !this.occupied(item) && !this.reservedMain(item);
+    let stops = [main];
+    if (!reduced && typeof main.spot === 'string') {
+      if (job.task.station!.fab_route) {
+        stops = candidates.filter(item => item === main || available(item));
+        if (compressed && stops.length > 2) {
+          const extra = stops.findLast(item => item !== main);
+          stops = stops.filter(item => item === main || item === extra);
+        }
+      } else {
+        const count = Math.min(compressed ? 2 : 4, tourLength) - 1;
+        stops = [...candidates.filter(available).slice(0, count), main];
+      }
+    }
     const stop = stops.find(item => !this.occupied(item));
-    if (stop) return { job, main, stop, remaining: stops.slice(stops.indexOf(stop) + 1) };
+    if (stop) return { job, main, stop, remaining: stops.filter(item => item !== stop) };
+  }
+
+  private reservedMain(stop: Stop) {
+    return [...this.visits.values()].some(v => !v.worked && v.main.id === stop.id) ||
+      this.appointment?.main.id === stop.id;
   }
 
   private occupied(stop: Stop) {
@@ -136,8 +189,9 @@ export class FabTours {
         const plan = this.appointment;
         const id = plan.job.task.member.id;
         const actor = actors.get(id);
-        if (actor?.walker.at('airlock-entry')) {
-          if ((reduced || isFinished(plan.job.task)) && plan.stop !== plan.main && !this.occupied(plan.main)) {
+        const mainReady = plan.stop === plan.main || !this.occupied(plan.main);
+        if (actor?.walker.at('airlock-entry') && (!reduced || mainReady)) {
+          if (reduced) {
             plan.stop = plan.main;
             plan.remaining = [];
           }
@@ -154,6 +208,7 @@ export class FabTours {
     for (const [id, visit] of this.visits) {
       const { passage, job } = visit;
       const actor = actors.get(id)!.asset;
+      if (reduced && visit.stop === visit.main) visit.remaining = [];
       if (reduced && !visit.leaving && visit.stop !== visit.main && !this.occupied(visit.main)) {
         const main = visit.main;
         passage.stationary(actor, this.fromGate(main), main.prop.type, main.yaw ?? 0);
@@ -165,22 +220,24 @@ export class FabTours {
       const finished = isFinished(job.task);
       if (passage.phase === 'data') {
         visit.dwell += dt;
-        if (stop.id === visit.main.id) visit.worked = true;
-        if (finished && visit.worked) visit.wrap += dt;
-        const wrapped = finished && visit.worked && visit.wrap >= (reduced ? .35 : 1.35);
-        const cancel = job.recalled && (!visit.worked || job.task.status === 'cancelled');
-        if (!transit && !this.appointment && (cancel || wrapped || job.recalled && !finished)) {
+        if (stop === visit.main) visit.worked = true;
+        const minimum = reduced ? 0 : compressed ? 1.65 : 2.5;
+        if (!transit && visit.dwell >= minimum && visit.remaining.length) {
+          visit.remaining = visit.remaining.filter(item => item === visit.main ||
+            !this.occupied(item) && !this.reservedMain(item));
+        }
+        const last = !visit.remaining.length && visit.worked;
+        if (last && finished && visit.dwell >= minimum) visit.wrap += dt;
+        if (!transit && (job.recalled || last && finished && visit.wrap >= (reduced ? .35 : .8))) {
           visit.leaving = true;
           transit = true;
-        } else if (!transit && !job.recalled && !reduced && (!finished || !visit.worked) &&
-            visit.dwell >= (stop.prop.type === 'stocker' ? 1.0 : compressed ? 1.65 : 3.2)) {
-          const candidates = finished ? [visit.main] : visit.remaining;
-          const next = candidates.find(item => item.id !== stop.id && !this.occupied(item));
+        } else if (!transit && !job.recalled && !reduced && visit.dwell >= minimum) {
+          const next = visit.remaining.find(item => !this.occupied(item));
           if (next && typeof stop.spot === 'string' && typeof next.spot === 'string') {
             passage.visit(this.coordinates(stop.spot, next.spot), this.fromGate(next), next.prop.type,
               next.yaw ?? 0, stop.prop.type === 'stocker' || stop.prop.type === 'sampler');
             visit.stop = next;
-            visit.remaining = visit.remaining.slice(visit.remaining.indexOf(next) + 1);
+            visit.remaining = visit.remaining.filter(item => item !== next);
             visit.dwell = 0;
             transit = true;
           }
@@ -188,7 +245,7 @@ export class FabTours {
       }
       // A cancellation during an aisle crossing reverses that very crossing.
       if (job.recalled && passage.phase !== 'data') visit.leaving = true;
-      const wrap = finished && visit.worked ? job.task.status === 'failed' ? job.task.motions?.error ?? 'error_shock' :
+      const wrap = visit.wrap > 0 ? job.task.status === 'failed' ? job.task.motions?.error ?? 'error_shock' :
         job.task.status === 'done' ? job.task.motions?.success ?? 'cheer' : undefined : undefined;
       const working = job.task.caller && visit.stop === visit.main && job.task.status !== 'waiting' ? job.task.motions?.working : undefined;
       passage.update(actor, !visit.leaving, true, time, dt, reduced,

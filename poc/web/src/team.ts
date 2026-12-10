@@ -49,7 +49,7 @@ function castMatcher<T extends CastRule>(rules: T[] = []) {
   return (name?: string | null) => name ? compiled.find(entry => entry.matches(name.toLowerCase()))?.rule : undefined;
 }
 
-function hash(text: string) {
+export function hash(text: string) {
   let value = 2166136261;
   for (const char of text) value = Math.imul(value ^ char.charCodeAt(0), 16777619);
   return value >>> 0;

@@ -570,7 +570,6 @@
       "zone": "cleanroom",
       "prop": {"type": "queryTool"},
       "spot": "fab-terminal",
-      "fab_route": ["stocker", "terminal", "histogram", "visualization"],
       "requires_cleanroom": true
     },
     {
@@ -582,7 +581,6 @@
       "zone": "cleanroom",
       "prop": {"type": "validation"},
       "spot": "fab-validation",
-      "fab_route": ["stocker", "validation", "terminal"],
       "requires_cleanroom": true
     },
     {
@@ -594,7 +592,6 @@
       "zone": "cleanroom",
       "prop": {"type": "histogram"},
       "spot": "fab-histogram",
-      "fab_route": ["histogram", "timeseries", "correlation", "visualization"],
       "requires_cleanroom": true
     },
     {
@@ -606,7 +603,6 @@
       "zone": "cleanroom",
       "prop": {"type": "anomaly"},
       "spot": "fab-anomaly",
-      "fab_route": ["sampler", "anomaly", "visualization"],
       "requires_cleanroom": true
     },
     {

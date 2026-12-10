@@ -105,7 +105,7 @@ export class LayoutDebug {
     for (const item of this.manifest.cleanroom.instruments ?? []) {
       const envelope = navigation.obstacles.find(o => o.id === 'instrument-' + item.id);
       if (envelope) this.bounds(envelope.bounds, outline, 1.5);
-      this.polyline([item.position, navigation.nodes[item.spot]], stationColor, 2);
+      if (item.spot) this.polyline([item.position, navigation.nodes[item.spot]], stationColor, 2);
       this.tag(item.id, item.position, stationColor);
     }
     for (const [id, zone] of Object.entries(this.manifest.office.zones)) {

@@ -203,13 +203,14 @@
           "type": "array",
           "items": {
             "type": "object", "additionalProperties": false,
-            "required": ["id", "label", "position", "prop", "spot"],
+            "required": ["id", "label", "position", "prop"],
             "properties": {
               "id": {"type": "string", "pattern": "^[a-z][a-z0-9-]*$"},
               "label": {"type": "string", "minLength": 1},
               "position": {"$ref": "#/definitions/position"},
               "yaw": {"type": "number"},
               "spot": {"type": "string", "minLength": 1},
+              "visitable": {"type": "boolean"},
               "prop": {
                 "type": "object", "required": ["type"], "additionalProperties": false,
                 "properties": {
@@ -431,6 +432,7 @@
           "yaw": {"type": "number"},
           "spot": {"anyOf": [{"type": "string", "minLength": 1}, {"$ref": "#/definitions/position"}]},
           "requires_cleanroom": {"type": "boolean"},
+          "fab_pool": {"type": "array", "uniqueItems": true, "items": {"type": "string", "minLength": 1}},
           "fab_route": {"type": "array", "minItems": 1, "maxItems": 4, "uniqueItems": true, "items": {"type": "string", "minLength": 1}},
           "chat_kind": {"enum": ["glossary", "catalog", "sql", "rag", "structure"]}
         },

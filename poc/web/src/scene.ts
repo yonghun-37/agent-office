@@ -369,7 +369,7 @@ export class Cleanroom {
       .slice(-4).map((task) => task.status === 'failed' ? '#ed8c7d' : task.member.color);
     this.fab.hold(staleTables);
     this.viewport.dataset.holds = [...staleTables].join(',');
-    this.tours.sync(tasks, changed || !live, settled || meeting);
+    this.tours.sync(tasks, changed || !live, settled && lot?.status === 'cancelled', settled || meeting);
   }
 
   get memberCount() { return this.actors.size; }
@@ -477,7 +477,7 @@ export class Cleanroom {
     const delivery = current && !current.delivered ? current : eligible.find(v => !v.delivered) ?? current;
     if (this.delivery !== delivery?.job.task.id) this.fab.reset();
     this.delivery = delivery?.job.task.id;
-    const sql = working.find(v => v.stop.prop.type === 'queryTool');
+    const sql = working.find(v => v.stop === v.main && v.stop.prop.type === 'queryTool');
     const transport = this.fab.update(!!delivery, delivery?.job.table, sql?.job.task.event,
       dt, reduced, !!sql);
     if (delivery && !transport.moving) delivery.delivered = true;

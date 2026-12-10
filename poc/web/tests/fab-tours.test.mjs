@@ -3,21 +3,22 @@ import test from 'node:test';
 import { readFileSync } from 'node:fs';
 import { Group } from 'three';
 import { OfficePaths } from '../src/office-motion.ts';
+import { validateManifest } from '../src/manifest.ts';
 import { FabTours } from '../src/fab-tours.ts';
 
 const manifest = JSON.parse(readFileSync(new URL('../public/manifest.json', import.meta.url)));
-function lab(stations) {
+function lab(stations, config = manifest) {
   const gate = { root: new Group(), update() {} };
   gate.root.position.set(...manifest.airlock.position);
-  const tours = new FabTours(manifest, new OfficePaths(manifest.office.navigation), gate);
+  const tours = new FabTours(config, new OfficePaths(config.office.navigation), gate);
   const actors = new Map();
   const tasks = stations.map(id => {
-    const station = manifest.stations.find(s => s.spot === 'fab-' + id);
+    const station = config.stations.find(s => s.spot === 'fab-' + id);
     const asset = { object: new Group(), setProp() {}, setSuit(suit) { this.suit = suit; }, setState(clip) { this.clip = clip; }, tick() {} };
     asset.object.scale.setScalar(1.35);
     asset.object.position.set(...manifest.office.navigation.nodes['airlock-entry']);
     actors.set(station.member, { asset, walker: { at: () => true } });
-    return { id, station, member: { id: station.member }, event: {}, status: 'progress' };
+    return { id, station, member: { id: station.member }, event: {run_id: 'lot-a', tool_kind: 'sql'}, status: 'progress' };
   });
   let time = 0;
   const tick = (reduced = false, compressed = false) => tours.tick(actors, time += 50, .05, reduced, compressed);
@@ -45,7 +46,8 @@ test('two assigned workers share the shower and clear the aisles while visiting 
     }
   }
   assert.ok(together);
-  assert.deepEqual([...stops.get('terminal')], ['stocker','terminal','histogram','visualization']);
+  assert.ok(stops.get('terminal').has('terminal'));
+  assert.ok(stops.get('terminal').size >= 2);
   assert.ok(stops.get('validation').has('validation'));
   tasks[0].status = 'done';
   tasks[1].status = 'failed';
@@ -55,30 +57,12 @@ test('two assigned workers share the shower and clear the aisles while visiting 
     tick();
     for (const actor of actors.values()) clips.add(actor.asset.clip);
   }
-  assert.ok(clips.has('cheer'));
+  assert.ok(clips.has('cheer') || clips.has('seated:cheer'));
   assert.ok(clips.has('seated:error_shock') || clips.has('error_shock'));
   assert.equal(tours.visits.size, 0);
   for (const { asset } of actors.values()) {
     assert.equal(asset.suit, false);
     assert.deepEqual(asset.object.position.toArray(), manifest.office.navigation.nodes['airlock-entry']);
-  }
-});
-
-test('reduced motion goes straight to the assigned main instruments; fast results skip optional stops', () => {
-  for (const reduced of [true, false]) {
-    const { tours, tasks, tick, sync } = lab(['terminal','validation']);
-    for (const task of tasks) task.status = 'done';
-    sync();
-    const visited = new Set();
-    for (let i = 0; i < 2400; i++) {
-      tick(reduced, true);
-      for (const v of tours.visits.values()) {
-        if (reduced) assert.equal(v.passage.phase, 'data');
-        if (v.passage.phase === 'data') visited.add(v.stop.id);
-      }
-    }
-    assert.deepEqual([...visited], ['terminal','validation']);
-    assert.equal(tours.visits.size, 0);
   }
 });
 
@@ -97,7 +81,9 @@ test('a second operator keeps their door appointment while a colleague moves bet
 });
 
 test('enabling reduced motion midway through a stocker visit moves to the configured main instrument', () => {
-  const { tours, tasks, actors, tick } = lab(['terminal']);
+  const config = structuredClone(manifest);
+  config.stations.find(s => s.id === 'terminal').fab_route = ['stocker','terminal'];
+  const { tours, tasks, actors, tick } = lab(['terminal'], config);
   const id = tasks[0].member.id;
   for (let i = 0; i < 700; i++) {
     tick();
@@ -109,7 +95,7 @@ test('enabling reduced motion midway through a stocker visit moves to the config
   assert.deepEqual(actors.get(id).asset.object.position.toArray(), manifest.office.navigation.nodes['fab-terminal']);
 });
 
-test('a result received on the office approach shortens the booked tour to its main instrument', () => {
+test('a result received on the office approach finishes the booked tour', () => {
   const { tours, tasks, actors, tick, sync } = lab(['anomaly']);
   const id = tasks[0].member.id;
   actors.get(id).walker.at = () => false;
@@ -124,7 +110,9 @@ test('a result received on the office approach shortens the booked tour to its m
     const v = tours.visits.get(id);
     if (v?.passage.phase === 'data') stops.add(v.stop.id);
   }
-  assert.deepEqual([...stops], ['anomaly']);
+  assert.ok(stops.has('anomaly'));
+  assert.ok(stops.size >= 2);
+  assert.equal(tours.pending(tasks[0].id), false);
 });
 
 test('the configured main-instrument working motion plays on the assigned actor', () => {
@@ -134,4 +122,210 @@ test('the configured main-instrument working motion plays on the assigned actor'
   sync();
   for (let i = 0; i < 120; i++) tick(true);
   assert.match(actors.get(tasks[0].member.id).asset.clip, /^(seated:)?point$/);
+});
+
+test('all instrument spurs are mutually reachable along fab graph edges', () => {
+  const graph = manifest.office.navigation;
+  const paths = new OfficePaths(graph);
+  const spots = ['fab-entry', ...manifest.cleanroom.instruments.map(item => item.spot).filter(Boolean)];
+  for (const from of spots) for (const to of spots.filter(spot => spot !== from)) {
+    const route = paths.route(from, to);
+    assert.equal(route.at(-1), to);
+    let previous = from;
+    for (const node of route) {
+      assert.ok(node.startsWith('fab-'));
+      assert.ok(graph.edges.some(edge => edge.includes(previous) && edge.includes(node)));
+      previous = node;
+    }
+  }
+});
+
+// Record actual arrivals and time at the machine, including calls already
+// finished before the actor reaches the airlock.
+function complete(lab, task, reduced = false, compressed = false) {
+  task.status = 'done';
+  lab.tours.sync([task], false, false);
+  const stops = [];
+  let previous;
+  for (let i = 0; i < 3000 && lab.tours.pending(task.id); i++) {
+    lab.tick(reduced, compressed);
+    const visit = lab.tours.visits.get(task.member.id);
+    if (visit?.passage.phase !== 'data' || visit.leaving) { previous = undefined; continue; }
+    if (previous !== visit.stop.id) stops.push({id: visit.stop.id, frames: 0});
+    previous = visit.stop.id;
+    stops.at(-1).frames++;
+  }
+  assert.ok(!lab.tours.pending(task.id), 'tour exited');
+  assert.equal(new Set(stops.map(s => s.id)).size, stops.length);
+  return stops;
+}
+
+test('quick SQL tours balance actual visits to all manifest instruments', t => {
+  const env = lab(['terminal']);
+  const counts = Object.fromEntries(manifest.cleanroom.instruments.map(item => [item.id, 0]));
+  const sizes = new Set(), starts = new Set();
+  for (let i = 0; i < 128; i++) {
+    const task = {...env.tasks[0], id: i ? 'sql-' + i : 'terminal'};
+    const stops = complete(env, task);
+    assert.ok(stops.some(s => s.id === 'terminal'));
+    assert.ok(stops.every(s => s.frames * .05 >= 2));
+    sizes.add(stops.length);
+    starts.add(stops[0].id);
+    for (const stop of stops) counts[stop.id]++;
+  }
+  t.diagnostic(JSON.stringify(counts));
+  assert.deepEqual([...sizes].sort(), [2,3,4]);
+  assert.ok(starts.size > 2 && starts.has('stocker'));
+  const {terminal, ...optional} = counts;
+  assert.equal(terminal, 128);
+  assert.ok(Math.max(...Object.values(optional)) - Math.min(...Object.values(optional)) <= 1);
+  assert.ok(terminal / Math.min(...Object.values(optional)) <= 3);
+});
+
+test('same run and task replay the same stops, compressed and reduced tours stay short', () => {
+  function replay(reduced, compressed) {
+    const env = lab(['terminal']);
+    return Array.from({length: 12}, (_, i) => complete(env,
+      {...env.tasks[0], id: i ? 'call-' + i : 'terminal', event: {run_id: 'lot-a'}},
+      reduced, compressed).map(s => s.id));
+  }
+  const normal = replay(false, false);
+  assert.deepEqual(normal, replay(false, false));
+  const compressed = replay(false, true);
+  assert.ok(compressed.every(ids => ids.includes('terminal') && ids.length <= 2));
+  assert.ok(compressed.some(ids => ids.length === 2));
+  assert.ok(replay(true, false).every(ids => ids.length === 1 && ids[0] === 'terminal'));
+});
+
+test('station pools include the main stop and honor opt-outs and company order', () => {
+  const config = structuredClone(manifest);
+  const station = config.stations.find(s => s.id === 'terminal');
+  station.fab_pool = ['histogram', 'sampler'];
+  config.cleanroom.instruments.find(i => i.id === 'sampler').visitable = false;
+  let env = lab(['terminal'], config);
+  assert.deepEqual(complete(env, env.tasks[0]).map(s => s.id).sort(), ['histogram','terminal']);
+  delete station.fab_pool;
+  station.fab_route = ['stocker','terminal','histogram'];
+  env = lab(['terminal'], config);
+  assert.deepEqual(complete(env, env.tasks[0]).map(s => s.id), station.fab_route);
+});
+
+test('cancellation and recall abandon remaining stops and burst results do not queue more tours', () => {
+  for (const cancel of [true, false]) {
+    const {tours, tasks, tick} = lab(['terminal']);
+    const task = tasks[0];
+    for (let i = 0; i < 100 && !tours.visits.size; i++) tick();
+    assert.equal(tours.visits.size, 1);
+    for (let i = 0; i < 900 && ![...tours.visits.values()][0].worked; i++) tick();
+    const backlog = Array.from({length: 40}, (_, i) => ({...task, id: 'burst-' + i, status: 'done'}));
+    tours.sync([task, ...backlog], false, false);
+    assert.ok(backlog.every(other => !tours.pending(other.id)));
+    if (cancel) task.status = 'cancelled';
+    tours.sync([task], false, !cancel);
+    tick();
+    assert.ok([...tours.visits.values()][0].leaving);
+    for (let i = 0; i < 1000 && tours.visits.size; i++) tick();
+    assert.equal(tours.visits.size, 0);
+  }
+});
+
+test('a concurrent SQL worker skips occupied optional spurs and waits for the shared terminal', () => {
+  const config = structuredClone(manifest);
+  const station = config.stations.find(s => s.id === 'terminal');
+  station.fab_route = ['stocker', 'terminal'];
+  const env = lab(['terminal', 'validation'], config);
+  env.tasks[1].station = station;
+  env.tours.reset();
+  env.sync();
+  const seen = [new Set(), new Set()];
+  let together = false;
+  for (let i = 0; i < 2400; i++) {
+    env.tick();
+    const at = env.tasks.map(t => env.tours.visits.get(t.member.id));
+    for (const [j, visit] of at.entries()) {
+      if (visit?.passage.phase === 'data') seen[j].add(visit.stop.id);
+    }
+    if (at.every(v => v?.passage.phase === 'data')) {
+      together = true;
+      assert.notEqual(at[0].stop.id, at[1].stop.id);
+      for (const task of env.tasks) task.status = 'done';
+      env.sync();
+    }
+    if (together && !env.tours.visits.size) break;
+  }
+  assert.ok(together);
+  assert.deepEqual([...seen[0]], ['stocker','terminal']);
+  assert.deepEqual([...seen[1]], ['terminal']);
+  assert.equal(env.tours.visits.size, 0);
+});
+
+test('restoring earlier results rebuilds the next task preference without replaying them', () => {
+  const live = lab(['terminal']);
+  const previous = Array.from({length: 6}, (_, i) =>
+    ({...live.tasks[0], id: i ? 'prior-' + i : 'terminal'}));
+  for (const task of previous) complete(live, task);
+  const next = {...previous[0], id:'next', status:'progress'};
+  const restored = lab(['terminal']);
+  restored.tours.reset();
+  restored.tours.sync([...previous, next], true, false);
+  assert.ok(previous.every(task => !restored.tours.pending(task.id)));
+  assert.deepEqual(complete(restored, {...next}), complete(live, next));
+});
+
+test('a quick cast call uses its working motion only on the main stop before reacting', () => {
+  const config = structuredClone(manifest);
+  config.stations.find(s => s.id === 'terminal').fab_route = ['sampler', 'terminal'];
+  const {tasks, tours, actors, sync, tick} = lab(['terminal'], config);
+  const task = tasks[0];
+  task.caller = task.member;
+  task.motions = {working:'nod_yes', success:'cheer', error:'error_shock'};
+  task.status = 'done';
+  sync();
+  const clips = {sampler: new Set(), terminal: new Set()};
+  for (let i = 0; i < 2000 && tours.pending(task.id); i++) {
+    tick();
+    const visit = tours.visits.get(task.member.id);
+    if (visit?.passage.phase === 'data') clips[visit.stop.id].add(actors.get(task.member.id).asset.clip);
+  }
+  assert.ok(clips.sampler.has('carry_box'));
+  assert.ok(!clips.sampler.has('nod_yes'));
+  assert.ok(clips.terminal.has('nod_yes'));
+  assert.ok(clips.terminal.has('seated:cheer'));
+});
+
+test('a new manifest instrument joins automatically, a display without a spot stays off the tour', () => {
+  const config = structuredClone(manifest);
+  const graph = config.office.navigation;
+  const sampler = config.cleanroom.instruments.find(i => i.id === 'sampler');
+  const extra = {...sampler, id:'pkg-sample', spot:'fab-pkg-sample'};
+  config.cleanroom.instruments.push(extra, {...extra, id:'display', spot:undefined});
+  graph.nodes[extra.spot] = [graph.nodes[sampler.spot][0] - 2, 0, graph.nodes[sampler.spot][2]];
+  graph.edges.push(['fab-south-1', extra.spot]);
+  for (const item of config.cleanroom.instruments) {
+    if (item !== extra && item.id !== 'terminal') item.visitable = false;
+  }
+  const schema = JSON.parse(readFileSync(new URL('../public/manifest.schema.json', import.meta.url)));
+  const env = lab(['terminal'], validateManifest(config, schema));
+  assert.deepEqual(complete(env, env.tasks[0]).map(s => s.id), ['pkg-sample', 'terminal']);
+  config.stations.find(s => s.id === 'terminal').fab_pool = ['unknown'];
+  assert.throws(() => validateManifest(config, schema), /fab_pool.*unknown/);
+});
+
+test('cancelling on an inter-instrument leg turns back before the next stop', () => {
+  const {tours, tasks, tick, sync} = lab(['terminal']);
+  const id = tasks[0].member.id;
+  for (let i = 0; i < 900 && tours.visits.get(id)?.passage.phase !== 'data'; i++) tick();
+  assert.equal(tours.visits.get(id).passage.phase, 'data');
+  for (let i = 0; i < 180 && tours.visits.get(id).passage.phase === 'data'; i++) tick();
+  tick();
+  assert.ok(['carry', 'to-tool'].includes(tours.visits.get(id).passage.phase));
+  tasks[0].status = 'cancelled';
+  sync();
+  tick();
+  assert.ok(tours.visits.get(id).leaving);
+  for (let i = 0; i < 1000 && tours.visits.size; i++) {
+    assert.notEqual(tours.visits.get(id).passage.phase, 'data');
+    tick();
+  }
+  assert.equal(tours.visits.size, 0);
 });

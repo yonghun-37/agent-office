@@ -142,6 +142,7 @@ export interface Station {
   spot: string | Position;
   requires_cleanroom: boolean;
   fab_route?: string[];
+  fab_pool?: string[];
   chat_kind?: Exclude<ToolKind, 'handoff'>;
 }
 
@@ -150,7 +151,8 @@ export interface FabInstrument {
   label: string;
   position: Position;
   prop: PropSpec;
-  spot: string;
+  spot?: string;
+  visitable?: boolean;
   yaw?: number;
 }
 
