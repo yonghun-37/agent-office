@@ -3,6 +3,8 @@ import { test } from 'node:test';
 import { readFileSync } from 'node:fs';
 import * as oht from '../dist/scene.js';
 import { assertOffice } from '../dist/validate.js';
+import { createDefaultOffice } from '../dist/legacy.js';
+import { applyBayPreset } from '../dist/presets/index.js';
 
 function line() {
   const office = JSON.parse(readFileSync(new URL('../data/office.json', import.meta.url)));
@@ -215,8 +217,7 @@ test('shortening rail cannot lengthen the slowest productive leg on a four-machi
   assert.ok(maxTransfer(after) <= maxTransfer(before) + 1e-7);
 });
 
-test('default fab never trades a longer worst process transfer for shorter rail', () => {
-  const office = JSON.parse(readFileSync(new URL('../data/office.json', import.meta.url)));
+function assertOptimizedTransfers(office, expectedTransfers) {
   const { applicable, before, after } = oht.previewOhtOptimization(office);
   assert.ok(after.metrics.longestHop <= before.metrics.longestHop + 1e-7,
     `max transfer regressed from ${before.metrics.longestHop} to ${after.metrics.longestHop}`);
@@ -227,7 +228,7 @@ test('default fab never trades a longer worst process transfer for shorter rail'
     while (parent && !oht.equipmentDock(parent, office.world.items[parent])) parent = office.world.items[parent].processFrom;
     return parent ? [[parent, id]] : [];
   });
-  assert.equal(pairs.length, 19);
+  assert.equal(pairs.length, expectedTransfers);
   for (const { network, metrics } of [before, after]) {
     const lengths = pairs.map(([a, b]) => routeLength(network, a, b));
     const total = lengths.reduce((a, b) => a + b, 0);
@@ -243,6 +244,21 @@ test('default fab never trades a longer worst process transfer for shorter rail'
   }
   assert.deepEqual(after.metrics.unreachablePorts, []);
   assert.deepEqual(oht.previewOhtOptimization(office).after, after);
+}
+
+test('the PKG-only fab reduces total transfer distance and keeps the baseline for a bay with no improvement', () => {
+  const office = createDefaultOffice();
+  assertOptimizedTransfers(office, 10);
+  const preview = oht.previewOhtOptimization(office, 'pkg');
+  assert.equal(preview.applicable, false);
+  assert.equal(preview.reason, '현재 배치가 이미 최적입니다');
+  assert.deepEqual(preview.office, office);
+  assert.deepEqual(preview.after, preview.before);
+});
+
+test('a fab with an added HBM line never trades a longer process transfer for shorter rail', () => {
+  const { office } = applyBayPreset(createDefaultOffice(), 'hbm');
+  assertOptimizedTransfers(office, 19);
 });
 
 test('an already straight two-port line keeps its baseline and disables apply', () => {

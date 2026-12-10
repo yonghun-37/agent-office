@@ -177,15 +177,16 @@ test('real OpenCode viewer', { timeout: 360000 }, async (t) => {
       await page.waitForTimeout(150)
       await shot(page, name)
     }
-    // Point the camera at the terminal, clear selection via a record row, then pick the machine itself.
+    // Keep the engineer's moving work bubble out of the terminal pick.
+    await page.emulateMedia({ reducedMotion: 'reduce' })
     await locate(page, 'instrument-terminal')
     await row.click()
-    const bounds = await page.locator('canvas').boundingBox()
-    // The operator display is left of the FOUP port in the straight camera preset.
-    await page.mouse.click(bounds.x + bounds.width * 0.385, bounds.y + bounds.height * 0.48)
-    await page.waitForFunction(() => document.querySelector('.callout b')?.textContent === '조회 장비')
+    const callout = page.locator('.callout')
+    await callout.getByText('쿼리 엔지니어', { exact: true }).waitFor()
+    const canvas = page.locator('.site canvas')
+    await canvas.click()
+    await callout.getByText('조회 장비', { exact: true }).waitFor()
     assert.ok((await page.locator('.row.chosen').innerText()).includes('clickhouse_query'))
-    await page.emulateMedia({ reducedMotion: 'reduce' })
     const response = await fetch(demo.url + '/api/office'),
       layout = await response.json()
     layout.avatars['cast/leader'].parts = { hair: 'mohawk', facialHair: 'goatee' }
@@ -208,7 +209,6 @@ test('real OpenCode viewer', { timeout: 360000 }, async (t) => {
     await locate(page, 'cast/leader')
     await page.waitForTimeout(400)
     await shot(page, 'avatar-custom')
-    const canvas = page.locator('canvas')
     const still = await canvas.screenshot()
     await page.waitForTimeout(300)
     assert.ok(still.equals(await canvas.screenshot()), 'reduced motion holds the rendered scene still')

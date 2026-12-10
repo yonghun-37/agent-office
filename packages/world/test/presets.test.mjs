@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createDefaultOffice } from '../dist/legacy.js'
+import { optionalEquipmentTemplates } from '../dist/equipment.js'
 import { assertOffice } from '../dist/validate.js'
 import { deriveNavigation } from '../dist/paths.js'
 import { tourPool } from '../dist/projection.js'
@@ -13,6 +14,13 @@ const overlaps = (a, b) => a[0] < b[2] && a[2] > b[0] && a[1] < b[3] && a[3] > b
 const encloses = (a, b) => a[0] <= b[0] && a[1] <= b[1] && a[2] >= b[2] && a[3] >= b[3]
 
 test('each preset covers its catalog, preserves special-purpose work tags, and is reachable from the air shower', () => {
+  const optional = optionalEquipmentTemplates('cleanroom')
+  const catalogs = {
+    pkg: members(defaults, 'pkg').map(([, item]) => item),
+    hbm: optional.filter((item) => item.type.startsWith('hbm-')),
+    reltest: optional.filter((item) => item.type.startsWith('rt-')),
+    metrology: optional.filter((item) => item.type.startsWith('met-')),
+  }
   assert.deepEqual(
     bayPresets.map((p) => p.id),
     ['pkg', 'hbm', 'reltest', 'metrology'],
@@ -25,17 +33,13 @@ test('each preset covers its catalog, preserves special-purpose work tags, and i
       equipment.map(([, item]) => item.type),
       preset.groups.flatMap((g) => g.types),
     )
-    assert.deepEqual(
-      equipment.map(([, item]) => item.type).sort(),
-      members(defaults, preset.id)
-        .map(([, i]) => i.type)
-        .sort(),
-    )
+    const catalog = catalogs[preset.id]
+    assert.deepEqual(equipment.map(([, item]) => item.type).sort(), catalog.map((item) => item.type).sort())
     assert.ok(encloses(office.world.rooms[bay.room].bounds, bay.bounds))
     for (const other of Object.values(defaults.world.bays)) assert.ok(!overlaps(other.bounds, bay.bounds))
     const nav = deriveNavigation(office)
     for (const [key, item] of equipment) {
-      assert.deepEqual(item.tags, defaults.world.items[item.type].tags)
+      assert.deepEqual(item.tags, catalog.find((template) => template.type === item.type).tags)
       assert.ok(encloses(bay.bounds, itemBounds(item)))
       assert.equal(item.pose[3], 0)
       for (const spot of item.workSpots) {
@@ -86,10 +90,12 @@ test('same-type replacements preserve authored IDs and canonical process precede
   assert.equal(office.world.items['pkg-back-grinder'].processFrom, 'pkg-wafer-mounter')
   assert.equal(office.world.items['pkg-xray-aoi'].processFrom, 'pkg-final-test-handler')
   assert.deepEqual(office.activities, defaults.activities)
-  const hbm = applyBayPreset(defaults, 'hbm', 'hbm').office.world.items
-  assert.equal(hbm['hbm-cmp'].processFrom, 'hbm-backside-reveal')
-  assert.equal(hbm['hbm-tc-bonder'].processFrom, 'hbm-kgd-prober')
-  assert.equal(hbm['hbm-hybrid-bonder'].processFrom, 'hbm-kgd-prober')
+  const added = applyBayPreset(defaults, 'hbm')
+  const keys = Object.fromEntries(members(added.office, added.id).map(([key, item]) => [item.type, key]))
+  const hbm = applyBayPreset(added.office, 'hbm', added.id).office.world.items
+  assert.equal(hbm[keys['hbm-cmp']].processFrom, keys['hbm-backside-reveal'])
+  assert.equal(hbm[keys['hbm-tc-bonder']].processFrom, keys['hbm-kgd-prober'])
+  assert.equal(hbm[keys['hbm-hybrid-bonder']].processFrom, keys['hbm-kgd-prober'])
 })
 
 test('missing bays and disconnected target floors reject the edit atomically', () => {
@@ -117,13 +123,15 @@ test('replacement keeps bay identity, signage, authored tags and usable existing
 
 test('successive additions select the fab for an office or bay selection and use distinct bay labels', () => {
   let office = defaults
+  let selected = 'office'
   for (const p of bayPresets) {
-    const placement = applyBayPreset(office, p.id, undefined, defaults, 'office')
+    const placement = applyBayPreset(office, p.id, undefined, defaults, selected)
     for (const i of members(placement.office, placement.id).map(([, i]) => i))
       assert.equal(i.room, 'cleanroom')
     office = placement.office
+    selected = placement.id
   }
-  const another = applyBayPreset(office, 'reltest', undefined, defaults, 'reltest')
+  const another = applyBayPreset(office, 'reltest', undefined, defaults, selected)
   const names = Object.values(another.office.world.bays).map((b) => b.label)
   assert.equal(new Set(names).size, names.length)
   const ordered = members(another.office, another.id)
@@ -132,20 +140,25 @@ test('successive additions select the fab for an office or bay selection and use
 })
 
 test('a larger replacement in the narrow metrology bay expands into free floor while retaining the original bay', () => {
-  const { office } = applyBayPreset(defaults, 'reltest', 'metrology')
-  const bounds = office.world.bays.metrology.bounds
-  assert.ok(encloses(bounds, defaults.world.bays.metrology.bounds))
-  assert.equal(members(office, 'metrology').length, 17)
-  assert.deepEqual(applyBayPreset(office, 'reltest', 'metrology').office, office)
+  const { office: input, id } = applyBayPreset(defaults, 'metrology')
+  const { office } = applyBayPreset(input, 'reltest', id)
+  const bounds = office.world.bays[id].bounds
+  assert.ok(encloses(bounds, input.world.bays[id].bounds))
+  assert.notDeepEqual(bounds, input.world.bays[id].bounds)
+  assert.equal(members(office, id).length, 17)
+  assert.deepEqual(applyBayPreset(office, 'reltest', id).office, office)
 })
 
 test('custom footprints and operator positions fit the generated bay and keep neighboring cabinets accessible', () => {
-  const templates = structuredClone(defaults)
-  const cabinet = templates.world.items['met-bump-aoi']
+  const { office: templates, id: templateBay } = applyBayPreset(defaults, 'metrology')
+  const cabinet = members(templates, templateBay).find(([, item]) => item.type === 'met-bump-aoi')[1]
   cabinet.footprint[1] = -5
   cabinet.footprint[2] = 6
   cabinet.workSpots[0].offset[0] = 7
   const { office, id } = applyBayPreset(defaults, 'metrology', undefined, templates)
+  const placed = members(office, id).find(([, item]) => item.type === cabinet.type)[1]
+  assert.deepEqual(placed.footprint, cabinet.footprint)
+  assert.deepEqual(placed.workSpots, cabinet.workSpots)
   const bounds = office.world.bays[id].bounds
   for (const [key, item] of members(office, id)) {
     const body = itemBounds(item)

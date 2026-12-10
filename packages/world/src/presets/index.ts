@@ -1,5 +1,6 @@
 import { itemBounds, transform, zoneOf } from '../geometry.js'
 import { resizeRoom } from '../decor.js'
+import { optionalEquipmentTemplates } from '../equipment.js'
 import { equipmentDock } from '../oht.js'
 import { OHT_CLEARANCE } from '../rail-network.js'
 import type { Bounds, Item, Office, Position } from '../types.js'
@@ -220,8 +221,10 @@ export function applyBayPreset(
   if ([...old.values()].some((i) => i.deskOwner || i.capabilities.includes('gown')))
     throw Error('베이에 배정된 책상이나 에어샤워를 먼저 이동하세요.')
   const templates = new Map(Object.values(defaults.world.items).map((i) => [i.type, i]))
+  const catalog = optionalEquipmentTemplates(room)
   const items = types.map((type) => {
-    const template = templates.get(type) ?? [...old.values()].find((i) => i.type === type)
+    const template =
+      templates.get(type) ?? [...old.values()].find((i) => i.type === type) ?? catalog.find((i) => i.type === type)
     if (!template) throw Error('프리셋 설비 목록을 불러오세요. ' + type)
     const item = structuredClone(template)
     item.pose = [0, 0, 0, 0]
