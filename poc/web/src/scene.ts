@@ -19,6 +19,7 @@ import type { Assignment } from './team';
 import type { TeamCard } from './team-card';
 import type { Lot, Manifest, StepEvent, TeamMember } from './types';
 import { hasStationSeat, isInstrumentType } from './props/catalog';
+import { OfficeFurnitureModels } from './props/furniture-models';
 import type { PropSpec } from './props/catalog';
 import { stationPosition } from './manifest';
 import { LayoutDebug } from './layout-debug';
@@ -90,6 +91,7 @@ export class Cleanroom {
   private floorBounds: THREE.Box3[];
   private camera = new THREE.OrthographicCamera();
   private renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+  private furnitureModels = new OfficeFurnitureModels(() => { this.renderer.shadowMap.needsUpdate = true; });
   private labels: MapLabels;
   private office = new Map<string, Surface>();
   readonly view: FloorCamera;
@@ -160,7 +162,7 @@ export class Cleanroom {
 
     this.paths = new OfficePaths(manifest.office.navigation);
     buildFabFloor(this.scene, manifest);
-    this.interior = buildOfficeInterior(this.scene, manifest);
+    this.interior = buildOfficeInterior(this.scene, manifest, this.furnitureModels);
     viewport.addEventListener('camerachange', (event) => {
       if (!(event as CustomEvent).detail.follow) this.selected = undefined;
     });
@@ -254,7 +256,7 @@ export class Cleanroom {
         break;
       }
       default:
-        buildFurnitureProp(model, spec, surface.name);
+        buildFurnitureProp(model, spec, surface.name, this.furnitureModels);
         return;
     }
     configureProp(model, spec.params);
@@ -530,6 +532,7 @@ export class Cleanroom {
     this.previous = time;
     this.tuneResolution(time);
     const reduced = motion.matches;
+    this.furnitureModels.update(dt, reduced);
     for (const actor of this.actors.values()) {
       if (actor.reaction && time > actor.reaction.until) actor.reaction = undefined;
     }

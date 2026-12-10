@@ -7,6 +7,7 @@
 | `poc/tools/assets/sources.json` | 출처 URL, 배포 파일과 사용 파일별 SHA-256 |
 | `poc/tools/assets/fab-instruments.py` | 자체 제작 분석 설비 7종의 형태, 색상, 동작 원본 |
 | `poc/tools/assets/pkg-equipment.py` | 반도체 후공정 장비 12종의 외장, 공구, 신호탑과 가동부 원본 |
+| `poc/tools/assets/office-furniture.py` | 분석팀 사무실 가구 GLB 16종의 형태, 재질과 반복 동작 |
 | `poc/tools/assets/recipes.mjs` | 부품 조합, 위치, 치수와 색상 |
 | `poc/web/public/assets/` | 웹에 배포되는 GLB와 회사에서 추가하는 GLB |
 | `poc/web/public/manifest.json` | 방, 벽, 가구, 데스크, 스테이션, 통로와 팹 설비 |
@@ -64,6 +65,19 @@ npm --prefix poc/tools/assets run fetch-sources -- pkg
 
 `linked_instrument`에는 작업자가 방문하는 `cleanroom.instruments[].id`를 넣는다. 작업자가 해당 분석 설비 또는 후공정 장비 자체에서 일하는 동안 후공정 장비는 녹색으로 점등하고 공구가 움직인다. 기본 후공정 장비 12대는 각각 정면 접근 노드를 `spot`으로 지정해 분석 설비와 같은 방문 후보에 포함된다. `spot`을 생략하거나 `visitable: false`를 지정하면 연결된 분석 설비의 작업에만 반응한다. 대기 중에는 황색으로 점등하고 멈춘다. 모션 감소 설정에서는 신호만 바뀐다.
 
+## 사무실 가구 재생성
+
+Blender 4.5에서 만든 가구는 `poc/web/public/assets/furniture/`에 배포한다. 저장소 루트에서 실행한다.
+
+```bash
+raw=$(mktemp -d)
+poc/.tools/blender/blender-4.5.9-linux-x64/blender -b --factory-startup --python-exit-code 1 --python poc/tools/assets/office-furniture.py -- "$raw"
+node poc/tools/assets/pack-furniture.mjs "$raw"
+npm --prefix poc/tools/assets run fetch-sources -- furniture
+```
+
+마지막 명령은 배포 GLB의 SHA-256을 검사한다. 형상이나 동작을 수정한 경우 `sources.json`의 `furniture.files`를 갱신한 뒤 검사한다. 자산의 정면은 로컬 +Z, 원점은 바닥 중앙이다. 가구의 크기·위치·각도를 바꾸면 같은 ID의 장애물도 조정하고 `npm --prefix poc/web test`로 배치와 통로를 확인한다.
+
 ## 캐릭터 의상과 공용 동작
 
 `characters` 빌드는 Git의 `poc/assets/sources/characters/meshopt/`에서 SHA-256을 확인한 뒤 `web/public/assets/characters/`에 파일을 그대로 복사한다. 40벌의 GLB에는 의상과 골격만 들어 있고 `animations.glb`에 24 fps로 베이크한 46개 동작과 클립별 반복 여부가 들어 있다. GLB를 교체하면 `sources.json`의 해당 체크섬을 갱신한다. 캐릭터 제작용 Blender 스크립트는 배포 저장소에 포함하지 않는다.
@@ -92,6 +106,8 @@ npm --prefix poc/tools/assets run fetch-sources -- pkg
 
 ## 기본 소품 카탈로그
 
+기본 배치에서 업무 구역의 카펫은 에어샤워 입구까지 이어진다. 입구 남쪽 복사기 앞의 `print-pickup`은 출력물 수령 위치이자 탐색 담당자의 기본 자리다. `reception`은 회사별 배치에 추가할 수 있는 카운터 소품이다.
+
 `prop.type`으로 형태를 선택하고 `prop.params`로 인스턴스를 편집한다. `scale`은 기본 크기 배율 하나 또는 로컬 X/Y/Z 배율 배열이다. `colors`는 렌더링 코드의 기존 `#RRGGBB`를 새 색으로 치환한다. 예를 들어 라운지 소파 방석을 바꾸려면 `"colors":{"#679182":"#74889f"}`를 지정한다. 화면 글자·상태등처럼 실시간으로 바뀌는 색은 작업 상태를 따른다.
 
 | 위치 | 타입 | 조절할 수 있는 옵션 |
@@ -99,6 +115,11 @@ npm --prefix poc/tools/assets run fetch-sources -- pkg
 | `office.layout.furniture[].prop` 또는 스테이션 | `meetingTable`, `sofa`, `tea`, `coffeeTable`, `plant`, `reception` | `scale`, `colors` |
 | 같은 위치 | `wallMonitor`, `screen` | `scale`, `colors`, `accent`, `label`. `screen`은 회의실 판정 화면이다. |
 | 같은 위치 | `desk`, `glb` | `scale`, `colors`. `desk`는 `accent`, `glb`는 `asset` 사용 |
+| 회의실 | `chartBoard`, `wallClock`, `waferPrint` | 공통 `scale`, `colors`, `accent`. 차트 보드와 웨이퍼 액자는 `label` 지원 |
+| 자료실 | `binderBookcase`, `fileCabinet`, `serverRack` | `scale`, `colors`, `accent` |
+| 업무 구역 | `pinPartition`, `officeCopier`, `recycleBins`, `tallPalm` | `scale`, `colors`, `accent` |
+| 라운지 | `vendingMachine`, `floorLamp`, `loungeChair`, `waterPurifier` | `scale`, `colors`, `accent`. 자판기 상단에 `label` 표시 |
+| 업무 구역의 에어샤워 입구 | `staffLockers`, `coatRack`, `umbrellaStand` | `scale`, `colors`, `accent`. 사물함 상단에 `label` 표시 |
 | `team.members[].desk_prop` | `workstation` | `scale`, `colors`, `accent`(기본 팀원 색), `label`(기본 배지) |
 | `office.zones.<id>.prop` 또는 스테이션 | `kiosk`, `catalogShelf`, `libraryShelf`, `structureTable`, `evidenceBoard` | `scale`, `colors`. `kiosk`는 화면 강조색 `accent`도 지원한다. 지도 이름은 구역 또는 스테이션의 `label`을 쓴다. |
 | `cleanroom.instruments[].prop` | `histogram`, `correlation`, `timeseries`, `anomaly`, `validation`, `sampler`, `visualization` | `scale`, 지도에 표시할 `label`, 가동부 빛의 `accent`. 설비 정면은 로컬 +Z다. |
@@ -107,6 +128,8 @@ npm --prefix poc/tools/assets run fetch-sources -- pkg
 | `cleanroom.stocker.prop` | `stocker` | `scale`, `colors`, `label`. 선반 자체를 편집하며 캐리어 위치는 `slots`와 `generic_position`에서 이동한다. |
 | `cleanroom.oht_prop` | `oht` | 차체 `scale`, 레일과 차체 `colors`, 차체 표시등 `accent`, 운반 라벨 접두사 `label`. 레일 경로는 `oht_path`에서 편집한다. |
 | 기존 자리를 쓰는 스테이션 | `existing` | 스테이션 `label`과 `spot`으로 표시와 이동을 지정한다. |
+
+표의 방 이름은 기본 배치다. 가구는 다른 방이나 스테이션에도 지정할 수 있다. 가구 GLB의 원래 sRGB 색을 `colors`로 바꾸고 강조 재질은 `accent`로 지정한다. 예를 들어 `{"type":"loungeChair","params":{"accent":"#A98472"}}`는 좌석 원단을 바꾼다. 시계 초침, 서버 상태등, 자판기 표시등은 반복 재생하며 동작 줄이기 설정을 따른다. 업무 책상의 화분, 보조 모니터, 서류 트레이 등은 팀원 ID에 따라 고정된다.
 
 소파가 붙은 러그와 회의실 의자도 확인한다. 가구를 움직인 뒤에는 해당 `navigation.obstacles`와 출입 웨이포인트를 함께 옮긴다. 팹 설비를 옮기면 작업자 `spot`에 연결된 내비게이션 노드와 장애물도 옮긴다. 조회 장비의 적재 포트에는 OHT의 마지막 경유점을 맞춘다. 작업 지점이 있는 설비는 기본 방문 후보에 자동으로 포함된다. 선택 방문 제외와 스테이션별 후보·순서 설정은 [팹 장비를 이용하는 도구](ADD_A_TOOL.md#팹-장비를-이용하는-도구)를 참고한다.
 

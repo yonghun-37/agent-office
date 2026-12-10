@@ -182,5 +182,30 @@
       "wire-bonder.glb": "684bb59af9682ba7985364e42dec40b29b728d424433266bd7595f5ad0817d87",
       "xray-aoi.glb": "b0761caa3695fb5e003ab7efc909271ec2dcc94b30f29649a1b6ceb7e1cd160c"
     }
+  },
+  "furniture": {
+    "title": "분석팀 사무실 가구 16종",
+    "author": "Agent Office",
+    "credit": "Agent Office original, our own work",
+    "generator": "poc/tools/assets/office-furniture.py",
+    "repositoryDirectory": "poc/web/public/assets/furniture",
+    "files": {
+      "binderBookcase.glb": "bcdda6271022e89a95d5e66c3957139e5bba340154bae50d4491b4c4977fba18",
+      "chartBoard.glb": "587331df5f0cdc8ef289653de4a69ad261532018bd3e4e22ba4c773bf6208b29",
+      "coatRack.glb": "7a23d92718b9a0ada2673ae6b63fe3961df9174d61fefb869cadc562ea6d6531",
+      "fileCabinet.glb": "b46f3b525b55578477f37263b9639adc610960681949345578b950d2e3af23ad",
+      "floorLamp.glb": "5e33084b09dc498bf403ea5df893c9db40a43930c54f56f9d182721f29050b6f",
+      "loungeChair.glb": "27dc251b18948374824069d6c697de97229f4d14e7b3fd6528a42c686f0b4eb0",
+      "officeCopier.glb": "6ca6ff5979f2e14c5f8a628648bc2939badf6cbead1b029c267d93433bd7fe36",
+      "pinPartition.glb": "7c08658ba0db7cb09973c08eac8045444768359e9414a17298a96a5f632c7438",
+      "recycleBins.glb": "74617d345ff03a81f516d1e6baceb832609492aeb0f7e2c51ea4a6cbe5c3c26b",
+      "serverRack.glb": "54556fc8ab96e8aeb434cd86b99a2082e8ce215357c458f8c74764d0e8e87cc0",
+      "staffLockers.glb": "a654ff1350470bb14003f4d1d69ac565fe30b803d9bfde93b834e0a7cc422f17",
+      "tallPalm.glb": "b66938046fcbeb8d05392ab7bd7387c7569f916f40332abd30a3f03f2b6dae7f",
+      "umbrellaStand.glb": "dd2b27746f5047f77b40f1476f09780d69b9dfc939b7bc9f82e6e2bd2610b11d",
+      "vendingMachine.glb": "61c22b5c3c9feca7011f65d7092f8528bb2e089b9a3db5f632089eee78adc2d3",
+      "wallClock.glb": "04ddae0f31218cdce44c311970ff7a68bfcef84fa68c9885aa04d35be7b22882",
+      "waterPurifier.glb": "585a44917d83d65db6ca3d0fc135e149159301da281f8ac0713322b6812a7e77"
+    }
   }
 }

@@ -8,6 +8,8 @@ assets/instruments/의 분포 분석기, 상관 분석 스테이션, 시계열 �
 
 assets/pkg/의 반도체 후공정 장비 12종과 공정별 동작은 Agent Office가 Blender로 직접 제작했습니다. Agent Office original, our own work.
 
+assets/furniture/의 사무실 가구 GLB 16종과 동작은 Agent Office가 Blender로 직접 제작했습니다. 웨이퍼 액자는 웹 코드로 그립니다. Agent Office original, our own work.
+
 | File | Original title | Author | URL | Exact license | Modifications | Date |
 | --- | --- | --- | --- | --- | --- | --- |
 | assets/office-chair.glb | Space Station Kit 1.0 | Kenney | [https://kenney-assets.itch.io/space-station-kit](https://kenney-assets.itch.io/space-station-kit) | [CC0 1.0 Universal](https://creativecommons.org/publicdomain/zero/1.0/) | 팔걸이 의자를 0.85 m 높이로 조정하고 사무실 팔레트로 재색상화 | 2026-12-07 |
