@@ -18,7 +18,7 @@ export interface CatalogEntry {
   accentColor: string;
   defaultMotion: string;
   oht?: boolean;
-  tag?: 'tag:hbm' | 'tag:pkg';
+  tag?: ReturnType<typeof equipmentTag>;
   addable: boolean;
 }
 export interface Template extends CatalogEntry {

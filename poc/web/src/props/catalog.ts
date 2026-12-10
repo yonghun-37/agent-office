@@ -28,18 +28,48 @@ export const hbmEquipment = {
   'hbm-xray-sat': hbmTool('3D X-ray 검사', false),
 } as const;
 export type HbmEquipmentType = keyof typeof hbmEquipment;
-export type ProcessEquipmentType = PkgEquipmentType | HbmEquipmentType;
+function reltestTool(label: string, tag: 'tag:test' | 'tag:reliability', oht: boolean) {
+  return { label, tag, oht, motions: ['operate_panel', 'inspect_crouch', 'clipboard_check'] } as const;
+}
+
+export const reltestEquipment = {
+  'rt-memory-ate': reltestTool('메모리 테스터', 'tag:test', false),
+  'rt-tray-handler': reltestTool('테스트 핸들러', 'tag:test', true),
+  'rt-turret-handler': reltestTool('터릿 핸들러', 'tag:test', true),
+  'rt-slt-rack': reltestTool('SLT 랙', 'tag:test', true),
+  'rt-bib-loader': reltestTool('번인 보드 로더', 'tag:test', true),
+  'rt-wafer-prober': reltestTool('300 mm 웨이퍼 프로버', 'tag:test', true),
+  'rt-laser-repair': reltestTool('레이저 퓨즈 트리머', 'tag:test', true),
+  'rt-tape-reel': reltestTool('외관 검사·테이프 릴', 'tag:test', true),
+  'rt-burn-in-oven': reltestTool('번인 오븐', 'tag:reliability', true),
+  'rt-htol-rack': reltestTool('HTOL 랙', 'tag:reliability', true),
+  'rt-thermal-shock': reltestTool('온도 사이클 챔버', 'tag:reliability', true),
+  'rt-hast-vessel': reltestTool('HAST 챔버', 'tag:reliability', true),
+  'rt-thb-chamber': reltestTool('THB 챔버', 'tag:reliability', true),
+  'rt-esd-tester': reltestTool('ESD 시험기', 'tag:reliability', false),
+  'rt-vibration-shaker': reltestTool('진동 시험기', 'tag:reliability', false),
+  'rt-fa-bench': reltestTool('불량 분석 벤치', 'tag:reliability', false),
+  'rt-curve-tracer': reltestTool('커브 트레이서', 'tag:reliability', false),
+} as const;
+export type ReltestEquipmentType = keyof typeof reltestEquipment;
+export type ProcessEquipmentType = PkgEquipmentType | HbmEquipmentType | ReltestEquipmentType;
+
+export function isReltestEquipment(type: string): type is ReltestEquipmentType {
+  return Object.hasOwn(reltestEquipment, type);
+}
 
 export function isHbmEquipment(type: string): type is HbmEquipmentType {
   return Object.hasOwn(hbmEquipment, type);
 }
 
 export function equipmentTag(type: string) {
+  if (isReltestEquipment(type)) return reltestEquipment[type].tag;
   if (isHbmEquipment(type)) return hbmEquipment[type].tag;
   if (type.startsWith('pkg-') && Object.hasOwn(fabPropCatalog, type)) return 'tag:pkg';
 }
 
 export function equipmentAsset(type: ProcessEquipmentType) {
+  if (isReltestEquipment(type)) return '/assets/reltest/' + type.slice(3) + '.glb';
   const separator = type.indexOf('-');
   return '/assets/' + type.slice(0, separator) + '/' + type.slice(separator + 1) + '.glb';
 }
@@ -136,9 +166,10 @@ export const fabPropCatalog = {
   'pkg-final-test-handler': { oht: cassetteNest(2.55, 1.46) },
 } satisfies Record<InstrumentType | PkgEquipmentType | 'stocker' | 'queryTool', { oht: PkgLoadPort | 'stocker' | false }>;
 
-// All HBM cabinets use the same front deck in hbm-equipment.py.
-const hbmNest = cassetteNest(2.44, 1.47);
+// HBM and reliability/test cabinets share their dimensions and loading deck.
+const sharedNest = cassetteNest(2.44, 1.47);
 export function equipmentLoadPort(type: ProcessEquipmentType) {
-  if (isHbmEquipment(type)) return hbmEquipment[type].oht && hbmNest;
+  if (isReltestEquipment(type)) return reltestEquipment[type].oht && sharedNest;
+  if (isHbmEquipment(type)) return hbmEquipment[type].oht && sharedNest;
   return fabPropCatalog[type].oht;
 }

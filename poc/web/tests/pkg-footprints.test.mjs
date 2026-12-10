@@ -12,7 +12,7 @@ test('the shipped machines stay on their navigation pads throughout a work cycle
   const manifest = JSON.parse(await readFile(new URL('manifest.json', publicRoot)));
   const loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
   for (const record of manifest.cleanroom.equipment) {
-    const name = record.prop.type.slice(4);
+    const name = record.id;
     const file = await readFile(new URL('.' + equipmentAsset(record.prop.type), publicRoot));
     const source = await loader.parseAsync(file.buffer.slice(file.byteOffset, file.byteOffset + file.byteLength), '');
     const machine = new PkgEquipment(record, source, { add: () => ({}) });

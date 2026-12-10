@@ -20,9 +20,10 @@ import { button, el, field, newId, numberInput, options, snap } from './dom';
 import { SpaceControls } from './space';
 import { fetchLayout, putLayout, resolveTeamLayout, type LayoutResponse, type initialViewerLayout } from './store';
 
-const groups = ['사무 가구', '라운지', '자료실', '팹 설비', 'HBM 설비', '분석 장비'];
+const groups = ['사무 가구', '라운지', '자료실', '팹 설비', 'HBM 설비', '신뢰성·테스트', '분석 장비'];
 function group(entry: CatalogEntry) {
   if (entry.zone === 'cleanroom') {
+    if (entry.tag === 'tag:test' || entry.tag === 'tag:reliability') return '신뢰성·테스트';
     if (entry.tag === 'tag:hbm') return 'HBM 설비';
     return entry.group === 'instrument' && entry.type !== 'stocker' ? '분석 장비' : '팹 설비';
   }

@@ -17,7 +17,9 @@ test('process docks serve the stocker and material handling cells in manifest or
     'pkg-dicing-saw', 'pkg-die-bonder', 'pkg-wire-bonder', 'pkg-mold-press', 'pkg-laser-marker', 'pkg-trim-form',
     'pkg-ball-attach', 'pkg-reflow-oven', 'pkg-final-test-handler', 'hbm-tsv-etcher', 'hbm-tsv-ecp', 'hbm-cmp',
     'hbm-temporary-bonder', 'hbm-backside-reveal', 'hbm-micro-bump', 'hbm-tc-bonder', 'hbm-hybrid-bonder',
-    'hbm-mr-muf', 'hbm-kgd-prober']);
+    'hbm-mr-muf', 'hbm-kgd-prober', 'rt-tray-handler', 'rt-turret-handler', 'rt-slt-rack', 'rt-bib-loader',
+    'rt-wafer-prober', 'rt-laser-repair', 'rt-tape-reel', 'rt-burn-in-oven', 'rt-htol-rack', 'rt-thermal-shock',
+    'rt-hast-vessel', 'rt-thb-chamber']);
   for (const {id, position, approach: [x,,z]} of ports) {
     const [west, north, east, south] = manifest.office.navigation.obstacles.find(item => item.id === id).bounds;
     assert.ok(Math.hypot(Math.max(west-x, x-east, 0), Math.max(north-z, z-south, 0)) > .8, id);
@@ -84,7 +86,7 @@ test('the destination equipment type selects the load even when placements have 
   const spec = structuredClone(fab);
   spec.equipment.forEach((tool, i) => { tool.id = 'station-' + i; });
   const ports = processPorts(spec);
-  const waferStages = ['pkg-back-grinder', 'pkg-wafer-mounter', 'pkg-dicing-saw'];
+  const waferStages = ['pkg-back-grinder', 'pkg-wafer-mounter', 'pkg-dicing-saw', 'rt-wafer-prober', 'rt-laser-repair'];
   for (const port of ports) {
     const type = spec.equipment.find(tool => tool.id === port.id)?.prop.type;
     assert.equal(port.carrier, (waferStages.includes(type) || type?.startsWith('hbm-')) ? 'wafer-frame-cassette' : 'magazine', type ?? 'stocker');

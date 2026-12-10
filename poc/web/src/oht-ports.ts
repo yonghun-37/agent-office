@@ -63,7 +63,8 @@ export function processPorts(spec: Manifest['cleanroom']): ProcessPort[] {
     const extentZ = Math.abs(sin)*oht.halfWidth*sx + Math.abs(cos)*oht.halfDepth*sz;
     const approach = portApproach(position, nx, nz, [x-extentX, z-extentZ, x+extentX, z+extentZ]);
     const type = item.prop.type;
-    const wafer = isHbmEquipment(type) || type === 'pkg-back-grinder' || type === 'pkg-wafer-mounter' || type === 'pkg-dicing-saw';
+    const wafer = isHbmEquipment(type) || type === 'rt-wafer-prober' || type === 'rt-laser-repair'
+      || type === 'pkg-back-grinder' || type === 'pkg-wafer-mounter' || type === 'pkg-dicing-saw';
     ports.push({id: item.id, position, approach, carrier: wafer ? 'wafer-frame-cassette' : 'magazine',
       yaw: (item.yaw ?? 0) - (front ? 0 : Math.PI / 2)});
   }
