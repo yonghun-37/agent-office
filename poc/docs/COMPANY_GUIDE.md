@@ -116,20 +116,23 @@ python3.12 -m pip download --only-binary=:all: -r poc/collector/requirements.txt
 
 `offline/web-dist.tar.gz`는 최상위에 `dist/`가 있어야 한다. `offline/wheels/`와 함께 반입하고, `python:3.12-slim-bookworm` 이미지를 BuildKit이 로컬에서 참조할 수 있게 준비한다. 사내 이미지 이름을 쓴다면 `--build-arg PYTHON_IMAGE=...`로 실제 이름을 넘긴다. 아래 경로는 폐쇄망 서버에 Node가 없어도 된다.
 
+팀 스튜디오의 Markdown 검증기도 Node를 사용한다. 연결된 머신에서 `npm --prefix opencode ci --cache "$PWD/offline/npm-cache" --no-audit --no-fund`를 실행해 캐시와 Node 기본 이미지를 함께 반입한다.
+
 ```bash
-docker build --network=none --build-arg WEB_SOURCE=prebuilt --build-arg PYTHON_DEPS=wheels -t agent-office:local .
+docker build --network=none --build-arg NPM_DEPS=offline --build-arg WEB_SOURCE=prebuilt --build-arg PYTHON_DEPS=wheels -t agent-office:local .
 docker compose up --no-build --pull never -d
 ```
 
-폐쇄망에서 웹 소스까지 다시 빌드해야 하면 연결된 머신에서 대상과 같은 OS·CPU·Node 환경으로 `npm --prefix poc/web ci --cache "$PWD/offline/npm-cache" --no-audit --no-fund`를 실행한다. 잠금 파일, 소스, 캐시, wheel과 Node·Python 기본 이미지를 반입한다. 위 `docker build`에서 `--build-arg WEB_SOURCE=prebuilt`를 `--build-arg NPM_DEPS=offline`으로 바꾸면 기본 `WEB_SOURCE=build` 단계가 캐시를 쓴다. `--network=none`은 빌드 명령의 네트워크를 차단한다. 기본 이미지도 미리 준비해야 한다. [Dockerfile](../../Dockerfile) · [Compose 실행 옵션](https://docs.docker.com/reference/cli/docker/compose/up/)
+폐쇄망에서 웹 소스까지 다시 빌드해야 하면 연결된 머신에서 대상과 같은 OS·CPU·Node 환경으로 `npm --prefix poc/web ci --cache "$PWD/offline/npm-cache" --no-audit --no-fund`를 실행한다. 잠금 파일, 소스, 캐시, wheel과 Node·Python 기본 이미지를 반입한다. 위 `docker build`에서 `--build-arg WEB_SOURCE=prebuilt`를 빼면 기본 `WEB_SOURCE=build` 단계가 캐시를 쓴다. `--network=none`은 빌드 명령의 네트워크를 차단한다. 기본 이미지도 미리 준비해야 한다. [Dockerfile](../../Dockerfile) · [Compose 실행 옵션](https://docs.docker.com/reference/cli/docker/compose/up/)
 
 ### Docker 없이 · Python venv
 
-Python 3.12에서 다음을 실행한다. `poc/web/dist/`가 이미 반입되어 있으면 npm 두 줄은 생략한다. 폐쇄망에서는 반입한 tar를 `tar -C poc/web -xzf offline/web-dist.tar.gz`로 풀고, 온라인 `pip install` 대신 아래의 오프라인 명령을 쓴다. 같은 OS·CPU·Python 버전용 wheel을 준비한다.
+Python 3.12에서 다음을 실행한다. `poc/web/dist/`가 이미 반입되어 있으면 웹용 npm 두 줄은 생략한다. 폐쇄망에서는 반입한 tar를 `tar -C poc/web -xzf offline/web-dist.tar.gz`로 풀고, 온라인 `pip install` 대신 아래의 오프라인 명령을 쓴다. 같은 OS·CPU·Python 버전용 wheel을 준비한다.
 
 ```bash
 python3.12 -m venv poc/.venv
 poc/.venv/bin/python -m pip install -r poc/collector/requirements.txt
+npm --prefix opencode ci
 npm --prefix poc/web ci
 npm --prefix poc/web run build
 scripts/run-live.sh 8790
@@ -268,11 +271,15 @@ python3 openwebui/provision.py --export /tmp/agent-office-import \
 
 ### 팀 구성과 화면 활동
 
-화면에서 **팀 구성**을 열어 에이전트를 고르고 캐릭터와 수행 활동을 선택한 뒤 저장한다. **표시 이름**을 바꾸거나 **기본값으로** 되돌려 저장하면 opencode 에이전트 ID를 유지한 채 열린 화면의 이름표와 팀 대화, 팀원 정보에 5초 갱신 주기로 반영된다. 다른 팀원이 맡은 활동은 이름과 함께 잠긴다. 활동을 옮길 때는 기존 담당자의 체크를 풀고 새 담당자에게 체크한 뒤 저장한다. 예를 들어 **데이터 조회**를 옮기면 다음 조회에서 새 담당자가 팹으로 들어간다. 담당자를 비우면 호출한 에이전트가 움직인다. 실제 발언에는 계속 말한 에이전트가 표시된다.
+사무실에서 **설정**을 연다. **워크스페이스**에서 기본 폴더를 저장하거나 질문 입력창에서 이번 질문의 폴더를 고른다. 허용 범위는 저장소와 `AGENT_OFFICE_WORKSPACE_ROOTS`에 콜론으로 나열한 절대 경로다. 수집기와 질문 서버는 같은 절대 경로로 자료에 접근할 수 있어야 한다.
 
-**도구 매핑**과 미매핑 도구 목록을 보고 수집기의 `.agent-office/activity-map.json`에서 규칙을 편집한다. 서버가 있는 opencode 도구는 `plant_clickhouse:*`처럼 적고 Open WebUI 도구는 수집한 이름으로 적는다. 저장한 배역은 `.agent-office/office-config.json`에 유지된다. 열린 화면은 5초마다 설정을 다시 읽어 새 배역을 적용한다. [규칙 형식과 예제](../../opencode/README.md#도구별-화면-활동)
+1. **LLM 공급자·모델**에서 공급자 ID와 기본 URL, 키를 입력한다. **연결 테스트**로 모델을 불러오고 공급자를 저장한 뒤 모델 별칭을 지정한다. 키 입력란은 교체용이며 저장 후에는 설정 여부만 표시한다.
+2. **MCP 서버**에서 서버 ID, URL, 인증과 활성화 여부를 저장한다. **도구 불러오기**로 현재 실행 중인 질문 서버를 확인한다. 연결할 수 없으면 팀 설정과 수집 이벤트로 목록을 구성한다. 인증 환경 변수를 직접 참조할 때는 운영자가 설정한 `OFFICE_MCP_<서버ID>_TOKEN`과 같은 접두사의 `_URL` 쌍을 사용한다. MCP 자체 계정에도 필요한 읽기 권한만 부여한다.
+3. **에이전트**에서 팀원을 추가하고 모델 별칭, 도구, 위임 대상, 프롬프트, 캐릭터와 활동을 선택한 뒤 팀을 저장한다. 리더는 한 명이어야 한다. 자리를 넘긴 인원은 편집기에 표시된다.
+4. **활동·장소**에서 활동의 이름, 대화 문구, 구역, 장소와 담당자를 정한다. **도구 매핑**에서 도구별 활동을 고르고 규칙 순서를 조정한다. 예를 들어 `plant_clickhouse:*`를 데이터 조회에 연결한다. 테스트 입력란으로 먼저 적용되는 규칙을 확인한 뒤 저장한다.
+5. **세션/로그**에서 수집기와 질문 서버 연결 상태를 확인한다. 수집기 버퍼에 이벤트가 남아 있는 세션은 **사무실 재생**으로 다시 볼 수 있다.
 
-수집기 환경의 `AGENT_OFFICE_ACTIVITY_MAP`과 `AGENT_OFFICE_OFFICE_CONFIG`로 각 파일 경로를 바꿀 수 있다. `AGENT_OFFICE_UI_EDIT=0`이면 모든 시청자가 설정을 읽기만 할 수 있다. Compose는 컨테이너 안의 `/app/.agent-office`를 이름 있는 볼륨에 보관한다. 경로를 재지정할 때는 수집기 사용자가 해당 파일을 읽고 배역 저장 폴더에 쓸 수 있도록 마운트한다.
+팀과 도구 권한 변경은 로컬 런처의 `scripts/run-opencode.sh restart` 후 질문 서버에 적용된다. 운영자가 `AGENT_OFFICE_UI_APPLY=1`로 기동한 로컬 수집기에는 재시작 버튼도 나타난다. `AGENT_OFFICE_UI_EDIT=0`이면 설정 쓰기가 차단된다. 설정 콘솔은 신뢰된 사내 관리 경로에서 제공한다. 기존 Nginx의 조회 전용 배포는 설정 저장이 필요할 때 관리자 인증을 적용한 `/studio/`에만 POST·PUT·DELETE를 허용한다.
 
 ### Open WebUI 필터 분류
 

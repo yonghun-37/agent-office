@@ -1,4 +1,4 @@
-import type { RosterAgent, ServerRule, TeamMember } from './types';
+import type { RosterAgent, ServerRule, TeamMember, TeamRoster } from './types';
 
 type Motions = NonNullable<ServerRule['motions']>;
 
@@ -6,6 +6,11 @@ export interface Activity {
   id: string;
   label: string;
   station: string;
+  chat_verb?: string;
+  places?: string[];
+  motion?: string;
+  owner?: string;
+  zone?: string;
   requires_cleanroom: boolean;
   motions: Motions;
 }
@@ -18,17 +23,20 @@ export interface ActivityRule {
 }
 
 export interface AgentChoice {
+  suit?: string;
   role: string;
   activities: string[];
   name?: string;
 }
 
 export interface OfficeConfig {
+  roster?: TeamRoster;
   catalog: Activity[];
   choices: Record<string, AgentChoice>;
   mapping: ActivityRule[];
   unmapped: { server: string | null; tool: string }[];
   editable: boolean;
+  tool_descriptions?: Record<string, string>;
 }
 
 // Config keys for the permanent office team also serve as default activity owners.

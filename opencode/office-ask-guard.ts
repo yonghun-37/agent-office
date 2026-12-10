@@ -5,13 +5,42 @@ import { isAbsolute, relative, resolve, sep } from 'node:path'
 
 const pathError = '승인된 작업 디렉터리에 있는 자료만 조회할 수 있습니다.'
 
+// The native grep checks its search pattern permission. Its content previews need the same
+// path boundary as direct reads before any match is exposed to the agent or timeline.
+function privatePath(path: string) {
+  return path.split(/[\\/]/).some(part => /(?:[.]env|[.](?:key|pem|p12|pfx)$|id_(?:rsa|ed25519)|opencode[.]json)/i.test(part)
+    || ['.agent-office', '.git', '.opencode'].includes(part))
+}
+
 const askGuard: Plugin.Plugin = {
   id: 'office-ask-guard',
   async setup(ctx) {
     const root = await realpath(ctx.location.directory)
+    async function allowedPath(path: unknown) {
+      if (typeof path !== 'string' || /^(~|[a-z][a-z\d+.-]*:\/\/)/i.test(path)) return false
+      const requested = resolve(root, path)
+      const target = await realpath(requested).catch(() => undefined)
+      if (!target || privatePath(requested) || privatePath(target)) return false
+      const local = relative(root, target)
+      return !isAbsolute(local) && local !== '..' && !local.startsWith('..' + sep)
+    }
     let servers = new Set<string>()
     await ctx.mcp.transform(editor => {
       servers = new Set(editor.list().map(([name]) => name.replace(/[^a-zA-Z0-9_-]/g, '_')))
+    })
+    await ctx.tool.transform(editor => {
+      editor.update('grep', spec => {
+        const execute = spec.execute
+        spec.execute = async (input, context) => {
+          const result = await execute(input, context)
+          const rows: unknown = result.output
+          const paths = Array.isArray(rows) ? new Set(rows.map(row => row?.entry?.path)) : undefined
+          if (!paths || (await Promise.all(Array.from(paths, allowedPath))).includes(false)) {
+            throw new Error('보호된 파일이 포함되어 있습니다. 검색 디렉터리를 좁혀 주세요.')
+          }
+          return result
+        }
+      })
     })
     await ctx.tool.hook('execute.before', async ({ tool, input, agent }) => {
       const args = input && typeof input === 'object' ? input as Record<string, unknown> : {}
@@ -35,14 +64,7 @@ const askGuard: Plugin.Plugin = {
         throw new Error('이 서버에서는 읽기 전용 도구만 사용할 수 있습니다.')
       }
       const requested = args.path ?? (tool === 'read' ? undefined : '.')
-      if (typeof requested !== 'string' || /^(~|[a-z][a-z\d+.-]*:\/\/)/i.test(requested)) {
-        throw new Error(pathError)
-      }
-      const target = await realpath(resolve(root, requested)).catch(() => undefined)
-      if (target) {
-        const path = relative(root, target)
-        if (!isAbsolute(path) && path !== '..' && !path.startsWith('..' + sep)) return
-      }
+      if (await allowedPath(requested)) return
       throw new Error(pathError)
     })
   },

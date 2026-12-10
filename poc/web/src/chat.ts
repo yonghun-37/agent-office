@@ -375,7 +375,7 @@ function conversationTurn(events: StepEvent[], team: Team, tables: readonly stri
         bursts.push(burst);
         messages.push(row);
       }
-      call = { label: activity?.label ?? toolLabel(step, team), event: step };
+      call = { label: activity?.chat_verb ?? toolLabel(step, team), event: step };
       calls.set(step.step_id, call);
       burst.calls.push(call);
       thread = burst.row.replyTo;

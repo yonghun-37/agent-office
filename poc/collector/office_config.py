@@ -69,7 +69,7 @@ class Choices(StrictModel):
 
 
 def chosen_path(env, name):
-    return Path(os.getenv(env) or DATA / name)
+    return Path(os.getenv(env) or Path(os.getenv("AGENT_OFFICE_DATA_DIR") or DATA) / name)
 
 
 def editable():
@@ -96,7 +96,7 @@ def write_file(path, content, *, create_only=False):
 
 
 def seed_default_map():
-    path = DATA / "activity-map.json"
+    path = chosen_path("AGENT_OFFICE_ACTIVITY_MAP", "activity-map.json")
     if not os.getenv("AGENT_OFFICE_ACTIVITY_MAP") and not path.exists():
         write_file(path, EXAMPLE.read_bytes(), create_only=True)
 
@@ -177,9 +177,11 @@ def validate_choices(payload, roles, ids):
             owned.add(key)
 
 
-def unmatched_tools(ring, mapping):
+def unmatched_tools(ring, mapping, descriptions=None):
     # fnmatch also supports [] and ?. Quote both to match the UI's star-only globs.
-    patterns = [rule["match"].replace("[", "[[]").replace("?", "[?]") for rule in mapping]
+    descriptions = descriptions or {}
+    patterns = [rule["match"].replace("[", "[[]").replace("?", "[?]") for rule in mapping if not rule["match"].startswith("keyword:")]
+    keywords = [rule["match"][8:].strip().lower() for rule in mapping if rule["match"].startswith("keyword:")]
     seen = set()
     unmapped = []
     for _, event, _ in reversed(ring):
@@ -194,7 +196,8 @@ def unmatched_tools(ring, mapping):
             continue
         seen.add(key)
         alias = f"{server}:{name}" if server else name
-        if not any(fnmatchcase(alias, pattern) for pattern in patterns):
+        text = (name + " " + descriptions.get(alias, "")).lower()
+        if not any(fnmatchcase(alias, pattern) for pattern in patterns) and not any(k in text for k in keywords):
             unmapped.append({"server": server, "tool": name})
     return unmapped
 
@@ -214,7 +217,11 @@ async def read_update(request: Request):
 
 
 def config(ring, update=None):
+    from . import studio_mapping
+    from .studio_agents import office_team
+    from .studio_store import data_dir, load_team
     catalog, choices, roles = catalog_defaults()
+    catalog = studio_mapping.scene_catalog(catalog)
     ids = {item["id"] for item in catalog}
     map_path = chosen_path("AGENT_OFFICE_ACTIVITY_MAP", "activity-map.json")
     path = chosen_path("AGENT_OFFICE_OFFICE_CONFIG", "office-config.json")
@@ -222,6 +229,8 @@ def config(ring, update=None):
         raise HTTPException(503, "관리자 활동 매핑과 오피스 배역은 서로 다른 파일 경로를 지정하세요.")
     mapping = load_rules(map_path, ids)
     if update is not None:
+        if (data_dir() / "team.json").exists() and any(isinstance(a, str) for a in load_team().get("agents", {}).values()):
+            raise HTTPException(409, "설정의 에이전트에서 편집하세요.")
         try:
             validate_choices(update, roles, ids)
         except ValueError as exc:
@@ -240,5 +249,8 @@ def config(ring, update=None):
             pass
         except (OSError, ValueError):
             raise HTTPException(503, "저장된 오피스 설정의 경로, 이름, 역할과 활동을 확인하세요.") from None
+    choices, roster = office_team(choices)
+    descriptions = studio_mapping.tool_descriptions() if any(r["match"].startswith("keyword:") for r in mapping) else {}
     return {"catalog": catalog, "mapping": mapping, "choices": choices, "editable": editable(),
-            "unmapped": unmatched_tools(ring, mapping)}
+            "unmapped": unmatched_tools(ring, mapping, descriptions), "tool_descriptions": descriptions,
+            **({"roster": roster} if roster is not None else {})}

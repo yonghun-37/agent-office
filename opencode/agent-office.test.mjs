@@ -377,3 +377,14 @@ for (const [event, status] of [['session.step.failed', 'failed'], ['session.exec
     assert.equal(last.parent_step_id, tools(f)[0].step_id);
   });
 }
+
+test('studio RPC exposes only effective tool names and descriptions grouped by longest MCP prefix', async t => {
+  const f = await fixture(t);
+  const inventory = await f.inventory();
+  assert.deepEqual(inventory.tools, [
+    {server: 'warehouse_eu.v2', tool: 'get', description: 'lookup'},
+    {server: null, tool: 'read', description: 'Read a file'},
+  ]);
+  assert.ok(inventory.servers.includes('quality'));
+  assert.ok(!JSON.stringify(inventory).includes(secret));
+});

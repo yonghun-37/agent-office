@@ -1,6 +1,6 @@
-import { agentChoiceKey, agentOptionLabels, type AgentChoice, type OfficeConfig } from './office-config.ts';
+import { loadOfficeConfig, agentChoiceKey, agentOptionLabels, type AgentChoice, type OfficeConfig } from './office-config.ts';
 import type { WardrobeRole } from './team.ts';
-import type { StepEvent, TeamMember, TeamRoster } from './types';
+import type { Manifest, StepEvent, TeamMember, TeamRoster } from './types';
 
 const defaultAgents = ['leader', 'query', 'steward', 'research', 'structure'];
 
@@ -310,4 +310,32 @@ export class OfficePanel {
       this.renderChoice();
     }
   }
+}
+
+/** Mount a single settings dialog, retaining the casting editor on older collectors. */
+export function mountTeamPanel(createLegacy: (config: OfficeConfig) => OfficePanel,
+  onSaved: (config: OfficeConfig) => void, onError: (error: unknown) => void,
+  observed: () => Iterable<StepEvent>, world: () => Manifest) {
+  let current: OfficeConfig | undefined;
+  let legacy: OfficePanel | undefined;
+  let useLegacy = false;
+  function refresh(config: OfficeConfig) {
+    current = config;
+    if (!useLegacy) return;
+    if (legacy) legacy.refresh(config);
+    else {
+      legacy = createLegacy(config);
+      for (const event of observed()) legacy.observe(event);
+    }
+  }
+  void import('./studio').then(({installStudio}) => installStudio(async () => {
+    try {
+      const saved = await loadOfficeConfig();
+      if (saved) onSaved(saved);
+    } catch (error) { onError(error); }
+  }, world)).catch(() => false).then(installed => {
+    useLegacy = !installed;
+    if (useLegacy && current) refresh(current);
+  });
+  return {refresh, observe: (event: StepEvent) => legacy?.observe(event)};
 }

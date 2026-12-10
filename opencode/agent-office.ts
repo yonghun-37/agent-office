@@ -469,6 +469,25 @@ async function setup(ctx: Plugin.Context) {
     servers = editor.list().map(([id]) => ({ id, prefix: id.replace(/[^a-zA-Z0-9_-]/g, '_') + '_' }))
       .sort((a, b) => b.prefix.length - a.prefix.length)
   })
+  // v2 exposes the final, transformed tool registry to plugins. Project only its
+  // public inventory through the location-scoped HTTP RPC (never tool schemas or inputs).
+  const inventory = await ctx.rpc.register({
+    id: 'agent-office-tools', events: {},
+    methods: { list: { input: { type: 'object', additionalProperties: false },
+      output: { type: 'object', required: ['servers', 'tools'], properties: {
+        servers: { type: 'array', items: { type: 'string' } },
+        tools: { type: 'array', items: { type: 'object', required: ['server', 'tool', 'description'],
+          properties: { server: { type: ['string', 'null'] }, tool: { type: 'string' }, description: { type: 'string' } },
+          additionalProperties: false } },
+      }, additionalProperties: false } } },
+  }, { list: async () => ({
+    servers: servers.map(server => server.id),
+    tools: (await ctx.tool.list()).map(entry => {
+      const server = servers.find(server => entry.id.startsWith(server.prefix))
+      return { server: server?.id ?? null, tool: server ? entry.id.slice(server.prefix.length) : entry.id,
+        description: displayText(entry.description, 480) }
+    }),
+  }) })
   // Nested Code Mode MCP calls have hook IDs, but no individual session.tool events.
   await ctx.tool.hook('execute.before', ({ sessionID, messageID, id, tool, input }) =>
     start(sessionID, callKey(sessionID, messageID, id), id, tool, input))
@@ -479,6 +498,7 @@ async function setup(ctx: Plugin.Context) {
   })
   return async () => {
     controller.abort()
+    await inventory.dispose()
     await watching
     await sender.dispose()
   }

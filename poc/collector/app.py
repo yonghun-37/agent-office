@@ -11,6 +11,9 @@ from typing import Annotated, Literal
 from uuid import uuid4
 
 from fastapi import FastAPI, Header, HTTPException, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.exception_handlers import request_validation_exception_handler
+from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
 from fastapi.staticfiles import StaticFiles
@@ -18,7 +21,7 @@ from pydantic import (
     AwareDatetime, BaseModel, ConfigDict, Field, StringConstraints, field_validator, model_validator,
 )
 
-from . import office_config
+from . import office_config, studio_agents, studio_mapping, studio_runtime, studio_sessions
 from .ask import AskService, router as ask_router
 from .team import router as team_router
 
@@ -398,18 +401,48 @@ app = FastAPI(title="Agent Office Collector", lifespan=lifespan)
 app.state.ask = AskService()
 app.include_router(ask_router)
 app.include_router(team_router)
+for studio_router in (studio_agents.router, studio_mapping.router, studio_runtime.router, studio_sessions.router):
+    app.include_router(studio_router)
+
+
+@app.exception_handler(RequestValidationError)
+async def invalid_input(request, error):
+    if request.url.path.startswith("/studio/"):
+        # FastAPI's default error includes the rejected field value.
+        return JSONResponse({"detail": "입력 형식이나 필수 항목을 확인하세요."}, status_code=422)
+    return await request_validation_exception_handler(request, error)
+
+
+@app.middleware("http")
+async def studio_access(request, call_next):
+    if request.url.path.startswith("/studio/"):
+        if request.method not in {"GET", "HEAD", "OPTIONS"}:
+            preview = request.method == "POST" and request.url.path == "/studio/agents/preview"
+            if not preview and not office_config.editable():
+                return JSONResponse({"detail": "오피스 설정이 읽기 전용입니다."}, status_code=403)
+            origin = request.headers.get("origin")
+            if origin and origin != str(request.base_url).rstrip("/") and origin not in origins:
+                return JSONResponse({"detail": "같은 출처에서 설정을 변경하세요."}, status_code=403)
+            if request.method in {"POST", "PUT"} and request.headers.get("content-type", "").split(";")[0] != "application/json":
+                return JSONResponse({"detail": "JSON 요청이 필요합니다."}, status_code=415)
+        response = await call_next(request)
+        response.headers["Cache-Control"] = "no-store"
+        return response
+    return await call_next(request)
+
 origins = [origin.strip() for origin in os.getenv("CORS_ORIGINS", "").split(",") if origin.strip()]
 app.add_middleware(
     CORSMiddleware,
     allow_origins=origins,
     allow_origin_regex=None if origins else r"http://(localhost|127\.0\.0\.1):\d+",
-    allow_methods=["GET", "POST", "PUT"],
+    allow_methods=["GET", "POST", "PUT", "DELETE"],
     allow_headers=["Content-Type", "Last-Event-ID", "X-Ask-Token"],
 )
 replay_size = int(os.getenv("RING_SIZE", "512"))
 if replay_size < 1:
     raise ValueError("RING_SIZE must be positive")
 store = EventStore(replay_size=replay_size)
+app.state.store = store
 
 
 @app.get("/healthz")
@@ -425,8 +458,8 @@ async def post_event(event: Event):
 
 
 @app.get("/office/config")
-async def get_office_config():
-    return office_config.config(store.ring)
+async def get_office_config(request: Request):
+    return await studio_mapping.office_scene_config(request, store.ring)
 
 
 @app.put("/office/config")

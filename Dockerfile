@@ -8,6 +8,19 @@ FROM ${NODE_IMAGE} AS npm-base
 WORKDIR /src
 COPY poc/web/package*.json ./
 
+FROM ${NODE_IMAGE} AS studio-base
+WORKDIR /studio
+COPY opencode/package*.json ./
+
+FROM studio-base AS studio-online
+RUN npm ci --omit=dev --no-audit --no-fund
+
+FROM studio-base AS studio-offline
+COPY offline/npm-cache/ /npm-cache/
+RUN npm ci --omit=dev --offline --cache /npm-cache --no-audit --no-fund
+
+FROM studio-${NPM_DEPS} AS studio-dependencies
+
 FROM npm-base AS npm-online
 RUN npm ci --no-audit --no-fund
 
@@ -42,8 +55,11 @@ FROM ${PYTHON_IMAGE}
 WORKDIR /app/poc
 COPY --from=dependencies /install/ /usr/local/
 COPY --from=frontend /src/dist/ web/dist/
-COPY poc/collector/app.py poc/collector/ask.py poc/collector/team.py poc/collector/office_config.py poc/collector/diagnose.py collector/
-COPY opencode/activity-map.example.json /app/opencode/activity-map.example.json
+COPY --from=studio-dependencies /usr/local/bin/node /usr/local/bin/node
+COPY --from=studio-dependencies /studio/node_modules/ /app/opencode/node_modules/
+COPY poc/collector/*.py collector/
+COPY opencode/activity-map.example.json opencode/team.example.json opencode/team.schema.json opencode/build-team-config.mjs opencode/studio-agents.mjs /app/opencode/
+COPY opencode/agents/ /app/opencode/agents/
 RUN install -d -o 65532 -g 65532 /app/.agent-office
 ENV PORT=8790 PYTHONDONTWRITEBYTECODE=1
 USER 65532:65532

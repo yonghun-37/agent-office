@@ -20,11 +20,12 @@ export async function fixture(t, env = {}) {
     return new Response('{}');
   });
   const hooks = {};
-  let send;
+  let send, rpc;
   const context = {
     location: { directory: '/project' },
     mcp: { transform: async cb => cb({ list: () => [['warehouse', {}], ['warehouse_eu.v2', {}], ['quality', {}], ['plant_catalog', {}], ['plant_docs', {}]] }) },
-    tool: { hook: async (name, fn) => { hooks[name] = fn; } },
+    rpc: { register: async (_definition, handler) => { rpc = handler; return {dispose: async () => {}}; } },
+    tool: { list: async () => [{id: 'warehouse_eu_v2_get', description: 'lookup', input: secret}, {id: 'read', description: 'Read a file'}], hook: async (name, fn) => { hooks[name] = fn; } },
     event: { subscribe: ({ signal, types }) => {
       const queue = [];
       let wake;
@@ -56,5 +57,5 @@ export async function fixture(t, env = {}) {
   const invoked = (tool, input = {}, id = 'call_1', sessionID = root) => ({
     tool, input, id, sessionID, agent: 'build', messageID: 'msg_assistant',
   });
-  return { prompt, event, execution, events, hooks, invoked, replay: async row => { send(row); await tick(); } };
+  return { inventory: () => rpc.list(), prompt, event, execution, events, hooks, invoked, replay: async row => { send(row); await tick(); } };
 }

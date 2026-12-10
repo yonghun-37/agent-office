@@ -31,5 +31,8 @@ if [[ ${AGENT_OFFICE_ASK_DEMO:-} == 1 || ( -f $state/opencode.url && -z ${AGENT_
     export AGENT_OFFICE_TEAM_ROSTER="$state/opencode/roster.json"
 fi
 # The demo must not pick up production settings from the repo .env.
-if [[ ${AGENT_OFFICE_ASK_DEMO:-} == 1 ]]; then export AGENT_OFFICE_DISABLE_DOTENV=1; fi
+if [[ ${AGENT_OFFICE_ASK_DEMO:-} == 1 ]]; then
+    export AGENT_OFFICE_DISABLE_DOTENV=1 AGENT_OFFICE_DATA_DIR="$state"
+    export AGENT_OFFICE_PROJECT_DIR="$repo_root/opencode/demo/project"
+fi
 exec .venv/bin/python -m collector "$@"

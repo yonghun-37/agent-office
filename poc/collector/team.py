@@ -1,6 +1,8 @@
 """Public display fields from the generated project-local roster."""
 
+import json
 import os
+import re
 from pathlib import Path
 from typing import Annotated, Literal
 
@@ -37,3 +39,16 @@ def roster() -> Roster:
         return Roster(default_agent=None, agents=[])
     except (OSError, ValidationError):
         raise HTTPException(503, "생성된 팀 명단을 확인하세요.") from None
+
+
+def fallback_model():
+    """Only use a fallback from the configuration actually generated for this runtime."""
+    if not os.getenv("AGENT_OFFICE_TEAM_ROSTER"):
+        return None
+    try:
+        candidate = json.loads(Path(os.environ["AGENT_OFFICE_TEAM_ROSTER"]).read_bytes()).get("fallback_model")
+    except (OSError, ValueError, AttributeError):
+        return None
+    if isinstance(candidate, str) and re.fullmatch(r"[a-z0-9][a-z0-9_-]*(/[A-Za-z0-9][A-Za-z0-9_.:+-]*)+", candidate):
+        return candidate
+    return None

@@ -168,7 +168,7 @@ export class Cleanroom {
       if (!(event as CustomEvent).detail.follow) this.selected = undefined;
     });
     for (const member of this.team.members) {
-      if (!member.home || this.team.cards.has(member.id)) this.addActor(member);
+      if (this.team.isRegular(member)) this.addActor(member);
     }
     for (const [id, spec] of Object.entries(manifest.office.zones)) {
       if (!spec.prop) continue;
@@ -284,11 +284,12 @@ export class Cleanroom {
     }
     this.actors.clear();
     for (const member of team.members) {
-      if (!member.home || team.cards.has(member.id)) this.addActor(member);
+      if (team.isRegular(member)) this.addActor(member);
     }
   }
 
   private addActor(member: TeamMember) {
+    if (this.team.hasStudioRoster && !this.team.isRegular(member)) return;
     const id = member.home ? (this.team.cards.has(member.id) ? member.home : 'entry-junction') : 'home-' + member.id;
     const walker = new Walker(this.paths, id);
     const home = new THREE.Vector3(...walker.position);
