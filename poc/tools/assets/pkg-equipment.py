@@ -30,9 +30,9 @@ SILVER = '#d1dbd8'
 METRES_PER_UNIT = 1.62
 
 
-def coord(point):
+def coord(point, metres_per_unit=METRES_PER_UNIT):
     x, height, front = point
-    return Vector((x, -front, height)) * METRES_PER_UNIT
+    return Vector((x, -front, height)) * metres_per_unit
 
 
 def rgba(hexcode):
@@ -118,10 +118,10 @@ class Part:
         # Counterclockwise outline in the front (X,height) plane.
         self.rings([[(x, y, z) for x, y in outline] for z in (back, front)], finish)
 
-    def mesh(self, name, mats, pivot=(0, 0, 0)):
-        origin = coord(pivot)
+    def mesh(self, name, mats, pivot=(0, 0, 0), *, metres_per_unit=METRES_PER_UNIT):
+        origin = coord(pivot, metres_per_unit)
         mesh = bpy.data.meshes.new(name)
-        mesh.from_pydata([coord(v) - origin for v in self.points], [], self.faces)
+        mesh.from_pydata([coord(v, metres_per_unit) - origin for v in self.points], [], self.faces)
         mesh.update()
         keys = list(dict.fromkeys(f if f in mats else 'detail' for f in self.finishes))
         for key in keys:

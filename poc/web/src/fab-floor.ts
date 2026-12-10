@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { sign } from './fab';
 import { at } from './office-props';
-import { officeFloor, originalFabFloor, packagingLinks } from './office-layout';
+import { officeFloor, originalFabFloor } from './office-layout';
 import type { Manifest, Position } from './types';
 
 export function buildFabFloor(scene: THREE.Scene, manifest: Manifest) {
@@ -11,10 +11,9 @@ export function buildFabFloor(scene: THREE.Scene, manifest: Manifest) {
   const midX = (east + west) / 2, midZ = (south + north) / 2;
   const pieces: { matrix: THREE.Matrix4; color: THREE.Color }[] = [];
   const transform = new THREE.Object3D();
-  function piece(color: string, size: Position, center: Position, yaw = 0) {
+  function piece(color: string, size: Position, center: Position) {
     transform.position.set(...center);
     transform.scale.set(...size);
-    transform.rotation.y = yaw;
     transform.updateMatrix();
     pieces.push({ matrix: transform.matrix.clone(), color: new THREE.Color(color) });
   }
@@ -31,26 +30,9 @@ export function buildFabFloor(scene: THREE.Scene, manifest: Manifest) {
   scene.add(new THREE.LineSegments(new THREE.BufferGeometry().setAttribute('position',
     new THREE.Float32BufferAttribute(grid, 3)), new THREE.LineBasicMaterial({ color: '#627d87', transparent: true, opacity: .17 })));
 
-  // Process order is authored in the manifest. Paint links and chevrons between
-  // cells so the return leg of the packaging line can be read from either end.
-  const cells = manifest.cleanroom.equipment ?? [];
-  const flowPaint = '#ac8549';
-  for (const [from, to] of packagingLinks(cells)) {
-    const [ax,,az] = from.position, [bx,,bz] = to.position;
-    const dx = bx - ax, dz = bz - az, length = Math.hypot(dx, dz);
-    if (length < .01) continue;
-    const x = (ax + bx) / 2, z = (az + bz) / 2;
-    const yaw = Math.atan2(dx, dz);
-    piece(flowPaint, [.075, .008, length], [x, .010, z], yaw);
-    for (const side of [-1, 1]) {
-      piece(flowPaint, [.11, .010, .73],
-        [x + side * .20 * dz / length, .013, z - side * .20 * dx / length], yaw - side * .62);
-    }
-  }
-
   // Equipment pads and the inset service grilles share the floor's single opaque draw.
   const pads = new Set([...(manifest.cleanroom.instruments ?? []).map(item => 'instrument-' + item.id),
-    ...cells.map(item => item.id)]);
+    ...(manifest.cleanroom.equipment ?? []).map(item => item.id)]);
   for (const obstacle of manifest.office.navigation.obstacles) {
     if (!pads.has(obstacle.id)) continue;
     const [left, top, right, bottom] = obstacle.bounds;
@@ -81,9 +63,6 @@ export function buildFabFloor(scene: THREE.Scene, manifest: Manifest) {
     for (let postZ = start; postZ <= end; postZ += 3) piece('#86989c', [.13, 1.65, .10], [west, .96, postZ]);
   }
   piece('#f4c542', [4.38, .047, 3.68], [west, .039, airZ]);
-  for (const x of [-3.16, -2.74, 2.74, 3.16]) {
-    for (const side of [-1, 1]) piece('#af8934', [.33, .02, .065], [west + x, .024, airZ + side * .09], side * .58);
-  }
 
   const batch = new THREE.InstancedMesh(new THREE.BoxGeometry(), new THREE.MeshLambertMaterial(), pieces.length);
   pieces.forEach(({ matrix, color }, i) => {

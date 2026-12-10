@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
-import { Line3, Vector3 } from 'three';
 import { OfficePaths, Walker, Meeting } from '../src/office-motion.ts';
 import { packagingLinks } from '../src/office-layout.ts';
 import { pkgLabelFront } from '../src/pkg-equipment.ts';
@@ -156,7 +155,7 @@ test('every tour leg and the legacy pickup route clear the analysis and PKG mach
   }
 });
 
-test('the floor markings branch to leadframe trim/form and BGA ball attach after laser marking', () => {
+test('the process metadata branches to leadframe trim/form and BGA ball attach after laser marking', () => {
   const links = [...packagingLinks(manifest.cleanroom.equipment)];
   const parent = new Map(links.map(([a,b]) => [b.prop.type, a.prop.type]));
   const ancestry = type => {
@@ -173,30 +172,11 @@ test('the floor markings branch to leadframe trim/form and BGA ball attach after
   assert.deepEqual(ancestry('pkg-trim-form'), [...common, 'pkg-trim-form']);
   assert.deepEqual(ancestry('pkg-final-test-handler'), [...common, 'pkg-ball-attach', 'pkg-reflow-oven',
     'pkg-xray-aoi','pkg-final-test-handler']);
-  for (const [from,to] of links) {
-    const marking = new Line3(new Vector3(...from.position), new Vector3(...to.position));
-    for (const cell of manifest.cleanroom.equipment.filter(other => other !== from && other !== to)) {
-      const body = new Vector3(...cell.position);
-      const label = body.clone().add(new Vector3(0,0,pkgLabelFront));
-      const distance = point => marking.closestPointToPoint(point, true, new Vector3()).distanceTo(point);
-      const bounds = manifest.office.navigation.obstacles.find(item => item.id === cell.id).bounds;
-      const halfWidth = Math.max(body.x - bounds[0], bounds[2] - body.x);
-      const halfDepth = Math.max(body.z - bounds[1], bounds[3] - body.z);
-      assert.ok(distance(body) > Math.hypot(halfWidth, halfDepth), 'floor marking crosses ' + cell.id);
-      assert.ok(distance(label) > 2, 'floor marking crosses the nameplate of ' + cell.id);
-    }
-  }
 });
 
-test('PKG cells fit the cleanroom and keep the FOUP transfer and dock clear', () => {
+test('PKG cells fit the cleanroom and leave space between workstations', () => {
   const fab = manifest.cleanroom;
   const [west, north, east, south] = fab.bounds;
-  const [qx,,qz] = fab.query_tool.position;
-  const rail = fab.oht_path;
-  assert.deepEqual(rail.at(-1), [qx, rail[0][1], qz + 1.2]);
-  for (const slot of [...fab.stocker.slots.map(item => item.position), fab.stocker.generic_position]) {
-    assert.ok(slot[0] >= rail[0][0] && slot[0] <= rail[1][0], 'every shelf bay is served by the OHT');
-  }
   const fixtures = manifest.office.navigation.obstacles;
   const instruments = new Map(fab.instruments.map(({id}) => [id, fixtures.find(item => item.id === 'instrument-' + id)]));
   const occupied = [...instruments.values()];
@@ -216,12 +196,6 @@ test('PKG cells fit the cleanroom and keep the FOUP transfer and dock clear', ()
       assert.ok(gap >= 2.5 * 1.318, id + ' needs a passing aisle beside ' + other.id);
     }
     occupied.push(cell);
-    for (let i = 1; i < rail.length; i++) {
-      const [ax,,az] = rail[i-1], [bx,,bz] = rail[i];
-      // The traveling FOUP is 1.16 × 1.02 m including its base.
-      assert.ok(Math.max(ax,bx) + .58 < l || Math.min(ax,bx) - .58 > r ||
-        Math.max(az,bz) + .51 < t || Math.min(az,bz) - .51 > b, 'FOUP crosses ' + id);
-    }
   }
 });
 

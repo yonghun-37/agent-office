@@ -1,0 +1,76 @@
+import { originalFabFloor, type OfficeNavigation, type Bounds } from './office-layout.ts';
+import { buildOhtNetwork, OHT_HEIGHT, OHT_CLEARANCE, type OhtPort, type OhtNetwork } from './oht-network.ts';
+import { ohtRoute } from './oht-fleet.ts';
+import { portApproach, processPorts, type ProcessPort } from './oht-ports.ts';
+import { propScale } from './props/catalog.ts';
+import type { Manifest, Position, Station } from './types';
+
+// The query car carries a full-sized FOUP 1.57 m below its trolley.
+// Grade separation lets it cross the lot route without borrowing a vehicle.
+export const QUERY_RAIL_HEIGHT = OHT_HEIGHT + 2.3;
+
+interface FabRails {
+  ports: ProcessPort[];
+  network?: OhtNetwork;
+  delivery: Position[];
+  dock: Position;
+}
+
+export function railObstacles(manifest: Manifest): OfficeNavigation['obstacles'] {
+  // Walkers can enter the airlock, so its housing is absent from navigation obstacles.
+  const [x,,z] = manifest.airlock.position;
+  return [...manifest.office.navigation.obstacles, { id: 'airlock-housing',
+    bounds: [x - 2.025, z - 1.52, x + 2.025, z + 1.52] }];
+}
+
+export function planFabRails(fab: Manifest['cleanroom'], station: Station,
+                             obstacles: OfficeNavigation['obstacles']): FabRails {
+  const terminal = fab.instruments?.find(item => item.spot === station.spot);
+  const [x,y,z] = station.position ?? terminal?.position ?? fab.query_tool.position;
+  const yaw = station.yaw ?? terminal?.yaw ?? 0;
+  const [,sy,sz] = propScale((station.prop.params ?? terminal?.prop.params)?.scale);
+  const front = (offset: number): Position => [
+    x + Math.sin(yaw) * offset * sz, y + .96 * sy, z + Math.cos(yaw) * offset * sz,
+  ];
+  const dock = front(1.20);
+  if (fab.oht_path && !fab.oht_auto) return { delivery: fab.oht_path, ports: [], dock };
+
+  const bounds = fab.bounds ?? originalFabFloor;
+  const bays = [...fab.stocker.slots.map(slot => slot.position), fab.stocker.generic_position];
+  const west = Math.min(...bays.map(bay => bay[0])), east = Math.max(...bays.map(bay => bay[0]));
+  const lip = Math.max(...bays.map(bay => bay[2])) + 2.325;
+  const c = OHT_CLEARANCE;
+  if (west - c < bounds[0] || east + c > bounds[2] || lip - c < bounds[1] || lip + c > bounds[3]) {
+    throw new Error('Stocker pickup lane extends outside the cleanroom');
+  }
+  const obstruction = obstacles.find(({ bounds: [l,t,r,b] }) =>
+    west - c <= r && east + c >= l && lip - c <= b && lip + c >= t);
+  if (obstruction) throw new Error('Stocker pickup lane blocked by ' + obstruction.id);
+  const shelf: OhtPort = { id: 'query-pickup', position: [east, 0, lip], approach: [east, 0, lip + .9] };
+  const terminalId = 'instrument-' + (terminal?.id ?? station.id);
+  const pad = obstacles.find(o => o.id === terminalId);
+  const approach = pad ? portApproach(dock, Math.sin(yaw), Math.cos(yaw), pad.bounds) : front(3.25);
+  const consolePort: OhtPort = { id: terminalId, position: dock, approach };
+  const service = buildOhtNetwork([shelf, consolePort], bounds, obstacles);
+  const path = ohtRoute(service, shelf.id, consolePort.id);
+  if (!path.length) throw new Error('No clear OHT route from stocker to query terminal');
+  const delivery: Position[] = [[west, QUERY_RAIL_HEIGHT, lip],
+    ...path.map(([x,,z]): Position => [x, QUERY_RAIL_HEIGHT, z])];
+
+  // At the two lifts the query carrier passes through the process rail height.
+  const lifts: Bounds[] = [[west - .6, lip - .6, east + .6, lip + .6],
+    [dock[0] - .6, dock[2] - .6, dock[0] + .6, dock[2] + .6]];
+  const ports = processPorts(fab);
+  const network = buildOhtNetwork(ports, bounds, [
+    ...obstacles, ...lifts.map((bounds, i) => ({ id: 'query-lift-' + i, bounds })),
+  ]);
+  for (const port of ports) {
+    if (!ohtRoute(network, ports[0].id, port.id).length) {
+      throw new Error('No clear OHT route to ' + port.id);
+    }
+  }
+  if (ports.length && network.links.length !== ports.length - 1) {
+    throw new Error('No connected set of neighbouring OHT ports');
+  }
+  return { ports, network, delivery, dock };
+}

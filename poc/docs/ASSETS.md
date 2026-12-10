@@ -7,6 +7,7 @@
 | `poc/tools/assets/sources.json` | 출처 URL, 배포 파일과 사용 파일별 SHA-256 |
 | `poc/tools/assets/fab-instruments.py` | 자체 제작 분석 설비 7종의 형태, 색상, 동작 원본 |
 | `poc/tools/assets/pkg-equipment.py` | 반도체 후공정 장비 12종의 외장, 공구, 신호탑과 가동부 원본 |
+| `poc/tools/assets/pkg-carriers.py` | 후공정 기판·리드프레임 매거진과 웨이퍼 프레임 카세트의 원본 |
 | `poc/tools/assets/office-furniture.py` | 분석팀 사무실 가구 GLB 16종의 형태, 재질과 반복 동작 |
 | `poc/tools/assets/recipes.mjs` | 부품 조합, 위치, 치수와 색상 |
 | `poc/web/public/assets/` | 웹에 배포되는 GLB와 회사에서 추가하는 GLB |
@@ -61,9 +62,29 @@ npm --prefix poc/tools/assets run fetch-sources -- pkg
 
 조회 장비의 렌더링 크기는 폭 4.40 × 깊이 3.85 × 높이 3.80 m다(키보드 선반·신호탑 포함). 배율 1에서 후공정 장비 12종은 폭 4.21–4.76 m, 깊이 3.75–3.95 m, 높이 3.60–4.19 m다. 배포 GLB는 개당 49.1–63.2 KiB, 합계 670,640바이트다.
 
-팹 바닥은 50 × 51.55 m다. 백그라인더는 조회 장비 건너편, 샘플링 소터는 분석 장비 열의 동쪽 끝에 있다. 후공정은 백그라인더에서 남쪽 두 줄로 이어진다. 후공정 장비와 인접 설비의 장애물 경계 사이는 최소 3.30 m를 확보한다. `cleanroom.equipment`의 순서가 바닥 화살표 방향이다. 레이저 마킹처럼 한 공정에서 갈라지는 경우 후속 장비의 `process_from`에 앞선 장비 ID를 지정한다. 장비의 위치·방향·배율을 변경할 때는 같은 ID의 `office.navigation.obstacles` 경계와 정면 접근 노드 `fab-service-<장비 ID>`도 조정한다.
+팹 바닥은 50 × 51.55 m다. 백그라인더는 조회 장비 건너편, 샘플링 소터는 분석 장비 열의 동쪽 끝에 있다. 후공정은 백그라인더에서 남쪽 두 줄로 이어진다. 후공정 장비와 인접 설비의 장애물 경계 사이는 최소 3.30 m를 확보한다. 레이저 마킹처럼 한 공정에서 갈라지는 경우 후속 장비의 `process_from`에 앞선 장비 ID를 지정한다. OHT 운행 순서는 설비 배치와 통행 가능한 레일에서 계산한다. 장비의 위치·방향·배율을 변경할 때는 같은 ID의 `office.navigation.obstacles` 경계와 정면 접근 노드 `fab-service-<장비 ID>`도 조정한다.
+
+기본 설정 `cleanroom.oht_auto: true`에서는 스토커와 후공정 장비 11대의 포트를 통로 거리 기준 최소 신장 트리로 연결한다. 공정 OHT 두 대가 인접 포트 사이를 왕복하며 갈림길까지 순회한다. 각 포트에서 캐리어를 내려놓고 빈 그리퍼를 들어 올린 뒤 출발할 캐리어를 집는다. X선·광학 검사기와 데이터 분석 설비는 제외한다. 개별 설비는 `oht_port: false`로 뺀다. 공정 캐리어 종류는 목적지의 `prop.type`에 따라 정해지며 스토커는 매거진을 사용한다. 조회용 OHT는 상단 전용선에서 테이블 이름과 보류 표시가 붙은 데이터 FOUP를 운반한다. 기존 매니페스트에 `oht_path`만 있으면 수동 경로를 사용한다.
 
 `linked_instrument`에는 작업자가 방문하는 `cleanroom.instruments[].id`를 넣는다. 작업자가 해당 분석 설비 또는 후공정 장비 자체에서 일하는 동안 후공정 장비는 녹색으로 점등하고 공구가 움직인다. 기본 후공정 장비 12대는 각각 정면 접근 노드를 `spot`으로 지정해 분석 설비와 같은 방문 후보에 포함된다. `spot`을 생략하거나 `visitable: false`를 지정하면 연결된 분석 설비의 작업에만 반응한다. 대기 중에는 황색으로 점등하고 멈춘다. 모션 감소 설정에서는 신호만 바뀐다.
+
+## 후공정 캐리어 재생성
+
+```bash
+raw=$(mktemp -d)
+poc/.tools/blender/blender-4.5.9-linux-x64/blender -b --factory-startup --python-exit-code 1 --python poc/tools/assets/pkg-carriers.py -- "$raw" .dev-archive/screenshots/ay-magazine.png
+node poc/tools/assets/pack-instruments.mjs "$raw" carriers
+npm --prefix poc/tools/assets run fetch-sources -- carriers
+```
+
+두 GLB 모두 바닥 중앙이 원점이고 정면은 +Z다. `Body`에는 좌우 14단 가이드와 중앙 인양 플랜지가 있고, 8개 적재물은 아래부터 `Payload01`–`Payload08`로 이름을 지정해 개별 표시를 바꿀 수 있다. 매거진에는 녹색 기판과 구리 리드프레임, 카세트에는 금속 프레임에 테이프로 고정한 원형 웨이퍼가 들어 있다.
+
+| 배포 파일 (`assets/pkg/`) | 폭 × 높이 × 깊이 (m) | 라벨 중심 (로컬 X, Y, Z) |
+| --- | --- | --- |
+| `magazine.glb` | 1.08 × 1.00 × 0.90 | (0, 0.085, 0.452) |
+| `wafer-frame-cassette.glb` | 1.08 × 1.00 × 1.04 | (0, 0.085, 0.522) |
+
+라벨 면은 폭 0.82 × 높이 0.098 m다. 두 모델 모두 인양 플랜지의 폭·깊이는 0.322 × 0.259 m, 윗면 높이는 1.00 m다. 플랜지 아랫면은 0.956 m에 있으며 아래쪽 목의 폭·깊이는 0.206 × 0.153 m다. 패커는 압축 결과를 다시 읽어 원점, 높이, 적재물 노드, 40 KB 미만의 파일 크기를 검사한다.
 
 ## 사무실 가구 재생성
 
@@ -126,12 +147,12 @@ npm --prefix poc/tools/assets run fetch-sources -- furniture
 | `cleanroom.equipment[].prop` | `pkg-*` 후공정 장비 12종 | `scale`, 지도 `label`, `colors`(예: 외장 `#e8f0eb`), 띠·공구 강조색 `accent`(기본 `#559b97`). |
 | 팹의 기본 SQL 스테이션 | `queryTool` | `scale`, `colors`, 스캔선 `accent`, 대기 화면 `label` |
 | `cleanroom.stocker.prop` | `stocker` | `scale`, `colors`, `label`. 선반 자체를 편집하며 캐리어 위치는 `slots`와 `generic_position`에서 이동한다. |
-| `cleanroom.oht_prop` | `oht` | 차체 `scale`, 레일과 차체 `colors`, 차체 표시등 `accent`, 운반 라벨 접두사 `label`. 레일 경로는 `oht_path`에서 편집한다. |
+| `cleanroom.oht_prop` | `oht` | 차체 `scale`, 레일과 차체 `colors`, 차체 표시등 `accent`, 운반 라벨 접두사 `label`. 기본값은 설비 배치에서 생성하는 자동 레일이다. |
 | 기존 자리를 쓰는 스테이션 | `existing` | 스테이션 `label`과 `spot`으로 표시와 이동을 지정한다. |
 
 표의 방 이름은 기본 배치다. 가구는 다른 방이나 스테이션에도 지정할 수 있다. 가구 GLB의 원래 sRGB 색을 `colors`로 바꾸고 강조 재질은 `accent`로 지정한다. 예를 들어 `{"type":"loungeChair","params":{"accent":"#A98472"}}`는 좌석 원단을 바꾼다. 시계 초침, 서버 상태등, 자판기 표시등은 반복 재생하며 동작 줄이기 설정을 따른다. 업무 책상의 화분, 보조 모니터, 서류 트레이 등은 팀원 ID에 따라 고정된다.
 
-소파가 붙은 러그와 회의실 의자도 확인한다. 가구를 움직인 뒤에는 해당 `navigation.obstacles`와 출입 웨이포인트를 함께 옮긴다. 팹 설비를 옮기면 작업자 `spot`에 연결된 내비게이션 노드와 장애물도 옮긴다. 조회 장비의 적재 포트에는 OHT의 마지막 경유점을 맞춘다. 작업 지점이 있는 설비는 기본 방문 후보에 자동으로 포함된다. 선택 방문 제외와 스테이션별 후보·순서 설정은 [팹 장비를 이용하는 도구](ADD_A_TOOL.md#팹-장비를-이용하는-도구)를 참고한다.
+소파가 붙은 러그와 회의실 의자도 확인한다. 가구를 움직인 뒤에는 해당 `navigation.obstacles`와 출입 웨이포인트를 함께 옮긴다. 팹 설비를 옮기면 작업자 `spot`에 연결된 내비게이션 노드와 장애물도 옮긴다. 자동 레일은 적재면과 장애물에서 다시 계산한다. 작업 지점이 있는 설비는 기본 방문 후보에 자동으로 포함된다. 선택 방문 제외와 스테이션별 후보·순서 설정은 [팹 장비를 이용하는 도구](ADD_A_TOOL.md#팹-장비를-이용하는-도구)를 참고한다.
 
 ## 좌표 확인
 

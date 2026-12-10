@@ -154,6 +154,7 @@ export interface FabInstrument {
   prop: PropSpec;
   spot?: string;
   visitable?: boolean;
+  oht_port?: boolean;
   yaw?: number;
 }
 
@@ -180,7 +181,8 @@ export interface Manifest extends Routing {
     stocker: Place & { prop: PropSpec; generic_position: Position; slots: { table: string; position: Position }[] };
     query_tool: Place;
     operator_path: Position[];
-    oht_path: Position[];
+    oht_auto?: boolean;
+    oht_path?: Position[];
     oht_prop: PropSpec;
   };
   characters: Record<string, CharacterSpec>;

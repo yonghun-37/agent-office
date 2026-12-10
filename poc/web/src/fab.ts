@@ -4,7 +4,13 @@ import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.j
 import { box } from './models';
 import { at, configureProp, line, moveLine, propPalette, sign } from './office-props';
 export { sign } from './office-props';
-import type { Artifact, Manifest, Station } from './types';
+import type { Artifact, Manifest, Position, Station } from './types';
+import type { OfficeNavigation } from './office-layout';
+import { planFabRails } from './fab-rails';
+import { ProcessHoist } from './process-hoist';
+import type { CarrierKind } from './oht-ports';
+import { OhtFleet } from './oht-fleet';
+import { propScale, type PropParams } from './props/catalog';
 import type { MapLabels } from './labels';
 
 const steel = '#728890';
@@ -69,16 +75,71 @@ function carrierBody() {
   return body;
 }
 
+function trolleyModel(oht?: PropParams) {
+  const trolley = new THREE.Group();
+  trolley.userData.mobilePart = true;
+  const trolleyBody = at(trolley, [0, 0, 0]);
+  enclosure(trolleyBody, porcelain, 1.38, 0.48, 0.86, 0, -0.20, 0);
+  box(trolleyBody, '#325774', [1.32, 0.14, 0.91], [0, -0.20, 0]);
+  box(trolleyBody, oht?.accent ?? '#f4c542', [0.30, 0.09, 0.045], [0.39, -0.18, 0.48]);
+  configureProp(trolleyBody, oht);
+  batchHardware(trolleyBody);
+  return trolley;
+}
+
+// Both beams share a rounded joint at each endpoint. Short ceiling hangers
+// keep the walking aisles open underneath the network.
+function railModel(paths: Position[][], params?: PropParams) {
+  const rail = new THREE.Group();
+  const joints = new Set<string>();
+  for (const path of paths) {
+    for (const [i, point] of path.entries()) {
+      const end = new THREE.Vector3(...point);
+      const key = point.join(',');
+      if (!joints.has(key)) {
+        joints.add(key);
+        for (const [dy, radius, color] of [[0, .115, '#7d929b'], [.16, .065, '#cbd9dd']] as const) {
+          const joint = new THREE.Mesh(new THREE.SphereGeometry(radius, 8, 6), new THREE.MeshBasicMaterial({ color }));
+          joint.position.copy(end).y += dy;
+          rail.add(joint);
+        }
+      }
+      if (!i) continue;
+      const start = new THREE.Vector3(...path[i - 1]);
+      const length = start.distanceTo(end);
+      if (!length) continue;
+      line(rail, start, end, '#7d929b', .115);
+      const top = new THREE.Vector3(0, .16, 0);
+      line(rail, start.clone().add(top), end.clone().add(top), '#cbd9dd', .065);
+      const hangers = Math.floor(length / 5);
+      for (let j = 0; j < hangers; j++) {
+        const at = start.clone().lerp(end, (j + .5) / hangers);
+        line(rail, at, at.clone().add(new THREE.Vector3(0, .65, 0)), '#9babb1', .052);
+        box(rail, '#8fa1a9', [.42, .09, .37], [at.x, at.y + .65, at.z]);
+      }
+    }
+  }
+  configureProp(rail, { colors: params?.colors });
+  batchHardware(rail, true);
+  batchHardware(rail);
+  return rail;
+}
+
 export class DataFab {
   private slots = new Map<string, { pod: THREE.Group; home: THREE.Vector3; tag: THREE.Group; holdLabel: ReturnType<MapLabels['add']> }>();
-  private spine: THREE.Vector3[];
+  private spine: THREE.Vector3[] = [];
+  private railModel?: THREE.Group;
+  private processFleet?: OhtFleet;
+  private processDocks = new Map<string, { mount: THREE.Group; carrier: CarrierKind }>();
+  private lotCars: ProcessHoist[] = [];
+  private handoff: THREE.Group;
   private trolley: THREE.Group;
   private hook: THREE.Mesh;
   private lights: THREE.Mesh<THREE.CylinderGeometry, THREE.MeshBasicMaterial>[] = [];
   private scan: THREE.Mesh;
   private screen: ReturnType<typeof sign>;
   private payload: ReturnType<MapLabels['add']>;
-  private dock: THREE.Vector3;
+  private dock = new THREE.Vector3();
   private rail: THREE.CurvePath<THREE.Vector3> | undefined;
   private selected?: string;
   private elapsed = 0;
@@ -88,9 +149,8 @@ export class DataFab {
   private ohtLabel?: string;
   readonly tableNames: string[];
 
-  constructor(private scene: THREE.Scene, spec: Manifest['cleanroom'], private labels: MapLabels, station: Station) {
-    const { stocker, query_tool, oht_path } = spec;
-    this.spine = oht_path.map((p) => new THREE.Vector3(...p));
+  constructor(private scene: THREE.Scene, spec: Manifest['cleanroom'], private labels: MapLabels, station: Station, obstacles: OfficeNavigation['obstacles']) {
+    const { stocker, query_tool } = spec;
     const shelf = at(scene, stocker.position);
     const worldSlots = stocker.slots.map((slot) => new THREE.Vector3(...slot.position));
     const minX = Math.min(...worldSlots.map((p) => p.x));
@@ -128,31 +188,14 @@ export class DataFab {
     }
     const oht = spec.oht_prop.params;
     this.ohtLabel = oht?.label;
-    const rail = at(scene, [0, 0, 0]);
-    for (let i = 1; i < this.spine.length; i++) {
-      line(rail, this.spine[i - 1], this.spine[i], '#7d929b', 0.115);
-      const top = new THREE.Vector3(0, 0.16, 0);
-      line(rail, this.spine[i - 1].clone().add(top), this.spine[i].clone().add(top), '#cbd9dd', 0.065);
-    }
-    for (const p of [this.spine[0], this.spine[1], this.spine[2]]) {
-      const outside = p === this.spine[0] ? -0.91 : 0.91;
-      const foot = new THREE.Vector3(p.x + outside, 0.08, p.z - 0.68);
-      const joint = new THREE.Vector3(foot.x, p.y + 0.20, foot.z);
-      line(rail, foot, joint, '#a3b1b6', 0.09);
-      line(rail, joint, p.clone().add(new THREE.Vector3(0, 0.18, 0)), '#97a9af', 0.09);
-    }
-    this.trolley = at(scene, [0, 0, 0]);
-    this.trolley.position.copy(this.spine[0]);
-    this.trolley.userData.mobilePart = true;
-    const trolleyBody = at(this.trolley, [0, 0, 0]);
-    enclosure(trolleyBody, porcelain, 1.38, 0.48, 0.86, 0, -0.20, 0);
-    box(trolleyBody, '#325774', [1.32, 0.14, 0.91], [0, -0.20, 0]);
-    box(trolleyBody, oht?.accent ?? '#f4c542', [0.30, 0.09, 0.045], [0.39, -0.18, 0.48]);
-    configureProp(trolleyBody, oht);
-    batchHardware(trolleyBody);
-    this.hook = line(scene, this.spine[0], this.spine[0], propPalette(oht).get(steel) ?? steel, 0.045);
-    configureProp(rail, { colors: oht?.colors });
-    batchHardware(rail, true);
+    this.handoff = at(scene, [0, 0, 0]);
+    box(this.handoff, '#aabac0', [1.4, .14, 1.32], [0, -.07, 0]);
+    box(this.handoff, ink, [.98, .06, .9], [0, -.025, 0]);
+    box(this.handoff, steel, [.55, 1.6, .70], [0, -.9, 0]);
+    batchHardware(this.handoff);
+    this.trolley = trolleyModel(oht);
+    scene.add(this.trolley);
+    this.hook = line(scene, this.trolley.position, this.trolley.position, propPalette(oht).get(steel) ?? steel, .045);
     this.hook.visible = false;
     this.payload = labels.add('', this.trolley.position, 0.72, 0.18);
     this.payload.color = '#2e6fd0';
@@ -189,9 +232,75 @@ export class DataFab {
     }
     configureProp(tool, params);
     batchHardware(tool, false, this.scan);
-    this.dock = tool.localToWorld(new THREE.Vector3(0, 0.96, 1.20));
     labels.add(station.label, tool.localToWorld(new THREE.Vector3(-0.78, 0.12, 2.35)));
+    this.rebuildOhtNetwork(spec, station, obstacles);
     this.signal('대기');
+  }
+
+  rebuildOhtNetwork(spec: Manifest['cleanroom'], station: Station, obstacles: OfficeNavigation['obstacles']) {
+    const { ports, network, delivery, dock } = planFabRails(spec, station, obstacles);
+    const params = spec.oht_prop.params;
+    const [sx,,sz] = propScale(params?.scale);
+    const spacing = Math.max(2.2, Math.hypot(1.38 * sx, 1.01 * sz) + .1);
+    const fleet = network && new OhtFleet(network, spacing);
+    const model = railModel([delivery, ...(network?.polylines ?? [])], params);
+    const selected = this.selected, elapsed = this.elapsed;
+    this.reset();
+    if (this.railModel) {
+      this.railModel.removeFromParent();
+      this.railModel.traverse(part => {
+        if (part instanceof THREE.Mesh) {
+          part.geometry.dispose();
+          part.material.dispose();
+        }
+      });
+    }
+    this.scene.add(model);
+    this.railModel = model;
+    this.spine = delivery.map(p => new THREE.Vector3(...p));
+    this.trolley.position.copy(this.spine[0]);
+    this.dock.set(...dock);
+    for (const { mount } of this.processDocks.values()) mount.removeFromParent();
+    this.processDocks.clear();
+    for (const port of ports) {
+      const mount = at(this.scene, port.position);
+      mount.name = port.id + '-load-port';
+      mount.rotation.y = port.yaw;
+      this.processDocks.set(port.id, { mount, carrier: port.carrier });
+    }
+    const stocker = spec.instruments?.find(item => item.prop.type === 'stocker');
+    const handoff = ports.find(p => p.id === 'instrument-' + (stocker?.id ?? 'stocker'));
+    this.handoff.visible = !!handoff;
+    if (handoff) this.handoff.position.set(...handoff.position);
+    this.processFleet = fleet;
+    const count = fleet?.poses.length ?? 0;
+    while (this.lotCars.length < count) {
+      const car = this.trolley.clone();
+      car.name = 'process-oht-' + (this.lotCars.length + 1);
+      const lotId = 'PKG-' + String(this.lotCars.length + 1).padStart(3, '0');
+      const hoist = new ProcessHoist(car, lotId, propPalette(params).get(steel) ?? steel);
+      void hoist.load().catch(error => console.warn('공정 캐리어 GLB 로드 실패', error));
+      this.scene.add(car);
+      this.lotCars.push(hoist);
+    }
+    for (const [i, hoist] of this.lotCars.entries()) {
+      hoist.car.visible = hoist.lot.visible = i < count;
+      if (i >= count) hoist.car.add(hoist.lot);
+    }
+    this.updateLots(0, false);
+    if (selected) {
+      this.begin(selected);
+      this.elapsed = elapsed;
+    }
+  }
+
+  private updateLots(dt: number, reduced: boolean) {
+    this.processFleet?.update(dt, reduced);
+    for (const [i, pose] of (this.processFleet?.poses ?? []).entries()) {
+      const kind = this.processDocks.get(pose.carrierPort)!.carrier;
+      const dock = pose.port ? this.processDocks.get(pose.port)!.mount : undefined;
+      this.lotCars[i].update(pose, kind, dock);
+    }
   }
 
   hold(tables: Set<string>) {
@@ -210,7 +319,7 @@ export class DataFab {
     }
     this.selected = undefined;
     this.elapsed = 0;
-    this.trolley.position.copy(this.spine[0]);
+    if (this.spine.length) this.trolley.position.copy(this.spine[0]);
     this.hook.visible = this.payload.visible = this.scan.visible = false;
   }
 
@@ -239,6 +348,7 @@ export class DataFab {
   // Lift the selected physical pod out of its slot, carry it under the rail and lower it onto the load port.
   update(active: boolean, table: string | undefined, event: {status: string; tool_kind?: string | null; artifact?: Artifact | null} | undefined,
     dt: number, reduced: boolean, atConsole = active) {
+    this.updateLots(dt, reduced);
     if (!reduced) this.scanTime += dt * (atConsole ? 4.5 : .85);
     this.scan.position.y = 1.75 + (reduced ? 0 : Math.sin(this.scanTime) * (atConsole ? .47 : .19));
     this.scan.scale.x = atConsole ? 1 : .58;
@@ -259,7 +369,8 @@ export class DataFab {
     const t = THREE.MathUtils.clamp((this.elapsed - 0.76) / 1.60, 0, 1);
     const lower = THREE.MathUtils.smoothstep(this.elapsed, 2.36, 2.79);
     const moving = lower < 1;
-    this.rail!.getPointAt(THREE.MathUtils.smoothstep(t, 0, 1), position);
+    if (reduced) position.copy(this.spine[0]);
+    else this.rail!.getPointAt(THREE.MathUtils.smoothstep(t, 0, 1), position);
     const travelY = -1.57;
     const liftY = THREE.MathUtils.lerp(slot.home.y - position.y, travelY, rise);
     slot.pod.position.set(0, THREE.MathUtils.lerp(liftY, this.dock.y - position.y, lower),

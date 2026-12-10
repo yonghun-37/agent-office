@@ -183,6 +183,17 @@
       "xray-aoi.glb": "b0761caa3695fb5e003ab7efc909271ec2dcc94b30f29649a1b6ceb7e1cd160c"
     }
   },
+  "carriers": {
+    "title": "후공정 기판 매거진 및 웨이퍼 프레임 카세트",
+    "author": "Agent Office",
+    "credit": "Agent Office original, our own work",
+    "generator": "poc/tools/assets/pkg-carriers.py",
+    "repositoryDirectory": "poc/web/public/assets/pkg",
+    "files": {
+      "magazine.glb": "c25cd83b98b4c7f8b83beb83454ac609c09c5b384d4cf51e6cc4c507996737cc",
+      "wafer-frame-cassette.glb": "015c5bba119a021ccbbc5e6a20bc341d1afaa8e016da596eef22d150c7f9b6b2"
+    }
+  },
   "furniture": {
     "title": "분석팀 사무실 가구 16종",
     "author": "Agent Office",

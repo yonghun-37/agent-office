@@ -196,3 +196,17 @@ test('a PKG process branch can start at an earlier placement', () => {
     assert.throws(() => validateManifest(config, schema), new RegExp('cleanroom/equipment/1/process_from.*' + id));
   }
 });
+
+test('the automatic OHT manifest accepts per-placement exclusions and legacy rail coordinates', () => {
+  const config = structuredClone(manifest);
+  assert.equal(config.cleanroom.oht_auto, true);
+  assert.equal(config.cleanroom.oht_path, undefined);
+  config.cleanroom.equipment[0].oht_port = false;
+  config.cleanroom.instruments[0].oht_port = false;
+  assert.equal(validateManifest(config, schema), config);
+  config.cleanroom.oht_auto = 'true';
+  assert.throws(() => validateManifest(config, schema), /cleanroom\/oht_auto/);
+  delete config.cleanroom.oht_auto;
+  config.cleanroom.oht_path = [[3,4,-10],[10,4,-10],[10,4,2]];
+  assert.equal(validateManifest(config, schema), config);
+});

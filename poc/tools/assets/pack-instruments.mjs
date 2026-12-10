@@ -1,4 +1,4 @@
-// Pack the raw exports from fab-instruments.py or pkg-equipment.py.
+// Pack the raw Blender exports for fab instruments, package equipment or carriers.
 import { mkdir, readdir, stat } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
@@ -16,13 +16,14 @@ const io = new NodeIO().registerExtensions(ALL_EXTENSIONS).registerDependencies(
 });
 const raw = process.argv[2];
 const pack = process.argv[3] ?? 'instruments';
-if (!raw || !['instruments', 'pkg'].includes(pack)) {
-  throw new Error('Usage: node pack-instruments.mjs RAW_DIRECTORY [instruments|pkg]');
+if (!raw || !['instruments', 'pkg', 'carriers'].includes(pack)) {
+  throw new Error('Usage: node pack-instruments.mjs RAW_DIRECTORY [instruments|pkg|carriers]');
 }
-const output = fileURLToPath(new URL(`../../web/public/assets/${pack}/`, import.meta.url));
+const output = fileURLToPath(new URL(`../../web/public/assets/${pack === 'carriers' ? 'pkg' : pack}/`, import.meta.url));
 await mkdir(output, { recursive: true });
 const files = (await readdir(raw)).filter(file => file.endsWith('.glb')).sort();
-assert.equal(files.length, pack === 'pkg' ? 12 : 7, `Incomplete ${pack} exports`);
+if (pack === 'carriers') assert.deepEqual(files, ['magazine.glb', 'wafer-frame-cassette.glb']);
+else assert.equal(files.length, pack === 'pkg' ? 12 : 7, `Incomplete ${pack} exports`);
 let size = 0;
 for (const file of files) {
   const doc = await io.read(join(raw, file));
@@ -31,6 +32,18 @@ for (const file of files) {
   await io.write(path, doc);
   const check = (await io.read(path)).getRoot();
   assert(check.listExtensionsRequired().some(ext => ext.extensionName === 'EXT_meshopt_compression'));
+  if (pack === 'carriers') {
+    const meshes = check.listNodes().filter(node => node.getMesh()).map(node => node.getName()).sort();
+    assert.deepEqual(meshes, ['Body', ...Array.from({ length: 8 }, (_, i) => 'Payload0' + (i + 1))]);
+    const { min, max } = getBounds(check.listScenes()[0]);
+    assert(Math.abs(min[1]) < .001 && Math.abs(max[1] - 1) < .001, file + ' base and grip');
+    for (const axis of [0, 2]) assert(Math.abs(min[axis] + max[axis]) < .001, file + ' base center');
+    const bytes = (await stat(path)).size;
+    assert(bytes < 40000, file + ' exceeds carrier size limit');
+    size += bytes;
+    console.log(file, bytes, 'bytes');
+    continue;
+  }
   assert.equal(check.listAnimations().length, 1);
   assert(check.listAnimations()[0].listChannels().length > 0);
   if (pack === 'pkg') {

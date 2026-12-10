@@ -181,6 +181,7 @@
               "yaw": {"type": "number"},
               "spot": {"type": "string", "minLength": 1},
               "visitable": {"type": "boolean"},
+              "oht_port": {"type": "boolean"},
               "linked_instrument": {"type": "string", "minLength": 1},
               "process_from": {"type": "string", "pattern": "^[a-z][a-z0-9-]*$"},
               "prop": {
@@ -212,6 +213,7 @@
               "yaw": {"type": "number"},
               "spot": {"type": "string", "minLength": 1},
               "visitable": {"type": "boolean"},
+              "oht_port": {"type": "boolean"},
               "prop": {
                 "type": "object", "required": ["type"], "additionalProperties": false,
                 "properties": {
@@ -223,6 +225,7 @@
           }
         },
         "operator_path": {"type": "array", "items": {"$ref": "#/definitions/position"}, "minItems": 1},
+        "oht_auto": {"type": "boolean"},
         "oht_path": {"type": "array", "items": {"$ref": "#/definitions/position"}, "minItems": 3},
         "oht_prop": {
           "type": "object",
@@ -231,7 +234,7 @@
           "additionalProperties": false
         }
       },
-      "required": ["label", "stocker", "query_tool", "operator_path", "oht_path", "oht_prop"],
+      "required": ["label", "stocker", "query_tool", "operator_path", "oht_prop"],
       "additionalProperties": false
     },
     "characters": {

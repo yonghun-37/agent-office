@@ -13,6 +13,7 @@ import { Meeting, OfficePaths, Walker } from './office-motion';
 import { buildFurnitureProp, buildOfficeInterior } from './office-interior';
 import { FloorCamera } from './camera';
 import { DataFab } from './fab';
+import { QUERY_RAIL_HEIGHT, railObstacles } from './fab-rails';
 import { buildFabFloor } from './fab-floor';
 import { ASSIGN_MS, AssignmentQueue, isDelegation, isFinished, memberRouter, requiresCleanroom } from './team';
 import type { Assignment } from './team';
@@ -147,7 +148,7 @@ export class Cleanroom {
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.shadowMap.autoUpdate = false;
     sun.castShadow = true;
-    this.floorBounds = [roomBox(officeFloor, 3.58), roomBox(manifest.cleanroom.bounds ?? originalFabFloor, 4.85)];
+    this.floorBounds = [roomBox(officeFloor, 3.58), roomBox(manifest.cleanroom.bounds ?? originalFabFloor, QUERY_RAIL_HEIGHT + .7)];
     sun.updateMatrixWorld();
     sun.shadow.updateMatrices(sun);
     const shadowBounds = new THREE.Box3();
@@ -191,7 +192,7 @@ export class Cleanroom {
       this.addProp(station.id, surface, station.prop, station.yaw ?? 0);
     }
     const terminal = manifest.stations.find(station => station.prop.type === 'queryTool')!;
-    this.fab = new DataFab(this.scene, manifest.cleanroom, this.labels, terminal);
+    this.fab = new DataFab(this.scene, manifest.cleanroom, this.labels, terminal, railObstacles(manifest));
     this.terminal = this.surface(terminal.label, at(this.scene, stationPosition(manifest, terminal)), 2.15);
     this.terminal.label.visible = false;
     this.airlock = new Airlock(this.scene, manifest.airlock);
@@ -222,6 +223,13 @@ export class Cleanroom {
     new ResizeObserver(() => this.resize()).observe(viewport);
     this.resize();
     this.renderer.setAnimationLoop((time) => this.animate(time));
+  }
+
+  /** Recompute ceiling rails after editing placements and their navigation footprints. */
+  rebuildOhtNetwork(manifest = this.manifest) {
+    const terminal = manifest.stations.find(station => station.prop.type === 'queryTool')!;
+    this.fab.rebuildOhtNetwork(manifest.cleanroom, terminal, railObstacles(manifest));
+    this.renderer.shadowMap.needsUpdate = true;
   }
 
   private addProp(id: string, surface: Surface, spec: PropSpec, yaw: number) {

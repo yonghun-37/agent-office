@@ -63,3 +63,41 @@ export function deskAccessories(memberId: string) {
     right: rightAccessories[Math.floor(hash / leftAccessories.length) % rightAccessories.length],
   };
 }
+
+type PkgLoadPort = { anchor: Position; side: 'front' | 'left'; halfWidth: number; halfDepth: number };
+
+// Cabinet dimensions and cassette seating surface from tools/assets/pkg-equipment.py.
+// Its modelling unit is 1.62 scene metres. +Z is the operator-facing side.
+const pkgUnit = 1.62;
+function cassetteNest(width: number, depth: number): PkgLoadPort {
+  return {
+    anchor: [-Math.max(2.60, width + .16) * .20 * pkgUnit, .792 * pkgUnit, ((depth + .71) / 2 + .012) * pkgUnit],
+    side: 'front',
+    halfWidth: Math.max(2.60, width + .16) / 2 * pkgUnit + .06,
+    halfDepth: 2.17, // Padded cabinet envelope including the projecting cassette nest.
+  };
+}
+
+export const fabPropCatalog = {
+  stocker: { oht: 'stocker' },
+  queryTool: { oht: false },
+  histogram: { oht: false },
+  correlation: { oht: false },
+  timeseries: { oht: false },
+  anomaly: { oht: false },
+  validation: { oht: false },
+  sampler: { oht: false },
+  visualization: { oht: false },
+  'pkg-back-grinder': { oht: cassetteNest(2.15, 1.48) },
+  'pkg-wafer-mounter': { oht: cassetteNest(2.22, 1.45) },
+  'pkg-dicing-saw': { oht: cassetteNest(2.25, 1.46) },
+  'pkg-die-bonder': { oht: cassetteNest(2.50, 1.45) },
+  'pkg-wire-bonder': { oht: cassetteNest(2.05, 1.45) },
+  'pkg-mold-press': { oht: cassetteNest(2.15, 1.48) },
+  'pkg-laser-marker': { oht: cassetteNest(2.18, 1.42) },
+  'pkg-trim-form': { oht: cassetteNest(1.92, 1.44) },
+  'pkg-ball-attach': { oht: cassetteNest(2.30, 1.48) },
+  'pkg-reflow-oven': { oht: { anchor: [-1.17 * pkgUnit, .904 * pkgUnit, .14 * pkgUnit], side: 'left', halfWidth: 2.42, halfDepth: 2.17 } },
+  'pkg-xray-aoi': { oht: false },
+  'pkg-final-test-handler': { oht: cassetteNest(2.55, 1.46) },
+} satisfies Record<InstrumentType | PkgEquipmentType | 'stocker' | 'queryTool', { oht: PkgLoadPort | 'stocker' | false }>;
