@@ -16,7 +16,8 @@ from fastapi import APIRouter, Header, HTTPException, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict, StringConstraints
 
-from .team import roster
+from .team import fallback_model, roster
+from .studio_runtime import allowed_directory, workspace_state
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
@@ -26,6 +27,7 @@ CONTROL_TIMEOUT = 30
 
 class Question(BaseModel):
     model_config = ConfigDict(extra="forbid")
+    directory: Annotated[str, StringConstraints(max_length=4096)] | None = None
     question: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=16000)]
 
 
@@ -33,6 +35,7 @@ class Question(BaseModel):
 class Ask:
     question: str
     agent: str
+    directory: str | None = None
     id: str = field(default_factory=lambda: secrets.token_urlsafe(24))
     events: asyncio.Queue = field(default_factory=asyncio.Queue)
     reported: set[str] = field(default_factory=set)
@@ -80,8 +83,13 @@ class AskService:
         if self.token_required and not secrets.compare_digest(self.token, (token or "").encode()):
             raise HTTPException(401, "Invalid ask token")
 
-    def submit(self, question):
-        job = Ask(question, self.agent)
+    def submit(self, question, directory=None):
+        if directory is not None:
+            directory = allowed_directory(directory)
+        else:
+            recent = workspace_state()["recent"]
+            directory = recent[0] if recent else None
+        job = Ask(question, self.agent, directory)
         self.jobs[job.id] = job
         job.deadline = asyncio.get_running_loop().call_later(self.timeout, self.stop, job.id, "timeout")
         if len(self.active) < self.concurrency:
@@ -162,7 +170,10 @@ class AskService:
 
     async def session(self, client, job):
         async with asyncio.timeout(CONTROL_TIMEOUT):
-            created = await client.post("api/session", json={"title": "Agent Office", "agent": job.agent})
+            payload = {"title": "Agent Office", "agent": job.agent}
+            if job.directory:
+                payload["location"] = {"directory": allowed_directory(job.directory)}
+            created = await client.post("api/session", json=payload)
             created.raise_for_status()
             session_id = created.json()["data"]["id"]
             if not isinstance(session_id, str) or not session_id:
@@ -233,7 +244,7 @@ class AskService:
         result = await client.post("api/experimental/session/" + quote(session_id, safe="") + "/wait")
         result.raise_for_status()
 
-    async def answer(self, client, session_id, question):
+    async def answer(self, client, session_id, question, *, allow_fallback=True):
         path = self.path(session_id)
         admitted = await client.post(path + "/prompt", json={"text": question})
         admitted.raise_for_status()
@@ -249,6 +260,12 @@ class AskService:
         info = await client.get(path)
         info.raise_for_status()
         if info.json()["data"].get("outcome") != "succeeded":
+            alternate = fallback_model() if allow_fallback else None
+            if alternate and await self.initial_model_failure(client, path):
+                provider, model_id = alternate.split("/", 1)
+                switched = await client.post(path + "/model", json={"model": {"providerID": provider, "id": model_id}})
+                switched.raise_for_status()
+                return await self.answer(client, session_id, question, allow_fallback=False)
             raise ValueError("OpenCode execution failed")
         response = await client.get(path + "/message", params={"type": "assistant", "order": "desc", "limit": 1})
         response.raise_for_status()
@@ -259,6 +276,15 @@ class AskService:
         if not answer.strip():
             raise ValueError("Empty OpenCode answer")
         return answer
+
+    @staticmethod
+    async def initial_model_failure(client, path):
+        # Retrying after an observed tool/assistant step could repeat external operations.
+        response = await client.get(path + "/message", params={"type": "assistant", "order": "desc", "limit": 2})
+        response.raise_for_status()
+        rows = response.json()["data"]
+        return (len(rows) == 1 and not rows[0].get("content")
+                and (rows[0].get("error") or {}).get("status") in {404, 408, 429, 500, 502, 503, 504})
 
     async def cleanup(self, client, session_id, *, interrupt):
         try:
@@ -332,7 +358,7 @@ async def config(request: Request):
 async def ask(request: Request, body: Question, x_ask_token: Annotated[str | None, Header()] = None):
     service = request.app.state.ask
     service.authorize(x_ask_token)
-    return AskResponse(service, service.submit(body.question))
+    return AskResponse(service, service.submit(body.question, body.directory))
 
 
 @router.post("/ask/{ask_id}/cancel")

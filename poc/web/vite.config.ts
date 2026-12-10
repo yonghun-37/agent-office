@@ -10,6 +10,7 @@ export default defineConfig(({ mode }) => {
         '/stream': collector,
         '/ask': collector,
         '/team': collector,
+        '/studio': collector,
         '/office/config': collector,
         '/events': collector,
         '/healthz': collector,

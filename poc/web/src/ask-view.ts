@@ -134,8 +134,9 @@ export class AskView {
     this.display();
     this.changed();
     try {
+      const directory = document.querySelector<HTMLSelectElement>('#ask-composer [data-workspace]')?.value;
       const response = await fetch('/ask', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Ask-Token': token },
-        body: JSON.stringify({ question }), signal: controller.signal, redirect: 'error' });
+        body: JSON.stringify({ question, directory }), signal: controller.signal, redirect: 'error' });
       if (response.status === 401 || response.status === 403) {
         try { sessionStorage.removeItem(tokenKey); } catch { /* Storage unavailable. */ }
         element('ask-token-label').hidden = false;

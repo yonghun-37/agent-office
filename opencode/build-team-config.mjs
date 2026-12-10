@@ -10,6 +10,7 @@ const safeTools = new Set(['read', 'grep', 'glob', 'todowrite'])
 const secretPaths = ['*.env*', '*.pem', '*.key', '*.p12', '*.pfx', '*id_rsa*', '*id_ed25519*',
   '*.git/*', '*.opencode/*', '*opencode.json*', '*.agent-office/*', 'mcp:*']
 const looksSecret = /(?:^|[^a-z0-9])(?:sk-[a-z0-9_-]{8,}|gh[pousr]_[a-z0-9_]{8,}|github_pat_[a-z0-9_]+|xox[baprs]-[a-z0-9-]+|AKIA[A-Z0-9]{16}|eyJ[a-z0-9_-]+[.]eyJ[a-z0-9_-]+)/i
+const credentialLiteral = /\b(?:authorization\s*:\s*(?:bearer|basic)\s+|(?:api[_-]?key|access[_-]?token|password|client[_-]?secret)\s*[:=]\s*["']?)[^\s"'`{}<>]{4,}/i
 const sensitiveHeader = /auth|cookie|token|key|secret|pass|credential|signature|session/i
 
 function invalid(key, reason) {
@@ -17,6 +18,8 @@ function invalid(key, reason) {
 }
 
 function validate(value, rule, key) {
+  // All file references have already been expanded before checking the inline definition.
+  if (rule.oneOf) return validate(value, rule.oneOf[1], key)
   if (rule.$ref) return validate(value, schema.$defs[rule.$ref.split('/').at(-1)], key)
   if (rule.type === 'object') {
     if (!value || typeof value !== 'object' || Array.isArray(value)) invalid(key, 'JSON 객체를 입력하세요.')
@@ -37,7 +40,12 @@ function validate(value, rule, key) {
     if (rule.uniqueItems && new Set(value).size !== value.length) invalid(key, '중복된 항목이 있습니다.')
     value.forEach((item, index) => validate(item, rule.items, `${key}[${index}]`))
   } else {
-    if (typeof value !== rule.type) invalid(key, rule.type === 'boolean' ? 'true 또는 false를 입력하세요.' : '문자열을 입력하세요.')
+    if (typeof value !== rule.type) {
+      const hint = { boolean: 'true 또는 false를 입력하세요.', number: '숫자를 입력하세요.', string: '문자열을 입력하세요.' }
+      invalid(key, hint[rule.type])
+    }
+    if (rule.type === 'number' && (!Number.isFinite(value) || value < rule.minimum || value > rule.maximum ||
+        (rule.multipleOf === 1 && !Number.isInteger(value)))) invalid(key, '허용 범위의 숫자를 입력하세요.')
     if (typeof value === 'string' && !reference.test(value) && looksSecret.test(value)) {
       invalid(key, '비밀값은 환경 변수·파일 참조로 지정하세요.')
     }
@@ -59,7 +67,7 @@ function validateUrl(value, key) {
   }
 }
 
-function promptBody(path, key) {
+export function promptBody(path, key) {
   if (!path) return ''
   const requested = resolve(repo, path)
   const localMarkdown = absolute => {
@@ -75,13 +83,30 @@ function promptBody(path, key) {
   invalid(key, '저장소 내부에서 프롬프트 Markdown 파일을 읽을 수 없습니다.')
 }
 
-function compile(team) {
+export function compile(sourceTeam, { promptBodies = {}, preview = false } = {}) {
+  const team = structuredClone(sourceTeam)
+  for (const [alias, value] of Object.entries(team?.models ?? {})) {
+    if (typeof value !== 'string') continue
+    team.models[alias] = value.replace(/\{env:([A-Za-z_][A-Za-z0-9_]*)\}/g, (_, name) => {
+      if (!/^OFFICE_LLM_MODEL(?:_[A-Z0-9_]+)?$/.test(name)) invalid('models', '모델 참조는 OFFICE_LLM_MODEL 계열 변수로 지정하세요.')
+      if (preview) return 'environment-model'
+      const resolved = process.env[name]?.trim()
+      if (!resolved) invalid(`models.${alias}`, `환경 변수 ${name}에 모델 ID를 지정하세요(.env 참고).`)
+      return resolved
+    })
+  }
   validate(team, schema, '')
   const { agents, default_agent, models, providers } = team
   if (!Object.hasOwn(agents, default_agent) || agents[default_agent].role !== 'leader') {
     invalid('default_agent', '팀에 정의한 leader 이름을 지정하세요.')
   }
 
+  if (Object.values(agents).filter(agent => agent.role === 'leader').length !== 1) {
+    invalid('agents', '리더를 정확히 한 명 지정하세요.')
+  }
+  if (team.fallback_model && !Object.hasOwn(models, team.fallback_model)) {
+    invalid('fallback_model', '등록된 모델 별칭을 선택하세요.')
+  }
   const nativeProviders = {}
   for (const [name, provider] of Object.entries(providers)) {
     validateUrl(provider.base_url, `providers.${name}.base_url`)
@@ -99,7 +124,7 @@ function compile(team) {
   }
 
   const servers = {}
-  for (const [name, { url, headers }] of Object.entries(team.mcp ?? {})) {
+  for (const [name, { url, headers, enabled }] of Object.entries(team.mcp ?? {})) {
     const key = `mcp.${name}`
     validateUrl(url, key + '.url')
     for (const [header, value] of Object.entries(headers ?? {})) {
@@ -108,7 +133,7 @@ function compile(team) {
         invalid(key + '.headers.' + header, '인증 헤더 값은 환경 변수·파일 참조로 지정하세요.')
       }
     }
-    servers[name] = { type: 'remote', url, oauth: false, ...(headers && { headers }) }
+    servers[name] = { type: 'remote', url, oauth: false, ...(enabled === false && { disabled: true }), ...(headers && { headers }) }
   }
 
   const documents = {}
@@ -116,7 +141,10 @@ function compile(team) {
   for (const [name, agent] of Object.entries(agents)) {
     const key = `agents.${name}`
     if (!Object.hasOwn(models, agent.model)) invalid(key + '.model', 'models에 정의된 별칭이 필요합니다.')
-    const model = models[agent.model]
+    const model = preview ? sourceTeam.models[agent.model] : models[agent.model]
+    if ([agent.name, agent.description].some(value => credentialLiteral.test(value ?? '') || /\{(?:file|env):[^{}]+\}/.test(value ?? ''))) {
+      invalid(key, '이름과 설명에 비밀 참조를 넣을 수 없습니다.')
+    }
     const delegates = agent.delegates_to ?? []
     const rules = [{ action: '*', resource: '*', effect: 'deny' }]
     for (const [index, tool] of agent.tools.entries()) {
@@ -134,15 +162,24 @@ function compile(team) {
       rules.push({ action: 'subagent', resource: delegate, effect: 'allow' })
     }
     for (const resource of secretPaths) rules.push({ action: 'read', resource, effect: 'deny' })
-    const body = promptBody(agent.prompt, key + '.prompt')
+    const rawBody = Object.hasOwn(promptBodies, name) ? promptBodies[name] : promptBody(agent.prompt, key + '.prompt')
+    if (typeof rawBody !== 'string' || looksSecret.test(rawBody) || credentialLiteral.test(rawBody) || /\{(?:file|env):[^{}]+\}/.test(rawBody)) invalid(key + '.prompt', '프롬프트에 비밀값이나 비밀 참조를 넣을 수 없습니다.')
+    const variables = { team: Object.entries(agents).map(([id, a]) => a.name ? `${id} (${a.name})` : id).join(', '),
+      tools: agent.tools.join(', '), activities: (agent.activities ?? []).join(', ') }
+    const body = rawBody.replace(/\{\{(team|tools|activities)\}\}/g, (_, token) => variables[token])
+    const requestBody = {}
+    if (agent.temperature !== undefined) requestBody.temperature = agent.temperature
+    if (agent.max_tokens !== undefined) requestBody.max_tokens = agent.max_tokens
     documents[name] = ['---', 'description: ' + JSON.stringify(agent.description ?? name),
       'mode: ' + (agent.role === 'leader' ? 'primary' : 'subagent'), 'model: ' + JSON.stringify(model),
+      ...(Object.keys(requestBody).length ? ['request: ' + JSON.stringify({ body: requestBody })] : []),
       'permissions:', ...rules.map(rule => '  - ' + JSON.stringify(rule)), '---', '', body].join('\n')
     roster.agents.push({ name, role: agent.role, model_alias: agent.model, model_id: model,
       tools: agent.tools, delegates_to: delegates })
   }
 
   const model = models[agents[default_agent].model]
+  if (team.fallback_model) roster.fallback_model = models[team.fallback_model]
   const config = { share: 'disabled', update: 'disable', default_agent, model,
     agents: { title: { model } }, providers: nativeProviders, experimental: { todo: true },
     mcp: { servers, timeout: { catalog: 30000, execution: 30000 } } }
@@ -196,7 +233,7 @@ function writeConfiguration(out, { config, documents, roster }) {
   }
 }
 
-try {
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) try {
   const [teamPath, out, check, ...extra] = process.argv.slice(2)
   if (!teamPath || !out || (check && check !== '--check') || extra.length) {
     throw new Error('사용법: node build-team-config.mjs <team.json> <출력 디렉터리> [--check]')
@@ -207,18 +244,9 @@ try {
   } catch {
     throw new Error('팀 설정 파일을 읽을 수 없습니다. 파일 경로와 JSON 문법을 확인하세요.')
   }
-  // Model IDs are not secrets, so {env:NAME} inside them is resolved here; opencode needs literal IDs.
-  if (team && typeof team.models === 'object' && team.models) {
-    for (const [alias, value] of Object.entries(team.models)) {
-      if (typeof value !== 'string') continue
-      team.models[alias] = value.replace(/\{env:([A-Za-z_][A-Za-z0-9_]*)\}/g, (_, name) => {
-        const resolved = process.env[name]?.trim()
-        if (!resolved) invalid(`models.${alias}`, `환경 변수 ${name}에 모델 ID를 지정하세요(.env 참고).`)
-        return resolved
-      })
-    }
-  }
-  const compiled = compile(team)
+  const { expandAgents } = await import('./studio-agents.mjs')
+  const expanded = expandAgents(team, resolve(teamPath))
+  const compiled = compile(expanded.team, { promptBodies: expanded.promptBodies })
   if (check) {
     console.log('에이전트\t역할\t모델 별칭\t모델 ID\t허용 도구\t위임 대상')
     for (const agent of compiled.roster.agents) console.log([agent.name, agent.role, agent.model_alias,

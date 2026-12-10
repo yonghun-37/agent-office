@@ -21,6 +21,7 @@
         }
       }
     },
+    "fallback_model": { "$ref": "#/$defs/name" },
     "models": {
       "type": "object",
       "propertyNames": { "$ref": "#/$defs/name" },
@@ -34,6 +35,7 @@
         "required": ["url"],
         "additionalProperties": false,
         "properties": {
+          "enabled": { "type": "boolean" },
           "url": { "type": "string" },
           "headers": {
             "type": "object",
@@ -47,26 +49,38 @@
       "type": "object",
       "propertyNames": { "$ref": "#/$defs/name" },
       "additionalProperties": {
-        "type": "object",
-        "required": ["role", "model", "tools"],
-        "additionalProperties": false,
-        "properties": {
-          "role": { "type": "string", "enum": ["leader", "subagent"] },
-          "description": { "type": "string" },
-          "model": { "$ref": "#/$defs/name" },
-          "tools": {
-            "type": "array",
-            "uniqueItems": true,
-            "items": { "type": "string", "pattern": "^[a-z][a-z0-9_-]*[*]?$" }
-          },
-          "delegates_to": { "type": "array", "uniqueItems": true, "items": { "$ref": "#/$defs/name" } },
-          "prompt": { "type": "string", "pattern": "[.]md$" },
-          "allow_write": { "type": "boolean" }
-        }
+        "oneOf": [
+          { "type": "string", "pattern": "^agents/[a-z0-9][a-z0-9_-]*[.]md$" },
+          { "$ref": "#/$defs/agent" }
+        ]
       }
     }
   },
   "$defs": {
+    "agent": {
+      "type": "object",
+      "required": ["role", "model", "tools"],
+      "additionalProperties": false,
+      "properties": {
+        "name": { "type": "string", "pattern": "^[^\\u0000-\\u001f\\u007f]{1,40}$" },
+        "character": { "$ref": "#/$defs/name" },
+        "suit": { "$ref": "#/$defs/name" },
+        "activities": { "type": "array", "uniqueItems": true, "items": { "$ref": "#/$defs/name" } },
+        "temperature": { "type": "number", "minimum": 0, "maximum": 2 },
+        "max_tokens": { "type": "number", "minimum": 1, "maximum": 2147483647, "multipleOf": 1 },
+        "role": { "type": "string", "enum": ["leader", "subagent"] },
+        "description": { "type": "string" },
+        "model": { "$ref": "#/$defs/name" },
+        "tools": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "type": "string", "pattern": "^[a-z][a-z0-9_-]*[*]?$" }
+        },
+        "delegates_to": { "type": "array", "uniqueItems": true, "items": { "$ref": "#/$defs/name" } },
+        "prompt": { "type": "string", "pattern": "[.]md$" },
+        "allow_write": { "type": "boolean" }
+      }
+    },
     "name": { "type": "string", "pattern": "^[a-z0-9][a-z0-9_-]*$" },
     "reference": { "type": "string", "pattern": "^\\{(env:[A-Za-z_][A-Za-z0-9_]*|file:/[^{}\\r\\n]+)\\}$" }
   }

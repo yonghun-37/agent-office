@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import test from 'node:test'
 import askGuard from './office-ask-guard.ts'
 
-async function beforeTool(directory) {
+async function beforeTool(directory, grep) {
   let before
   await askGuard.setup({
     location: { directory },
@@ -13,7 +13,8 @@ async function beforeTool(directory) {
     agent: { get: async () => ({ data: {
       permissions: ['office-researcher', 'quality-checker'].map(resource =>
         ({ action: 'subagent', resource, effect: 'allow' })) } }) },
-    tool: { list: async () => [{ id: 'plant_catalog_catalog_search', options: { namespace: 'plant_catalog' } }],
+    tool: { transform: async fn => fn({ update: (id, apply) => { if (grep && id === 'grep') apply(grep) } }),
+      list: async () => [{ id: 'plant_catalog_catalog_search', options: { namespace: 'plant_catalog' } }],
       hook: async (name, fn) => { assert.equal(name, 'execute.before'); before = fn } },
   })
   return (tool, input) => before({ tool, input, sessionID: 'ses_test', agent: 'office-analyst',
@@ -57,4 +58,18 @@ test('v2 read, glob and grep stay inside the approved directory, including symli
   }
   await before('grep', { pattern: 'count' })
   await assert.rejects(before('read', { filePath: 'measurements.csv' }))
+})
+
+
+test('protected paths and grep previews remain private in each selected workspace', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'office-guard-workspace-'))
+  t.after(() => rm(directory, { recursive: true, force: true }))
+  await mkdir(join(directory, '.agent-office'))
+  await mkdir(join(directory, 'public'))
+  await symlink(join(directory, '.agent-office'), join(directory, 'alias'))
+  const grep = { execute: async () => ({ output: [{ entry: { path: '.agent-office/private.txt' } }] }) }
+  const before = await beforeTool(directory, grep)
+  await assert.rejects(before('read', { path: 'alias' }))
+  await assert.rejects(grep.execute({}, {}), /보호된 파일/)
+  await before('grep', { path: 'public' })
 })

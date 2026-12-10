@@ -151,3 +151,33 @@ test('generation leaves an existing populated source directory intact', t => {
   assert.equal(read(join(out, 'agents/work.md')), 'user-authored')
   assert.equal(existsSync(join(out, 'opencode.json')), false)
 })
+
+test('file agents, templates and native request options compile under the same permission policy', t => {
+  const { team, run, out } = fixture(t)
+  const agentsDir = join(out, '..', 'agents')
+  mkdirSync(agentsDir)
+  const path = join(agentsDir, 'bob.md')
+  team.agents.bob = 'agents/bob.md'
+  team.fallback_model = 'fast'
+  team.mcp.plant_catalog.enabled = false
+  writeFileSync(path, [
+    '---', 'name: 연구원', 'role: subagent', 'model: fast', 'tools: [grep, plant_catalog_search]',
+    'temperature: 0.4', 'max_tokens: 512', 'character: researcher', 'suit: researcher-suit',
+    'activities: [catalog]', '---', '{{team}} | {{tools}} | {{activities}}',
+  ].join('\n'))
+  const report = run()
+  assert.equal(report.status, 0, report.stderr)
+  const generated = read(join(out, 'agents/bob.md'))
+  assert.match(generated, /alice, bob \(연구원\) \| grep, plant_catalog_search \| catalog/)
+  assert.match(generated, /request: {"body":{"temperature":0.4,"max_tokens":512}}/)
+  assert.match(generated, /"resource":"\*\.env\*","effect":"deny"/)
+  assert.equal(json(join(out, 'opencode.json')).mcp.servers.plant_catalog.disabled, true)
+  assert.equal(json(join(out, 'roster.json')).fallback_model, 'office/small')
+  writeFileSync(path, '---\nrole: leader\nmodel: fast\ntools: []\n---\n')
+  assert.match(run('--check').stderr, /정확히 한 명/)
+  team.agents.bob = { role: 'subagent', model: 'fast', tools: [], max_tokens: 2.5 }
+  assert.match(run('--check').stderr, /max_tokens/)
+  team.agents.bob.max_tokens = 512
+  team.models.fast = 'office/{env:OFFICE_LLM_API_KEY}'
+  assert.match(run('--check').stderr, /모델 참조/)
+})

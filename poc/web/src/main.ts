@@ -9,7 +9,7 @@ import { Cleanroom } from './scene';
 import { OfficeState, stageLabels, stageOf } from './state';
 import { loadOfficeConfig } from './office-config';
 import type { OfficeConfig } from './office-config';
-import { OfficePanel } from './office-panel';
+import { mountTeamPanel, OfficePanel } from './office-panel';
 import { isFinished, memberRouter } from './team';
 import { loadRoster, TeamCard } from './team-card';
 import { ManifestError, validateManifest } from './manifest';
@@ -118,7 +118,7 @@ async function start() {
   let selectedRun: string | undefined;
   let displayedRun: string | undefined;
   let room: Cleanroom | undefined;
-  const regulars = () => state.team.members.filter(member => !member.home || state.team.cards.has(member.id)).map(member => member.id);
+  const regulars = () => state.team.members.filter(state.team.isRegular).map(member => member.id);
   const memberCount = element('member-count');
   memberCount.textContent = '분석팀 ' + regulars().length + '명';
   try {
@@ -187,7 +187,11 @@ async function start() {
     element('chat-empty').querySelector('p')!.textContent = '아래에서 질문을 보내면 분석팀의 대화가 여기에 표시됩니다.';
     ask = new AskView(() => { selectedRun = undefined; showChat(); showOffice(); }, tokenRequired);
   }
-  void enableAsking();
+  const replaySession = new URLSearchParams(location.search).get('replay');
+  if (!replaySession) {
+    void enableAsking();
+    window.addEventListener('studio-applied', () => { if (!ask) void enableAsking(); });
+  }
   function render(live?: StepEvent, snapshot = false) {
     model = conversation(history.events(), state.team, tables);
     showChat(!!live);
@@ -217,8 +221,11 @@ async function start() {
     if (before !== playback.pending) showPending();
     else if (before) frame = requestAnimationFrame(tick);
   }
-  let panel: OfficePanel | undefined;
-  const castingSignature = (config: OfficeConfig) => JSON.stringify([config.catalog, config.mapping, config.choices]);
+  const panel = mountTeamPanel(
+    config => new OfficePanel(config, memberRouter(manifest), roster, name => state.team.roleForAgent(name), applyConfig),
+    applyConfig, reportConfigError, () => history.events(), () => manifest,
+  );
+  const castingSignature = (config: OfficeConfig) => JSON.stringify([config.catalog, config.mapping, config.choices, config.roster, config.tool_descriptions]);
   let signature = initialOffice ? castingSignature(initialOffice) : '';
   function applyConfig(config: OfficeConfig) {
     const next = castingSignature(config);
@@ -230,11 +237,7 @@ async function start() {
       render(undefined, true);
     }
     element('office-config-error').hidden = true;
-    if (panel) panel.refresh(config);
-    else {
-      panel = new OfficePanel(config, memberRouter(manifest), roster, name => state.team.roleForAgent(name), applyConfig);
-      for (const event of history.events()) panel.observe(event);
-    }
+    panel.refresh(config);
   }
   if (initialOffice) applyConfig(initialOffice);
   async function refreshConfig() {
@@ -246,6 +249,14 @@ async function start() {
     window.setTimeout(refreshConfig, 5000);
   }
   window.setTimeout(refreshConfig, 5000);
+  if (replaySession) {
+    const {playSession} = await import('./studio/sessions');
+    await playSession(replaySession, event => {
+      playback.push({event, replay:false}, performance.now());
+      showPending();
+    });
+    return;
+  }
   const stream = new EventSource('/stream');
   stream.onopen = () => setConnection('live', '연결됨');
   stream.onerror = () => setConnection('retry', '재연결 중');
@@ -256,13 +267,13 @@ async function start() {
     showPending();
     state.reset(snapshot);
     history.reset(snapshot);
-    for (const run of snapshot.runs) for (const event of run.steps) panel?.observe(event);
+    for (const run of snapshot.runs) for (const event of run.steps) panel.observe(event);
     render(undefined, true);
   });
   stream.addEventListener('delta', (message: MessageEvent<string>) => {
     const now = performance.now();
     const delta = JSON.parse(message.data) as Delta;
-    panel?.observe(delta.event);
+    panel.observe(delta.event);
     timing?.observe(delta, now);
     playback.push(delta, now);
     showPending();

@@ -12,12 +12,13 @@ port="${AGENT_OFFICE_OPENCODE_PORT:-4096}"
 action="${1:-serve}"
 
 fail() { printf '%s\n' "$*" >&2; exit 1; }
-[[ $# -le 1 && $action =~ ^(serve|stop|check)$ ]] || fail "사용법: $0 [serve|stop|check]"
+[[ $# -le 1 && $action =~ ^(serve|restart|stop|check)$ ]] || fail "사용법: $0 [serve|restart|stop|check]"
 [[ $(realpath -m -- "$state") == "$state" ]] || fail '.agent-office 경로를 확인하세요.'
 if [[ $demo == 1 ]]; then
     state=$(realpath -m -- "${ASK_DEMO_HOME:-$state/demo}")
     case "$state/" in "$repo_root/.agent-office/demo/"*) ;; *) fail 'ASK_DEMO_HOME은 .agent-office/demo 아래에 지정하세요.' ;; esac
-    team="$repo_root/opencode/demo/team.demo.json"
+    team="$state/team.json"
+    [[ -f $team ]] || team="$repo_root/opencode/demo/team.demo.json"
     project="$repo_root/opencode/demo/project"
     port="${ASK_DEMO_OPENCODE_PORT:-8902}"
     mcp_port="${ASK_DEMO_MCP_PORT:-8903}"
@@ -77,6 +78,11 @@ stop_services() {
 
 if [[ $action == stop ]]; then stop_services; exit; fi
 if [[ $demo != 1 && ! -e $team ]]; then cp -- "$repo_root/opencode/team.example.json" "$team"; fi
+if [[ $action == restart && $demo != 1 && -z ${AGENT_OFFICE_OPENCODE_PORT:-} && -f $state/opencode.url ]]; then
+    read -r previous_url < "$state/opencode.url"
+    [[ $previous_url =~ ^http://127[.]0[.]0[.]1:([0-9]{4,5})$ ]] || fail '기존 프로젝트 서버 주소를 확인하세요.'
+    port=${BASH_REMATCH[1]}
+fi
 # OpenAI-compatible LLM settings come from the repo .env (OFFICE_* only); the process
 # environment wins. The file is parsed, never sourced.
 if [[ -f $repo_root/.env ]]; then
@@ -87,6 +93,15 @@ if [[ -f $repo_root/.env ]]; then
         if [[ $value =~ ^\"(.*)\"$ || $value =~ ^\'(.*)\'$ ]]; then value=${BASH_REMATCH[1]}; fi
         [[ -n ${!name+x} ]] || export "$name=$value"
     done < "$repo_root/.env"
+fi
+# The studio stores one unquoted, printable value per line. Never source this file.
+if [[ -f $state/secrets.env ]]; then
+    [[ ! -L $state/secrets.env && $(stat -c '%a' -- "$state/secrets.env") == 600 ]] ||
+        fail 'secrets.env 파일과 600 권한을 확인하세요.'
+    while IFS= read -r line || [[ -n $line ]]; do
+        [[ $line =~ ^(OFFICE_STUDIO_(LLM|MCP)_[A-Z0-9_]+)=(.*)$ ]] || fail 'secrets.env 형식을 확인하세요.'
+        export "${BASH_REMATCH[1]}=${BASH_REMATCH[3]}"
+    done < "$state/secrets.env"
 fi
 export OFFICE_LLM_MODEL_FAST="${OFFICE_LLM_MODEL_FAST:-${OFFICE_LLM_MODEL:-}}"
 unset NODE_OPTIONS NODE_PATH NODE_COMPILE_CACHE
@@ -135,14 +150,13 @@ else:
 PY
 }
 
-if running_pid opencode >/dev/null && { [[ $demo != 1 ]] || running_pid mcp >/dev/null; }; then
+if [[ $action != restart ]] && running_pid opencode >/dev/null && { [[ $demo != 1 ]] || running_pid mcp >/dev/null; }; then
     [[ -s $state/opencode.url && $(<"$state/opencode.url") == "http://127.0.0.1:$port" ]] ||
         fail '기존 서버를 stop한 뒤 포트를 변경하세요.'
     check_plugins
     printf 'OpenCode 실행 중: http://127.0.0.1:%s\n' "$port"
     exit 0
 fi
-stop_services
 
 # OpenCode 2.3.2 always discovers this Linux system directory, including plugins.
 if [[ -e /etc/opencode ]]; then
@@ -158,6 +172,7 @@ binary=$(realpath -- "$binary")
 [[ -d $project ]] || fail 'AGENT_OFFICE_PROJECT_DIR 디렉터리를 확인하세요.'
 if [[ $demo == 1 && ! -x $repo_root/poc/.venv/bin/python ]]; then fail 'poc/.venv를 먼저 설치하세요.'; fi
 "${build[@]}"
+stop_services
 
 AGENT_OFFICE_COLLECTOR_URL="$collector_url" python3 -I - "$state" "$port" "${mcp_port:-}" <<'PY'
 import ipaddress

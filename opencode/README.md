@@ -101,7 +101,7 @@ export AGENT_OFFICE_TOOL_KIND_MAP='[{"pattern":"warehouse:lookup","tool_kind":"c
 }
 ```
 
-`match`는 대소문자를 구분하고 `*`는 임의 길이의 문자열에 대응한다. 위에서 처음 일치한 규칙을 쓰므로 세부 도구를 서버 전체 규칙보다 위에 둔다. 예를 들어 이벤트의 서버가 `plant_docs`, 도구가 `plant_docs_doc_search`이면 키는 `plant_docs:doc_search`다. 내장 도구와 서버 정보가 없는 Open WebUI 호출에는 공개된 `tool_name`을 그대로 쓴다. 매핑이 없으면 기존 서버·스테이션 규칙을 따른다.
+`match`는 대소문자를 구분하고 `*`는 임의 길이의 문자열에 대응한다. 위에서 처음 일치한 규칙을 쓰므로 세부 도구를 서버 전체 규칙보다 위에 둔다. 예를 들어 이벤트의 서버가 `plant_docs`, 도구가 `plant_docs_doc_search`이면 키는 `plant_docs:doc_search`다. 내장 도구와 서버 정보가 없는 Open WebUI 호출에는 공개된 `tool_name`을 그대로 쓴다. 예를 들어 `keyword:outlier`는 도구 이름이나 검색된 설명에 outlier가 있는지 대소문자를 구분하지 않고 검사한다. 미매핑 도구는 `other`(책상 작업)를 수행한다. 위임·인계는 전용 절차를 따른다.
 
 `activity`에는 아래 ID를 쓴다.
 
@@ -113,7 +113,7 @@ export AGENT_OFFICE_TOOL_KIND_MAP='[{"pattern":"warehouse:lookup","tool_kind":"c
 | 구조 분석 `structure` | 이상 탐지 `anomaly` |
 | 책상 작업 `other` | |
 
-`motions`로 작업·성공·오류 동작(`working`, `success`, `error`)을 개별 지정할 수 있다. **팀 구성**에서 적용된 규칙과 미매핑 도구 이름을 확인한다. 도구 실행 권한은 계속 팀 파일의 `tools`와 질문 서버 가드가 관리한다.
+`motions`로 작업·성공·오류 동작(`working`, `success`, `error`)을 개별 지정할 수 있다. **설정 → 도구 매핑**에서 규칙을 편집하고 미매핑 도구를 확인한다. 도구 실행 권한은 계속 팀 파일의 `tools`와 질문 서버 가드가 관리한다.
 
 ## 확인과 제거
 
@@ -137,4 +137,15 @@ AGENT_OFFICE_ASK_DEMO=1 scripts/run-live.sh 8790
 
 브라우저에서 `http://127.0.0.1:8790`을 열고 팀 대화에 질문을 보낸다. 토큰 없이 바로 질문할 수 있다. 토큰을 요구하려면 `AGENT_OFFICE_ASK_USE_TOKEN=1`로 수집기를 실행하고 `.agent-office/demo/ask.token` 값을 입력한다. 예를 들어 “2026-12-08 후공정 최종 검사 수율이 기준을 충족했나요? 조사원에게 기준 확인을 위임해 주세요.”라고 질문한다. 조회 데이터는 합성이며 모델 호출은 데모 팀에 지정한 Hive 키 파일 참조를 사용한다.
 
-데모의 기본 포트는 opencode 8902, MCP 8903이다. `ASK_DEMO_OPENCODE_PORT`, `ASK_DEMO_MCP_PORT`, `ASK_DEMO_COLLECTOR_URL`로 변경할 수 있다. `MCP_DEMO_LATENCY=0`으로 모의 지연을 끈다. 로그와 세션 상태는 `.agent-office/demo/`에 있으며 `scripts/run-ask-demo.sh stop`으로 데모 서비스를 종료한다.
+데모 수집기와 런처는 팀 스튜디오 설정도 같은 데모 디렉터리에 보관한다. 데모의 기본 포트는 opencode 8902, MCP 8903이다. `ASK_DEMO_OPENCODE_PORT`, `ASK_DEMO_MCP_PORT`, `ASK_DEMO_COLLECTOR_URL`로 변경할 수 있다. `MCP_DEMO_LATENCY=0`으로 모의 지연을 끈다. 로그와 세션 상태는 `.agent-office/demo/`에 있으며 `scripts/run-ask-demo.sh stop`으로 데모 서비스를 종료한다.
+
+## 팀 스튜디오 설정
+
+**설정 → 에이전트**에서 작성한 팀원은 `.agent-office/agents/<id>.md`에 저장한다. YAML 헤더는 역할·모델 별칭·도구·위임·배역을, 본문은 프롬프트를 담는다. `team.json`은 팀원 파일을 참조한다. 기존 인라인 정의도 생성기가 읽는다. 저장 전에 같은 생성기로 검증하며 변경한 팀·팀원 파일의 이전 내용은 `.bak`에 보관한다. 생성기는 본문의 `{{team}}`, `{{tools}}`, `{{activities}}`를 치환한다.
+
+- **공급자·모델 / MCP 서버**에서 연결 정보와 허용 모델을 관리한다. UI에 입력한 인증값은 프로젝트의 `secrets.env`(0600)에 저장하고 팀 설정에는 환경 변수 참조를 사용한다. 기존 `OFFICE_LLM_*` 구성도 사용할 수 있다. 대체 모델은 첫 모델이 내용을 내기 전 공급자 가용성 오류가 발생한 경우 한 번 시도한다.
+- **도구 매핑**은 위에서 처음 일치하는 규칙을 사용한다. **활동·장소**의 활동 ID를 대상으로 지정한다. 수집기는 opencode 2.3.2의 플러그인 RPC `POST /api/rpc/agent-office-tools/list`를 통해 현재 작업공간의 도구 ID·설명과 MCP 서버 이름을 조회한다. `GET /studio/tools`가 실행 서버에서 목록을 얻지 못하면 팀과 최근 이벤트로 구성한 목록임을 표시한다. 규칙·활동 변경은 수집기의 다음 화면 설정 갱신에 반영된다.
+- **워크스페이스** 선택은 2.3.2의 `POST /api/session` 본문 `location.directory`로 전달한다. 디렉터리는 저장소와 관리자가 `AGENT_OFFICE_WORKSPACE_ROOTS`에 추가한 루트 아래에서 고른다.
+- 팀 권한·연결 변경을 적용하려면 `scripts/run-opencode.sh restart`를 실행한다. 로컬 런처를 운영하는 수집기는 `AGENT_OFFICE_UI_APPLY=1`에서 UI 재시작을 지원한다. 읽기 전용 배포는 `AGENT_OFFICE_UI_EDIT=0`으로 실행한다.
+
+꾸미기 편집기는 `GET /studio/activities`의 `activities` 배열을 읽고, 편집한 배열을 `PUT /studio/activities`에 `{"activities":[…]}`로 보낸다. 각 활동은 `id, label, chat_verb, zone, places`와 선택 필드 `motion, owner`를 갖는다. 장소 선택자는 배치 ID, `tag:이름`, `type:이름`을 사용한다. 한 활동의 담당자는 한 명이다. GET에서 받은 `revision`을 PUT에 포함하면 다른 편집기의 저장과 충돌할 때 409를 받는다.
