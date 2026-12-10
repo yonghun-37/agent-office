@@ -177,9 +177,12 @@ async function start() {
   } : undefined);
   function showOffice(live?: StepEvent, snapshot = false) {
     const turn = ask?.selected;
-    const followedRun = turn ? model.messages.find(m => m.event.session_id === turn.session)?.event.run_id : selectedRun;
+    const session = ask?.session;
+    const conversationRun = session ? (turn?.runId ?? model.messages.findLast(m => m.event.session_id === session)?.event.run_id ??
+      ask?.conversations.picker.current?.last_lot) : undefined;
+    const followedRun = selectedRun ?? conversationRun;
     const followedLot = followedRun ? state.lots().find(lot => lot.runId === followedRun) : undefined;
-    const lot = followedLot ?? (turn ? undefined : state.displayLot());
+    const lot = followedLot ?? (ask?.scoped ? undefined : state.displayLot());
     const run = lot?.runId;
     const tasks = state.assignments(run);
     const otherTasks = state.lots().filter(other => other.active && other.runId !== run)
@@ -199,9 +202,9 @@ async function start() {
     const freshPart = live?.run_id === run && live?.speech ? speechPartId(live.step_id) : undefined;
     const speaking = (freshPart && inRun.find(msg => msg.speechKind && speechPartId(msg.event.step_id) === freshPart)) ??
       inRun.findLast(msg => state.team.memberById(msg.memberId));
-    room?.setChatSpeech(speaking || (ask?.receiving ? { memberId: state.team.leader.id, text: '새 세션의 질문을 접수했어요.' } : undefined));
+    room?.setChatSpeech(speaking || (ask?.receiving ? { memberId: state.team.leader.id, text: '질문을 접수했어요.' } : undefined));
     const question = element('header-question');
-    question.textContent = turn?.question ?? inRun.findLast(msg => msg.kind === 'question')?.text ?? '';
+    question.textContent = (selectedRun ? undefined : turn?.question) ?? inRun.findLast(msg => msg.kind === 'question')?.text ?? '';
     question.title = question.textContent;
     question.parentElement!.hidden = !question.textContent;
     const source = element('lot-source');
@@ -214,11 +217,13 @@ async function start() {
   }
   function showChat(live = false) {
     const turn = ask?.selected;
-    if (!turn) { chat.render(model.messages, model.typing, live); return; }
-    const messages = model.messages.filter(m => m.event.session_id === turn.session);
+    const session = ask?.session ?? '';
+    const messages = ask?.scoped ? model.messages.filter(m => m.event.session_id === session) : model.messages;
     const runs = new Set(messages.map(m => m.event.run_id));
-    ask?.syncSharedText(messages);
-    chat.render(messages, model.typing.filter(t => runs.has(t.runId)), live);
+    const currentRun = turn?.runId ?? messages.at(-1)?.event.run_id;
+    ask?.syncSharedText(messages.filter(m => m.event.run_id === currentRun));
+    chat.render(messages, ask?.scoped ? model.typing.filter(t => runs.has(t.runId)) : model.typing, live,
+      ask && {rows: ask.conversations.picker.rows, session, run: turn?.runId, earlier: ask.earlierTurns});
   }
   let tokenRequired = true;
   async function enableAsking() {
@@ -232,6 +237,8 @@ async function start() {
     const { AskView } = await import('./ask-view');
     element('chat-empty').querySelector('p')!.textContent = '아래에서 질문을 보내면 분석팀의 대화가 여기에 표시됩니다.';
     ask = new AskView(() => { selectedRun = undefined; showChat(); showOffice(); }, tokenRequired);
+    showChat();
+    showOffice();
   }
   showOffice();
   const replaySession = new URLSearchParams(location.search).get('replay');

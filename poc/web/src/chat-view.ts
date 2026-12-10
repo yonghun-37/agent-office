@@ -1,6 +1,8 @@
 import { stackLight } from './stack-light';
 import { artifactLabel, artifactMetrics, lotLabel } from './chat';
 import { answerMarkup } from './ask-stream';
+import { groupChatRuns } from './conversations';
+import type { ConversationRow } from './conversations';
 import type { ChatMessage, Typing } from './chat';
 import type { StepEvent, TeamMember } from './types';
 
@@ -57,11 +59,29 @@ function stamp(event: StepEvent) {
   return time;
 }
 
+interface ChatConversations {
+  rows: ConversationRow[];
+  session: string;
+  run?: string;
+  earlier: {runId?: string; startedAt: number; question: string; answer?: string}[];
+}
+
+// Keep expanded details, speech selection and keyboard focus when new events arrive.
+function placeChildren(parent: HTMLElement, children: HTMLElement[]) {
+  children.forEach((child, i) => {
+    if (parent.children[i] !== child) parent.insertBefore(child, parent.children[i] ?? null);
+  });
+  while (parent.children.length > children.length) parent.lastElementChild!.remove();
+}
+
 export class ChatView {
   private rows = new Map<string, {row: HTMLElement; signature: string; message: ChatMessage}>();
+  private sections = new Map<string, HTMLElement>();
+  private past = new Map<string, HTMLDetailsElement>();
+
   private speechSize = new ResizeObserver(entries => {
     for (const { target } of entries) this.updateFold(target as HTMLElement);
-    if (this.pinned) this.toBottom();
+    this.followResize();
   });
 
   private list = element('messages');
@@ -71,6 +91,7 @@ export class ChatView {
   private panelUnread = element('chat-unread');
   private unread = 0;
   private pinned = true;
+  private pinnedTop = 0;
   private selected?: HTMLElement;
   private activate?: (message: ChatMessage) => void;
 
@@ -88,7 +109,7 @@ export class ChatView {
     new ResizeObserver(() => {
       width = this.scroll.clientWidth;
       height = this.scroll.clientHeight;
-      if (this.pinned) this.toBottom();
+      this.followResize();
     }).observe(this.scroll);
     this.newButton.addEventListener('click', () => {
       this.toBottom();
@@ -125,7 +146,19 @@ export class ChatView {
     return this.scroll.scrollHeight - this.scroll.scrollTop - this.scroll.clientHeight <= 28;
   }
   private clearUnread() { this.unread = 0; this.newButton.hidden = true; }
-  private toBottom() { this.pinned = true; this.scroll.scrollTop = this.scroll.scrollHeight; this.clearUnread(); }
+  private toBottom() {
+    this.pinned = true;
+    this.scroll.scrollTop = this.scroll.scrollHeight;
+    this.pinnedTop = this.scroll.scrollTop;
+    this.clearUnread();
+  }
+
+  private followResize() {
+    if (!this.pinned || this.panel.hidden) return;
+    // The user can scroll upwards in the same frame that the composer changes height.
+    if (!this.atBottom() && this.scroll.scrollTop < this.pinnedTop - 28) this.pinned = false;
+    else this.toBottom();
+  }
 
   private updateFold(body: HTMLElement) {
     const toggle = body.closest('.message-content')?.querySelector<HTMLButtonElement>('.speech-toggle');
@@ -250,10 +283,94 @@ export class ChatView {
     return row;
   }
 
-  render(messages: ChatMessage[], typing: Typing[], live: boolean) {
+  private arrange(messages: ChatMessage[], view?: ChatConversations) {
+    const groups = groupChatRuns(messages);
+    const sectionIds = new Set<string>();
+    const pastIds = new Set<string>();
+    const selected = view?.session;
+    if (selected && !groups.has(selected)) groups.set(selected, new Map());
+    const intro = element('ask-intro');
+    const result = element('ask-result');
+    if (!selected) {
+      if (intro.parentElement !== this.scroll) this.scroll.insertBefore(intro, this.list);
+      if (result.parentElement !== this.scroll) this.list.after(result);
+    }
+    for (const [session, runs] of groups) {
+      const first = runs.values().next().value?.[0];
+      if (session !== selected && first?.event.agent_id !== 'opencode') continue;
+      sectionIds.add(session);
+      let section = this.sections.get(session);
+      if (!section) {
+        section = node('section', undefined, 'chat-conversation');
+        section.dataset.session = session;
+        section.append(node('h3'));
+        this.sections.set(session, section);
+      }
+      const heading = section.firstElementChild as HTMLElement;
+      const title = view?.rows.find(row => row.id === session)?.title;
+      const label = title ? '대화 · ' + title : '대화 · ' + (first?.kind === 'question' ? first.text : '팀 대화');
+      if (heading.textContent !== label) heading.textContent = label;
+      const contents = [heading];
+      const earlier = selected === session ? view!.earlier : [];
+      const last = selected === session && view?.run ? view.run : [...runs.keys()].at(-1);
+      // A private answer can arrive even when public plugin events are unavailable.
+      const order = new Map([...runs].map(([id, batch]) => [id, Date.parse(batch[0].event.occurred_at)]));
+      for (const turn of earlier) if (turn.runId && !order.has(turn.runId)) order.set(turn.runId, turn.startedAt);
+      if (last) order.delete(last);
+      for (const [run] of [...order].sort((a, b) => a[1] - b[1])) {
+        const batch = runs.get(run) ?? [];
+        const local = earlier.find(turn => turn.runId === run);
+        const key = JSON.stringify([session,run]);
+        pastIds.add(key);
+        let fold = this.past.get(key);
+        if (!fold) {
+          fold = node('details', undefined, 'chat-previous-run');
+          fold.append(node('summary'), node('div', undefined, 'chat-run'));
+          this.past.set(key, fold);
+        }
+        const question = batch.find(m => m.kind === 'question')?.text ?? local?.question;
+        const caption = [lotLabel(run), question].filter(Boolean).join(' · ');
+        if (fold.firstElementChild!.textContent !== caption) fold.firstElementChild!.textContent = caption;
+        const body = fold.lastElementChild as HTMLElement;
+        const entries = batch.map(m => this.rows.get(m.id)!.row);
+        if (local?.answer && batch.filter(m => m.speechKind === 'answer').map(m => m.text).join('\n\n') !== local.answer) {
+          let answer = body.querySelector<HTMLElement>('.private-previous-answer');
+          if (!answer) {
+            answer = node('div', undefined, 'private-previous-answer chat-markdown');
+            answer.innerHTML = answerMarkup(local.answer);
+          }
+          entries.push(answer);
+        }
+        placeChildren(body, entries);
+        contents.push(fold);
+      }
+      if (selected === session) contents.push(intro);
+      if (last) contents.push(...(runs.get(last) ?? []).map(m => this.rows.get(m.id)!.row));
+      if (selected === session) contents.push(result);
+      placeChildren(section, contents);
+    }
+    // Preserve the existing timeline for events from other office integrations.
+    const nodes: HTMLElement[] = [];
+    const displayed = new Set<string>();
+    for (const message of messages) {
+      const session = message.event.session_id;
+      if (!sectionIds.has(session)) nodes.push(this.rows.get(message.id)!.row);
+      else if (!displayed.has(session)) {
+        nodes.push(this.sections.get(session)!);
+        displayed.add(session);
+      }
+    }
+    if (selected && !displayed.has(selected)) nodes.push(this.sections.get(selected)!);
+    placeChildren(this.list, nodes);
+    for (const key of this.sections.keys()) if (!sectionIds.has(key)) this.sections.delete(key);
+    for (const key of this.past.keys()) if (!pastIds.has(key)) this.past.delete(key);
+  }
+
+  render(messages: ChatMessage[], typing: Typing[], live: boolean, view?: ChatConversations) {
     // A private question can already fill the scroll area before any public event arrives.
     const emptyFeed = !this.rows.size && !this.scroll.classList.contains('private-thread');
     const keepBottom = this.panel.hidden ? this.pinned : this.atBottom() || emptyFeed;
+    this.pinned = keepBottom;
     const lookup = new Map(messages.map(m => [m.id, m]));
     const multiple = new Set(messages.map(m => m.event.run_id)).size > 1;
     this.list.classList.toggle('multiple-runs', multiple);
@@ -263,7 +380,7 @@ export class ChatView {
       this.release(row);
       row.remove();
     }
-    for (const [i, msg] of messages.entries()) {
+    for (const msg of messages) {
       const reference = msg.replyTo ? lookup.get(msg.replyTo) : undefined;
       const question = msg.questionId ? lookup.get(msg.questionId) : undefined;
       const signature = JSON.stringify([msg.questionId, msg.speechKind || msg.kind === 'work' ? undefined : msg.text, msg.reason, msg.evidence?.map(e => e.event_id), reference?.id, msg.memberId, msg.speaker, msg.color]);
@@ -292,9 +409,9 @@ export class ChatView {
         }
         item.message = msg;
       }
-      if (this.list.children[i] !== item.row) this.list.insertBefore(item.row, this.list.children[i] ?? null);
     }
-    element('chat-empty').hidden = messages.length > 0;
+    this.arrange(messages, view);
+    element('chat-empty').hidden = messages.length > 0 || !!view?.session;
     const actors = [...new Set(typing.map(row => row.speaker))];
     const status = actors.length ? actors.join(', ') + ' 입력 중' : messages.length ? '새 메시지 대기 중' : '질문을 기다리는 중';
     if (element('typing').textContent !== status) element('typing').textContent = status;

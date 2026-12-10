@@ -1,6 +1,7 @@
-"""Private, per-request OpenCode sessions. Office events stay on the plugin's public stream."""
+"""Private question streams on retained OpenCode sessions. Office events stay on the plugin's public stream."""
 
 import asyncio
+import hashlib
 import json
 import logging
 import math
@@ -16,6 +17,7 @@ from fastapi import APIRouter, Header, HTTPException, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict, StringConstraints
 
+from .conversations import ConversationIndex, now, session_info, session_path
 from .team import fallback_model, roster
 from .studio_runtime import allowed_directory, workspace_state
 
@@ -28,6 +30,7 @@ CONTROL_TIMEOUT = 30
 class Question(BaseModel):
     model_config = ConfigDict(extra="forbid")
     directory: Annotated[str, StringConstraints(max_length=4096)] | None = None
+    conversation_id: Annotated[str, StringConstraints(min_length=1, max_length=128)] | None = None
     question: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=16000)]
 
 
@@ -36,6 +39,8 @@ class Ask:
     question: str
     agent: str
     directory: str | None = None
+    conversation_id: str | None = None
+    run_id: str | None = None
     id: str = field(default_factory=lambda: secrets.token_urlsafe(24))
     events: asyncio.Queue = field(default_factory=asyncio.Queue)
     reported: set[str] = field(default_factory=set)
@@ -59,7 +64,11 @@ class AskService:
         self.timeout = float(os.getenv("AGENT_OFFICE_ASK_TIMEOUT") or 600)
         if self.concurrency < 1 or not math.isfinite(self.timeout) or self.timeout <= 0:
             raise ValueError("Ask concurrency and timeout must be positive")
-        self.keep_sessions = os.getenv("AGENT_OFFICE_ASK_KEEP_SESSIONS") == "1"
+        self.retention_days = int(os.getenv("AGENT_OFFICE_CONVERSATION_RETENTION_DAYS") or 30)
+        if self.retention_days < 1:
+            raise ValueError("Conversation retention must be positive")
+        self.index = ConversationIndex()
+        self.busy = set()
         credentials = os.getenv("AGENT_OFFICE_OPENCODE_AUTH", "")
         if credentials and ":" not in credentials:
             raise ValueError("AGENT_OFFICE_OPENCODE_AUTH requires username:password")
@@ -83,13 +92,21 @@ class AskService:
         if self.token_required and not secrets.compare_digest(self.token, (token or "").encode()):
             raise HTTPException(401, "Invalid ask token")
 
-    def submit(self, question, directory=None):
+    def claim(self, sid):
+        self.index.get(sid)
+        if sid in self.busy:
+            raise HTTPException(409, "이 대화를 처리 중입니다. 완료한 뒤 다시 보내세요.")
+        self.busy.add(sid)
+
+    def submit(self, question, directory=None, conversation_id=None):
         if directory is not None:
             directory = allowed_directory(directory)
         else:
             recent = workspace_state()["recent"]
             directory = recent[0] if recent else None
-        job = Ask(question, self.agent, directory)
+        job = Ask(question, self.agent, directory, conversation_id)
+        if conversation_id:
+            self.claim(conversation_id)
         self.jobs[job.id] = job
         job.deadline = asyncio.get_running_loop().call_later(self.timeout, self.stop, job.id, "timeout")
         if len(self.active) < self.concurrency:
@@ -108,7 +125,7 @@ class AskService:
 
     def progress(self, event):
         job = self.sessions.get(event["session_id"])
-        if not job or job.stopped or event["agent_id"] != "opencode":
+        if not job or job.stopped or event["agent_id"] != "opencode" or event["run_id"] != job.run_id:
             return
         step = event["step_type"]
         if step == "tool":
@@ -140,6 +157,7 @@ class AskService:
 
     def finish(self, job, status):
         job.deadline.cancel()
+        self.busy.discard(job.conversation_id)
         del self.jobs[job.id]
         job.events.put_nowait(("done", {"status": status}))
 
@@ -159,6 +177,11 @@ class AskService:
                     status = await self.session(client, job)
                 else:
                     status = job.stopped
+        except HTTPException as exc:
+            if exc.status_code == 410:
+                status = "conversation_lost"
+            else:
+                logger.warning("Cannot access the conversation index or session")
         except (httpx.HTTPError, TimeoutError, ValueError, KeyError, TypeError, AttributeError):
             logger.warning("OpenCode ask failed before session completion")
         finally:
@@ -170,19 +193,37 @@ class AskService:
 
     async def session(self, client, job):
         async with asyncio.timeout(CONTROL_TIMEOUT):
-            payload = {"title": "Agent Office", "agent": job.agent}
-            if job.directory:
-                payload["location"] = {"directory": allowed_directory(job.directory)}
-            created = await client.post("api/session", json=payload)
-            created.raise_for_status()
-            session_id = created.json()["data"]["id"]
-            if not isinstance(session_id, str) or not session_id:
-                raise ValueError("Invalid session ID")
+            session_id = job.conversation_id
+            if session_id is None:
+                payload = {"agent": job.agent}
+                if job.directory:
+                    payload["location"] = {"directory": allowed_directory(job.directory)}
+                created = await client.post("api/session", json=payload)
+                created.raise_for_status()
+                info = created.json()["data"]
+                session_id = info["id"]
+                if not isinstance(session_id, str) or not session_id.startswith("ses") or info.get("parentID"):
+                    raise ValueError("Invalid root session")
+                try:
+                    self.index.add(session_id, info.get("title"))
+                except HTTPException:
+                    # No prompt has been sent and the collector cannot retain ownership.
+                    await client.delete(session_path(session_id))
+                    raise
+                job.conversation_id = session_id
+                self.busy.add(session_id)
+            else:
+                await session_info(client, session_id)
+                # A collector restart clears local locks while opencode can still be
+                # draining a previous prompt or one of its delegated reports.
+                if await self.working_sessions(client, session_id):
+                    return job.stopped or "busy"
+                if job.stopped:
+                    return job.stopped
         status = "error"
         try:
             if not job.stopped:
                 self.sessions[session_id] = job
-                job.events.put_nowait(("started", {"id": job.id, "session_id": session_id}))
                 job.prompt = asyncio.create_task(self.answer(client, session_id, job.question))
                 answer = await job.prompt
                 if not job.stopped:
@@ -191,6 +232,13 @@ class AskService:
         except asyncio.CancelledError:
             if not job.stopped:
                 raise
+        except httpx.HTTPStatusError as exc:
+            if exc.response.status_code == 404 and exc.request.url.path.endswith(
+                ("/" + session_path(session_id), "/" + session_path(session_id) + "/prompt")
+            ):
+                status = "conversation_lost"
+            else:
+                logger.warning("OpenCode prompt failed for session %s", session_id)
         except (httpx.HTTPError, ValueError, TypeError, AttributeError, KeyError):
             logger.warning("OpenCode prompt failed for session %s", session_id)
         finally:
@@ -198,15 +246,9 @@ class AskService:
             job.prompt = None
             job.deadline.cancel()
             status = job.stopped or status
-            if status != "completed" and not await self.cleanup(client, session_id, interrupt=True):
-                status = "error"
-            if not self.keep_sessions and not await self.cleanup(client, session_id, interrupt=False):
+            if status not in ("completed", "conversation_lost") and not await self.cleanup(client, session_id):
                 status = "error"
         return status
-
-    @staticmethod
-    def path(session_id):
-        return "api/session/" + quote(session_id, safe="")
 
     @staticmethod
     async def tree(client, root):
@@ -240,16 +282,25 @@ class AskService:
             working.update(sid for sid in await self.tree(client, root) if sid in active)
         return working
 
-    async def wait(self, client, session_id):
-        result = await client.post("api/experimental/session/" + quote(session_id, safe="") + "/wait")
+    async def wait(self, client, session_id, *, timeout=None):
+        result = await client.post("api/experimental/session/" + quote(session_id, safe="") + "/wait", timeout=timeout)
         result.raise_for_status()
 
     async def answer(self, client, session_id, question, *, allow_fallback=True):
-        path = self.path(session_id)
+        path = session_path(session_id)
         admitted = await client.post(path + "/prompt", json={"text": question})
         admitted.raise_for_status()
-        if admitted.json()["data"]["sessionID"] != session_id:
+        ack = admitted.json()["data"]
+        if ack["sessionID"] != session_id:
             raise ValueError("Invalid prompt acknowledgement")
+        job = self.sessions.get(session_id)
+        if job:
+            # Mirrors the v2 office plugin's LOT id for this durable inbox item.
+            ids = json.dumps([session_id, ack["id"]], ensure_ascii=False, separators=(",", ":")).encode()
+            job.run_id = "opencode-" + hashlib.sha256(ids).hexdigest()
+            self.index.update(session_id, last_lot=job.run_id, updated=now().isoformat())
+            job.events.put_nowait(("started", {"id": job.id, "session_id": session_id,
+                                               "conversation_id": session_id, "run_id": job.run_id}))
         await self.wait(client, session_id)
         while working := await self.working_sessions(client, session_id):
             for sid in working:
@@ -259,7 +310,10 @@ class AskService:
 
         info = await client.get(path)
         info.raise_for_status()
-        if info.json()["data"].get("outcome") != "succeeded":
+        summary = info.json()["data"]
+        if job and summary.get("title"):
+            self.index.update(session_id, title=summary["title"])
+        if summary.get("outcome") != "succeeded":
             alternate = fallback_model() if allow_fallback else None
             if alternate and await self.initial_model_failure(client, path):
                 provider, model_id = alternate.split("/", 1)
@@ -286,31 +340,19 @@ class AskService:
         return (len(rows) == 1 and not rows[0].get("content")
                 and (rows[0].get("error") or {}).get("status") in {404, 408, 429, 500, 502, 503, 504})
 
-    async def cleanup(self, client, session_id, *, interrupt):
+    async def cleanup(self, client, session_id):
         try:
             async with asyncio.timeout(CONTROL_TIMEOUT):
-                if not interrupt:
-                    # v2 recursively cancels jobs and deletes descendant sessions.
-                    response = await client.delete(self.path(session_id))
-                    if response.status_code not in (204, 404):
-                        raise ValueError("OpenCode did not confirm deletion")
-                    return True
-
-                pending = [session_id]
-                if self.keep_sessions:
-                    pending = list(reversed(await self.tree(client, session_id)))
+                pending = list(reversed(await self.tree(client, session_id)))
                 while pending:
                     for sid in pending:
-                        response = await client.post(self.path(sid) + "/interrupt")
+                        response = await client.post(session_path(sid) + "/interrupt")
                         if response.status_code == 404:
                             continue
                         response.raise_for_status()
                         if type(response.json()["interrupted"]) is not bool:
                             raise ValueError("OpenCode did not confirm interruption")
-                        if self.keep_sessions:
-                            await self.wait(client, sid)
-                    if not self.keep_sessions:
-                        break
+                        await self.wait(client, sid)
                     # A retained child's interrupt can wake its parent with a report.
                     pending = await self.working_sessions(client, session_id)
                     if pending:
@@ -358,7 +400,7 @@ async def config(request: Request):
 async def ask(request: Request, body: Question, x_ask_token: Annotated[str | None, Header()] = None):
     service = request.app.state.ask
     service.authorize(x_ask_token)
-    return AskResponse(service, service.submit(body.question, body.directory))
+    return AskResponse(service, service.submit(body.question, body.directory, body.conversation_id))
 
 
 @router.post("/ask/{ask_id}/cancel")

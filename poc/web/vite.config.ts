@@ -9,6 +9,7 @@ export default defineConfig(({ mode }) => {
       proxy: {
         '/stream': collector,
         '/ask': collector,
+        '/conversations': collector,
         '/team': collector,
         '/studio': { target: collector, changeOrigin: false },
         '/office/config': collector,
