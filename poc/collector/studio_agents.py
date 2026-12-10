@@ -102,7 +102,7 @@ def wardrobe():
     costumes = manifest["characters"]
     roles = [{"id": key, "label": names.get(key) or costume.get("label") or key, "suit": key + "-suit"}
              for key, costume in costumes.items() if key + "-suit" in costumes]
-    return roles, len(slots), {m["id"] for m in manifest["team"]["members"]}
+    return roles, {m["id"] for m in manifest["team"]["members"]}
 
 
 def choice_key(id_, primary, permanent):
@@ -138,7 +138,7 @@ def migrate_appearances(files, before, after, roles):
 def selected_agents(team, definitions, legacy=None):
     from .studio_mapping import activities_path
     agents = source_agents(team)
-    _, _, permanent = wardrobe()
+    _, permanent = wardrobe()
     if legacy is None and all(isinstance(ref, str) for ref in team["agents"].values()):
         legacy = {}
     if legacy is None:
@@ -191,7 +191,7 @@ def office_team(choices):
             return choices, None
         team = load_team()
         agents = selected_agents(team, read_activities(), choices)
-        _, _, permanent = wardrobe()
+        _, permanent = wardrobe()
         projected = {}
         for a in agents:
             key = choice_key(a["id"], team["default_agent"], permanent)
@@ -231,9 +231,9 @@ def list_agents():
         team = load_team()
         definitions = read_activities()
         agents = selected_agents(team, definitions)
-        roles, capacity, _ = wardrobe()
-        return dict(agents=agents, models=list(team["models"]), characters=roles, available_desks=capacity,
-                    unseated=[a["id"] for a in agents if a["role"] != "leader"][capacity - 1:],
+        roles, permanent = wardrobe()
+        return dict(agents=agents, models=list(team["models"]), characters=roles, available_desks=max(len(permanent), len(agents)),
+                    unseated=[],
                     prompts=agent_prompts(), revision=revision(agents), editable=office_config.editable(),
                     activities=[{"id": d["id"], "label": d["label"]} for d in definitions])
 
@@ -246,7 +246,7 @@ def save(agents, definitions, preview=None):
     team["agents"] = {}
     bodies = {}
     owners = {}
-    roles, _, permanent = wardrobe()
+    roles, permanent = wardrobe()
     costumes = {c["id"] for c in roles}
     suits = {c["suit"] for c in roles}
     activity_ids = {d["id"] for d in definitions}

@@ -21,6 +21,7 @@ export type ItemEdit = {
   linked_instrument?: string;
   visitable?: boolean;
   station?: string;
+  desk_owner?: string;
 };
 export type Overlay = {
   version: 1;
@@ -41,12 +42,26 @@ export interface PlacedItem extends CatalogEntry {
   instrumentId?: string;
   visitable?: boolean;
   station?: string;
+  desk_owner?: string;
   boundStation?: string;
   movable: boolean;
   rotatable: boolean;
   deletable: boolean;
 }
 export const emptyOverlay = (): Overlay => ({ version: 1, items: {} });
+/** Transfer an explicit assignment in one undoable overlay edit. */
+export function setDeskOwner(overlay: Overlay, id: string, owner: string): Overlay {
+  const items = { ...overlay.items };
+  for (const [key, edit] of Object.entries(items)) {
+    if (!edit?.desk_owner || (key !== id && edit.desk_owner !== owner)) continue;
+    const { desk_owner, ...rest } = edit;
+    if (Object.keys(rest).length) items[key] = rest;
+    else delete items[key];
+  }
+  if (owner) items[id] = { ...items[id], desk_owner: owner };
+  return { ...overlay, items };
+}
+
 const degrees = (r: number) => (r * 180) / Math.PI;
 const radians = (d: number) => (d * Math.PI) / 180;
 const validId = (id: unknown): id is string =>
@@ -74,6 +89,7 @@ function checkOverlay(base: Manifest, value: unknown): asserts value is Overlay 
     ...(base.cleanroom.instruments ?? []).map((i) => i.id),
     ...Object.keys(base.office.zones),
   ]);
+  const owners = new Set<string>();
   for (const [id, edit] of Object.entries(value.items)) {
     const source = sources.get(id);
     if (!validId(id)) throw Error('올바르지 않은 배치 ID · ' + id);
@@ -83,7 +99,7 @@ function checkOverlay(base: Manifest, value: unknown): asserts value is Overlay 
     }
     if (
       !dict(edit) ||
-      !only(edit, ['type', 'x', 'z', 'yaw', 'color', 'accent', 'linked_instrument', 'visitable', 'station'])
+      !only(edit, ['type', 'x', 'z', 'yaw', 'color', 'accent', 'linked_instrument', 'visitable', 'station', 'desk_owner'])
     )
       throw Error('배치 속성 오류 · ' + id);
     const choice = typeof edit.type === 'string' ? choices.get(edit.type) : undefined;
@@ -104,6 +120,12 @@ function checkOverlay(base: Manifest, value: unknown): asserts value is Overlay 
       if (k in edit && (typeof edit[k] !== 'string' || !/^#[0-9a-f]{6}$/i.test(edit[k] as string)))
         throw Error('색상 형식을 확인하세요 · ' + id);
     const group = (source ?? choice)!.group;
+    if ('desk_owner' in edit) {
+      const owner = edit.desk_owner;
+      if (group !== 'desk' || typeof owner !== 'string' || !/^[a-z0-9][a-z0-9_-]{0,127}$/.test(owner) || owners.has(owner))
+        throw Error('책상 한 개에만 자리 주인을 지정하세요 · ' + id);
+      owners.add(owner);
+    }
     if ('linked_instrument' in edit && (group !== 'pkg' || !validId(edit.linked_instrument)))
       throw Error('장비 연결을 확인하세요 · ' + id);
     if (
@@ -225,6 +247,7 @@ function placements(base: Manifest, overlay: Overlay) {
       visitable: edit?.visitable ?? t.visitable,
       station: edit?.station ?? source?.station,
       boundStation: edit?.station,
+      desk_owner: edit?.desk_owner,
       deletable: source?.deletable ?? true,
       instrumentId: group === 'instrument' ? (source?.key ?? id) : undefined,
     };
@@ -238,7 +261,7 @@ export function placedItems(base: Manifest, overlay: Overlay): PlacedItem[] {
 
 function belongs(t: Template, id: string) {
   if (id === t.id) return true;
-  if (t.source === 'member' || t.source === 'station')
+  if (t.group === 'desk' || t.source === 'station')
     return id === t.spot + '-chair-back' || id === t.key + '-reading-ledge';
   if (t.source === 'instrument') return id.startsWith(t.id + '-') && id.endsWith('-foot');
   return t.id === 'meeting-table' && id.startsWith('meeting-rear-chair-');
@@ -271,15 +294,17 @@ function mergeItems(
     }
     for (const e of m.cleanroom.equipment ?? []) if (e.process_from === t.key) delete e.process_from;
   }
-  for (const { item, source: t, template, edit, pos, delta } of rows) {
+  for (const { item, source: t, template, edit: patch, pos, delta } of rows) {
+    const missingSeat = item.group === 'desk' && !original.nodes[template.spot];
+    const edit = patch ?? (missingSeat ? {} : undefined);
     const { id, spot } = item,
       key = t?.key ?? id,
       angle = edit?.yaw === undefined ? (t?.radians ?? 0) : radians(edit.yaw);
     const seated =
-      template.source === 'member' || ['desk', 'kiosk', 'catalogShelf', 'libraryShelf'].includes(item.type);
+      item.group === 'desk' || ['kiosk', 'catalogShelf', 'libraryShelf'].includes(item.type);
     if (seated) seatOwners.set(spot, new Set([id, spot + '-chair-back', key + '-reading-ledge']));
     if (!edit) continue;
-    const geo = !t || edit.x !== undefined || edit.z !== undefined || edit.yaw !== undefined;
+    const geo = missingSeat || !t || edit.x !== undefined || edit.z !== undefined || edit.yaw !== undefined;
     const prop = structuredClone(template.prop);
     if (edit.color || edit.accent) {
       prop.params ??= {};
@@ -314,7 +339,7 @@ function mergeItems(
         nav.nodes[spot] = transform(original.nodes[template.spot]);
         nav.facing[spot] = (original.facing[template.spot] ?? Math.PI) + delta;
       }
-      if (item.type === 'desk' && !original.nodes[template.spot]) {
+      if (missingSeat) {
         const origin: Position = [0, 0, 0],
           back = spot + '-chair-back';
         nav.nodes[spot] = relocatePoint([0, 0, 1.06], origin, pos, angle);
@@ -337,6 +362,7 @@ function mergeItems(
 
     if (t?.source === 'member') {
       const member = m.team!.members.find((s) => s.id === key)!;
+      if (edit.desk_owner) member.desk_owner = edit.desk_owner;
       member.desk = pos;
       member.desk_prop = prop;
       layout.deskYaw[key] = angle;
@@ -410,7 +436,7 @@ function mergeItems(
         }
       }
     } else {
-      const record = { id: key, position: pos, prop, yaw: angle };
+      const record = { id: key, position: pos, prop, yaw: angle, ...(edit.desk_owner && {desk_owner: edit.desk_owner}) };
       const previous = t && layout.furniture.find((f) => f.id === key);
       if (previous) Object.assign(previous, record);
       else layout.furniture.push(record);

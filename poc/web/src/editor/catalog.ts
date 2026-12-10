@@ -104,8 +104,11 @@ export function inventory(base: Manifest) {
     }
     const zone: Zone = group === 'instrument' || group === 'pkg' ? 'cleanroom' : 'office';
     const palette = officeProps[type];
-    const b = blocks.get(id) ?? [position[0] - 0.65, position[2] - 0.65, position[0] + 0.65, position[2] + 0.65];
     const quarterTurn = Math.abs(Math.sin(radians)) > 0.707;
+    const w = type === 'workstation' ? 2.50 : type === 'desk' ? 2.40 : 1.30;
+    const d = type === 'workstation' ? 1.13 : type === 'desk' ? 1.24 : 1.30;
+    const halfX = (quarterTurn ? d : w) / 2, halfZ = (quarterTurn ? w : d) / 2;
+    const b = blocks.get(id) ?? [position[0] - halfX, position[2] - halfZ, position[0] + halfX, position[2] + halfZ];
     const width = quarterTurn ? b[3] - b[1] : b[2] - b[0],
       depth = quarterTurn ? b[2] - b[0] : b[3] - b[1];
     const template: Template = {

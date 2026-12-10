@@ -81,6 +81,17 @@ test('recalling a walker mid-edge follows graph corners; reduced motion places t
   assert.deepEqual(walker.position, [0,0,0]);
 });
 
+test('an errand already approaching a newly reserved station turns back on its current edge', () => {
+  const graph = { nodes: { aisle:[0,0,0], printer:[0,0,4], home:[3,0,0] },
+    edges:[['aisle','printer'], ['aisle','home']] };
+  const walker = new Walker(new OfficePaths(graph), 'aisle');
+  walker.advance('printer', 2, false);
+  walker.advance('home', 1, false, new Set(['printer']));
+  assert.deepEqual(walker.position, [0,0,1]);
+  walker.advance('home', 4, false);
+  assert.ok(walker.at('home'));
+});
+
 test('fab access enters at the inner door and uses the aisle outside the query machine', () => {
   const fab = manifest.cleanroom;
   const [mx,,mz] = fab.query_tool.position;

@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
+import { withTeamDesks } from '../src/editor/team-desks.ts';
+import { mergeLayout, emptyOverlay } from '../src/editor/model.ts';
 import { AgentDraft } from '../src/studio/agent-state.ts';
 import { memberRouter } from '../src/team.ts';
 
@@ -24,10 +26,11 @@ test('studio seats named agents only, applies outfits, and never stacks overflow
   const config = {roster:{default_agent:'agent-0',agents},mapping:[],catalog:[],choices:{
     'agent-1':{role:'intern', suit:'process-suit', name:'검토자', activities:[]}
   }};
-  const team = memberRouter(manifest, undefined, config);
-  assert.equal(team.members.filter(team.isRegular).length,cap);
+  const layout = mergeLayout(manifest, withTeamDesks(manifest, emptyOverlay(), config.roster));
+  const team = memberRouter(layout, undefined, config);
+  assert.equal(team.members.filter(team.isRegular).length,agents.length);
   assert.equal(team.members.find(m=>m.displayName==='검토자').suit,'process-suit');
-  assert.ok(![...team.cards.values()].some(a=>a.name===agents.at(-1).name));
+  assert.equal(new Set(team.members.filter(team.isRegular).map(m => m.deskId)).size, agents.length);
   config.roster.agents = [agents[0]];
   const reduced = memberRouter(manifest,undefined,config);
   assert.deepEqual(reduced.members.filter(reduced.isRegular).map(m=>m.id), ['leader']);

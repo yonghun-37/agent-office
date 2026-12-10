@@ -20,7 +20,7 @@ export function* packagingLinks(cells: readonly PkgEquipmentSpec[]) {
 export interface OfficeLayout {
   rooms: Record<string, { label: string; bounds: Bounds; finish: 'carpet' | 'wood' | 'tile' }>;
   walls: { id: string; bounds: Bounds; kind: 'glass' | 'window' | 'low' }[];
-  furniture: { id: string; prop: PropSpec; position: Position; yaw: number }[];
+  furniture: { id: string; desk_owner?: string; prop: PropSpec; position: Position; yaw: number }[];
   deskYaw: Record<string, number>;
   chairAsset: string;
 }

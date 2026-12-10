@@ -124,16 +124,30 @@ function animationLibrary(gltf: GLTF): Motions {
   }
   const carry = library.get('carry_box');
   if (carry) library.set('take_notes', { clip: noteTaking(carry.clip), loop: true });
+  const listener = library.get('talk_listen');
+  if (listener) {
+    // Keep the authored listening gestures, with the handset held beside the right ear.
+    const grip: Record<string, THREE.Euler> = {
+      'UpperArmR.quaternion': new THREE.Euler(1.16, -.80, .48),
+      'ForearmR.quaternion': new THREE.Euler(-1.36, -.05, .61),
+      'HandR.quaternion': new THREE.Euler(2.32, .36, -.53),
+    };
+    const tracks = listener.clip.tracks.map(track => grip[track.name] ?
+      new THREE.QuaternionKeyframeTrack(track.name, [0], new THREE.Quaternion().setFromEuler(grip[track.name]).toArray()) :
+      track.clone());
+    library.set('phone_call', { clip: new THREE.AnimationClip('phone_call', listener.clip.duration, tracks), loop: true });
+  }
+  compose('standing:read_screen', 'idle', 'read_screen', 'read_screen');
   compose('carry_walk', 'walk_fast', 'carry_box', 'walk_fast');
   for (const name of ['talk', 'talk_listen', 'nod_yes', 'shake_no', 'error_shock', 'facepalm', 'sad', 'wait_tap_foot',
-    'wave', 'cheer', 'present', 'look_at_watch', 'neck_stretch', 'sleepy_nod', 'yawn']) {
+    'wave', 'cheer', 'present', 'look_at_watch', 'neck_stretch', 'sleepy_nod', 'yawn', 'think', 'take_notes', 'phone_call']) {
     compose('seated:' + name, 'sit_idle', name, name);
   }
   libraries.set(gltf, library);
   return library;
 }
 
-export type CharacterProp = 'coffee-cup' | 'clipboard' | 'tablet' | 'laptop' | 'foup';
+export type CharacterProp = 'coffee-cup' | 'clipboard' | 'tablet' | 'laptop' | 'foup' | 'phone' | 'printouts';
 interface Outfit {
   model: THREE.Object3D;
   clips: Motions;
@@ -378,6 +392,23 @@ export class TeamCharacter {
   async setProp(prop: CharacterProp | null) {
     if (prop === this.prop) return;
     this.prop = prop;
+    if (prop === 'printouts' && !this.props.has(prop)) {
+      const stack = new THREE.Group();
+      stack.name = 'held-printouts';
+      const paper = box(stack, '#f6f2e8', [.30, .025, .22], [0, .015, 0]);
+      this.ownedResources.add(paper.geometry);
+      this.ownedResources.add(paper.material);
+      this.props.set(prop, stack);
+    }
+    if (prop === 'phone' && !this.props.has(prop)) {
+      const handset = new THREE.Group();
+      handset.name = 'held-phone';
+      const shell = box(handset, '#28444c', [.033, .21, .12], [0, .05, 0]);
+      this.ownedResources.add(shell.geometry);
+      this.ownedResources.add(shell.material);
+      handset.rotation.set(1.51, -.10, -.62);
+      this.props.set(prop, handset);
+    }
     this.mountProp();
     if (!prop || this.props.has(prop)) return;
     try {
@@ -400,7 +431,7 @@ export class TeamCharacter {
     this.object.userData.prop = null;
     const p = this.prop && this.props.get(this.prop);
     if (!p || !this.current) return;
-    const parent = this.prop === 'foup' || this.prop === 'laptop' ? this.current.model :
+    const parent = this.prop === 'foup' || this.prop === 'laptop' || this.prop === 'printouts' ? this.current.model :
       this.prop === 'tablet' || this.prop === 'clipboard' ? this.current.left : this.current.right;
     if (!parent) return;
     parent.add(p);
@@ -426,7 +457,7 @@ export class TeamCharacter {
   }
 
   private placeProp() {
-    if (this.prop !== 'foup' && this.prop !== 'laptop') return;
+    if (this.prop !== 'foup' && this.prop !== 'laptop' && this.prop !== 'printouts') return;
     const p = this.props.get(this.prop);
     if (!p || !this.current?.left || !this.current.right) return;
     this.current.right.getWorldPosition(p.position);

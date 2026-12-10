@@ -443,3 +443,31 @@ test('an already queued tagged tour visits the added placement after its previou
   env.tours.rebind(env.tasks, env.actors, true);
   assert.deepEqual(complete(env, env.tasks[0]).map(s => s.id), ['new-bonder', 'terminal']);
 });
+
+test('an ambient tour uses the shower and one machine, leaves real job queues empty and admits only once', () => {
+  const { tours, actors, tick } = lab([]);
+  const stop = manifest.cleanroom.equipment[0];
+  const asset = { object: new Group(), setProp() {}, setSuit(s) { this.suit = s; }, setState() {}, tick() {} };
+  asset.object.position.set(...manifest.office.navigation.nodes['airlock-entry']);
+  actors.set('leader', { asset, walker: { at: () => true } });
+  const request = { member: 'leader', spot: stop.spot, ticket: 'leader/2' };
+  const phases = new Set();
+  for (let i = 0; i < 3000; i++) {
+    tours.tickAmbient(actors, request, new Set(), new Set(), i * 50, .05, false);
+    tick();
+    if (tours.ambient) phases.add(tours.ambient.passage.phase);
+    assert.equal(tours.visits.size, 0);
+    assert.equal(tours.admission, undefined);
+  }
+  for (const p of ['badge','shower','gown','data','return','exit-shower']) assert.ok(phases.has(p), p);
+  assert.deepEqual(asset.object.position.toArray(), manifest.office.navigation.nodes['airlock-entry']);
+  assert.equal(tours.ambient, undefined);
+  assert.equal(asset.suit, false);
+  for (const [busy, occupied] of [[new Set(['leader']), new Set()], [new Set(), new Set([stop.spot])]]) {
+    tours.tickAmbient(actors, { ...request, ticket: 'new' }, new Set(), new Set(), 0, .05, false);
+    assert.ok(tours.ambient);
+    tours.tickAmbient(actors, undefined, busy, occupied, 50, .05, false);
+    assert.equal(tours.ambient, undefined, 'real assignment reclaims the actor and the airlock on this frame');
+    tours.reset();
+  }
+});

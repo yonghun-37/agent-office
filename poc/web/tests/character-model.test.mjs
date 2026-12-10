@@ -123,6 +123,21 @@ test('authored performers share a bank, preserve pose across suit swaps and carr
     }
     await a.setProp(null);
     assert.equal(a.object.getObjectByName('held-stylus'), undefined);
+    for (const clip of ['seated:take_notes','seated:think','seated:phone_call','standing:read_screen']) {
+      a.setState(clip);
+      a.tick(.4);
+      assert.equal(a.object.userData.clip, clip);
+    }
+    a.setState('seated:phone_call');
+    await a.setProp('phone');
+    a.tick(.4);
+    assert.equal(a.object.getObjectByName('held-phone').parent.name, 'hand_R_prop');
+    assert.equal(a.object.getObjectByName('Hips').position.y, hipsY);
+    a.setState('carry_box');
+    await a.setProp('printouts');
+    a.tick(.4);
+    assert.equal(a.object.getObjectByName('held-phone'), undefined);
+    assert.ok(a.object.getObjectByName('held-printouts'));
   } finally { restore(); }
 });
 
