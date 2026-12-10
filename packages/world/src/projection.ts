@@ -220,8 +220,8 @@ export function createInterpreter(office: Office, seed: string | number = 0) {
       lights,
     };
   }
-  function apply(s: InputStep): SceneSnapshot {
-    if (seen.has(s.id)) return snapshot();
+  function advance(s: InputStep) {
+    if (seen.has(s.id)) return;
     seen.add(s.id);
     // Separate events for concurrent sessions can use the same message/call IDs.
     const scope = s.lot ?? s.sessionID;
@@ -244,7 +244,7 @@ export function createInterpreter(office: Office, seed: string | number = 0) {
       (s.kind === 'delegation' && (matched || work.has(id)))
     ) {
       let w = work.get(id);
-      if (w && finished(w.status)) return snapshot();
+      if (w && finished(w.status)) return;
       if (!w) {
         const rule = matched;
         const activity = rule?.activity ?? 'other',
@@ -422,7 +422,14 @@ export function createInterpreter(office: Office, seed: string | number = 0) {
         closeBursts(speaker);
       }
     }
+  }
+  function apply(s: InputStep) {
+    advance(s);
     return snapshot();
   }
-  return { apply, snapshot };
+  function applyMany(steps: readonly InputStep[]) {
+    for (const step of steps) advance(step);
+    return snapshot();
+  }
+  return { apply, applyMany, snapshot };
 }

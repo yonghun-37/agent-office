@@ -48,6 +48,9 @@ function permitted(path: string) {
   if (
     configNames.includes(path) ||
     path === '.agent-office/office.json' ||
+    path === '.agent-office/projects.json' ||
+    path === '.agent-office/secrets/notifications.json' ||
+    /^\.agent-office\/reports\/\d{4}-\d{2}-\d{2}\.json$/.test(path) ||
     /^\.agent-office\/secrets\/[a-f0-9-]{36}$/.test(path)
   )
     return
@@ -155,6 +158,21 @@ export class ProjectFiles {
       if (fd !== undefined) closeSync(fd)
     }
   }
+  reportDates(): string[] {
+    let fd
+    try {
+      fd = openDir(this.root, this.identity, '.agent-office/reports', false)
+      return readdirSync(at(fd, '.'), { withFileTypes: true })
+        .filter((entry) => entry.isFile() && /^\d{4}-\d{2}-\d{2}\.json$/.test(entry.name))
+        .map((entry) => entry.name.slice(0, 10))
+        .sort()
+    } catch (e) {
+      if (errno(e, 'ENOENT')) return []
+      throw e
+    } finally {
+      if (fd !== undefined) closeSync(fd)
+    }
+  }
   configs(): string[] {
     return configNames.filter((name) => this.read(name).text !== null)
   }
@@ -191,6 +209,7 @@ export class ProjectFiles {
     if (text !== null && configNames.includes(path)) parseConfig(text)
     if (text !== null && Buffer.byteLength(text) > limit) throw new Error('Document too large')
     const name = basename(path)
+    const privateFile = /^\.agent-office\/(secrets|reports)\//.test(path)
     const fd = openDir(this.root, this.identity, dirname(path), true)
     const staged = at(fd, '.office-' + randomUUID())
     try {
@@ -203,11 +222,11 @@ export class ProjectFiles {
       if (before.etag !== expected) throw new FileConflict(before.etag)
       if (before.text === text) return before
       if (text !== null) {
-        if (path.startsWith('.agent-office/secrets/')) ignorePrivateDirectory(fd)
+        if (privateFile) ignorePrivateDirectory(fd)
         createFile(staged, text)
       }
       let backup
-      if (before.text !== null && !path.startsWith('.agent-office/secrets/')) {
+      if (before.text !== null && !privateFile) {
         const dir = '.agent-office/backups'
         const backupFd = openDir(this.root, this.identity, dir, true)
         try {

@@ -105,7 +105,7 @@ export class Feed {
     this.interpreter = createInterpreter(office)
     this.visible = this.project()
   }
-  private project(): Fields {
+  private project() {
     const scene = this.interpreter.snapshot()
     return structuredClone({
       ...scene,
@@ -149,7 +149,7 @@ export class Feed {
   private retain(step: Step): Step {
     if (this.office.display.shareText && !(step.timelineKind === 'prompt' && step.parentSessionID))
       return step
-    const { text: _, todo, ...visible } = step
+    const { text: _, errorMessage: _error, todo, ...visible } = step
     return { ...visible, todo: todo?.map((t) => ({ status: t.status })) }
   }
   private rebuild() {
@@ -186,6 +186,10 @@ export class Feed {
     const patch = changes(this.visible, next)
     this.visible = next
     if (patch.length) this.publish('delta', { patch })
+    if (step.kind === 'tool.end') {
+      const id = step.stepId ?? JSON.stringify([step.sessionID, step.messageID ?? '', step.callID ?? step.id])
+      return next.assignments.find((assignment) => assignment.id === id)?.place ?? null
+    }
   }
   update(office: Office) {
     this.office = office

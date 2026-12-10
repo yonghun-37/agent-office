@@ -226,7 +226,7 @@ test('R3 settings on real opencode, stub provider and demo MCP', { timeout: 3300
       )
     },
   )
-  if (!new URL(page.url()).pathname.startsWith('/settings'))
+  if (!(await page.getByRole('navigation', { name: '설정 메뉴' }).isVisible()))
     await page.getByRole('button', { name: '관리자 설정' }).click()
   const shots = process.env.AGENT_OFFICE_SETTINGS_SCREENSHOTS
   if (shots)
@@ -305,7 +305,20 @@ test('R3 settings on real opencode, stub provider and demo MCP', { timeout: 3300
     await page.getByRole('button', { name: '초안 버리고 원본 다시 불러오기' }).waitFor()
     assert.equal(await readFile(file, 'utf8'), markdown)
     await assertAssignment()
-    await section('초안 버리고 원본 다시 불러오기')
+    const files = Promise.withResolvers()
+    await page.route('**/native/agents', async (route) => {
+      await files.promise
+      await route.continue()
+    }, { times: 1 })
+    try {
+      await Promise.all([
+        page.waitForRequest('**/native/agents'),
+        section('초안 버리고 원본 다시 불러오기'),
+      ])
+      assert.ok(await row.isDisabled(), 'wait for the native file list before selecting the agent')
+    } finally {
+      files.resolve()
+    }
     await row.click()
     await page.getByRole('button', { name: '에이전트 삭제', disabled: false }).waitFor()
     const changed = markdown + '외부 편집\n'

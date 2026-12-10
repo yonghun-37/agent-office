@@ -1,0 +1,292 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { ProjectRegistry, parseProject } from '../dist/projects/registry.js'
+
+test('registry stores stable project ids, separates credentials and removes them on unregister', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'office-registry-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const registry = new ProjectRegistry(dir)
+  const input = parseProject({ name: '생산', url: 'http://localhost:9001/', password: 'private-value' })
+  registry.add(input)
+  const doc = readFileSync(join(dir, '.agent-office/projects.json'), 'utf8')
+  assert.ok(!doc.includes('private-value'))
+  const secrets = join(dir, '.agent-office/secrets')
+  const file = readdirSync(secrets).find((item) => !item.startsWith('.'))
+  assert.equal(statSync(join(secrets, file)).mode & 0o777, 0o600)
+  const loaded = new ProjectRegistry(dir)
+  assert.deepEqual(loaded.list(), [input])
+  loaded.remove(input.id)
+  assert.deepEqual(new ProjectRegistry(dir).list(), [])
+  assert.deepEqual(readdirSync(secrets), ['.gitignore'])
+})
+
+test('registry rejects credentials embedded in URLs and relative native paths', () => {
+  for (const url of ['file:///tmp', 'https://user:pwd@example.test', 'https://example.test?token=abc'])
+    assert.throws(() => parseProject({ name: '검사', url }))
+  assert.throws(() => parseProject({ name: '검사', url: 'http://localhost:9000', project: '../x' }))
+})
+
+// Exercise the real HTTP router and adapter using in-process request/response streams.
+import { Readable } from 'node:stream'
+import { EventEmitter, once } from 'node:events'
+import { setTimeout as delay } from 'node:timers/promises'
+import { openBridge } from '../dist/http.js'
+
+function request(server, url, method = 'GET', data, admin = false, etag) {
+  const req = Readable.from(data ? [Buffer.from(JSON.stringify(data))] : [])
+  Object.assign(req, {
+    url,
+    method,
+    headers: {
+      'content-type': 'application/json',
+      ...(admin && { authorization: 'Bearer admin' }),
+      ...(etag && { 'if-match': etag }),
+    },
+  })
+  const res = new EventEmitter()
+  res.writeHead = (status, headers) => {
+    res.statusCode = status
+    res.headers = headers
+    res.headersSent = true
+  }
+  res.end = (content) => {
+    res.data = content ? JSON.parse(content) : undefined
+    res.emit('finish')
+  }
+  const done = once(res, 'finish')
+  server.emit('request', req, res)
+  return done.then(() => res)
+}
+
+test('same server serves two scoped feeds over one subscription and preserves registrations across restart', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'office-multi-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const a = join(dir, 'a'),
+    b = join(dir, 'b')
+  mkdirSync(a)
+  mkdirSync(b)
+  const lifecycle = new EventEmitter()
+  let offlineDefault = false
+  let subscriptions = 0,
+    events
+  const fetch = async (input, init) => {
+    const url = new URL(input)
+    if (url.pathname === '/openapi.json')
+      return Response.json({
+        openapi: '3',
+        paths: { '/api/location': { get: {} }, '/api/event': { get: {} }, '/api/mcp': { get: {} } },
+      })
+    if (url.pathname === '/api/mcp') {
+      const server = url.searchParams.get('location[directory]') === b ? 'fab_b' : 'fab_a'
+      return Response.json({ data: [{ name: server }] })
+    }
+    if (url.pathname === '/api/info') return Response.json({ version: '2.3.2' })
+    if (url.pathname === '/api/location') {
+      const directory = url.searchParams.get('location[directory]') ?? a
+      if (offlineDefault && directory === a) return Response.json({}, { status: 503 })
+      return Response.json({ directory, project: { id: directory } })
+    }
+    assert.equal(url.pathname, '/api/event')
+    subscriptions++
+    lifecycle.emit('connected')
+    return new Response(
+      new ReadableStream({
+        start(controller) {
+          events = (directory, id, tool) =>
+            controller.enqueue(
+              Buffer.from(
+                'data: ' +
+                  JSON.stringify({
+                    id: tool ? id + '-tool' : id,
+                    type: tool ? 'session.tool.input.started' : 'session.inbox.enqueued',
+                    location: { directory },
+                    created: Date.now(),
+                    data: tool
+                      ? { sessionID: id, assistantMessageID: 'msg', id: 'call', name: tool }
+                      : {
+                          sessionID: id,
+                          inboxID: id,
+                          item: { type: 'user', payload: { text: 'question ' + id } },
+                        },
+                  }) +
+                  '\n\n',
+              ),
+            )
+          init.signal.addEventListener('abort', () => controller.close(), { once: true })
+        },
+      }),
+      { headers: { 'content-type': 'text/event-stream' } },
+    )
+  }
+  const options = {
+    url: 'http://localhost:9001',
+    project: a,
+    password: 'upstream-password',
+    adminPassword: 'admin',
+    fetch,
+  }
+  let bridge = await openBridge(options)
+  t.after(() => bridge.close())
+  const api = (path, ...args) => request(bridge.server, '/api/' + path, ...args)
+  const input = { name: 'B', url: options.url, project: b, password: options.password }
+  assert.equal((await api('projects', 'POST', input)).statusCode, 401)
+  const created = await api('projects', 'POST', input, true)
+  assert.equal(created.statusCode, 201, JSON.stringify(created.data))
+  const id = created.data.id
+  await t.test('scoped offices retain independent display settings through a v1 migration', async () => {
+    const path = 'projects/' + id + '/office'
+    const legacy = (await api('office/defaults')).data
+    legacy.schemaVersion = 1
+    legacy.world.rooms.work.kind = 'office'
+    legacy.display.bubbles = 'compact'
+    legacy.display.housingCutaway = 'always'
+    const original = '// Custom layout\n' + JSON.stringify(legacy, null, 2)
+    const etag = '"' + createHash('sha256').update(original).digest('hex') + '"'
+    const file = join(b, '.agent-office/office.json')
+    writeFileSync(file, original)
+
+    const migrated = await api(path)
+    assert.equal(migrated.statusCode, 200)
+    assert.equal(migrated.headers.etag, etag)
+    assert.equal(migrated.data.schemaVersion, 2)
+    assert.equal(migrated.data.world.rooms.work.kind, 'work')
+    assert.equal(readFileSync(file, 'utf8'), original)
+    assert.equal((await api(path, 'PUT', migrated.data, true, etag)).statusCode, 200)
+    assert.equal((await api(path, 'PUT', migrated.data, true, etag)).statusCode, 412)
+    const saved = readFileSync(file, 'utf8')
+    assert.match(saved, /\/\/ Custom layout/)
+    assert.match(saved, /"schemaVersion": 2/)
+
+    const primary = await api('office')
+    primary.data.display.bubbles = 'off'
+    primary.data.display.housingCutaway = 'off'
+    assert.equal((await api('office', 'PUT', primary.data, true, primary.headers.etag)).statusCode, 200)
+    for (const [route, bubbles, cutaway] of [
+      ['projects/default/office', 'off', 'off'],
+      [path, 'compact', 'always'],
+    ]) {
+      const { display } = (await api(route)).data
+      assert.equal(display.bubbles, bubbles)
+      assert.equal(display.housingCutaway, cutaway)
+    }
+  })
+  await t.test('permission grants are project-specific even when target and ETag match', async () => {
+    const path = 'projects/' + id + '/native/'
+    const target = 'opencode.json'
+    const etag = (await api('native/config')).headers.etag
+    assert.equal((await api(path + 'config')).headers.etag, etag)
+    const confirmation = await api(
+      path + 'permission-confirm',
+      'POST',
+      { target, etag, password: 'admin' },
+      true,
+    )
+    assert.equal(confirmation.statusCode, 200)
+    const change = {
+      confirmationToken: confirmation.data.token,
+      edits: [{ path: ['permissions'], value: [{ action: '*', resource: '*', effect: 'allow' }] }],
+    }
+    assert.equal((await api('native/config', 'PUT', change, true, etag)).statusCode, 403)
+    assert.equal((await api(path + 'config', 'PUT', change, true, etag)).statusCode, 200)
+    assert.equal((await api('native/config')).headers.etag, etag)
+  })
+  for (const admin of [true, false]) {
+    const list = (await api('projects', 'GET', undefined, admin)).data.projects
+    assert.deepEqual(
+      list.map(({ id: item }) => item),
+      ['default', id],
+    )
+    assert.equal('url' in list[1], admin)
+    assert.ok(!JSON.stringify(list).includes(options.password))
+  }
+  assert.equal(subscriptions, 1)
+  events(a, 'aaa')
+  events(b, 'bbb')
+  events(a, 'aaa', 'fab_a.inspect')
+  events(b, 'bbb', 'fab_b.inspect')
+  for (let i = 0; i < 100; i++) {
+    if ((await api('projects/' + id + '/snapshot')).data.scene.timeline.length === 2) break
+    await delay(10)
+  }
+  for (const [path, expected] of [
+    ['snapshot', 'aaa'],
+    ['projects/default/snapshot', 'aaa'],
+    ['projects/' + id + '/snapshot', 'bbb'],
+  ]) {
+    const snap = (await api(path)).data
+    assert.deepEqual(
+      snap.scene.timeline.filter((step) => step.text).map((step) => step.text),
+      ['question ' + expected],
+    )
+    assert.equal(snap.scene.timeline[1].server, expected === 'bbb' ? 'fab_b' : 'fab_a')
+    assert.equal(snap.scene.timeline[1].tool, 'inspect')
+  }
+  assert.equal((await api('projects/unknown/snapshot')).statusCode, 404)
+  await bridge.close()
+  offlineDefault = true
+  const reconnected = once(lifecycle, 'connected')
+  bridge = await openBridge(options)
+  await reconnected
+  assert.equal((await api('snapshot')).statusCode, 502)
+  assert.equal((await api('projects/' + id + '/snapshot')).statusCode, 200)
+  assert.equal(subscriptions, 2)
+  assert.equal((await api('projects/' + id, 'DELETE', undefined, true)).statusCode, 204)
+  assert.deepEqual(
+    (await api('projects')).data.projects.map((item) => item.id),
+    ['default'],
+  )
+})
+
+test('URL-only project observes the upstream and stores its settings on the bridge', async (t) => {
+  const stateDir = mkdtempSync(join(tmpdir(), 'office-observer-'))
+  t.after(() => rmSync(stateDir, { recursive: true, force: true }))
+  const upstream = {
+    location: async () => ({ directory: '/remote/fab', project: { id: 'remote' } }),
+    detect: async () => ({}),
+  }
+  const bridge = await openBridge({ url: 'https://office.test', stateDir, adminPassword: 'admin' }, upstream)
+  t.after(() => bridge.close())
+  const api = (path, method, data, admin = true) =>
+    request(bridge.server, '/api/projects/default/' + path, method, data, admin)
+  assert.equal((await api('snapshot')).data.project, 'fab')
+  assert.equal((await api('settings/access')).data.writable, false)
+  for (const [path, method] of [
+    ['conversations', 'POST'],
+    ['native/config', 'PUT'],
+    ['office', 'PUT'],
+  ])
+    assert.equal((await api(path, method, {})).statusCode, 403)
+  assert.equal((await api('notifications', 'GET', undefined, false)).statusCode, 401)
+  assert.equal((await api('notifications')).statusCode, 200)
+  assert.equal((await api('history/settings', 'PUT', { retentionDays: 7 })).statusCode, 200)
+  assert.equal((await api('history/settings')).data.retentionDays, 7)
+  const observed = join(stateDir, '.agent-office/observed/default')
+  const [location] = readdirSync(observed)
+  const layout = join(observed, location, '.agent-office/office.json')
+  assert.ok(JSON.parse(readFileSync(layout, 'utf8')).world)
+  await bridge.close()
+  const different = await openBridge(
+    { url: 'https://office.test', stateDir, adminPassword: 'admin' },
+    {
+      ...upstream,
+      location: async () => ({ directory: '/remote/other', project: { id: 'other' } }),
+    },
+  )
+  try {
+    const settings = await request(
+      different.server,
+      '/api/projects/default/history/settings',
+      'GET',
+      undefined,
+      true,
+    )
+    assert.equal(settings.data.retentionDays, 30)
+    assert.equal(readdirSync(observed).length, 2)
+  } finally {
+    await different.close()
+  }
+})

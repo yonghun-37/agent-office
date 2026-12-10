@@ -25,7 +25,7 @@ export AGENT_OFFICE_PROJECT_DIR=/srv/team/project
 npm start
 ```
 
-`npm ci`가 웹과 브리지를 빌드한다. `npm start`는 `./scripts/run.sh`를 실행한다. 기본 접속 주소는 `http://127.0.0.1:8969`다. 원격 서버를 관찰할 때는 프로젝트 경로를 생략한다. 관리자 암호를 설정하면 질문과 대화 관리가 열리고, 일치하는 로컬 프로젝트에서는 설정도 저장할 수 있다. [인증과 폐쇄망 설치](docs/COMPANY_GUIDE.md)
+`npm ci`가 웹과 브리지를 빌드한다. `npm start`는 `./scripts/run.sh`를 실행한다. 기본 접속 주소는 `http://127.0.0.1:8969`다. 원격 서버를 관찰할 때는 프로젝트 경로를 생략한다. 일치하는 로컬 프로젝트에서는 관리자 암호로 질문과 대화 관리, 설정 편집을 할 수 있다. 사이드바에서 프로젝트를 전환하고 저장된 조사를 재생하거나 일일 리포트와 도구 통계를 조회한다. [인증과 폐쇄망 설치](docs/COMPANY_GUIDE.md)
 
 ## 데모 실행
 
@@ -46,7 +46,7 @@ AGENT_OFFICE_ASK_DEMO=1 AGENT_OFFICE_PORT=8965 npm start
 
 ## 변경 후 확인
 
-실제 연동·브라우저 테스트에는 opencode 실행 파일과 Playwright Chromium이 필요하다. 검증할 때는 8960–8969 포트를 비워 둔다.
+실제 연동·브라우저 테스트에는 opencode 실행 파일과 Playwright Chromium이 필요하다. 검증할 때는 8960–8969, 8988, 9000–9008 포트를 비워 둔다.
 
 ```bash
 npx --offline playwright install chromium

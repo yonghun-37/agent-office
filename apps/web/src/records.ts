@@ -1,4 +1,5 @@
 import type { Office } from '@agent-office/world/scene'
+import type { Bubble } from '@agent-office/scene'
 import type { Display, Message, Step } from './api'
 export interface Row {
   id: string
@@ -9,6 +10,15 @@ export interface Row {
   what: string
   tool: string
   time: number
+}
+export function recordBubbles(rows: Row[], mode: Office['display']['bubbles']): Bubble[] {
+  if (mode === 'off') return []
+  const bubbles: Bubble[] = []
+  for (const { actor, id, bubble } of rows) {
+    if (bubble)
+      bubbles.push({ ...bubble, actor, row: id, text: mode === 'compact' ? bubble.label : bubble.text })
+  }
+  return bubbles
 }
 export function records(
   scene: Display,

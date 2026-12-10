@@ -1,0 +1,54 @@
+import { setTimeout as sleep } from 'node:timers/promises'
+import type { OpenCodeClient, Step } from '@agent-office/opencode-adapter'
+
+type Listener = { apply: (step: Step) => void; client: OpenCodeClient }
+interface Source {
+  abort: AbortController
+  listeners: Map<string, Listener>
+  task: Promise<void>
+}
+
+/** Server event streams contain all directories. Fan out only to verified project locations. */
+export class Subscriptions {
+  private sources = new Map<string, Source>()
+  has(url: string, directory: string) {
+    return this.sources.get(url)?.listeners.has(directory) ?? false
+  }
+  add(url: string, directory: string, client: OpenCodeClient, listener: Listener) {
+    let source = this.sources.get(url)
+    if (!source) {
+      const listeners = new Map<string, Listener>([[directory, listener]])
+      const abort = new AbortController()
+      const task = (async () => {
+        while (!abort.signal.aborted) {
+          try {
+            for await (const step of client.steps(
+              abort.signal,
+              undefined,
+              (directory) => listeners.get(directory)?.client,
+            )) {
+              if (step.directory) listeners.get(step.directory)?.apply(step)
+            }
+          } catch {
+            // The adapter handles ordinary disconnects. Retry failed discovery or a restarted server too.
+          }
+          if (!abort.signal.aborted) await sleep(1000, undefined, { signal: abort.signal }).catch(() => {})
+        }
+      })()
+      source = { abort, listeners, task }
+      this.sources.set(url, source)
+    } else {
+      if (source.listeners.has(directory)) throw new Error('Duplicate upstream project location')
+      source.listeners.set(directory, listener)
+    }
+    const active = source
+    return async () => {
+      active.listeners.delete(directory)
+      if (!active.listeners.size) {
+        active.abort.abort()
+        this.sources.delete(url)
+        await active.task
+      }
+    }
+  }
+}

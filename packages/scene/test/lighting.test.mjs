@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { daylightWeights } from '../dist/lighting.js'
+import { cityUniforms, daylightWeights, sceneLighting } from '../dist/lighting.js'
 
 test('local sunrise and sunset anchor the four lighting phases, including midnight sunrise', () => {
   const samples = [
@@ -27,6 +27,24 @@ test('twilight blends continuously and remains normalized even for a one-hour da
       assert.ok(Math.abs(Object.values(a).reduce((x, y) => x + y, 0) - 1) < 1e-8)
       for (const phase in a) assert.ok(a[phase] >= 0 && Math.abs(a[phase] - b[phase]) < 0.16)
     }
+  }
+})
+
+test('automatic lighting follows the selected local minute when replay seeks backward', async () => {
+  const T = await import('three')
+  const windows = cityUniforms()
+  const update = sceneLighting(
+    new T.Scene(),
+    { display: { lighting: { sunrise: 7, sunset: 19 } } },
+    new T.HemisphereLight(),
+    new T.DirectionalLight(),
+    20,
+    { windows, setLampPower() {} },
+    () => {},
+  )
+  for (const [hour, phase] of [[23, 'night'], [19, 'dusk'], [7, 'dawn']]) {
+    update('auto', 0, 0, true, new Date(2024, 5, 1, hour).getTime())
+    assert.equal(windows[phase].value, 1)
   }
 })
 

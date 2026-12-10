@@ -1,10 +1,11 @@
 import * as T from 'three'
+import { equipmentWarnings } from './equipment-warnings.js'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import type { Bounds, Office, SceneSnapshot } from '@agent-office/world/scene'
 import { buildSite } from './site.js'
 import { sceneLighting, type LightMode } from './lighting.js'
 export type { LightMode } from './lighting.js'
-import { WorkBubbles, type Bubble } from './bubbles.js'
+import { recentBubble, WorkBubbles, type Bubble } from './bubbles.js'
 export type { Bubble } from './bubbles.js'
 import { People } from './people.js'
 import { cameraExtent, clampTarget, pickedEntity } from './logic.js'
@@ -50,6 +51,8 @@ export function createScene(
   })
   const bubbles = new WorkBubbles(host, onBubble)
   scene.add(people.group)
+  const warnings = equipmentWarnings(host, site.entities)
+  let replayTime: number | undefined
   const sky = new T.HemisphereLight('#ffffff', '#a4afa8', 1.9),
     sun = new T.DirectionalLight('#fff4db', 1.8)
   scene.add(sky, sun, sun.target)
@@ -115,6 +118,17 @@ export function createScene(
     last = '',
     lastTime = 0
   let state: SceneSnapshot = { assignments: [], chat: [], lights: {} }
+  let entries: Bubble[] = []
+  function syncSpeakers() {
+    const now = replayTime ?? Date.now()
+    const present = replayTime === undefined ? undefined : new Set(state.assignments.map((a) => a.actor))
+    for (const b of entries) {
+      if (b.job || !recentBubble(b.time, now)) continue
+      if (present) present.add(b.actor)
+      else people.speaker(b.actor, b.time)
+    }
+    if (present) people.showReplayActors(present)
+  }
   const reduced = matchMedia('(prefers-reduced-motion: reduce)')
   const object = (id: string) => people.actors.get(id)?.model.object ?? site.entities.get(id)
   function size() {
@@ -295,15 +309,16 @@ export function createScene(
       lastTime = time
       return
     }
-    const dt = Math.min(0.25, (time - (lastTime || time)) / 1000)
+    const dt = replayTime !== undefined ? 0 : Math.min(0.25, (time - (lastTime || time)) / 1000)
     lastTime = time
-    const passages = people.update(dt, reduced.matches)
-    site.gate?.update(people.gateOpen, dt, reduced.matches)
+    const stationary = reduced.matches || replayTime !== undefined
+    const passages = people.update(dt, stationary, replayTime !== undefined)
+    site.gate?.update(people.gateOpen, dt, stationary)
     for (const [id, lock] of site.locks) {
       const passage = passages.get(id)
-      lock.update(passage?.phase ?? 'office', passage?.progress ?? 0, time, reduced.matches)
+      lock.update(passage?.phase ?? 'office', passage?.progress ?? 0, replayTime ?? time, stationary)
     }
-    site.update(dt, reduced.matches, state.lights, attending)
+    site.update(dt, stationary, state.lights, attending)
     const entity = object(selected)
     ring.visible = !!entity
     if (entity) {
@@ -333,7 +348,8 @@ export function createScene(
       lightOverride ?? (office.display.nightFollowsTheme && dark ? 'night' : office.display.lighting.mode),
       time,
       dt,
-      reduced.matches,
+      stationary,
+      replayTime,
     )
     for (const actor of people.actors.values()) site.cleanroom.set(actor.model.object, actor.state.suited)
     const actors = [...people.actors.values()].filter((actor) => actor.resident || actor.model.object.visible),
@@ -374,18 +390,22 @@ export function createScene(
         (1 - projected.y) * 0.5 * host.clientHeight + (people.actors.has(selected) ? 18 : -32) + 'px',
       )
     }
-    bubbles.update(people, camera)
+    bubbles.update(people, camera, replayTime)
+    warnings.update(camera)
     renderer.render(scene, camera)
   })
   return {
-    setBubbles(entries: Bubble[]) {
+    setBubbles(next: Bubble[]) {
+      entries = next
       bubbles.sync(entries)
-      for (const entry of entries)
-        if (!entry.job && Date.now() - entry.time < 6500) people.speaker(entry.actor, entry.time)
+      syncSpeakers()
     },
-    setState(s: SceneSnapshot) {
+    setWarnings: warnings.set,
+    setState(s: SceneSnapshot, at?: number) {
+      replayTime = at
       state = s
-      people.sync(s.assignments, first)
+      people.sync(s.assignments, first && at === undefined)
+      if (at !== undefined) syncSpeakers()
       first = false
     },
     select(id: string) {
@@ -401,6 +421,7 @@ export function createScene(
     focus,
     zoom,
     dispose() {
+      warnings.clear()
       observer.disconnect()
       listeners.abort()
       controls.dispose()

@@ -146,6 +146,11 @@ export class People {
       actor.model.object.visible = true
     }
   }
+  showReplayActors(present: Set<string>) {
+    for (const id of present)
+      if (!this.actors.has(id)) this.actors.set(id, this.spawn(id))
+    for (const [id, actor] of this.actors) actor.model.object.visible = actor.resident || present.has(id)
+  }
   sync(assignments: Assignment[], initial: boolean) {
     this.assignments = new Map(assignments.map((a) => [a.id, a]))
     for (const id of this.seen) if (!this.assignments.has(id)) this.seen.delete(id)
@@ -254,7 +259,7 @@ export class People {
       ...back,
     )
   }
-  update(dt: number, reduced: boolean) {
+  update(dt: number, reduced: boolean, replay = false) {
     this.clock += dt
     this.gateOpen = false
     if (reduced) this.gateHolder = ''
@@ -269,7 +274,7 @@ export class People {
         )
         const node = job?.spot ?? actor.home
         actor.transit = false
-        model.object.visible = actor.resident || !!job || Date.now() < actor.speakingUntil
+        if (!replay) model.object.visible = actor.resident || !!job || Date.now() < actor.speakingUntil
         if (this.nav.nodes[node]) model.object.position.set(...this.nav.nodes[node])
         model.object.rotation.y = job?.place
           ? MathUtils.degToRad(this.office.world.items[job.place].pose[3] + 180)

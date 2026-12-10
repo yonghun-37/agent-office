@@ -38,6 +38,7 @@ export interface Step {
   phase?: TimelineStep['phase']
   parentStep?: string
   resultChars?: number
+  errorMessage?: string
   tokens?: Usage
   todo?: { status: string; content?: string }[]
   childSessionID?: string
@@ -146,7 +147,7 @@ export class StepNormalizer {
     }
     return session?.id
   }
-  private tool(name: string) {
+  toolIdentity(name: string) {
     const qualified = name.replace(/^tools\./, '')
     for (const server of this.servers) {
       const prefix = server.replace(/[^a-zA-Z0-9_-]/g, '_')
@@ -299,7 +300,7 @@ export class StepNormalizer {
       if (type === 'session.tool.input.started' && typeof d.name === 'string') this.names.set(key, d.name)
       const name = this.names.get(key)
       if (!name) return output
-      const tool = this.tool(name),
+      const tool = this.toolIdentity(name),
         args = object(d.input)
       const delegated = tool.tool === 'subagent'
       const child = string(metadata.sessionID)
@@ -348,7 +349,7 @@ export class StepNormalizer {
             } as Record<string, Phase>
           )[String(row.status)]
           if (nestedName && p) {
-            const inner = this.tool(nestedName),
+            const inner = this.toolIdentity(nestedName),
               id = key + ':' + i
             if (terminal(p) && !this.phases.has(id))
               emit('tool', 'started', id, { ...inner, parentStep: key })
@@ -366,7 +367,7 @@ export class StepNormalizer {
       // Supplemental evidence is keyed separately from counted native tool rows.
       // No native parent/ordinal is promised for concurrent Code Mode executions.
       emit('session', 'progress', JSON.stringify([session, d.messageID, d.callID, 'hook']), {
-        ...this.tool(d.tool),
+        ...this.toolIdentity(d.tool),
         hookCallId: d.callID,
       })
     }
@@ -449,6 +450,24 @@ export class StepNormalizer {
       ) {
         step.parentCallID = step.callID
         step.callID = item.stepId
+      }
+      if (this.publicText && step.status === 'failed' && (kind === 'tool.end' || kind === 'error')) {
+        const nested = item.parentStep && item.stepId.startsWith(item.parentStep + ':')
+        const rows = object(d.metadata).toolCalls
+        const index = nested ? Number(item.stepId.slice(item.parentStep!.length + 1)) : -1
+        const row = Array.isArray(rows) && index >= 0 ? object(rows[index]) : d
+        const error = object(row.error)
+        const failureContent =
+          !nested && object(d.metadata).error === true && Array.isArray(d.content)
+            ? d.content.find((part) => object(part).type === 'text')
+            : undefined
+        const msg =
+          string(error.message) ??
+          string(object(error.data).message) ??
+          string(row.error) ??
+          (nested ? string(row.output) : string(d.message)) ??
+          string(object(failureContent).text)
+        if (msg) step.errorMessage = msg.slice(0, 1000)
       }
       steps.push(step)
     }

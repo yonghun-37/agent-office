@@ -11,6 +11,10 @@ export interface Bubble {
   running?: boolean
 }
 
+export function recentBubble(time: number, now: number) {
+  return time <= now && now - time < 6500
+}
+
 /** The overlay shares the camera projection, but remains keyboard accessible. */
 export class WorkBubbles {
   private jobs = new Map<string, Bubble>()
@@ -32,7 +36,7 @@ export class WorkBubbles {
     }
     if (!entries.length) this.dispose()
   }
-  update(people: People, camera: Camera) {
+  update(people: People, camera: Camera, at?: number) {
     if (!this.recent.size && !this.buttons.size) return
     const now = Date.now(),
       w = this.host.clientWidth,
@@ -43,7 +47,7 @@ export class WorkBubbles {
       const latest = this.recent.get(id)
       const job = this.jobs.get(actor.current)
       const b =
-        latest && (latest.running || now - latest.time < 6500)
+        latest && (latest.running || recentBubble(latest.time, at ?? now))
           ? latest
           : job && (actor.state.place || actor.queue.some((a) => a.phase === '작업'))
             ? job

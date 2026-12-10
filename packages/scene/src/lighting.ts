@@ -101,8 +101,8 @@ export function sceneLighting(
     first = true,
     settled = false,
     lastBake = -Infinity
-  return function update(mode: LightMode, time: number, dt: number, reduced: boolean) {
-    const minute = mode === 'auto' ? Math.floor(Date.now() / 60000) : -1
+  return function update(mode: LightMode, time: number, dt: number, reduced: boolean, at?: number) {
+    const minute = mode === 'auto' ? Math.floor((at ?? Date.now()) / 60000) : -1
     if (mode !== prevMode || minute !== prevMinute) {
       if (mode === 'auto') {
         const local = new Date(minute * 60000)

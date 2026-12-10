@@ -344,13 +344,13 @@
         onclick={() => select({ id: '' }, 'basic', true)}>추가</button
       >
     </header>
-    {#each entries as e, i}
+    {#each entries as e, i (e.path ?? actorKey(e))}
       {@const a = runtime.agents.find((v) => v.id === e.id)}
       <button
         class="r-row"
         class:chosen={actorKey(selected) === actorKey(e) && selected.path === e.path}
         data-actor={actorKey(e)}
-        disabled={busy}
+        disabled={busy || loading}
         onclick={() => select(e, section, true)}
       >
         <span
@@ -389,7 +389,7 @@
         >
       </div>
       <div class="r-actions">
-        <button disabled={busy} onclick={() => select(selected)}>되돌리기</button><button
+        <button disabled={busy || loading} onclick={() => select(selected)}>되돌리기</button><button
           class="primary"
           disabled={!writable || busy || loading || (locked && originalLook === JSON.stringify(look))}
           onclick={save}>에이전트 저장</button

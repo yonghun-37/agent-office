@@ -75,12 +75,14 @@ async function respond(req, res, selectTool) {
   const direct = names.find((n) => n?.includes('clickhouse_query'))
   const needsTool = !turn.some((m) => m.role === 'tool')
   let name = needsTool ? (direct ?? (names.includes('execute') ? 'execute' : undefined)) : undefined
-  const sql = 'SELECT 1 AS verified'
+  const prompt = JSON.stringify(turn[0]?.content ?? '')
+  const sql = prompt.includes('R9-FAIL')
+    ? 'SELECT * FROM nonexistent_fixture_table'
+    : 'SELECT 1 AS verified'
   let args =
     name === 'execute'
       ? { code: 'return await tools.plant_clickhouse.clickhouse_query({sql:"' + sql + '"})' }
       : { sql }
-  const prompt = JSON.stringify(turn[0]?.content ?? '')
   if (needsTool && prompt.includes('R3-DELEGATE') && names.includes('subagent')) {
     name = 'subagent'
     args = {
@@ -147,9 +149,9 @@ async function respond(req, res, selectTool) {
 }
 export async function startDemo(
   adminPassword = process.env.AGENT_OFFICE_ADMIN_PASSWORD,
-  { settings = false, signal, selectTool } = {},
+  { settings = false, signal, selectTool, testPorts, upstreamOnly = false } = {},
 ) {
-  const ports = await choosePorts()
+  const ports = testPorts ?? (await choosePorts())
   const url = 'http://' + host + ':' + ports.upstream
   const providerUrl = 'http://' + host + ':' + ports.model + '/v1'
   const mcpUrl = 'http://' + host + ':' + ports.mcp
@@ -299,14 +301,17 @@ export async function startDemo(
       upstream,
       signal,
     )
-    bridge = await startBridge(
-      { url, project, password, adminPassword, plugin: settings },
-      host,
-      ports.bridge,
-    )
+    if (!upstreamOnly) {
+      bridge = await startBridge(
+        { url, project, password, adminPassword, plugin: settings },
+        host,
+        ports.bridge,
+      )
+    }
     signal?.throwIfAborted()
     return {
       url: 'http://' + host + ':' + ports.bridge,
+      connection: { url, password, project },
       providerUrl,
       client,
       mcpUrl,

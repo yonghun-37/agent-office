@@ -50,7 +50,7 @@ test(
     const save = async () => {
       await Promise.all([
         page.waitForResponse(
-          (r) => r.url().includes('/api/native/agents/analyst') && r.request().method() === 'PUT' && r.ok(),
+          (r) => new URL(r.url()).pathname === '/api/projects/default/native/agents/analyst' && r.request().method() === 'PUT' && r.ok(),
         ),
         button('에이전트 저장').click(),
       ])
@@ -128,7 +128,7 @@ test(
     await confirm.getByRole('button', { name: '확인' }).click()
     await confirm.waitFor({ state: 'hidden' })
     const saved = page.waitForResponse(
-      (r) => r.url().includes('/api/native/config?') && r.request().method() === 'PUT' && r.ok(),
+      (r) => new URL(r.url()).pathname === '/api/projects/default/native/config' && r.request().method() === 'PUT' && r.ok(),
     )
     await button('권한 저장').click()
     await saved

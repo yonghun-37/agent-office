@@ -9,16 +9,20 @@
     selected,
     dark,
     pick,
-    bubbles,
+    bubbles = [],
     bubbleClick,
+    warnings = [],
+    at,
   }: {
     office: Office
     scene: Display
     selected: string
     dark: boolean
     pick: (id: string) => void
-    bubbles: Bubble[]
-    bubbleClick: (b: Bubble) => void
+    bubbles?: Bubble[]
+    bubbleClick?: (b: Bubble) => void
+    warnings?: Parameters<SiteView['setWarnings']>[0]
+    at?: number
   } = $props()
   let lightOverride = $state<LightMode | ''>('')
   const lightLabels = { auto: '자동', day: '낮', sunset: '노을', night: '밤', dawn: '새벽' }
@@ -28,7 +32,8 @@
     status = $state<SceneStatus>({ office: 0, fab: 0, running: 0, phase: '' })
   $effect(() => {
     const layout = office,
-      initial = untrack(() => scene)
+      initial = untrack(() => scene),
+      initialTime = untrack(() => at)
     let disposed = false,
       current: SiteView | undefined
     failed = false
@@ -43,7 +48,7 @@
           () => (failed = true),
           bubbleClick,
         )
-        current.setState(initial)
+        current.setState(initial, initialTime)
         view = current
       })
       .catch(() => {
@@ -55,8 +60,9 @@
       view = undefined
     }
   })
-  $effect(() => view?.setState(scene))
+  $effect(() => view?.setState(scene, at))
   $effect(() => view?.setBubbles(bubbles))
+  $effect(() => view?.setWarnings(warnings))
   $effect(() => view?.select(selected))
   $effect(() => view?.setDark(dark))
   $effect(() => view?.setLighting(lightOverride || undefined))

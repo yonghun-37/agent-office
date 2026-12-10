@@ -7,7 +7,7 @@ interface Grant {
   expires: number
 }
 
-// Each running bridge owns one local project and its grants.
+// Keep grants in the runtime for the project whose native file was confirmed.
 export class PermissionConfirmations {
   private readonly grants = new Map<string, Grant>()
 
