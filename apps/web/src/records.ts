@@ -2,6 +2,10 @@ import type { Office } from '@agent-office/world/scene'
 import type { Bubble } from '@agent-office/scene'
 import type { Display, Message, Step } from './api'
 export interface Row {
+  kind: 'question' | 'reply' | 'delegation' | 'work' | 'activity' | 'error'
+  preset?: string
+  color?: string
+  calls?: { id: string; tool: string; place?: string | null; running: boolean }[]
   id: string
   actor: string
   bubble?: { text: string; label: string; session: string; time: number; job?: string; running?: boolean }
@@ -29,28 +33,38 @@ export function records(
   const steps = scene.timeline.filter(
     (s) => !session || s.sessionID === session || s.rootSessionID === session,
   )
-  type Entry = Row & { work?: boolean; scope: string; running?: boolean; heading?: boolean }
+  type Entry = Row & { scope: string; running?: boolean }
   const entries = new Map<string, Entry>()
-  const current = steps.findLast((s) => s.timelineKind === 'prompt' && !s.parentSessionID)
-  const lastQuestion = messages.findLast((m) => m.type === 'user')
-  const phases: Record<string, string> = {
-    started: '시작',
-    progress: '진행 중',
-    completed: '완료',
-    failed: '실패',
-    cancelled: '취소',
-  }
+  const shared = office?.display.shareText !== false
+  // Inbox events and native user messages can have different IDs. Match each
+  // occurrence once, including repeated identical follow-ups in older history.
+  const questions = new Set(messages.filter((m) => m.type === 'user'))
   function put(
     id: string,
     actor: string,
     what: string,
     time: number,
     scope: string,
+    kind: Row['kind'],
     extra: Partial<Entry> = {},
   ) {
     const who =
       office?.avatars[actor]?.displayName ?? (actor === 'user' ? '사용자' : actor.split('/').at(-1)!)
-    entries.set(id, { id, actor, who, what, scope, tool: '', time: entries.get(id)?.time ?? time, ...extra })
+    const avatar = office?.avatars[actor]
+    const color = avatar?.colors?.top ?? avatar?.colors?.topAccent ?? avatar?.recolor?.accent
+    entries.set(id, {
+      id,
+      kind,
+      actor,
+      who,
+      color,
+      preset: avatar?.preset,
+      what,
+      scope,
+      tool: '',
+      time: entries.get(id)?.time ?? time,
+      ...extra,
+    })
   }
   const nativeMessages = new Map(messages.filter((m) => m.text).map((m) => [m.id, m]))
   const speech = new Map<string, string[]>()
@@ -69,43 +83,46 @@ export function records(
     const scope = s.sessionID
     const id = JSON.stringify([scope, s.stepId ?? s.id])
     const tool = [s.server, s.tool].filter(Boolean).join('.')
-    if (s.timelineKind === 'prompt' || s.timelineKind === 'speech' || s.kind === 'text') {
-      if (s === current) {
-        put(id, 'user', '', s.created, scope, { heading: true })
-        continue
-      }
-      if (s.timelineKind === 'speech' && !s.text && office?.display.shareText === false) {
-        put(id, actor, '발화', s.created, scope, { bubble: bubble('발화', '발화') })
-        continue
-      }
-      if (!s.text || (s.parentSessionID && s.timelineKind === 'prompt')) continue
+    if (s.timelineKind === 'prompt') {
+      if (s.parentSessionID || s.phase === 'cancelled') continue
+      const possible =
+        scope === session
+          ? [...questions].filter((m) => m.id === s.messageID || !s.text || m.text === s.text)
+          : []
+      const match =
+        possible.find((m) => m.id === s.messageID) ??
+        possible.sort(
+          (a, b) => Math.abs((a.created ?? 0) - s.created) - Math.abs((b.created ?? 0) - s.created),
+        )[0]
+      if (match) questions.delete(match)
+      const question = shared && (s.text || match?.text)
+      put(id, 'user', question || '질문 접수', s.created, scope, question ? 'question' : 'activity')
+    } else if (s.timelineKind === 'speech' || s.kind === 'text') {
       const mid = s.messageID ?? s.id,
         key = JSON.stringify([scope, mid, 'message'])
       const parts = speech.get(key) ?? []
-      parts.push(s.text)
+      if (shared && s.text) parts.push(s.text)
       speech.set(key, parts)
-      put(
-        key,
-        actor,
-        (scope === session && nativeMessages.get(mid)?.text) || parts.join('\n'),
-        s.created,
-        scope,
-        {
-          tool: s.timelineKind === 'speech' ? (office?.display.titles.stage7 ?? '') : '',
-          bubble: actor !== 'user' && s.timelineKind !== 'prompt' ? bubble('발화', s.text) : undefined,
-        },
-      )
-    } else if (s.kind === 'delegation' || s.timelineKind === 'delegation') {
-      put(id, speaker, '작업 위임 ' + (phases[s.phase ?? ''] ?? ''), s.created, scope, {
-        tool: s.childAgent ?? tool,
-        bubble: bubble(
-          '작업 위임',
-          s.childAgent
-            ? (office?.avatars['agent/' + s.childAgent]?.displayName ?? s.childAgent) +
-                (s.phase === 'completed' ? ' 위임 완료' : '에게 요청')
-            : '작업 위임',
-        ),
+      const answer = shared && ((scope === session && nativeMessages.get(mid)?.text) || parts.join('\n'))
+      put(key, speaker, answer || '발화', s.created, scope, answer ? 'reply' : 'activity', {
+        bubble: bubble('발화', answer || '발화'),
       })
+    } else if (s.kind === 'delegation' || s.timelineKind === 'delegation') {
+      const who = office?.avatars[speaker]?.displayName ?? speaker.split('/').at(-1)
+      const recipient =
+        s.childAgent && (office?.avatars['agent/' + s.childAgent]?.displayName ?? s.childAgent)
+      const request = recipient ? who + ' → ' + recipient + '에게 요청' : '작업 위임'
+      if (recipient || !entries.has(id))
+        put(id, speaker, request, s.created, scope, 'delegation', { bubble: bubble('작업 위임', request) })
+      if (s.phase === 'failed' || s.phase === 'cancelled')
+        put(
+          id + '/error',
+          speaker,
+          s.phase === 'failed' ? '위임 실패' : '위임 취소',
+          s.created,
+          scope,
+          'error',
+        )
     } else if (s.kind === 'tool.start' || s.kind === 'tool.end') {
       const stages: Record<string, string> = {
         glossary: 'stage2',
@@ -123,8 +140,7 @@ export function records(
       const activity =
         assignment?.label ?? office?.activities[assignment?.activity ?? '']?.verb ?? '도구 실행'
       const target = office?.world.items[assignment?.place ?? '']?.label
-      put(id, actor, label ?? '도구 실행', s.created, scope, {
-        work: true,
+      put(id, actor, label ?? '도구 실행', s.created, scope, 'work', {
         running: s.kind === 'tool.start',
         tool,
         place: assignment?.place,
@@ -137,7 +153,8 @@ export function records(
           s.status === 'failed' ? '도구 실행 실패' : '도구 실행 취소',
           s.created,
           scope,
-          { tool },
+          'error',
+          { tool, place: assignment?.place },
         )
       }
     } else if (
@@ -145,65 +162,83 @@ export function records(
       s.kind === 'error' ||
       (s.timelineKind === 'execution' && ['failed', 'cancelled'].includes(s.phase ?? ''))
     ) {
-      put(id, actor, s.text ?? (s.phase === 'cancelled' ? '실행 취소' : '실행 오류'), s.created, scope)
+      put(
+        id,
+        actor,
+        (shared && s.text) || (s.phase === 'cancelled' ? '실행 취소' : '실행 오류'),
+        s.created,
+        scope,
+        'error',
+      )
     } else if (['todo', 'compaction', 'gap'].includes(s.timelineKind ?? '')) {
       const labels: Record<string, string> = {
         todo: '할 일 확인',
         compaction: '대화 요약',
         gap: '연결이 끊긴 구간',
       }
-      put(id, actor, s.text ?? labels[s.timelineKind!], s.created, scope)
+      put(id, actor, (shared && s.text) || labels[s.timelineKind!], s.created, scope, 'activity')
     }
   }
   for (const m of messages) {
-    const actor = m.type === 'user' ? 'user' : 'agent/' + (m.agent ?? 'assistant')
+    const actor = m.type === 'user' ? 'user' : m.agent ? 'agent/' + m.agent : 'cast/leader'
     for (const t of m.tools ?? []) {
       if (steps.some((s) => s.sessionID === session && s.messageID === m.id && s.callID === t.id)) continue
       const id = JSON.stringify([session, m.id, t.id])
       if (t.name === 'subagent' || t.name === 'task')
-        put(id, actor, '작업 위임', m.created ?? 0, session, { tool: t.name })
+        put(id, actor, '작업 위임', m.created ?? 0, session, 'delegation', { tool: t.name })
       else
-        put(id, actor, '도구 실행', m.created ?? 0, session, {
-          work: true,
+        put(id, actor, '도구 실행', m.created ?? 0, session, 'work', {
           running: t.status === 'running',
           tool: t.name,
         })
       if (t.status === 'error')
-        put(id + '/error', actor, '도구 실행 실패', m.created ?? 0, session, { tool: t.name })
+        put(id + '/error', actor, '도구 실행 실패', m.created ?? 0, session, 'error', { tool: t.name })
     }
-    if (!m.text) continue
-    if (m === lastQuestion && (!current || m.text === current.text)) {
-      if (!current) put(m.id, actor, '', m.created ?? 0, session, { heading: true })
-      continue
-    }
+    if (!m.text || (m.type === 'user' && !questions.has(m))) continue
     const key = JSON.stringify([session, m.id, 'message'])
-    if (!entries.has(key) && !steps.some((s) => !s.messageID && s.text === m.text && s.sessionID === session))
-      put(key, actor, m.text, m.created ?? 0, session, {
-        tool: m.type === 'assistant' ? (office?.display.titles.stage7 ?? '') : '',
-      })
+    if (entries.has(key)) continue
+    if (
+      m.type === 'assistant' &&
+      steps.some((s) => !s.messageID && s.kind === 'text' && s.text === m.text && s.sessionID === session)
+    )
+      continue
+    const user = m.type === 'user'
+    put(
+      key,
+      actor,
+      shared ? m.text : user ? '질문 접수' : '발화',
+      m.created ?? 0,
+      session,
+      shared ? (user ? 'question' : 'reply') : 'activity',
+    )
   }
-  const out: Row[] = []
-  let burst:
-    | { row: Row; scope: string; label: string; count: number; running: boolean; tools: Set<string> }
-    | undefined
+  const out: Entry[] = []
   for (const entry of [...entries.values()].sort((a, b) => a.time - b.time)) {
-    if (!entry.work) {
-      burst = undefined
-      if (!entry.heading) out.push(entry)
+    const last = out.at(-1)
+    if (entry.kind !== 'work') {
+      out.push(entry)
       continue
     }
-    if (!burst || burst.scope !== entry.scope || burst.row.actor !== entry.actor) {
-      const row = { ...entry }
-      out.push(row)
-      burst = { row, scope: entry.scope, label: entry.what, count: 0, running: false, tools: new Set() }
+    const call = {
+      id: entry.id,
+      tool: entry.tool || entry.what,
+      place: entry.place,
+      running: !!entry.running,
     }
-    burst.count++
-    burst.running ||= !!entry.running
-    if (entry.tool) burst.tools.add(entry.tool)
-    burst.row.what = burst.label + ' ' + burst.count + '건 · ' + (burst.running ? '진행 중' : '종료')
-    burst.row.tool = [...burst.tools].join(' · ')
-    burst.row.bubble = entry.bubble
-    burst.row.place = entry.place ?? burst.row.place
+    if (last?.calls && last.actor === entry.actor && last.scope === entry.scope) {
+      last.calls.push(call)
+      last.bubble = entry.bubble
+      last.place = entry.place ?? last.place
+    } else {
+      entry.calls = [call]
+      out.push(entry)
+    }
+  }
+  for (const row of out) {
+    if (!row.calls) continue
+    row.what =
+      (row.calls.some((c) => c.running) ? '작업 중' : '작업 종료') + ' · 도구 ' + row.calls.length + '건'
+    row.tool = [...new Set(row.calls.map((c) => c.tool))].join(' · ')
   }
   return out
 }

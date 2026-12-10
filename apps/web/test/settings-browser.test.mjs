@@ -224,8 +224,13 @@ test('R3 settings on real opencode, stub provider and demo MCP', { timeout: 3300
         null,
         { timeout: 45000 },
       )
-      const row = page.locator('.row').filter({ hasText: 'r3_catalog.catalog_search' }).last()
+      const member = page.locator('.chat-entry[data-actor="agent/r3-worker"]')
+      await page.locator('[data-kind=delegation]').getByText(/→ 수율 조사원에게 요청/).first().waitFor()
+      await member.locator('.chat-reply').getByText('조회 결과를 확인했습니다.', { exact: true }).first().waitFor()
+      const row = member.getByRole('button', { name: /r3_catalog\.catalog_search/ }).first()
       await row.click()
+      assert.ok(await member.locator('.work-chip.chosen').count())
+      await member.locator('.tool-list').getByText('r3_catalog.catalog_search', { exact: true }).waitFor()
       await page.getByRole('button', { name: '위치 보기', exact: true }).click()
       await page.waitForFunction(
         () =>
@@ -366,6 +371,11 @@ test('R3 settings on real opencode, stub provider and demo MCP', { timeout: 3300
     await page.getByRole('switch').uncheck()
     await save()
     assert.equal((await fetch(demo.url + '/api/conversations')).status, 403)
+    await page.getByRole('link', { name: '현장으로 돌아가기' }).click()
+    const thread = page.locator('.chat-thread')
+    await thread.locator('.work-chip').first().waitFor()
+    assert.equal(await thread.locator('.chat-question, .chat-reply').count(), 0)
+    assert.doesNotMatch(await thread.innerText(), /R3-DELEGATE|조회 결과를 확인했습니다/)
   })
   for (const local of [true, false]) {
     await t.test(

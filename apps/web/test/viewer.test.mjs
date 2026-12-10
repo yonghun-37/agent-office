@@ -6,10 +6,11 @@ import { chromium } from 'playwright'
 import { startDemo } from '../../../scripts/viewer-demo.mjs'
 
 const shots = process.env.AGENT_OFFICE_SCREENSHOTS
-async function shot(page, name) {
-  if (!shots) return
-  await mkdir(shots, { recursive: true })
-  await page.screenshot({ path: join(shots, name + '.png') })
+const chatShots = process.env.AGENT_OFFICE_R12_SCREENSHOTS
+async function shot(page, name, folder = shots) {
+  if (!folder) return
+  await mkdir(folder, { recursive: true })
+  await page.screenshot({ path: join(folder, name + '.png'), scale: 'css' })
 }
 async function locate(page, id) {
   await page.getByRole('button', { name: '사람 또는 장소 선택' }).click()
@@ -41,6 +42,8 @@ test('real OpenCode viewer', { timeout: 360000 }, async (t) => {
     if (r.url().includes('/assets/') && r.status() >= 400) badAssets.push(r.url())
   })
   await page.goto(demo.url)
+  const thread = page.getByRole('list', { name: '대화 내역' })
+  await thread.waitFor()
   await page.getByText('사무실 5명', { exact: true }).waitFor()
   await t.test('staff tap their badge and cross the speed gate before it closes', async () => {
     await locate(page, 'entrance')
@@ -52,7 +55,10 @@ test('real OpenCode viewer', { timeout: 360000 }, async (t) => {
   })
   const editor = page.getByLabel('후속 질문'),
     question = '몰드 보이드 증가 원인을 조사해줘'
-  const row = page.getByRole('button').filter({ hasText: 'plant_clickhouse.clickhouse_query' }).first()
+  const queryChips = thread.locator('[data-actor="cast/query"]').getByRole('button', {
+    name: /plant_clickhouse\.clickhouse_query/,
+  })
+  const row = queryChips.first()
   await t.test(
     'question invokes MCP and moves the assigned person through the air shower to a tool',
     async () => {
@@ -89,6 +95,12 @@ test('real OpenCode viewer', { timeout: 360000 }, async (t) => {
       await bubble.press('Enter')
       assert.ok((await row.getAttribute('class')).includes('chosen'))
       await shot(page, 'work-bubble')
+      await page.locator('.tool-list').getByText('plant_clickhouse.clickhouse_query', { exact: true }).waitFor()
+      const asked = page.locator('.chat-question').getByText(question, { exact: true })
+      const reply = page.locator('[data-kind=reply][data-actor="agent/analyst"] .chat-reply').first()
+      await reply.getByText('조회 결과를 확인했습니다.', { exact: true }).waitFor()
+      const qBox = await asked.boundingBox(), aBox = await reply.boundingBox()
+      assert.ok(qBox.x > aBox.x && qBox.x + qBox.width > aBox.x + aBox.width)
       const snapshot = await (await fetch(demo.url + '/api/snapshot')).json()
       assert.ok(
         snapshot.scene.assignments.find((a) => a.actor === 'cast/query' && a.gowning && a.tour.length),
@@ -121,15 +133,10 @@ test('real OpenCode viewer', { timeout: 360000 }, async (t) => {
     assert.ok(before)
     await editor.fill('측정값도 확인해줘')
     await editor.press('Enter')
-    await page.waitForFunction(
-      () => document.querySelector('.question p')?.textContent === '측정값도 확인해줘',
-    )
-    await page.waitForFunction(
-      () =>
-        [...document.querySelectorAll('.row')].filter((r) =>
-          r.textContent.includes('plant_clickhouse.clickhouse_query'),
-        ).length === 2,
-    )
+    await page.locator('.chat-question').getByText('측정값도 확인해줘', { exact: true }).waitFor()
+    await page.locator('.chat-reply').nth(1).waitFor()
+    assert.deepEqual(await page.locator('.chat-question').allTextContents(), [question, '측정값도 확인해줘'])
+    await shot(page, 'r12-chat-light', chatShots)
     assert.deepEqual(
       (await list()).map((c) => c.id),
       [before.id],
@@ -145,21 +152,24 @@ test('real OpenCode viewer', { timeout: 360000 }, async (t) => {
     assert.equal(await page.locator('.session-name').count(), 1)
     await page.getByRole('button', { name: '어두운 화면' }).click()
     assert.equal(await page.locator('html').getAttribute('data-theme'), 'dark')
+    await shot(page, 'r12-chat-dark', chatShots)
     await page.getByRole('button', { name: '밝은 화면' }).click()
     // Keep the reader's current rows while another prompt appends native steps.
     await page.setViewportSize({ width: 1440, height: 480 })
-    await page.locator('.record ol').evaluate((el) => {
+    await thread.evaluate((el) => {
       el.scrollTop = 0
       el.dispatchEvent(new Event('scroll'))
     })
-    const count = await page.locator('.row').count()
-    await editor.fill('공정 이력을 이어서 확인해줘')
+    const entries = thread.locator(':scope > li')
+    const count = await entries.count()
+    const followUp = '공정 이력을 이어서 확인해줘'
+    await editor.fill(followUp)
     await editor.press('Enter')
     const pending = page.getByRole('button', { name: /새 기록 [0-9]+건/ })
     await pending.waitFor()
-    assert.equal(await page.locator('.row').count(), count)
+    assert.equal(await entries.count(), count)
     await pending.click()
-    await page.waitForFunction((n) => document.querySelectorAll('.row').length > n, count)
+    await thread.locator('.chat-question').getByText(followUp, { exact: true }).waitFor()
     await page.setViewportSize({ width: 1440, height: 900 })
     await page.getByLabel('사이드바 접기').click()
     await page.getByLabel('사이드바 열기').click()
@@ -186,7 +196,7 @@ test('real OpenCode viewer', { timeout: 360000 }, async (t) => {
     const canvas = page.locator('.site canvas')
     await canvas.click()
     await callout.getByText('조회 장비', { exact: true }).waitFor()
-    assert.ok((await page.locator('.row.chosen').innerText()).includes('clickhouse_query'))
+    await queryChips.and(page.locator('.work-chip.chosen')).waitFor()
     const response = await fetch(demo.url + '/api/office'),
       layout = await response.json()
     layout.avatars['cast/leader'].parts = { hair: 'mohawk', facialHair: 'goatee' }
@@ -251,7 +261,8 @@ test('real OpenCode viewer', { timeout: 360000 }, async (t) => {
       await input.fill('후속 조회')
       await input.press('Enter')
       await login(p, demo.adminPassword)
-      await p.waitForFunction(() => document.querySelector('.question p')?.textContent === '후속 조회')
+      await p.locator('.chat-question').getByText('후속 조회', { exact: true }).waitFor()
+      await shot(p, 'r12-chat-mobile', chatShots)
       assert.ok(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
       await shot(p, 'mobile-dark')
       await p.getByRole('button', { name: '대화 요약' }).click()

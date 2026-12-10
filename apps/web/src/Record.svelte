@@ -1,12 +1,15 @@
 <script lang="ts">
-  import { tick, untrack } from 'svelte'
+  import { onMount, tick, untrack } from 'svelte'
+  import { loadAvatarCatalog, type AvatarCatalog } from '@agent-office/scene/avatar'
   import type { Row } from './records'
+  import ChatWork from './ChatWork.svelte'
+  import ChatAnswer from './ChatAnswer.svelte'
+  import './chat.css'
   let {
     rows,
     replay = false,
     observing = false,
     selected,
-    question,
     questionLabel = '질문',
     draft = $bindable(),
     busy,
@@ -24,7 +27,7 @@
     rows: Row[]
     selected: string
     questionLabel?: string
-    question: string
+    question?: string
     draft: string
     busy: boolean
     usage?: number
@@ -44,10 +47,30 @@
     pending = $derived(
       frozen ? rows.filter((r) => !frozen!.some((old) => old.id === r.id && old.what === r.what)).length : 0,
     )
-  let active = $derived(
-    shown.find((r) => r.id === chosen && (r.actor === selected || r.place === selected))?.id ??
-      shown.findLast((r) => r.actor === selected || r.place === selected)?.id,
-  )
+  let active = $derived(shown.find((r) => r.id === chosen && matches(r))?.id ?? shown.findLast(matches)?.id)
+  function matches(r: Row) {
+    return (
+      !!selected &&
+      (r.actor === selected || r.place === selected || r.calls?.some((c) => c.place === selected))
+    )
+  }
+  function select(r: Row) {
+    chosen = r.id
+    pick(r)
+  }
+  const clock = new Intl.DateTimeFormat('ko-KR', { hour: '2-digit', minute: '2-digit', hour12: false })
+  const minute = (r: Row) => Math.floor(r.time / 60000)
+  const isAgent = (r: Row) =>
+    (r.kind === 'reply' || r.kind === 'work' || r.kind === 'activity') && r.actor !== 'user'
+  let catalog = $state.raw<AvatarCatalog>()
+  onMount(() => {
+    void loadAvatarCatalog()
+      .then((value) => (catalog = value))
+      .catch(() => {})
+  })
+  function dot(r: Row) {
+    return r.color ?? catalog?.presets[r.preset ?? 'generic']?.colors.topAccent ?? 'var(--soft)'
+  }
   $effect(() => {
     if (lastSession !== session) {
       lastSession = session
@@ -61,6 +84,13 @@
       void tick().then(() => {
         if (list && !frozen) list.scrollTop = list.scrollHeight
       })
+  })
+  $effect(() => {
+    if (!selected) return
+    untrack(() => {
+      if (!active && rows.some(matches)) frozen = null
+      void tick().then(() => list?.querySelector('.chosen')?.scrollIntoView({ block: 'nearest' }))
+    })
   })
   function scroll() {
     if (replay) return
@@ -82,35 +112,56 @@
 </script>
 
 <aside class="record" aria-label="조사 기록">
-  <div class="question">
-    <small>{questionLabel}</small>
-    <p>{question || (observing || replay ? '조사 기록' : '무엇을 조사할까요?')}</p>
-  </div>
-  <ol bind:this={list} onscroll={scroll}>
-    {#each shown as r (r.id)}
-      <li>
-        <button
-          class:chosen={active === r.id}
-          class="row"
-          onclick={() => {
-            chosen = r.id
-            pick(r)
-          }}
-          ><time
-            >{r.time
-              ? new Date(r.time).toLocaleTimeString('ko-KR', {
-                  hour: '2-digit',
-                  minute: '2-digit',
-                  hour12: false,
-                })
-              : '—'}</time
-          ><span
-            ><b>{r.who}</b><span>{r.what}</span>{#if r.tool}<small>{r.tool}</small>{/if}</span
-          ></button
-        >
+  <ol class="chat-thread" aria-label="대화 내역" bind:this={list} onscroll={scroll}>
+    {#each shown as r, i (r.id)}
+      {@const prev = shown[i - 1]}
+      {@const showTime = !!r.time && (!prev || minute(prev) !== minute(r))}
+      {@const showName = isAgent(r) && (!prev || showTime || !isAgent(prev) || prev.actor !== r.actor)}
+      <li
+        class="chat-entry"
+        data-kind={r.kind}
+        data-actor={r.actor}
+        class:continuation={isAgent(r) && !showName}
+      >
+        {#if showTime}<time class="minute" datetime={new Date(r.time).toISOString()}
+            >{clock.format(r.time)}</time
+          >{/if}
+        {#if showName}<span class="chat-author"><i style:background-color={dot(r)}></i>{r.who}</span>{/if}
+        {#if r.kind === 'question'}
+          <div class="chat-question" role="group" aria-label={'사용자 ' + questionLabel}>{r.what}</div>
+        {:else if r.kind === 'reply'}
+          <!-- Keyboard selection uses the native button. Clicking or copying Markdown also works. -->
+          <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+          <div
+            class="chat-reply row"
+            class:chosen={active === r.id}
+            onclick={(e) => {
+              if (!(e.target as Element).closest('a, .more') && !window.getSelection()?.toString()) select(r)
+            }}
+          >
+            <button
+              class="select-reply"
+              aria-label={r.who + ' 답변 선택'}
+              onclick={(e) => {
+                e.stopPropagation()
+                select(r)
+              }}
+            ></button>
+            <ChatAnswer text={r.what} />
+          </div>
+        {:else if r.kind === 'work'}
+          <ChatWork row={r} chosen={active === r.id} {select} />
+        {:else}
+          <button class="event-chip row" class:chosen={active === r.id} onclick={() => select(r)}>
+            {#if r.kind === 'error'}<b>!</b>{/if}{r.what}
+          </button>
+        {/if}
       </li>
     {/each}
   </ol>
+  {#if !shown.length && !replay}<p class="chat-empty">
+      {observing ? '아직 기록된 활동이 없습니다.' : '무엇을 조사할까요?'}
+    </p>{/if}
   {#if pending}<button class="new-records" onclick={showNew}>새 기록 {pending}건</button>{/if}
   {#if observing && !replay}<small class="ops-message">이 현장은 관찰 전용입니다.</small
     >{:else if !replay}<div class="compose">

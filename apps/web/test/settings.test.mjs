@@ -31,7 +31,7 @@ test('record groups adjacent calls with a stable first id, preserving real messa
   assert.equal(rows.length, 5)
   assert.match(rows[0].what, /2건/)
   assert.equal(rows[1].what, '측정 결과입니다.')
-  assert.match(rows[2].what, /위임/)
+  assert.equal(rows[2].what, 'worker → qa에게 요청')
   assert.match(rows[4].what, /실패/)
   assert.equal(
     records({ timeline: timeline.slice(0, 2), assignments: [] }, undefined, 's', [])[0].id,
@@ -71,7 +71,7 @@ test('restoring names, light and housing keeps added objects, geometry and priva
   assert.ok(placeChoices(draft).includes('instrument-terminal'))
 })
 
-test('the question shown in the heading separates work from the previous turn', () => {
+test('a question in the thread separates work from the previous turn', () => {
   const call = (id, time) => ({
     id,
     kind: 'tool.start',
@@ -95,8 +95,8 @@ test('the question shown in the heading separates work from the previous turn', 
     call('two', 3),
   ]
   const rows = records({ timeline, assignments: [] }, undefined, 's', [])
-  assert.equal(rows.length, 2)
-  assert.ok(rows.every((row) => row.what.includes('1건')))
+  assert.deepEqual(rows.map(row => row.kind), ['work', 'question', 'work'])
+  assert.ok(rows.filter(row => row.kind === 'work').every(row => row.what.includes('1건')))
 })
 
 test('avatar edits preserve independent slots, accessories and a preset shared by other members', async () => {
