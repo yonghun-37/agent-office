@@ -2,7 +2,8 @@ import * as THREE from 'three';
 import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { box } from './models';
-import { at, configureProp, line, moveLine, propPalette } from './office-props';
+import { at, configureProp, line, moveLine, propPalette, sign } from './office-props';
+export { sign } from './office-props';
 import type { Artifact, Manifest, Station } from './types';
 import type { MapLabels } from './labels';
 
@@ -19,40 +20,6 @@ function enclosure(parent: THREE.Object3D, color: string, w: number, h: number, 
   shell.position.set(x, y, z);
   parent.add(shell);
   return shell;
-}
-
-// A real equipment screen/placard remains attached to the machine at every zoom level.
-export function sign(parent: THREE.Object3D, width: number, height: number,
-  x: number, y: number, z: number, background: string, foreground: string, initial: string) {
-  const canvas = document.createElement('canvas');
-  canvas.width = 512;
-  canvas.height = Math.max(56, Math.round(canvas.width * height / width));
-  const ctx = canvas.getContext('2d')!;
-  const map = new THREE.CanvasTexture(canvas);
-  map.colorSpace = THREE.SRGBColorSpace;
-  const mesh = new THREE.Mesh(new THREE.PlaneGeometry(width, height),
-    new THREE.MeshBasicMaterial({ map, transparent: true, depthWrite: false }));
-  mesh.position.set(x, y, z);
-  mesh.rotation.x = -0.40;
-  parent.add(mesh);
-  let current = initial;
-  function draw(value: string) {
-    current = value;
-    ctx.clearRect(0, 0, canvas.width, canvas.height);
-    if (background) {
-      ctx.fillStyle = background;
-      ctx.fillRect(0, 0, canvas.width, canvas.height);
-    }
-    ctx.fillStyle = foreground;
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.font = `600 ${Math.round(canvas.height * 0.69)}px "IBM Plex Sans KR"`;
-    ctx.fillText(value, canvas.width / 2, canvas.height * 0.48, canvas.width * 0.93);
-    map.needsUpdate = true;
-  }
-  draw(initial);
-  void document.fonts.ready.then(() => draw(current));
-  return (value: string) => { if (current !== value) draw(value); };
 }
 
 // Bake fixed pieces in the mount's local space. The mount can still move with its

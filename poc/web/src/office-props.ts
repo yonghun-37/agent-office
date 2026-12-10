@@ -1,7 +1,7 @@
 import * as THREE from 'three';
-import { box, material } from './models';
+import { box, material } from './models.ts';
 import type { Artifact, Position } from './types';
-import { propScale } from './props/catalog';
+import { propScale } from './props/catalog.ts';
 import type { PropParams } from './props/catalog';
 
 const shelfColors = ['#355c6c', '#53766f', '#bbaa87', '#548c83', '#507489', '#9caea4'];
@@ -16,13 +16,47 @@ export function at(parent: THREE.Object3D, position: Position) {
   return group;
 }
 
+// A real equipment screen/placard remains attached to the machine at every zoom level.
+export function sign(parent: THREE.Object3D, width: number, height: number,
+  x: number, y: number, z: number, background: string, foreground: string, initial: string, tilt = -.40) {
+  const canvas = document.createElement('canvas');
+  canvas.width = 512;
+  canvas.height = Math.max(56, Math.round(canvas.width * height / width));
+  const ctx = canvas.getContext('2d')!;
+  const map = new THREE.CanvasTexture(canvas);
+  map.colorSpace = THREE.SRGBColorSpace;
+  const mesh = new THREE.Mesh(new THREE.PlaneGeometry(width, height),
+    new THREE.MeshBasicMaterial({ map, transparent: true, depthWrite: false }));
+  mesh.position.set(x, y, z);
+  mesh.rotation.x = tilt;
+  parent.add(mesh);
+  let current = initial;
+  function draw(value: string) {
+    current = value;
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    if (background) {
+      ctx.fillStyle = background;
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+    }
+    ctx.fillStyle = foreground;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.font = `600 ${Math.round(canvas.height * 0.69)}px "IBM Plex Sans KR"`;
+    ctx.fillText(value, canvas.width / 2, canvas.height * 0.48, canvas.width * 0.93);
+    map.needsUpdate = true;
+  }
+  draw(initial);
+  void document.fonts.ready.then(() => draw(current));
+  return (value: string) => { if (current !== value) draw(value); };
+}
+
 export function propPalette(params?: PropParams) {
   return new Map(Object.entries(params?.colors ?? {}).map(([from, to]) => [from.toLowerCase(), to]));
 }
 
 export function configureProp(group: THREE.Object3D, params?: PropParams) {
   if (params?.scale !== undefined) group.scale.set(...propScale(params.scale));
-  if (!params?.colors) return;
+  if (!params?.colors && !params?.accent) return;
   const palette = propPalette(params);
   const color = new THREE.Color();
   const recolor = (source: THREE.Color) => palette.get('#' + source.getHexString());
@@ -38,7 +72,7 @@ export function configureProp(group: THREE.Object3D, params?: PropParams) {
     }
     const replace = (material: THREE.Material) => {
       if (!(material instanceof THREE.MeshStandardMaterial || material instanceof THREE.MeshBasicMaterial)) return material;
-      const replacement = recolor(material.color);
+      const replacement = material.name === 'Accent' && params.accent ? params.accent : recolor(material.color);
       if (!replacement) return material;
       const updated = material.clone();
       updated.color.set(replacement);

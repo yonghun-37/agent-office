@@ -1,9 +1,10 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
-import { Asset, box } from './models';
-import { at, configureProp, desk, propPalette } from './office-props';
-import { sign } from './fab';
-import { hasStationSeat, propScale } from './props/catalog';
+import { Asset, box } from './models.ts';
+import { at, configureProp, desk, propPalette, sign } from './office-props.ts';
+import { deskAccessories, hasStationSeat, isFurnitureModel, propScale } from './props/catalog.ts';
+import type { OfficeFurnitureModels } from './props/furniture-models';
+import { buildWaferPrint } from './props/wafer-print.ts';
 import type { PropParams, PropSpec } from './props/catalog';
 import type { Bounds, OfficeLayout } from './office-layout';
 import type { Manifest, Position, TeamMember } from './types';
@@ -268,12 +269,58 @@ function workstation(b: FurnitureBatch, member: TeamMember, leader: boolean) {
   screenStand(b, leader ? -.17 : -.16, .86, -.19, leader ? 1.33 : .99, member.color);
   b.piece('round', '#52666b', [.55, .035, .21], [0, .873, .38]);
   b.piece('round', '#35464b', [.10, .05, .15], [.41, .88, .38]);
-  const lx = w / 2 - .25;
-  b.piece('drum', brass, [.27, .045, .27], [lx, .86, -.2]);
-  b.piece('drum', ink, [.036, .37, .036], [lx, 1.055, -.2]);
-  b.piece('box', brass, [.31, .037, .04], [lx - .13, 1.24, -.2], [0, 0, -.12]);
-  b.piece('pot', member.color, [.25, .14, .25], [lx - .27, 1.17, -.2], [Math.PI, 0, 0]);
-  b.piece('drum', '#ffeac2', [.22, .02, .22], [lx - .27, 1.095, -.2]);
+  const { left, right } = deskAccessories(member.id);
+  const x = -w / 2 + .28;
+  switch (left) {
+    case 'succulent':
+      b.piece('pot', '#be8064', [.28, .20, .28], [x, .955, .12]);
+      b.piece('drum', '#62564a', [.235, .02, .235], [x, 1.057, .12]);
+      for (let i = 0; i < 7; i++) {
+        const a = Math.PI * 2 * i / 7;
+        b.piece('leaf', i % 2 ? '#7a9a73' : '#558779', [.11, .26, .12],
+          [x + .075 * Math.sin(a), 1.15, .12 + .075 * Math.cos(a)], [0, a - Math.PI / 2, -.70]);
+      }
+      break;
+    case 'wafer':
+      b.piece('round', ink, [.32, .055, .20], [x, .884, .12]);
+      b.piece('drum', '#82a6a8', [.30, .035, .30], [x, 1.035, .13], [1.34, 0, 0]);
+      for (const offset of [-.065, 0, .065]) {
+        b.piece('box', '#b6c7ad', [.012, .20, .014], [x + offset, 1.044, .146], [-.23, 0, 0]);
+      }
+      break;
+    case 'pens':
+      b.piece('pot', member.color, [.21, .19, .21], [x, .95, .10]);
+      for (const [i, color] of [ink, brass, '#a57361'].entries()) {
+        b.piece('drum', color, [.031, .24, .031], [x + (i - 1) * .045, 1.08, .10], [0, 0, (i - 1) * -.16]);
+      }
+      break;
+    case 'mug':
+      b.piece('drum', cream, [.20, .20, .20], [x, .955, .20]);
+      b.piece('drum', '#644c39', [.16, .012, .16], [x, 1.056, .20]);
+      b.piece('round', cream, [.105, .12, .062], [x + .11, .97, .20]);
+      break;
+    case 'notebook':
+      b.piece('round', '#507c76', [.37, .048, .46], [x, .882, .13], [0, -.09, 0]);
+      b.piece('box', '#ebddbc', [.33, .032, .42], [x, .92, .13], [0, -.09, 0]);
+      b.piece('box', brass, [.025, .024, .33], [x + .055, .947, .14], [0, -.28, 0]);
+      break;
+  }
+  const rx = w / 2 - .25;
+  if (right === 'monitor') {
+    screenStand(b, rx - .13, .86, -.16, .61, member.color);
+  } else if (right === 'trays') {
+    for (const y of [.875, .985]) {
+      b.piece('round', '#62777c', [.44, .04, .42], [rx, y, -.05]);
+      b.piece('box', cream, [.35, .045, .36], [rx, y + .04, -.03]);
+      for (const side of [-1, 1]) b.piece('box', trim, [.025, .08, .42], [rx + side * .20, y + .05, -.05]);
+    }
+  } else {
+    b.piece('drum', brass, [.27, .045, .27], [rx, .86, -.2]);
+    b.piece('drum', ink, [.036, .37, .036], [rx, 1.055, -.2]);
+    b.piece('box', brass, [.31, .037, .04], [rx - .13, 1.24, -.2], [0, 0, -.12]);
+    b.piece('pot', member.color, [.25, .14, .25], [rx - .27, 1.17, -.2], [Math.PI, 0, 0]);
+    b.piece('drum', '#ffeac2', [.22, .02, .22], [rx - .27, 1.095, -.2]);
+  }
 }
 
 function meetingTable(b: FurnitureBatch) {
@@ -429,10 +476,32 @@ function meetingScreen(scene: THREE.Object3D, b: FurnitureBatch, position: Posit
   return draw;
 }
 
-function furniture(parent: THREE.Object3D, b: FurnitureBatch, spec: PropSpec, position: Position, yaw: number, label = '') {
+// Local front-face anchors on the authored models. Signs inherit their mount's scale and yaw.
+const plaqueAnchors = {
+  chartBoard: [1.82, 2.00, .105], staffLockers: [1.60, 2.02, .365], vendingMachine: [.98, 1.87, .471],
+} as const;
+
+function furniture(parent: THREE.Object3D, b: FurnitureBatch, models: OfficeFurnitureModels,
+  spec: PropSpec, position: Position, yaw: number, label = '') {
   const { type, params } = spec;
+  if (isFurnitureModel(type)) {
+    const mount = at(parent, position);
+    mount.rotation.y = yaw;
+    void models.add(mount, type, params).catch(error => console.warn(type + ' 가구 GLB 로드 실패', error));
+    if (params?.label && (type === 'chartBoard' || type === 'staffLockers' || type === 'vendingMachine')) {
+      const [width, y, z] = plaqueAnchors[type];
+      sign(mount, width, .16, 0, y, z, '#365751', '#fff9e5', params.label, 0);
+    }
+    return;
+  }
   b.place(position, yaw, params);
   switch (type) {
+    case 'waferPrint': {
+      const mount = at(parent, position);
+      mount.rotation.y = yaw;
+      buildWaferPrint(mount, params);
+      break;
+    }
     case 'sofa': sofa(b); break;
     case 'tea': teaBar(b); break;
     case 'plant': plant(b); break;
@@ -468,9 +537,9 @@ function furniture(parent: THREE.Object3D, b: FurnitureBatch, spec: PropSpec, po
   }
 }
 
-export function buildFurnitureProp(root: THREE.Group, spec: PropSpec, label: string) {
+export function buildFurnitureProp(root: THREE.Group, spec: PropSpec, label: string, models: OfficeFurnitureModels) {
   const batch = new FurnitureBatch();
-  furniture(root, batch, spec, [0, 0, 0], 0, label);
+  furniture(root, batch, models, spec, [0, 0, 0], 0, label);
   batch.finish(root);
 }
 
@@ -480,7 +549,7 @@ function floorSign(scene: THREE.Scene, label: string, x: number, z: number, widt
   sign(root, width, .90, 0, 0, 0, color, '#fbf5df', label);
 }
 
-export function buildOfficeInterior(scene: THREE.Scene, manifest: Manifest) {
+export function buildOfficeInterior(scene: THREE.Scene, manifest: Manifest, models: OfficeFurnitureModels) {
   const { layout, navigation } = manifest.office;
   const b = new FurnitureBatch();
   floor(scene, layout);
@@ -498,7 +567,7 @@ export function buildOfficeInterior(scene: THREE.Scene, manifest: Manifest) {
   b.piece('round', '#d1b078', [.21, .34, .08], [0, 1.01, jambs[1]]);
   let setVerdict: (message: string, tone?: string) => void = () => {};
   for (const item of layout.furniture) {
-    const update = furniture(scene, b, item.prop, item.position, item.yaw);
+    const update = furniture(scene, b, models, item.prop, item.position, item.yaw);
     if (item.prop.type === 'sofa') loungeRug(scene, item.position);
     if (update) setVerdict = update;
   }
