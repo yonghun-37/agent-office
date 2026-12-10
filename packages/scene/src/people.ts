@@ -39,6 +39,7 @@ export class People {
   private errand = 0
   private wasReduced = false
   private destination = new Vector3()
+  readonly workingPlaces = new Set<string>()
 
   constructor(office: Office) {
     this.office = office
@@ -299,6 +300,10 @@ export class People {
       }
     }
     this.wasReduced = reduced
+    this.workingPlaces.clear()
+    for (const actor of this.actors.values()) {
+      if (actor.state.phase === '작업' && actor.state.place) this.workingPlaces.add(actor.state.place)
+    }
     return passage
   }
   attending(place: string) {

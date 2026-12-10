@@ -79,7 +79,18 @@ export function isHbmEquipment(type: string): type is HbmEquipmentType {
   return Object.hasOwn(hbmEquipment, type);
 }
 
+const metrologyTypes = new Set([
+  'met-bump-aoi', 'met-shadow-moire', 'met-acoustic-scan', 'met-white-light-interferometer',
+  'met-coordinate-probe', 'met-film-ellipsometer', 'met-die-shear', 'met-wire-pull',
+  'met-sem-edx', 'met-section-polisher', 'met-xray-laminography', 'met-tsv-ir',
+]);
+
+export function isMetrologyEquipment(type: string) {
+  return metrologyTypes.has(type);
+}
+
 export function equipmentTag(type: string) {
+  if (isMetrologyEquipment(type)) return 'tag:metrology';
   if (isReltestEquipment(type)) return reltestEquipment[type].tag;
   if (isHbmEquipment(type)) return hbmEquipment[type].tag;
   if (type.startsWith('pkg-') && Object.hasOwn(fabPropCatalog, type)) return 'tag:pkg';

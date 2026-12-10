@@ -3469,6 +3469,474 @@
         ],
         "oht": false,
         "asset": "/assets/airlock.glb"
+      },
+      "met-bump-aoi": {
+        "type": "met-bump-aoi",
+        "label": "3D 범프 광학 검사기",
+        "room": "cleanroom",
+        "pose": [
+          32,
+          0,
+          -18,
+          0
+        ],
+        "tags": [
+          "metrology",
+          "met-bump-aoi",
+          "bump"
+        ],
+        "capabilities": [
+          "inspect"
+        ],
+        "workSpots": [
+          {
+            "id": "operator",
+            "offset": [
+              1.22,
+              0,
+              2.83
+            ],
+            "yawDeg": 180,
+            "use": "work"
+          }
+        ],
+        "oht": false,
+        "footprint": [
+          -2.16,
+          -1.82,
+          2.16,
+          2.17
+        ],
+        "bay": "metrology"
+      },
+      "met-shadow-moire": {
+        "type": "met-shadow-moire",
+        "label": "섀도 모아레 휨 측정기",
+        "room": "cleanroom",
+        "pose": [
+          39,
+          0,
+          -18,
+          0
+        ],
+        "tags": [
+          "metrology",
+          "met-shadow-moire",
+          "warpage"
+        ],
+        "capabilities": [
+          "inspect"
+        ],
+        "workSpots": [
+          {
+            "id": "operator",
+            "offset": [
+              1.22,
+              0,
+              2.83
+            ],
+            "yawDeg": 180,
+            "use": "work"
+          }
+        ],
+        "oht": false,
+        "footprint": [
+          -2.16,
+          -1.82,
+          2.16,
+          2.17
+        ],
+        "bay": "metrology"
+      },
+      "met-acoustic-scan": {
+        "type": "met-acoustic-scan",
+        "label": "C-SAM 초음파 탐상기",
+        "room": "cleanroom",
+        "pose": [
+          46,
+          0,
+          -18,
+          0
+        ],
+        "tags": [
+          "metrology",
+          "met-acoustic-scan",
+          "sam"
+        ],
+        "capabilities": [
+          "inspect"
+        ],
+        "workSpots": [
+          {
+            "id": "operator",
+            "offset": [
+              1.22,
+              0,
+              2.83
+            ],
+            "yawDeg": 180,
+            "use": "work"
+          }
+        ],
+        "oht": false,
+        "footprint": [
+          -2.16,
+          -1.82,
+          2.16,
+          2.17
+        ],
+        "bay": "metrology"
+      },
+      "met-white-light-interferometer": {
+        "type": "met-white-light-interferometer",
+        "label": "백색광 간섭 표면 형상계",
+        "room": "cleanroom",
+        "pose": [
+          32,
+          0,
+          -12,
+          0
+        ],
+        "tags": [
+          "metrology",
+          "met-white-light-interferometer",
+          "interferometry"
+        ],
+        "capabilities": [
+          "inspect"
+        ],
+        "workSpots": [
+          {
+            "id": "operator",
+            "offset": [
+              1.22,
+              0,
+              2.83
+            ],
+            "yawDeg": 180,
+            "use": "work"
+          }
+        ],
+        "oht": false,
+        "footprint": [
+          -2.16,
+          -1.82,
+          2.16,
+          2.17
+        ],
+        "bay": "metrology"
+      },
+      "met-coordinate-probe": {
+        "type": "met-coordinate-probe",
+        "label": "3차원 접촉식 좌표 측정기",
+        "room": "cleanroom",
+        "pose": [
+          39,
+          0,
+          -12,
+          0
+        ],
+        "tags": [
+          "metrology",
+          "met-coordinate-probe",
+          "cmm"
+        ],
+        "capabilities": [
+          "inspect"
+        ],
+        "workSpots": [
+          {
+            "id": "operator",
+            "offset": [
+              1.22,
+              0,
+              2.83
+            ],
+            "yawDeg": 180,
+            "use": "work"
+          }
+        ],
+        "oht": false,
+        "footprint": [
+          -2.16,
+          -1.82,
+          2.16,
+          2.17
+        ],
+        "bay": "metrology"
+      },
+      "met-film-ellipsometer": {
+        "type": "met-film-ellipsometer",
+        "label": "박막 두께 타원편광계",
+        "room": "cleanroom",
+        "pose": [
+          46,
+          0,
+          -12,
+          0
+        ],
+        "tags": [
+          "metrology",
+          "met-film-ellipsometer",
+          "thickness"
+        ],
+        "capabilities": [
+          "inspect"
+        ],
+        "workSpots": [
+          {
+            "id": "operator",
+            "offset": [
+              1.22,
+              0,
+              2.83
+            ],
+            "yawDeg": 180,
+            "use": "work"
+          }
+        ],
+        "oht": false,
+        "footprint": [
+          -2.16,
+          -1.82,
+          2.16,
+          2.17
+        ],
+        "bay": "metrology"
+      },
+      "met-die-shear": {
+        "type": "met-die-shear",
+        "label": "다이 전단 강도 시험기",
+        "room": "cleanroom",
+        "pose": [
+          29.1,
+          0,
+          -6,
+          0
+        ],
+        "tags": [
+          "metrology",
+          "met-die-shear",
+          "shear"
+        ],
+        "capabilities": [
+          "inspect"
+        ],
+        "workSpots": [
+          {
+            "id": "operator",
+            "offset": [
+              1.22,
+              0,
+              2.83
+            ],
+            "yawDeg": 180,
+            "use": "work"
+          }
+        ],
+        "oht": false,
+        "footprint": [
+          -2.16,
+          -1.82,
+          2.16,
+          2.17
+        ],
+        "bay": "metrology"
+      },
+      "met-wire-pull": {
+        "type": "met-wire-pull",
+        "label": "본드 와이어 인장 시험기",
+        "room": "cleanroom",
+        "pose": [
+          34.3,
+          0,
+          -6,
+          0
+        ],
+        "tags": [
+          "metrology",
+          "met-wire-pull",
+          "pull"
+        ],
+        "capabilities": [
+          "inspect"
+        ],
+        "workSpots": [
+          {
+            "id": "operator",
+            "offset": [
+              1.22,
+              0,
+              2.83
+            ],
+            "yawDeg": 180,
+            "use": "work"
+          }
+        ],
+        "oht": false,
+        "footprint": [
+          -2.16,
+          -1.82,
+          2.16,
+          2.17
+        ],
+        "bay": "metrology"
+      },
+      "met-sem-edx": {
+        "type": "met-sem-edx",
+        "label": "SEM·EDX 미세구조 분석기",
+        "room": "cleanroom",
+        "pose": [
+          39.5,
+          0,
+          -6,
+          0
+        ],
+        "tags": [
+          "metrology",
+          "met-sem-edx",
+          "sem"
+        ],
+        "capabilities": [
+          "inspect"
+        ],
+        "workSpots": [
+          {
+            "id": "operator",
+            "offset": [
+              1.22,
+              0,
+              2.83
+            ],
+            "yawDeg": 180,
+            "use": "work"
+          }
+        ],
+        "oht": false,
+        "footprint": [
+          -2.16,
+          -1.82,
+          2.16,
+          2.17
+        ],
+        "bay": "metrology"
+      },
+      "met-section-polisher": {
+        "type": "met-section-polisher",
+        "label": "단면 시료 연마기",
+        "room": "cleanroom",
+        "pose": [
+          29.1,
+          0,
+          0,
+          0
+        ],
+        "tags": [
+          "metrology",
+          "met-section-polisher",
+          "polish"
+        ],
+        "capabilities": [
+          "inspect"
+        ],
+        "workSpots": [
+          {
+            "id": "operator",
+            "offset": [
+              1.22,
+              0,
+              2.83
+            ],
+            "yawDeg": 180,
+            "use": "work"
+          }
+        ],
+        "oht": false,
+        "footprint": [
+          -2.16,
+          -1.82,
+          2.16,
+          2.17
+        ],
+        "bay": "metrology"
+      },
+      "met-xray-laminography": {
+        "type": "met-xray-laminography",
+        "label": "경사 X선 라미노그래피 검사기",
+        "room": "cleanroom",
+        "pose": [
+          34.3,
+          0,
+          0,
+          0
+        ],
+        "tags": [
+          "metrology",
+          "met-xray-laminography",
+          "xray"
+        ],
+        "capabilities": [
+          "inspect"
+        ],
+        "workSpots": [
+          {
+            "id": "operator",
+            "offset": [
+              1.22,
+              0,
+              2.83
+            ],
+            "yawDeg": 180,
+            "use": "work"
+          }
+        ],
+        "oht": false,
+        "footprint": [
+          -2.16,
+          -1.82,
+          2.16,
+          2.17
+        ],
+        "bay": "metrology"
+      },
+      "met-tsv-ir": {
+        "type": "met-tsv-ir",
+        "label": "TSV 적외선 투과 계측기",
+        "room": "cleanroom",
+        "pose": [
+          39.5,
+          0,
+          0,
+          0
+        ],
+        "tags": [
+          "metrology",
+          "met-tsv-ir",
+          "tsv"
+        ],
+        "capabilities": [
+          "inspect"
+        ],
+        "workSpots": [
+          {
+            "id": "operator",
+            "offset": [
+              1.22,
+              0,
+              2.83
+            ],
+            "yawDeg": 180,
+            "use": "work"
+          }
+        ],
+        "oht": false,
+        "footprint": [
+          -2.16,
+          -1.82,
+          2.16,
+          2.17
+        ],
+        "bay": "metrology"
       }
     },
     "walls": {
@@ -3625,6 +4093,22 @@
           45,
           0.09,
           -41,
+          0
+        ]
+      },
+      "metrology": {
+        "room": "cleanroom",
+        "label": "계측",
+        "bounds": [
+          26.7,
+          -20.1,
+          48.6,
+          3.2
+        ],
+        "signPose": [
+          30.7,
+          0.09,
+          2.7,
           0
         ]
       }
@@ -4070,6 +4554,97 @@
       "places": [
         "cap:seat"
       ]
+    },
+    "metrology-warpage": {
+      "label": "패키지 휨 계측",
+      "verb": "패키지 휨 계측",
+      "zone": "cleanroom",
+      "places": [
+        "tag:warpage"
+      ],
+      "motions": {
+        "working": "operate_panel",
+        "success": "nod_yes",
+        "error": "shake_no"
+      }
+    },
+    "metrology-thickness": {
+      "label": "박막 두께 계측",
+      "verb": "박막 두께 계측",
+      "zone": "cleanroom",
+      "places": [
+        "tag:thickness"
+      ],
+      "motions": {
+        "working": "operate_panel",
+        "success": "nod_yes",
+        "error": "shake_no"
+      }
+    },
+    "metrology-sam": {
+      "label": "초음파 탐상",
+      "verb": "초음파 탐상",
+      "zone": "cleanroom",
+      "places": [
+        "tag:sam"
+      ],
+      "motions": {
+        "working": "operate_panel",
+        "success": "nod_yes",
+        "error": "shake_no"
+      }
+    },
+    "metrology-xray": {
+      "label": "X선 단층 계측",
+      "verb": "X선 단층 계측",
+      "zone": "cleanroom",
+      "places": [
+        "tag:xray"
+      ],
+      "motions": {
+        "working": "operate_panel",
+        "success": "nod_yes",
+        "error": "shake_no"
+      }
+    },
+    "metrology-shear": {
+      "label": "다이 전단 시험",
+      "verb": "다이 전단 시험",
+      "zone": "cleanroom",
+      "places": [
+        "tag:shear"
+      ],
+      "motions": {
+        "working": "operate_panel",
+        "success": "nod_yes",
+        "error": "shake_no"
+      }
+    },
+    "metrology-pull": {
+      "label": "와이어 인장 시험",
+      "verb": "와이어 인장 시험",
+      "zone": "cleanroom",
+      "places": [
+        "tag:pull"
+      ],
+      "motions": {
+        "working": "operate_panel",
+        "success": "nod_yes",
+        "error": "shake_no"
+      }
+    },
+    "metrology-measure": {
+      "label": "후공정 계측",
+      "verb": "후공정 계측",
+      "zone": "cleanroom",
+      "places": [
+        "tag:metrology"
+      ],
+      "motions": {
+        "working": "operate_panel",
+        "success": "nod_yes",
+        "error": "shake_no"
+      }
     }
   },
   "avatars": {
@@ -4401,11 +4976,124 @@
     {
       "match": "mcp:recipe_*",
       "activity": "library"
+    },
+    {
+      "match": "keyword:warpage",
+      "activity": "metrology-warpage"
+    },
+    {
+      "match": "keyword:thickness",
+      "activity": "metrology-thickness"
+    },
+    {
+      "match": "sam",
+      "activity": "metrology-sam"
+    },
+    {
+      "match": "*:sam",
+      "activity": "metrology-sam"
+    },
+    {
+      "match": "keyword:sam_",
+      "activity": "metrology-sam"
+    },
+    {
+      "match": "*_sam",
+      "activity": "metrology-sam"
+    },
+    {
+      "match": "keyword:c-sam",
+      "activity": "metrology-sam"
+    },
+    {
+      "match": "keyword:csam",
+      "activity": "metrology-sam"
+    },
+    {
+      "match": "keyword:sam scan",
+      "activity": "metrology-sam"
+    },
+    {
+      "match": "keyword:sam inspection",
+      "activity": "metrology-sam"
+    },
+    {
+      "match": "keyword:acoustic microscopy",
+      "activity": "metrology-sam"
+    },
+    {
+      "match": "keyword:xray",
+      "activity": "metrology-xray"
+    },
+    {
+      "match": "keyword:x-ray",
+      "activity": "metrology-xray"
+    },
+    {
+      "match": "keyword:shear",
+      "activity": "metrology-shear"
+    },
+    {
+      "match": "pull",
+      "activity": "metrology-pull"
+    },
+    {
+      "match": "mcp:pull",
+      "activity": "metrology-pull"
+    },
+    {
+      "match": "*metrol*:pull",
+      "activity": "metrology-pull"
+    },
+    {
+      "match": "*bond*:pull",
+      "activity": "metrology-pull"
+    },
+    {
+      "match": "keyword:wire pull",
+      "activity": "metrology-pull"
+    },
+    {
+      "match": "keyword:wire_pull",
+      "activity": "metrology-pull"
+    },
+    {
+      "match": "keyword:bond pull",
+      "activity": "metrology-pull"
+    },
+    {
+      "match": "keyword:bond_pull",
+      "activity": "metrology-pull"
+    },
+    {
+      "match": "keyword:pull test",
+      "activity": "metrology-pull"
+    },
+    {
+      "match": "keyword:pull_test",
+      "activity": "metrology-pull"
+    },
+    {
+      "match": "keyword:pull strength",
+      "activity": "metrology-pull"
+    },
+    {
+      "match": "keyword:pull force",
+      "activity": "metrology-pull"
+    },
+    {
+      "match": "keyword:pull measurement",
+      "activity": "metrology-pull"
+    },
+    {
+      "match": "keyword:measure",
+      "activity": "metrology-measure"
     }
   ],
   "display": {
     "titles": {},
     "cameraPreset": "front",
+    "housingCutaway": "working",
     "shareText": true,
     "lighting": {
       "mode": "day",

@@ -12,7 +12,7 @@ import {
 test('default project derives real desks, routes, production docks and independent analysis indicators', () => {
   const office = createDefaultOffice();
   assertOffice(office);
-  assert.equal(Object.keys(office.activities).length, 9);
+  assert.equal(Object.keys(office.activities).length, 16);
   assert.ok(office.world.items['desk-query']);
   assert.ok(tourPool(office, 'terminal').includes('instrument-terminal'));
   const nav = deriveNavigation(office);
@@ -24,6 +24,56 @@ test('default project derives real desks, routes, production docks and independe
   assert.ok(
     !oht.nodes.some((n) => ['terminal', 'histogram', 'pkg-xray-aoi', 'hbm-xray-sat'].includes(n.port)),
   );
+});
+
+test('native metrology rules visit matching instruments and never request an OHT dock', () => {
+  const office = createDefaultOffice();
+  const nav = deriveNavigation(office);
+  const instruments = Object.entries(office.world.items).filter(([, i]) => i.tags.includes('metrology'));
+  const ports = new Set(deriveOht(office).nodes.map((n) => n.port));
+  assert.equal(instruments.length, 12);
+  assert.equal(new Set(instruments.map(([, i]) => i.type)).size, instruments.length);
+  for (const [id, i] of instruments) {
+    assert.ok(i.tags.includes(i.type), id);
+    assert.equal(i.oht, false, id);
+    assert.ok(!ports.has(id), id);
+    assert.ok(nav.route('desk-query/operator', id + '/operator').some((n) => n.includes('airlock')), id);
+  }
+  const events = [
+    ['measure', '', null],
+    ['measure_warpage', '', 'met-shadow-moire'],
+    ['scan', 'Measure film thickness', 'met-film-ellipsometer'],
+    ['read_sam_scan', '', 'met-acoustic-scan'],
+    ['inspect', 'Run a C-SAM inspection', 'met-acoustic-scan'],
+    ['sam', '', 'met-acoustic-scan'],
+    ['pull', '', 'met-wire-pull'],
+    ['pull', '', 'met-wire-pull', 'fab_metrology'],
+    ['sam', '', 'met-acoustic-scan', 'inspection'],
+    ['inspect', 'Xray measurement', 'met-xray-laminography'],
+    ['die_shear', '', 'met-die-shear'],
+    ['load', 'Wire pull measurement', 'met-wire-pull'],
+  ];
+  for (const [tool, description, expected, server] of events) {
+    const scene = createInterpreter(office).apply({
+      id: 'one', sessionID: 'metrology', kind: 'tool.start', created: 0, tool, description, server,
+    });
+    const [work] = scene.assignments;
+    assert.ok(office.world.items[work.place]?.tags.includes('metrology'), tool);
+    if (expected) assert.equal(work.place, expected, tool);
+    assert.equal(work.spot, work.place + '/operator');
+    assert.equal(scene.lights[work.place], 'run');
+  }
+  const [existing] = createInterpreter(office).apply({
+    id: 'known', sessionID: 'catalog', kind: 'tool.start', created: 0,
+    server: 'sensor_catalog', tool: 'measure', description: 'Measure xray data',
+  }).assignments;
+  assert.equal(existing.activity, 'catalog');
+  for (const tool of ['sample_rows', 'git_pull', 'git:pull', 'list_pull_requests']) {
+    const [work] = createInterpreter(office).apply({
+      id: 'other', sessionID: 'query', kind: 'tool.start', created: 0, tool,
+    }).assignments;
+    assert.equal(work.activity, 'other', tool);
+  }
 });
 
 test('invalid references, duplicate desks, cycles and foreign data cannot be saved', () => {

@@ -14,11 +14,11 @@ await Promise.all([MeshoptDecoder.ready, MeshoptEncoder.ready]);
 const io = new NodeIO().registerExtensions(ALL_EXTENSIONS).registerDependencies({
   'meshopt.encoder': MeshoptEncoder, 'meshopt.decoder': MeshoptDecoder,
 });
-const counts = { instruments: 7, pkg: 12, hbm: 11, reltest: 17, carriers: 2 };
+const counts = { instruments: 7, pkg: 12, hbm: 11, reltest: 17, metrology: 12, carriers: 2 };
 const raw = process.argv[2];
 const pack = process.argv[3] ?? 'instruments';
 if (!raw || !Object.hasOwn(counts, pack)) {
-  throw new Error('Usage: node pack-instruments.mjs RAW_DIRECTORY [instruments|pkg|hbm|reltest|carriers]');
+  throw new Error('Usage: node pack-instruments.mjs RAW_DIRECTORY [instruments|pkg|hbm|reltest|metrology|carriers]');
 }
 const output = fileURLToPath(new URL(`../runtime/${pack === 'carriers' ? 'pkg' : pack}/`, import.meta.url));
 await mkdir(output, { recursive: true });
@@ -52,11 +52,17 @@ for (const file of files) {
     assert.equal(clip.getName(), 'Work', file);
     const body = check.listNodes().find(node => node.getName() === 'Body');
     assert(body?.getMesh(), `${file}: missing fixed body`);
+    const meshNames = new Set(check.listNodes().filter(node => node.getMesh()).map(node => node.getName()));
+    for (const side of ['front','back','left','right','roof']) {
+      for (const kind of ['panel','glass','frame']) {
+        assert(meshNames.has(`housing_${kind}_${side}`), `${file}: missing ${kind} on ${side}`);
+      }
+    }
     const materials = new Set(check.listMaterials().map(material => material.getName()));
     for (const name of ['pkg-body', 'pkg-accent', 'pkg-signal']) assert(materials.has(name), `${file}: ${name}`);
     for (const channel of clip.listChannels()) {
       const part = channel.getTargetNode();
-      assert(part?.getName() && part !== body, `${file}: expected a named moving part`);
+      assert(part?.getName().startsWith('mechanism_'), `${file}: expected a named moving part`);
     }
   } else {
     assert.equal(check.listMeshes().flatMap(mesh => mesh.listPrimitives()).length, 2);
@@ -71,8 +77,7 @@ for (const file of files) {
     assert(max[0] - min[0] <= 4.4 && max[2] - min[2] <= 3.2, file);
   }
   const bytes = (await stat(path)).size;
-  if (pack === 'reltest') assert(bytes < 70000, `${file}: exceeds reliability/test size limit`);
-  else if (pack !== 'instruments') assert(bytes <= 250000, `${file}: exceeds 250 KB`);
+  if (pack !== 'instruments') assert(bytes <= 90000, file + ' exceeds 90,000 bytes');
   size += bytes;
   console.log(file, bytes, 'bytes');
 }

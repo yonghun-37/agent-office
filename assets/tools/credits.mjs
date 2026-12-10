@@ -37,10 +37,11 @@ export async function writeCredits(root, sources, recipes) {
   const pkgCredit = `assets/pkg/의 반도체 후공정 장비 12종과 공정별 동작, 기판·리드프레임 매거진 및 웨이퍼 프레임 카세트는 Agent Office가 Blender로 직접 제작했습니다. ${sources.pkg.credit}.`;
   const hbmCredit = `assets/hbm/의 HBM 적층 공정 장비 11종과 가동 동작은 Agent Office가 Blender로 직접 제작했습니다. ${sources.hbm.credit}.`;
   const reltestCredit = `assets/reltest/의 메모리 테스트 장비 8종과 신뢰성 장비 9종의 모델·가동 동작은 Agent Office가 Blender로 직접 제작했습니다. ${sources.reltest.credit}.`;
+  const metrologyCredit = `assets/metrology/의 후공정 · HBM 계측 장비 12종과 가동 동작은 Agent Office가 Blender로 직접 제작했습니다. ${sources.metrology.credit}.`;
   const furnitureCredit = `assets/furniture/의 사무실 가구 GLB 16종과 동작은 Agent Office가 Blender로 직접 제작했습니다. 웨이퍼 액자는 웹 코드로 그립니다. ${sources.furniture.credit}.`;
   const md = cell => Array.isArray(cell) ? `[${cell[0]}](${cell[1]})` : cell;
   const markdown = [
-    '# Third-party assets', '', intro, '', characterCredit, '', fabCredit, '', pkgCredit, '', hbmCredit, '', reltestCredit, '', furnitureCredit, '',
+    '# Third-party assets', '', intro, '', characterCredit, '', fabCredit, '', pkgCredit, '', hbmCredit, '', reltestCredit, '', metrologyCredit, '', furnitureCredit, '',
     `| ${columns.join(' | ')} |`,
     `| ${columns.map(() => '---').join(' | ')} |`,
     ...rows.map(cells => `| ${cells.map(md).join(' | ')} |`), '',
@@ -70,6 +71,7 @@ export async function writeCredits(root, sources, recipes) {
   <p>${pkgCredit}</p>
   <p>${hbmCredit}</p>
   <p>${reltestCredit}</p>
+  <p>${metrologyCredit}</p>
   <p>${furnitureCredit}</p>
   <div class="table"><table>
     <thead><tr>${columns.map(cell => `<th scope="col">${cell}</th>`).join('')}</tr></thead>

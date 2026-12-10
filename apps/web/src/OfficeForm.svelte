@@ -172,6 +172,20 @@
         </div>{/if}
     </section>
     <section class="form-card">
+      <h2>장비 외장</h2>
+      <label>
+        설비 내부 보기
+        <select
+          disabled={!writable}
+          bind:value={() => draft.display.housingCutaway ?? 'working', (mode) => (draft.display.housingCutaway = mode)}
+        >
+          <option value="working">작업 중일 때(기본)</option>
+          <option value="always">항상</option>
+          <option value="off">끄기</option>
+        </select>
+      </label>
+    </section>
+    <section class="form-card">
       <h2>장소와 표지 이름</h2>
       <div class="field-grid">
         <label

@@ -124,7 +124,9 @@ def slt_rack(m):
     # Two open board cages, with removable blade trays and a separate lamp per slot.
     for x in [-1.02, 0, 1.02]:
         s.box(x, 1.47, -.18, .11, 1.43, 1.11, BODY)
-    s.box(0, 2.20, -.18, 2.17, .14, 1.15, ACCENT)
+    roof = m.surface('panel', 'roof')
+    for z in [-.66, .31]:
+        roof.box(0, 2.20, z, 2.17, .14, .18, ACCENT)
     s.box(0, 1.48, -.70, 2.06, 1.32, .09, INK)
     lamps = [Part(), Part()]
     for bay, x in enumerate([-.51, .51]):
@@ -276,8 +278,8 @@ def rel_burn_in(m):
     s.box(cx, 1.37, -.88, 1.21, 1.28, .22, WINDOW)
     for side in [-1, 1]:
         s.box(cx+side*.61, 1.37, -.52, .14, 1.29, .83, BODY)
-    for y in [.83, 1.96]:
-        s.box(cx, y, -.53, 1.33, .17, .88, BODY)
+    s.box(cx, .83, -.53, 1.33, .17, .88, BODY)
+    m.surface('panel','roof').box(cx,1.96,-.53,1.33,.17,.88,BODY)
     for row in range(4):
         y = .99 + row*.237
         for side in [-1, 1]:
@@ -289,9 +291,12 @@ def rel_burn_in(m):
     s.box(.68, .98, -.143, .31, .13, .029, WINDOW)
     s.box(.68, .98, -.125, .21, .039, .010, HEAT)
     door = Part()
-    door.box(cx, 1.39, -.061, 1.18, 1.13, .12, ACCENT)
-    door.box(cx, 1.40, .012, .90, .78, .035, INK)
-    door.box(cx, 1.40, .038, .79, .66, .025, WINDOW)
+    for x in [cx-.50,cx+.50]:
+        door.box(x,1.39,-.061,.18,1.13,.12,ACCENT)
+    for y in [.90,1.88]:
+        door.box(cx,y,-.061,.82,.15,.12,ACCENT)
+    door.solid([(cx-.41,.965,-.061),(cx+.41,.965,-.061),(cx+.41,1.81,-.061),(cx-.41,1.81,-.061)],
+               [(0,1,2,3)],pkg.GLASS)
     door.box(cx+.50, 1.36, .052, .054, .32, .091, SILVER)
     for y in [1.04, 1.72]:
         s.disc(cx-.58, y, -.054, .047, .15, STEEL)
@@ -307,7 +312,8 @@ def rel_htol(m):
         s.box(x, 1.42, -.06, .15, 1.36, 1.0, STEEL)
         s.box(x, 1.43, .448, .14, 1.31, .055, FOG)
     s.box(-.30, 1.43, -.51, 1.42, 1.32, .12, WINDOW)
-    s.box(-.30, 2.08, -.06, 1.60, .12, 1.06, BODY)
+    m.surface('panel','roof').box(-.30,2.08,-.42,1.60,.12,.34,BODY)
+    m.surface('frame','roof').box(-.30,2.08,.42,1.60,.12,.10,BODY)
     s.box(-.30, 2.09, .485, 1.51, .070, .034, ACCENT)
     for row in range(5):
         y = .91 + .224*row
@@ -336,7 +342,7 @@ def rel_thermal_shock(m):
     for x, finish in [(-.55, HEAT), (.55, '#79cadd')]:
         s.box(x, 1.29, -.42, .98, 1.06, .13, WINDOW)
         s.box(x, .86, -.03, 1.0, .18, .91, FOG)
-        s.box(x, 1.83, -.02, 1.0, .17, .91, BODY)
+        m.surface('panel','roof').box(x, 1.83, -.02, 1.0, .17, .91, BODY)
         for i in range(3):
             s.box(x, 1.10+i*.16, -.327, .72, .054, .045, finish)
         s.box(x, 1.835, .456, .80, .079, .041, finish)
@@ -537,7 +543,8 @@ def rel_fa(m):
 def rel_tracer(m):
     s = cabinet(m,2.44,1.47)
     # Raise the cabinet skirt above four swivel casters, keeping the worktop at bench height.
-    s.points = [(x, .22 + y * (.47/.69) if y < .69 else y, z) for x,y,z in s.points]
+    for part in [m.body, *m.housing.values()]:
+        part.points = [(x, .22 + y * (.47/.69) if y < .69 else y, z) for x,y,z in part.points]
     for x in [-1.04, 1.04]:
         for z in [-.84, .87]:
             s.box(x, .208, z, .14, .13, .16, STEEL)

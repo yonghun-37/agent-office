@@ -52,6 +52,7 @@ export interface Avatar {
   colors?: Record<string, string>;
   recolor?: Record<string, string>;
 }
+export type HousingCutaway = 'working' | 'always' | 'off';
 export interface Office {
   schemaVersion: 1;
   assetSet: string;
@@ -78,6 +79,7 @@ export interface Office {
     titles: Record<string, string>;
     lighting: { mode: 'auto' | 'day' | 'night'; sunrise: number; sunset: number };
     cameraPreset: string;
+    housingCutaway?: HousingCutaway;
     shareText: boolean;
     themeDefault?: string;
     nightFollowsTheme?: boolean;

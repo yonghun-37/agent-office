@@ -27,11 +27,24 @@ import { queryTool, stocker, equipmentPad, trolleyModel, railModel } from './har
 import { OhtFleet } from './oht-fleet.js'
 import { queryDelivery, QueryShuttle } from './query-shuttle.js'
 import { ProcessHoist } from './process-hoist.js'
+import { equipmentHousing } from './housing.js'
+
+type Machine = {
+  lamps: T.MeshBasicMaterial[]
+  signal?: T.MeshStandardMaterial
+  lastLight?: string
+  mixer?: T.AnimationMixer
+}
+const lampStates = ['run', 'idle', 'down']
+const lampColors = ['#2f9e5f', '#e2ac27', '#db483c']
 
 export function buildSite(scene: T.Scene, office: Office, shadowChanged: () => void) {
   const entities = new Map<string, T.Object3D>()
   const locks = new Map<string, Airlock>()
-  const equipment = new Map<string, { lamps: T.MeshBasicMaterial[]; mixer?: T.AnimationMixer }>()
+  const equipment = new Map<string, Machine>()
+  const housings = new Map<string, NonNullable<ReturnType<typeof equipmentHousing>>>()
+  const housingBounds = new Map<T.Object3D, T.Box3>()
+  let disposed = false
   const furniture = new OfficeFurnitureModels(shadowChanged)
   for (const room of Object.values(office.world.rooms)) {
     const [x, z, r, b] = room.bounds
@@ -121,10 +134,13 @@ export function buildSite(scene: T.Scene, office: Office, shadowChanged: () => v
         })
     const fab =
       !!equipmentTag(item.type) || isInstrumentType(item.type) || ['queryTool', 'stocker'].includes(item.type)
-    const lampState: { lamps: T.MeshBasicMaterial[]; mixer?: T.AnimationMixer } = { lamps: [] }
+    const lampState: Machine = { lamps: [] }
     if (fab) {
       if (item.footprint) equipmentPad(mount, item.footprint)
       equipment.set(id, lampState)
+    }
+    function addFallbackLamps() {
+      if (!fab || lampState.signal || lampState.lamps.length) return
       for (let i = 0; i < 3; i++) {
         const mat = new T.MeshBasicMaterial({ color: '#67757a' })
         const lens = new T.Mesh(new T.CylinderGeometry(0.13, 0.13, 0.17, 10), mat)
@@ -132,35 +148,53 @@ export function buildSite(scene: T.Scene, office: Office, shadowChanged: () => v
         mount.add(lens)
         lampState.lamps.push(mat)
       }
+      lampState.lastLight = undefined
     }
-    const match = /^(pkg|hbm|rt)-(.+)$/.exec(item.type)
+    const match = /^(pkg|hbm|rt|met)-(.+)$/.exec(item.type)
+    const pack = match?.[1] === 'rt' ? 'reltest' : match?.[1] === 'met' ? 'metrology' : match?.[1]
     const asset =
       item.asset ??
       (item.type === 'officeChair' ? '/assets/office-chair.glb' : undefined) ??
       (match
-        ? '/assets/' + (match[1] === 'rt' ? 'reltest' : match[1]) + '/' + match[2] + '.glb'
+        ? '/assets/' + pack + '/' + match[2] + '.glb'
         : isInstrumentType(item.type)
           ? '/assets/instruments/' + item.type + '.glb'
           : undefined)
+    if (!asset?.startsWith('/assets/')) addFallbackLamps()
     if (asset?.startsWith('/assets/')) {
       void loadModel(asset)
         .then((source) => {
+          if (disposed) return
           const model = source.scene.clone(true)
           model.traverse((part) => {
             if (part instanceof T.Mesh) {
-              part.castShadow = part.receiveShadow = true
+              part.castShadow = Array.isArray(part.material)
+                ? part.material.some((material) => !material.transparent)
+                : !part.material.transparent
+              part.receiveShadow = true
             }
           })
           shadowChanged()
           configureProp(model, { colors: item.style, accent: item.style?.accent })
           mount.add(model)
+          const housing = fab && equipmentHousing(model, mount.rotation.y)
+          if (housing) {
+            housings.set(id, housing)
+            lampState.signal = housing.signal
+            lampState.lastLight = undefined
+            housingBounds.set(mount, new T.Box3().setFromObject(mount))
+          }
+          addFallbackLamps()
           if (source.animations.length) {
             const mixer = new T.AnimationMixer(model)
             mixer.clipAction(source.animations[0]).play()
             lampState.mixer = mixer
           }
         })
-        .catch(console.warn)
+        .catch((error) => {
+          if (!disposed) addFallbackLamps()
+          console.warn(error)
+        })
     } else if (item.type === 'stocker') {
       const pod = stocker(mount, item)
       if (pod) commonPods.set(id, pod)
@@ -235,6 +269,18 @@ export function buildSite(scene: T.Scene, office: Office, shadowChanged: () => v
   return {
     entities,
     locks,
+    housingBounds,
+    updateHousing(towardCamera: T.Vector3, focused: (id: string) => boolean) {
+      const mode = office.display.housingCutaway ?? 'working'
+      let changed = false
+      for (const [id, shell] of housings)
+        if (shell.update(mode, mode === 'working' && focused(id), towardCamera)) changed = true
+      if (changed) shadowChanged()
+    },
+    dispose() {
+      disposed = true
+      for (const shell of housings.values()) shell.dispose()
+    },
     update(dt: number, reduced: boolean, lights: Record<string, string>, attending: (id: string) => boolean) {
       for (const [place, shuttle] of shuttles) shuttle.update(attending(place), dt, reduced)
       furniture.update(dt, reduced)
@@ -248,11 +294,14 @@ export function buildSite(scene: T.Scene, office: Office, shadowChanged: () => v
       for (const [id, e] of equipment) {
         const state = lights[id] ?? 'idle'
         if (!reduced && state === 'run') e.mixer?.update(dt)
-        e.lamps.forEach((m, i) =>
-          m.color.set(
-            state === ['run', 'idle', 'down'][i] ? ['#2f9e5f', '#e2ac27', '#db483c'][i] : '#65767b',
-          ),
-        )
+        if (e.lastLight === state) continue
+        e.lastLight = state
+        const lit = lampStates.indexOf(state)
+        if (e.signal) {
+          e.signal.color.set(lampColors[lit] ?? '#65767b')
+          e.signal.emissive.copy(e.signal.color).multiplyScalar(0.35)
+        }
+        e.lamps.forEach((material, i) => material.color.set(i === lit ? lampColors[i] : '#65767b'))
       }
     },
   }

@@ -53,7 +53,7 @@
   let hover = $state<{ point: Point; client: Point; error?: string; boxes: Bounds[] }>(),
     boundsPreview = $state<Bounds>()
   let roomBounds = $derived(boundsPreview ?? draft.world.rooms[room]?.bounds)
-  const groups = ['사무 가구', 'PKG', 'HBM', '테스트·신뢰성', '분석']
+  const groups = ['사무 가구', 'PKG', 'HBM', '테스트·신뢰성', '계측', '분석']
   const names: Record<string, string> = {
     meetingTable: '회의 테이블',
     screen: '회의용 화면',
@@ -83,6 +83,7 @@
     desk: '책상',
   }
   function category(i: Item) {
+    if (i.tags.includes('metrology')) return '계측'
     if (i.type.startsWith('pkg-')) return 'PKG'
     if (i.type.startsWith('hbm-')) return 'HBM'
     if (i.type.startsWith('rt-')) return '테스트·신뢰성'
@@ -207,7 +208,7 @@
       Object.keys(draft.world.rooms).find(
         (id) => !draft.world.rooms[id].parent && zoneOf(draft, id) === zone,
       ) ?? room
-    const bay = ({ PKG: 'pkg', HBM: 'hbm', '테스트·신뢰성': 'reltest' } as Record<string, string>)[g]
+    const bay = ({ PKG: 'pkg', HBM: 'hbm', '테스트·신뢰성': 'reltest', 계측: 'metrology' } as Record<string, string>)[g]
     focus(draft.world.bays[bay] ? bay : room)
   }
   function sync() {

@@ -169,18 +169,18 @@
     "generator": "assets/tools/pkg-equipment.py",
     "repositoryDirectory": "assets/runtime/pkg",
     "files": {
-      "back-grinder.glb": "b436762394f4d93249c4c20418ae6cd5a2216edd6a3671babbc02031e4224551",
-      "ball-attach.glb": "40178c398268dd55fa4134b0f60b88088978a2f84776d878038403531c8fc5f7",
-      "dicing-saw.glb": "310ca7df046cad3c09e0f0b75e2e6d104509a7cc70111896ba19d9effdfba24c",
-      "die-bonder.glb": "5c72d9cbd6783f985fe9c7bcf3ce8d0ffae7ff274de496703fc69bc7d491f6b1",
-      "final-test-handler.glb": "2edf43543dba0b04223895fa55a2376135360115a82c18dfe457659392d53d0a",
-      "laser-marker.glb": "e3e096d7a4e046c49c50be3b141722b27dac162fad7b84c6a2981bc2fc28d814",
-      "mold-press.glb": "5e030cb3f1e07c0f44fa681c9a968c02eaffabfe048c56bbdee8051db8f49b83",
-      "reflow-oven.glb": "7d7564f489e0701442c998e5425d99dada4995371589c113cf6df932f18eb515",
-      "trim-form.glb": "aea4c299261754623048157f264173c6a28d0bdbe0b05d6b6a5156aa2fd8f57b",
-      "wafer-mounter.glb": "7cd22dfe216f70f2d84a2b20818d5537711e51eede201417a2f60ed87fcc1e7f",
-      "wire-bonder.glb": "684bb59af9682ba7985364e42dec40b29b728d424433266bd7595f5ad0817d87",
-      "xray-aoi.glb": "b0761caa3695fb5e003ab7efc909271ec2dcc94b30f29649a1b6ceb7e1cd160c"
+      "back-grinder.glb": "f904145238c7cdfccebe7cdaad2b9291ee0388939a5f0dfbfd6a4c7db9a14b6c",
+      "ball-attach.glb": "d31c3797aa68caf091f7ce1e765b842537fe3e4b9812153418a427697b14e159",
+      "dicing-saw.glb": "504f0f1dc1bc3e65bcb2c586536e7791da2e3704b643114658f1e0d05501591d",
+      "die-bonder.glb": "eb3184cff1cc61ce480f8bb30bbcf7b40d02baefe7303d7873b570cacaf6c2f5",
+      "final-test-handler.glb": "da54eabccdc8737c991e06a46d637e19eacea428f51d90a1af90fd3b68244fd4",
+      "laser-marker.glb": "f75866852b06a5dc50acb86e778834936ee48a8b24449703f855f59ba3204028",
+      "mold-press.glb": "9ea19a61d92f39bfd5803662a40079c8cc36a1595b9b010d933e2aed6dd2d649",
+      "reflow-oven.glb": "d493809bbbab90e184d5c1457414adc5b7db638c8eeb7115956907545d5e1950",
+      "trim-form.glb": "aa9f5f2cb5a0038c88f38a0597efeb13c5d0b0182d5b6eb8b66c97b0fec68c5f",
+      "wafer-mounter.glb": "ee022722b9c4f385e8c280124214c072997b5de10f99a358481cec263dc9b7ca",
+      "wire-bonder.glb": "a141a5db9accbfb7f325c045a00680cfc0b7dac21303906fe49da63b247f9dde",
+      "xray-aoi.glb": "94dba162a40900a4102da67c39f0198d901e69d4932d71174c27201bf9ed88c3"
     }
   },
   "carriers": {
@@ -226,17 +226,17 @@
     "generator": "assets/tools/hbm-equipment.py",
     "repositoryDirectory": "assets/runtime/hbm",
     "files": {
-      "backside-reveal.glb": "7bbb4da580c4a59f0756bab28a43f2872290b2f04319bbcbcbc4f7613fed8e9a",
-      "cmp.glb": "105368a253d24a7a194ca805f5d8ffb9028facc465738fffd07ca3dd85f5afe2",
-      "hybrid-bonder.glb": "d23a28ec575d119015220cfafce744bbcee095a760810612a0314660849673a7",
-      "kgd-prober.glb": "5c538a8de3d1b13a80017c49b469e04213fa840483cb5c458aa48db5cef63def",
-      "micro-bump.glb": "452523cfd058cf640f9f0ddf714a32e9030aa27bf15a4f9f0f1bc350c27da94d",
-      "mr-muf.glb": "d3d656466653e9f3d27f5db0cb3b97bfcd477d19c41f817c260cbf9d8f4e8742",
-      "tc-bonder.glb": "8fa68575e1b9757934bc1bb546703da9c2034cab3e5b93e814b12c17a56716c4",
-      "temporary-bonder.glb": "944ae7c051b3b9bcf4fd52cb9aa3cea69e43737f4f5f9d2921761d44ae31981d",
-      "tsv-ecp.glb": "c0dc3253de9cedfad9f0164fbf04f4c8e783795299e93925201317b401e1499b",
-      "tsv-etcher.glb": "19c46724e15c1e84c778a88f17b0487d7cb7892e7e308f33f701173e076d33a9",
-      "xray-sat.glb": "8ea2b814f7437cb505c778209e7f0c047e158697c3cb93bd5f28e9d5bc94bd58"
+      "backside-reveal.glb": "c6c73c81d9d12d83a852ab77b692e1ed780ea9efefe84ef4c95eaa9acec9171f",
+      "cmp.glb": "4d5531b5f7877514e16369a8ecf066cb79748949f1de0212aeec4c06ea341504",
+      "hybrid-bonder.glb": "2ba8a0b86638f8d83cb0a697b8909961b394fe1c825a76d04ad386e448d0c397",
+      "kgd-prober.glb": "ea7f8df9adc1ad2bc2b9e668b50e8faa99a9aaac92840ffcb7f2e326e4d9e395",
+      "micro-bump.glb": "928456369d18112be013c5881f13d2e5d8a284b4f097ee14289237295742eecc",
+      "mr-muf.glb": "7058f70985129698826a08dc979f4878a16f0ba47ed979643433c15ea59ad580",
+      "tc-bonder.glb": "6efc4d9b4db6e075bfd93f3727ff7165da4ba1bd6419380765e3d8076dde60d9",
+      "temporary-bonder.glb": "cd033c5746e36e4d8660dbda60a39014e293a0672c73eb0ce96b59f4c386384b",
+      "tsv-ecp.glb": "7e8a7f7dd508b070744df06933eea123a8f615fc1da3ed9745581adc2a534bff",
+      "tsv-etcher.glb": "02badd75c10503327857e087624c174a25d193a23676bab8d1782757d6afea57",
+      "xray-sat.glb": "f631a96e7289874ae986731ee48bfa004eb35c95d1e76a05641772453d254f49"
     }
   },
   "avatarParts": {
@@ -381,23 +381,23 @@
     "generator": "assets/tools/reltest-equipment.py",
     "repositoryDirectory": "assets/runtime/reltest",
     "files": {
-      "bib-loader.glb": "bdf8e2d1282d2090885232c2752795dd24f7c0e1bedabbfe4c21e280fe52af53",
-      "burn-in-oven.glb": "e15620da5be29d15c873934ee343941951dd9e6b6904598241ac55dc47f0d0dd",
-      "curve-tracer.glb": "6f433aabee03c934d808e003369c672e770f5285a3e6b504e6bc8f45dd65d6c6",
-      "esd-tester.glb": "00942e3fde6f0a5ea1117deec8368fffff6f270f3080ab62a354afba7aa43fa5",
-      "fa-bench.glb": "4a7028a575a525f5997dd537e0629af2c70531bf52d95b5c9c0c79b7d10c401f",
-      "hast-vessel.glb": "41f75159d3ca8706c40a8cd75ae677697c5d6eb146e81ed9687e60d6cc5aaf7c",
-      "htol-rack.glb": "8d60c6095ce2463cb24ee0b09e412f760714b5031bca901b58461122b5e18fca",
-      "laser-repair.glb": "a7aa61a4172bd2a2bbd1b0f7de62e0e32ffda938bd86d8aa0f27550e4aa74be5",
-      "memory-ate.glb": "cbc245e06117e772517805a0264c82b95dd9afb7affe1d7e5a9558835a74994a",
-      "slt-rack.glb": "b2aade0769304866efd0e2c36e1af7a79b26f363033064f63bf654a220c37ba7",
-      "tape-reel.glb": "ae706b127cb41285265666a1268fa27729d22c7460b20a3d91d9b68cfd7bfff9",
-      "thb-chamber.glb": "8c22618a18131a04eb32a162182173d61ac45f4d8301fe16b30df6db3597c4fd",
-      "thermal-shock.glb": "02931eadff845b178c0a086585bba7654b7c0824f0a3a64ab94dec32bb79ebf6",
-      "tray-handler.glb": "fe321f0605985af0786ec36044cf1875348c1b11977001c9d1e5db05823b2283",
-      "turret-handler.glb": "8ccc77d74e88c48265ba11861bc3dde3ded6db90aeee10e6115a426b29103245",
-      "vibration-shaker.glb": "3d9f3d754a0988ab110ccbeee927593004266a072f247eb01d9f6cb48466068a",
-      "wafer-prober.glb": "fa5d7f75b3774f99736e1e551469b95abe83a8a1abaac35ae351a83bda630f79"
+      "bib-loader.glb": "55df74f541c2fb5b49ad457a3233267e41ca54fa6d85c043661d14f9a6581c05",
+      "burn-in-oven.glb": "ecef052bffe4c03de1720fbc45a8ed998a0d470f2be34277d198e0258053a1b3",
+      "curve-tracer.glb": "cf141d9703ab28b935a0b42efcc41a5bb68750371bbcbb4e3efbf05a70a038f9",
+      "esd-tester.glb": "11079555152d17c6bcc2d1a4fd64633140c7e5aff2ecadedb2519a910ca9d00c",
+      "fa-bench.glb": "fadcf0c7dbb6f34bbcd1d97c9a037049d93ecc0db103c4388b7627ea235e9e19",
+      "hast-vessel.glb": "24ed2eebeb79283b9322b7127c19d181d558efe3134403aa91125a6a3800c477",
+      "htol-rack.glb": "d6368628dfd22facdbb2c92bcdd9f632be4ae54b7d3f5946bb97b2884457f10c",
+      "laser-repair.glb": "b5bc41b17e589997278b25e81364fb801bdc84f363b25fbb52ecc7d76c08b698",
+      "memory-ate.glb": "209207c2cd362e2c2f45213145f6fc4508a584aa9a23c65024698fe5e881e310",
+      "slt-rack.glb": "39351e8a80e0d36e523808a4fb18f4b46eff963f67e503f6ef9f1ec958e6d0f5",
+      "tape-reel.glb": "c5a8a41e9bf42167638b6847272d5b4b26bf0777b5b8fb1432e338578e6873c4",
+      "thb-chamber.glb": "c97ab914e796a094df71ca357441543bf6b614d0951ffb68ec1e815a93a24919",
+      "thermal-shock.glb": "48e6e3e0d79942b469d98c65f58f351cbaf30fad047418feba99e0a4e39e8504",
+      "tray-handler.glb": "4443950f6ea7da6f11749884b31d1edf8111065d64cf1f49fa9aef4e11f768e3",
+      "turret-handler.glb": "aa44a2853aa74521bdc41509ba2f655fb976212bde7c0ba3edff31a5329c2044",
+      "vibration-shaker.glb": "786f166fa9247615267d82e7cf5dc708e0ea9d307bc9967604dae4ee902a253f",
+      "wafer-prober.glb": "605a117a37073bb5dbe306ea1e2112256b98701ce4ec4d1b58b15efbe70a4006"
     }
   },
   "composed": {
@@ -428,6 +428,27 @@
       "gown_classic.webp": "a41376ee43ed290f88e980a627e73f4e483f9527fc64a27e1c9fdbe7b01996f3",
       "gown_hop.webp": "585bbd7eec1f46a6325a4f1a5a2427abb60724a9848e654a50e10fd57c67d76a",
       "gown_wave.webp": "3a9b394437e583316ee75dbf96f487e58ddf4ad90c2b04f2b83f36d1a7d28a4d"
+    }
+  },
+  "metrology": {
+    "title": "후공정 · HBM 계측 장비 12종",
+    "author": "Agent Office",
+    "credit": "Agent Office original, our own work",
+    "generator": "assets/tools/metrology-equipment.py",
+    "repositoryDirectory": "assets/runtime/metrology",
+    "files": {
+      "acoustic-scan.glb": "adb5531f7cb6aeca3b28668944918819ee29f592b15883ab2fd63bee32bbb02d",
+      "bump-aoi.glb": "1a8efcf2d7a4dbc29db42db26701b3b93209080cc4a3fb2c72a6155380804b67",
+      "coordinate-probe.glb": "6fd3dc164d060391f0afd809a4086a85f6ab4411c5a0df48678071b4ad40b5c8",
+      "die-shear.glb": "55fdd4234c01f76bb57e4a5821a7279298c23b5de492599ed4d59a3116222bc2",
+      "film-ellipsometer.glb": "2a9fbc8637bdd9f61a6a0732d2edbf68052445e2985b4f4ff82e72b926912b4d",
+      "section-polisher.glb": "37a1e8c43bab1ffeafbc08bd138da2fdfe964fe2d758a8e46ffb092bb343af6b",
+      "sem-edx.glb": "6536f5cd5e45ab3c914369e22e9923b73d494e2289ca37966037764980d1b285",
+      "shadow-moire.glb": "0b255b6d08eaf5555127552e87185be3fca4437a8d21d8286376100effabb6ac",
+      "tsv-ir.glb": "f32ad434b889caaf4161dbcf2b4ee32b84306eff3c3eaadbceb276c86eb1d91b",
+      "white-light-interferometer.glb": "759bf7814d9ea14f6b3a45d0dea3f7d17c851a81b7e9fcfdf18b354e2923b8a7",
+      "wire-pull.glb": "54e6fc2dfbb4e432471b2d45288998bc68f9b0d6ec719ce118cf3524e2c6e35c",
+      "xray-laminography.glb": "fdacaa09a869a9cbe1e388f5685634e5cf349103206e3e016a056d3562675620"
     }
   }
 }

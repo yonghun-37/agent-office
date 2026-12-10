@@ -23,6 +23,7 @@ export const gowns = {
 export function restoreDisplay(draft: Office, defaults: Office) {
   draft.display.titles = { ...defaults.display.titles }
   draft.display.lighting = { ...defaults.display.lighting }
+  draft.display.housingCutaway = defaults.display.housingCutaway ?? 'working'
   for (const group of ['rooms', 'bays', 'items'] as const) {
     for (const [id, entry] of Object.entries(draft.world[group])) {
       const original = defaults.world[group][id]
