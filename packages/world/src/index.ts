@@ -1,5 +1,5 @@
 export * from './types.js';
-export { officeSchema, assertOffice } from './validate.js';
+export { officeSchema, assertOffice, assertOfficeShape } from './validate.js';
 export { createDefaultOffice, officeFromLegacy } from './legacy.js';
 export {
   createInterpreter,
@@ -20,3 +20,5 @@ export { previewOhtOptimization, type OhtPreview, type OhtMetrics } from './oht.
 
 export * from './layout.js';
 export * from './routing.js';
+
+export { repairShowerGates } from './shower-gates.js';

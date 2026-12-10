@@ -142,7 +142,7 @@ test('same server serves two scoped feeds over one subscription and preserves re
   const id = created.data.id
   await t.test('scoped offices retain independent display settings through a v1 migration', async () => {
     const path = 'projects/' + id + '/office'
-    assert.deepEqual(Object.keys((await api('office/defaults')).data.world.bays), ['pkg'])
+    assert.deepEqual((await api('office/defaults')).data.lines.map(line => line.id), ['cpkg', 'spkg'])
     const layout = officeFromLegacy({})
     layout.world.bays.metrology = {
       room: 'cleanroom', label: '맞춤 계측실', bounds: [26.7, -20.1, 48.6, 3.2], tags: ['metrology'],
@@ -166,7 +166,8 @@ test('same server serves two scoped feeds over one subscription and preserves re
     assert.equal(migrated.data.schemaVersion, 4)
     assert.equal(migrated.data.world.rooms.work.kind, 'work')
     assert.deepEqual(migrated.data.world.bays, expected.world.bays)
-    assert.deepEqual(migrated.data.world.items, expected.world.items)
+    assert.deepEqual(Object.fromEntries(Object.entries(migrated.data.world.items).filter(([, item]) => !item.gateFor)),
+      Object.fromEntries(Object.entries(expected.world.items).filter(([, item]) => !item.gateFor)))
     assert.equal(readFileSync(file, 'utf8'), original)
     assert.equal((await api(path, 'PUT', migrated.data, true, etag)).statusCode, 200)
     assert.equal((await api(path, 'PUT', migrated.data, true, etag)).statusCode, 412)

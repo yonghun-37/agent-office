@@ -2,6 +2,7 @@ import { contains, itemBounds, transform, zoneOf } from './geometry.js'
 import { registerBayLine } from './lines.js'
 import { equipmentDock } from './oht.js'
 import { OHT_CLEARANCE } from './rail-network.js'
+import { placeShower, repairShowerGates } from './shower-gates.js'
 import { resizeRoom } from './decor.js'
 import type { Bounds, Item, Office, Point, Room, Zone } from './types.js'
 
@@ -146,7 +147,6 @@ function starter(o: Office, room: string, kind: string, defaults: Office) {
 function addShower(o: Office, selected: string, defaults: Office) {
   const root = parentFor(o, selected, 'office')
   if (!root) throw Error('에어샤워가 연결될 사무실 바닥을 추가하세요.')
-  const a = o.world.rooms[root].bounds
   const template = [...Object.values(o.world.items), ...Object.values(defaults.world.items)].find((i) =>
     i.capabilities.includes('gown'),
   )
@@ -166,41 +166,8 @@ function addShower(o: Office, selected: string, defaults: Office) {
           { id: 'exit', use: 'exit', offset: [3.2, 0, 0], yawDeg: -90 },
         ],
       }
-  item.room = root
-  for (const [, fab] of Object.entries(o.world.rooms).filter(
-    ([, r]) => !r.parent && r.kind === 'cleanroom',
-  )) {
-    const b = fab.bounds
-    for (const axis of [0, 1]) {
-      const along = 1 - axis
-      const forward = Math.abs(a[axis + 2] - b[axis]) < 0.02
-      if (!forward && Math.abs(a[axis] - b[axis + 2]) >= 0.02) continue
-      const boundary = forward ? b[axis] : a[axis]
-      for (let v = Math.max(a[along], b[along]) + 2; v < Math.min(a[along + 2], b[along + 2]) - 2; v += 0.5) {
-        item.pose = axis === 0 ? [boundary, 0, v, forward ? 0 : 180] : [v, 0, boundary, forward ? 270 : 90]
-        const spots = item.workSpots.map((s) => transform(s.offset, item.pose, item.scale))
-        if (
-          Object.values(o.world.items).some((i) => {
-            if (i.capabilities.includes('gown'))
-              return Math.hypot(i.pose[0] - item.pose[0], i.pose[2] - item.pose[2]) < 4
-            const [l, n, r, s] = itemBounds(i)
-            return (
-              spots.some(([x, , z]) => contains([l - 0.4, n - 0.4, r + 0.4, s + 0.4], x, z)) ||
-              (axis === 0
-                ? overlap([boundary - 3, v - 1.5, boundary + 3, v + 1.5], [l, n, r, s])
-                : overlap([v - 1.5, boundary - 3, v + 1.5, boundary + 3], [l, n, r, s]))
-            )
-          })
-        )
-          continue
-        const id = nextId(o, 'airlock')
-        item.label = '에어샤워 ' + id.split('-').at(-1)
-        o.world.items[id] = item
-        return { office: o, id }
-      }
-    }
-  }
-  throw Error('사무실과 팹 사이에 에어샤워를 놓을 빈 경계가 없습니다.')
+  const result = placeShower(o, item, center(o.world.rooms[root].bounds))
+  return { office: result.office, id: result.id }
 }
 function registerWorkPart(office: Office, areaId: string, originalAreaId?: string) {
   const original = office.parts.find(p => p.areaId === originalAreaId)
@@ -329,7 +296,7 @@ export function duplicateSpace(source: Office, id: string) {
       }
     }
   for (const [key, i] of Object.entries(items))
-    if (descendants.has(i.room) || i.bay === id) {
+    if (!i.gateFor && (descendants.has(i.room) || i.bay === id)) {
       const copy = structuredClone(i)
       delete copy.deskOwner
       copy.room = remap.get(i.room) ?? i.room
@@ -342,7 +309,7 @@ export function duplicateSpace(source: Office, id: string) {
     const i = o.world.items[key]
     if (i?.processFrom) i.processFrom = remap.get(items[old].processFrom!) ?? i.processFrom
   }
-  return { office: o, id: remap.get(id)! }
+  return { office: repairShowerGates(o, [...remap.values()]).office, id: remap.get(id)! }
 }
 export function renameSpace(source: Office, id: string, label: string) {
   const o = structuredClone(source)
@@ -380,6 +347,12 @@ export function removeSpace(source: Office, id: string) {
       deleted.add(key)
       delete items[key]
     } else if (i.bay && !bays[i.bay]) delete i.bay
+  }
+  for (const [key, item] of Object.entries(items)) {
+    if (item.gateFor && deleted.has(item.gateFor)) {
+      delete items[key]
+      deleted.add(key)
+    }
   }
   for (const i of Object.values(items)) {
     while (i.processFrom && deleted.has(i.processFrom)) {

@@ -1,7 +1,7 @@
 import schema from './office-v4.schema.json' with { type: 'json' };
 import { validBrandLogo } from './brand-logo.js';
 import { Ajv } from 'ajv';
-import { deriveNavigation } from './paths.js';
+import { unreachableWorkSpot } from './paths.js';
 import { hasDock, verifyOht } from './oht.js';
 import type { Bounds, Office } from './types.js';
 
@@ -44,27 +44,8 @@ let verifiedWorld: string | undefined;
 function verifyPaths(office: Office) {
   const revision = JSON.stringify(office.world);
   if (revision === verifiedWorld) return;
-  const nav = deriveNavigation(office);
-  const required = Object.entries(office.world.items).flatMap(([id, item]) =>
-    item.visitable === false ? [] : item.workSpots.map((spot) => id + '/' + spot.id),
-  );
-  if (required.length) {
-    const adjacent = new Map<string, string[]>();
-    for (const id of Object.keys(nav.nodes)) adjacent.set(id, []);
-    for (const [a, b] of nav.edges) {
-      adjacent.get(a)!.push(b);
-      adjacent.get(b)!.push(a);
-    }
-    const queue = [required[0]],
-      reached = new Set(queue);
-    for (let i = 0; i < queue.length; i++)
-      for (const next of adjacent.get(queue[i]) ?? [])
-        if (!reached.has(next)) {
-          reached.add(next);
-          queue.push(next);
-        }
-    for (const id of required) if (!nav.nodes[id] || !reached.has(id)) fail('unreachable work spot ' + id);
-  }
+  const missing = unreachableWorkSpot(office);
+  if (missing) fail('unreachable work spot ' + missing);
   verifyOht(office);
   verifiedWorld = revision;
 }
@@ -105,6 +86,7 @@ export function assertOffice(value: unknown): asserts value is Office {
   checkParents(rooms, (id) => rooms[id].parent);
   checkParents(items, (id) => items[id].processFrom);
   const owners = new Set<string>();
+  const showerSides = new Set<string>();
   for (const [id, r] of Object.entries(rooms)) bounds(r.bounds, id);
   for (const [id, b] of Object.entries(bays)) {
     room(b.room);
@@ -121,6 +103,15 @@ export function assertOffice(value: unknown): asserts value is Office {
   }
   for (const [id, item] of Object.entries(items)) {
     room(item.room);
+    if (item.gateFor !== undefined || item.gateSide !== undefined || item.type === 'speedGate') {
+      const parent = item.gateFor && items[item.gateFor];
+      if (item.type !== 'speedGate' || !parent || !parent.capabilities.includes('gown') || !item.gateSide)
+        fail(id + ' gate link');
+      const key = item.gateFor + '/' + item.gateSide;
+      if (showerSides.has(key) || parent.omittedGateSides?.includes(item.gateSide)) fail(id + ' duplicate or omitted gate');
+      showerSides.add(key);
+    }
+    if (item.omittedGateSides && !item.capabilities.includes('gown')) fail(id + ' omitted gate sides');
     const [x, , z] = item.pose;
     const [x0, z0, x1, z1] = rooms[item.room].bounds;
     if (x < x0 || x > x1 || z < z0 || z > z1) fail(id + ' outside room');

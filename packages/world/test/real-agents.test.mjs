@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { catalogLayout } from './fixtures/catalog-office.mjs'
 import * as world from '../dist/index.js'
 import { residentActorIds } from '../dist/scene.js'
 
@@ -14,6 +15,8 @@ test('a starter is unstaffed until native agents are present', () => {
 
   const office = world.createDefaultOffice(['agent/one', 'agent/two'])
   assert.equal(world.createInterpreter(office).apply(step).assignments[0].actor, 'agent/one')
+  office.parts[0].memberIds.push(...office.parts[1].memberIds.splice(0))
+  delete office.parts[1].leadAgent
   office.parts[0].leadAgent = 'agent/two'
   office.activities.terminal.owner = 'agent/one'
   assert.equal(world.createInterpreter(office).apply(step).assignments[0].actor, 'agent/two')
@@ -24,7 +27,7 @@ test('a starter is unstaffed until native agents are present', () => {
 })
 
 test('v3 reconciles memberships, looks, work and desks to the verified roster and preserves furniture', () => {
-  const old = world.createDefaultOffice()
+  const old = catalogLayout()
   old.schemaVersion = 3
   old.parts[0].memberIds = ['cast/query', 'agent/alice', 'agent/former']
   old.parts[0].leadAgent = 'agent/alice'
@@ -44,7 +47,7 @@ test('v3 reconciles memberships, looks, work and desks to the verified roster an
   assert.equal(office.activities.terminal.owner, undefined)
   assert.equal(office.activities.library.owner, undefined)
   assert.equal(office.world.items['desk-query'].label, '업무 책상')
-  assert.deepEqual(Object.keys(office.world.items), Object.keys(old.world.items))
+  assert.deepEqual(Object.keys(office.world.items).filter(id => !office.world.items[id].gateFor), Object.keys(old.world.items))
   assert.deepEqual(office.world.items['desk-research'], old.world.items['desk-research'])
   assert.equal(office.world.items['desk-query'].pose[0], old.world.items['desk-query'].pose[0])
   assert.deepEqual([...residentActorIds(office)].sort(), ['agent/alice', 'agent/bob'])
@@ -77,7 +80,7 @@ test('legacy team default is a resident and manifest role costumes remain unassi
 })
 
 test('migration releases a chair in the member’s own part and preserves an owned legacy desk', () => {
-  const old = world.createDefaultOffice()
+  const old = catalogLayout()
   const members = ['agent/reader', 'agent/analyst']
   old.schemaVersion = 3
   old.parts[0].memberIds = members
@@ -95,4 +98,24 @@ test('migration releases a chair in the member’s own part and preserves an own
   assert.equal(assigned.length, 1)
   assert.equal(assigned[0].type, 'workstation')
   assert.equal(assigned[0].room, next.parts[0].areaId)
+})
+
+test('a saved stock floor seats later arrivals across parts and replaces a departed lead', () => {
+  const [a, b, c, d, e] = ['a', 'b', 'c', 'd', 'e'].map(id => 'agent/' + id)
+  const empty = JSON.parse(JSON.stringify(world.createDefaultOffice()))
+  const early = world.migrateOffice(empty, [a, b, c])
+  assert.deepEqual(early.parts.map(p => p.memberIds), [[a, c], [b]])
+  assert.deepEqual(early.parts.map(p => p.leadAgent), [a, b])
+
+  // A persisted explicit placement, including a non-first lead, wins over automatic distribution.
+  early.parts[1].memberIds.push(d)
+  early.parts[1].leadAgent = d
+  const later = world.reconcileOfficeAgents(early, [b, c, d, e])
+  assert.deepEqual(later.parts.map(p => p.memberIds), [[c, e], [b, d]])
+  assert.deepEqual(later.parts.map(p => p.leadAgent), [c, d])
+  for (const p of later.parts) for (const id of p.memberIds)
+    assert.ok(Object.values(later.world.items).some(i => i.room === p.areaId && i.deskOwner === id))
+  assert.deepEqual(world.reconcileOfficeAgents(later, [e, d, c, b]), later)
+  delete later.parts[1].leadAgent
+  assert.deepEqual(world.reconcileOfficeAgents(later, [e, d, c, b]), later)
 })

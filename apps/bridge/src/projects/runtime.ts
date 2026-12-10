@@ -3,7 +3,7 @@ import { join, resolve } from 'node:path'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { OpenCodeClient, type ConnectionOptions } from '@agent-office/opencode-adapter'
 import { FileConflict, ProjectFiles, parseConfig, sameDirectory, locationPaths, localLocation } from '@agent-office/opencode-adapter/files'
-import { createDefaultOffice, assertOffice, migrateOffice, reconcileOfficeAgents, type Office } from '@agent-office/world'
+import { createDefaultOffice, assertOffice, assertOfficeShape, repairShowerGates, migrateOffice, reconcileOfficeAgents, type Office } from '@agent-office/world'
 import { memberIds, ProjectAgents } from './agents.js'
 import { writeAgent } from './agent-edits.js'
 import { artifactRoute, privateArtifactTokens } from '../artifacts/routes.js'
@@ -23,12 +23,26 @@ import { ProjectNotifications } from '../notify/index.js'
 import { privateDirectory, type Project } from './registry.js'
 import type { Subscriptions } from './subscriptions.js'
 const officePath = '.agent-office/office.json'
-function officeDocument(stored: ReturnType<ProjectFiles['read']>, members: string[]) {
-  return {
-    office: stored.text === null ? createDefaultOffice(members) : migrateOffice(parseConfig(stored.text), members),
-    etag: stored.etag,
-    members: JSON.stringify(members),
+function officeDocument(files: ProjectFiles, stored: ReturnType<ProjectFiles['read']>, members: string[]) {
+  let etag = stored.etag
+  let office: Office
+  if (stored.text === null) {
+    office = createDefaultOffice(members)
+  } else {
+    const previous = parseConfig(stored.text)
+    if (previous.schemaVersion === 4) {
+      assertOfficeShape(previous)
+      const repaired = repairShowerGates(previous)
+      office = reconcileOfficeAgents(repaired.office, members)
+      if (repaired.added.length) {
+        const text = updateJsonText(stored.text, previous, repaired.office)
+        etag = files.write(officePath, etag, text).etag
+      }
+    } else {
+      office = migrateOffice(previous, members)
+    }
   }
+  return { office, etag, members: JSON.stringify(members) }
 }
 export async function openProject(
   project: Project,
@@ -75,7 +89,7 @@ export async function openProject(
   const agents = new ProjectAgents(client, location.directory, nativeFiles)
   await agents.refresh()
   const members = () => memberIds(agents.view().ids)
-  let state = officeDocument(officeFiles.read(officePath), members())
+  let state = officeDocument(officeFiles, officeFiles.read(officePath), members())
   // An observed server has no writable upstream filesystem. Persist its floor in bridge-owned storage.
   if (!files && state.etag === '"missing"')
     state.etag = officeFiles.write(officePath, state.etag, JSON.stringify(state.office) + '\n').etag
@@ -115,7 +129,7 @@ export async function openProject(
     const stored = officeFiles.read(officePath)
     const ids = members()
     if (stored.etag !== state.etag || JSON.stringify(ids) !== state.members) {
-      state = officeDocument(stored, ids)
+      state = officeDocument(officeFiles, stored, ids)
       publish()
     }
   }

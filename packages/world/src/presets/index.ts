@@ -5,6 +5,7 @@ import { optionalEquipmentTemplates } from '../equipment.js'
 import { equipmentDock } from '../oht.js'
 import { OHT_CLEARANCE } from '../rail-network.js'
 import type { Bounds, Item, Office, Position } from '../types.js'
+import { repairShowerGates } from '../shower-gates.js'
 import { assertOffice } from '../validate.js'
 
 import { bayPresets, type BayPresetId } from './catalog.js'
@@ -283,7 +284,8 @@ export function applyBayPreset(
   registerBayLine(office, id)
   updateReferences(office, old)
   const grown = union(rooms[room].bounds, bounds)
-  const next = area(grown) > area(rooms[room].bounds) ? resizeRoom(office, room, grown) : office
+  const expanded = area(grown) > area(rooms[room].bounds) ? resizeRoom(office, room, grown) : office
+  const next = repairShowerGates(expanded).office
   try {
     assertOffice(next)
   } catch (error) {

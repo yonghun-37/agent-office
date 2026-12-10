@@ -91,7 +91,8 @@ export function buildSite(scene: T.Scene, office: Office, shadowChanged: () => v
     gateMount.userData.entity = 'entrance'
     entities.set('entrance', gateMount)
   }
-  const gate = gateMount && new SpeedGate(gateMount, shadowChanged)
+  const gates = new Map<string, SpeedGate>()
+  if (gateMount) gates.set('entrance', new SpeedGate(gateMount, shadowChanged))
   for (const [id, bay] of Object.entries(office.world.bays)) {
     const [x, z, r, b] = bay.bounds
     const mount = at(scene, [(x + r) / 2, 0.025, (z + b) / 2])
@@ -128,6 +129,11 @@ export function buildSite(scene: T.Scene, office: Office, shadowChanged: () => v
     entities.set(id, mount)
     if (lock) {
       locks.set(id, lock)
+      cleanroom.set(mount, zoneOf(office, item.room) === 'cleanroom')
+      continue
+    }
+    if (item.gateFor) {
+      gates.set(id, new SpeedGate(mount, shadowChanged))
       cleanroom.set(mount, zoneOf(office, item.room) === 'cleanroom')
       continue
     }
@@ -294,7 +300,7 @@ export function buildSite(scene: T.Scene, office: Office, shadowChanged: () => v
       const bays = new Set(office.lines?.filter((line) => part?.lineIds.includes(line.id)).flatMap((line) => line.bayIds))
       for (const [id, board] of lineBoards) board.visible = !part?.lineIds.length || bays.has(id)
     },
-    gate,
+    gates,
     windows,
     cleanroom,
     monitors,

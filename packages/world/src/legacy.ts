@@ -3,8 +3,9 @@ import { mergeLayout } from './v1-layout/overlay.js';
 import { convertLegacyOffice } from './convert.js';
 import type { LegacyInput, Manifest, Layout } from './legacy-types.js';
 import type { Office } from './types.js';
-import { migratePlaceSelectors, reconcileOfficeAgents } from './migrate.js';
-import { assignPartDesks } from './layout.js';
+import { migratePlaceSelectors } from './migrate.js';
+import { assignPartDesks, defaultLayoutRecipe, generateOfficeLayout } from './layout.js';
+import { repairShowerGates } from './shower-gates.js';
 import { assertOffice } from './validate.js';
 
 const read = (p: string): unknown => JSON.parse(readFileSync(new URL(p, import.meta.url), 'utf8'));
@@ -63,7 +64,7 @@ export function officeFromLegacy(input: Stores): Office {
       ];
     });
   migratePlaceSelectors(office);
-  return assignPartDesks(office, 'reconcile');
+  return assignPartDesks(repairShowerGates(office).office, 'reconcile');
 }
 let baseline: Office | undefined;
 export function createDefaultOffice(memberIds: string[] = []): Office {
@@ -72,5 +73,5 @@ export function createDefaultOffice(memberIds: string[] = []): Office {
     assertOffice(data);
     baseline = data;
   }
-  return memberIds.length ? reconcileOfficeAgents(baseline, memberIds) : structuredClone(baseline);
+  return memberIds.length ? generateOfficeLayout(baseline, defaultLayoutRecipe(memberIds)) : structuredClone(baseline);
 }

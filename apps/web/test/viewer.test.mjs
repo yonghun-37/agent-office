@@ -192,7 +192,7 @@ test('real OpenCode viewer', { timeout: 360000 }, async (t) => {
     await page.getByRole('button', { name: '사무실', exact: true }).click()
     await shot(page, 'office')
     for (const [id, name] of [
-      ['pkg', 'pkg'],
+      [floor.lines.find(line => line.id === 'cpkg').bayIds[0], 'pkg'],
       ['oht-1', 'oht'],
       ['agent/office-researcher', 'avatar'],
     ]) {
@@ -205,13 +205,15 @@ test('real OpenCode viewer', { timeout: 360000 }, async (t) => {
     }
     // Keep the engineer's moving work bubble out of the terminal pick.
     await page.emulateMedia({ reducedMotion: 'reduce' })
-    await locate(page, 'instrument-terminal')
+    const { scene } = await (await fetch(demo.url + '/api/snapshot')).json()
+    const place = scene.assignments.find(a => a.actor === 'agent/office-analyst' && a.place).place
+    await locate(page, place)
     await row.click()
     const callout = page.locator('.callout')
     await callout.getByText(floor.avatars['agent/office-analyst']?.displayName || 'office-analyst', { exact: true }).waitFor()
     const canvas = page.locator('.site canvas')
     await canvas.click()
-    await callout.getByText('조회 장비', { exact: true }).waitFor()
+    await callout.getByText(floor.world.items[place].label, { exact: true }).waitFor()
     await queryChips.and(page.locator('.work-chip.chosen')).waitFor()
     const response = await fetch(demo.url + '/api/office'),
       layout = await response.json()

@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { catalogLayout } from './fixtures/catalog-office.mjs';
 import {
   createDefaultOffice,
   assertOffice,
@@ -13,28 +14,21 @@ test('default project derives real desks, routes, production docks and independe
   const office = createDefaultOffice();
   assertOffice(office);
   assert.equal(Object.keys(office.activities).length, 16);
-  assert.ok(office.world.items['desk-query']);
+  assert.ok(office.world.items['analysis-desk']);
   assert.ok(tourPool(office, 'terminal').includes('instrument-terminal'));
   const nav = deriveNavigation(office);
-  assert.ok(
-    nav.route('desk-query/operator', 'instrument-terminal/operator').some((n) => n.includes('airlock')),
-  );
+  assert.ok(nav.route('analysis-desk/operator', 'instrument-terminal/operator').includes('airlock/entry'));
   const oht = deriveOht(office);
-  assert.deepEqual(Object.keys(office.world.bays), ['pkg']);
-  assert.equal(office.world.bays.pkg.label, 'C.PKG');
-  assert.equal(Object.values(office.world.items).filter((item) => item.bay === 'pkg').length, 12);
-  assert.ok(!Object.values(office.world.items).some((item) => /^(hbm|rt|met)-/.test(item.type)));
-  const docks = oht.nodes.flatMap((n) => n.port ?? []);
-  assert.equal(docks.length, 12);
-  assert.ok(docks.every((id) => id === 'instrument-stocker' || office.world.items[id].bay === 'pkg'));
-  assert.equal(oht.links.length, docks.length - 1);
-  assert.ok(
-    !oht.nodes.some((n) => ['terminal', 'histogram', 'pkg-xray-aoi', 'hbm-xray-sat'].includes(n.port)),
-  );
+  const [cpkg, spkg] = office.lines.map(l => l.bayIds[0]);
+  assert.equal(Object.values(office.world.items).filter(i => i.bay === cpkg).length, 12);
+  assert.equal(Object.values(office.world.items).filter(i => i.bay === spkg).length, 11);
+  const ports = oht.nodes.flatMap(n => n.port ?? []);
+  assert.deepEqual(new Set(ports), new Set(Object.keys(office.world.items).filter(id => office.world.items[id].oht)));
+
 });
 
-test('measurement rules send fresh offices to an available inspection station', () => {
-  const office = createDefaultOffice(['agent/analyst']);
+test('measurement rules send an unmapped part to an available inspection station', () => {
+  const office = catalogLayout(['agent/analyst']);
   for (const tool of ['measure', 'measure_warpage', 'measure_thickness', 'sam', 'xray', 'shear', 'pull']) {
     const [work] = createInterpreter(office).apply({
       id: 'one', sessionID: 'fresh', kind: 'tool.start', created: 0, tool,
@@ -46,7 +40,7 @@ test('measurement rules send fresh offices to an available inspection station', 
 
 test('catalog metrology equipment receives specific measurement calls when placed', async () => {
   const { optionalEquipmentTemplates, placeItems } = await import('../dist/decor.js');
-  let office = createDefaultOffice(['agent/analyst']);
+  let office = catalogLayout(['agent/analyst']);
   const templates = optionalEquipmentTemplates('cleanroom').filter((i) => i.tags.includes('metrology'));
   for (const [index, item] of templates.entries()) {
     const x = 5 + (index % 6) * 7;
@@ -109,7 +103,7 @@ test('invalid references, duplicate desks, cycles and foreign data cannot be sav
     (o) => (o.activities.terminal.main = 'missing'),
     (o) => (o.display.token = 'secret'),
   ]) {
-    const o = createDefaultOffice(['agent/analyst']);
+    const o = catalogLayout(['agent/analyst']);
     change(o);
     assert.throws(() => assertOffice(o));
   }
@@ -131,7 +125,7 @@ test('tool end and late redelivery cannot resurrect a tour; scenes and chat use 
   const s = a.apply(step);
   assert.equal(s.assignments[0].place, 'instrument-terminal');
   assert.equal(s.lights['instrument-terminal'], 'run');
-  assert.equal(s.lights['pkg-back-grinder'], 'run');
+  assert.equal(s.lights['bay-line-1-pkg-back-grinder'], 'run');
   assert.ok(s.chat.some((row) => row.speaker === s.assignments[0].actor));
   a.apply({ ...step, id: 'e', kind: 'tool.end', status: 'failed' });
   a.apply({ ...step, id: 'old' });
@@ -259,8 +253,8 @@ test('a sealed internal wall makes an explicit work spot unreachable until the o
   };
   o.activities = { other: { label: 'Work', verb: 'Work', zone: 'office', places: ['cap:seat'] } };
   o.rules = [];
-  o.parts[0].areaId = 'office';
-  o.parts[0].memberIds = [];
+  o.parts = [];
+  o.routing = { rules: [], defaultPartId: '', llmFallback: false };
   o.lines = [];
   assert.throws(() => assertOffice(o), /unreachable/);
   o.world.walls.wall.openings.push({ at: 2.5, width: 2, toRoom: 'office' });

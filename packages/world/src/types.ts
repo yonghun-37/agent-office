@@ -15,7 +15,11 @@ export interface Room {
   scaleTable?: boolean;
   tags?: string[];
 }
+export type GateSide = 'entry' | 'exit';
 export interface Item {
+  gateFor?: string;
+  gateSide?: GateSide;
+  omittedGateSides?: GateSide[];
   label: string;
   type: string;
   room: string;

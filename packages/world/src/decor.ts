@@ -1,6 +1,8 @@
+import { checkShower, placeShower, repairShowerGates, snapShowerMove } from './shower-gates.js'
+export { repairShowerGates } from './shower-gates.js'
 import { equipmentDock } from './oht.js'
 import { OHT_CLEARANCE } from './rail-network.js'
-import { contains, itemBounds, transform, zoneOf } from './geometry.js'
+import { contains, gateApproach, itemBounds, transform, zoneOf } from './geometry.js'
 import type { Bounds, Item, Office, Point } from './types.js'
 
 const precision = (n: number) => Math.round(n * 1e5) / 1e5
@@ -66,6 +68,10 @@ function checkPlacement(office: Office, item: Item, id: string, zone: 'cleanroom
   item.room = within[0][0]
   for (const [otherId, other] of Object.entries(items)) {
     if (id === otherId) continue
+    if (other.gateFor) {
+      const [x, , z] = gateApproach(other)
+      if (contains(b, x, z)) throw Error(other.label + '의 출입 위치를 막습니다.')
+    }
     if (overlap(b, itemBounds(other))) throw Error(other.label + '와 겹칩니다.')
     if (
       other.workSpots.some((s) => {
@@ -121,7 +127,12 @@ export function placeItems(
   x: number,
   z: number,
   free: boolean,
+  options: { preview?: boolean } = {},
 ): SelectionEdit {
+  if (template.capabilities.includes('gown')) {
+    const placed = placeShower(office, template, [snap(x, free), snap(z, free)], options)
+    return { office: placed.office, ids: [placed.id] }
+  }
   const item = catalogCopy(template)
   const zone = zoneOf(office, template.room)
   const id = newId(office.world.items, item.type)
@@ -131,30 +142,54 @@ export function placeItems(
   return { office: next, ids: [id] }
 }
 
-function transformGroup(office: Office, ids: string[], change: (item: Item) => void) {
+function groupOwners(office: Office, ids: string[]) {
+  return ids.filter(id => {
+    const owner = office.world.items[id].gateFor
+    if (owner && !ids.includes(owner)) throw Error('연결된 에어샤워를 선택해 함께 이동하거나 회전하세요.')
+    return !owner
+  })
+}
+function transformGroup(office: Office, ids: string[], change: (item: Item) => void, options: { preview?: boolean } = {}) {
   const items = { ...office.world.items }
   for (const id of ids) {
     const old = items[id]
-    if (old.capabilities.includes('gown')) throw Error('에어샤워는 사무실과 팹의 출입구에 고정됩니다.')
     const item = { ...old, pose: [...old.pose] as Item['pose'] }
     change(item)
     items[id] = item
   }
   const next = withItems(office, items)
-  for (const id of ids) checkPlacement(next, items[id], id, zoneOf(office, items[id].room))
-  return next
+  const showers = ids.filter(id => items[id].capabilities.includes('gown'))
+  const previous = Object.entries(items).flatMap(([id, item]) => {
+    if (!item.gateFor || !showers.includes(item.gateFor)) return []
+    const origin = office.world.items[item.gateFor].pose
+    const distance = Math.hypot(item.pose[0] - origin[0], item.pose[2] - origin[2])
+    delete items[id]
+    return [{ id, item, distance }]
+  })
+  for (const id of ids) {
+    if (showers.includes(id)) checkShower(next, id)
+    else checkPlacement(next, items[id], id, zoneOf(office, items[id].room))
+  }
+  if (!showers.length) return next
+  return repairShowerGates(next, showers, { ...options, previous }).office
 }
-export function moveItems(office: Office, ids: string[], dx: number, dz: number, free: boolean) {
+export function moveItems(office: Office, ids: string[], dx: number, dz: number, free: boolean, options: { preview?: boolean } = {}) {
+  ids = groupOwners(office, ids)
   const origin = office.world.items[ids[0]].pose
-  const deltaX = snap(origin[0] + dx, free) - origin[0],
-    deltaZ = snap(origin[2] + dz, free) - origin[2]
+  const delta: Point = [snap(origin[0] + dx, free) - origin[0], snap(origin[2] + dz, free) - origin[2]]
+  for (const id of ids) {
+    const item = office.world.items[id]
+    if (item.capabilities.includes('gown')) snapShowerMove(office, item, delta)
+  }
+  const [deltaX, deltaZ] = delta
   return transformGroup(office, ids, (i) => {
     i.pose[0] = precision(i.pose[0] + deltaX)
     i.pose[2] = precision(i.pose[2] + deltaZ)
-  })
+  }, options)
 }
 
 export function rotateItems(office: Office, ids: string[], angle: number) {
+  ids = groupOwners(office, ids)
   const x = ids.reduce((sum, id) => sum + office.world.items[id].pose[0], 0) / ids.length
   const z = ids.reduce((sum, id) => sum + office.world.items[id].pose[2], 0) / ids.length
   return transformGroup(office, ids, (i) => {
@@ -166,7 +201,7 @@ export function duplicateItems(office: Office, ids: string[]): SelectionEdit {
   const items = { ...office.world.items }
   const copies = ids.map((id) => {
     const item = items[id]
-    if (item.capabilities.includes('gown')) throw Error('에어샤워를 복제할 수 없습니다.')
+    if (item.gateFor || item.capabilities.includes('gown')) throw Error('공간 목록에서 에어샤워를 복제하세요.')
     const key = newId(items, item.type)
     items[key] = catalogCopy(item)
     return key
@@ -194,10 +229,14 @@ export function duplicateItems(office: Office, ids: string[]): SelectionEdit {
 
 export function removeItems(office: Office, ids: string[]) {
   const items = { ...office.world.items }
+  ids = [...new Set([...ids, ...Object.keys(items).filter(id => items[id].gateFor && ids.includes(items[id].gateFor!))])]
   for (const id of ids) {
     const item = items[id]
+    if (item.gateFor && item.gateSide && !ids.includes(item.gateFor)) {
+      const shower = items[item.gateFor]
+      items[item.gateFor] = { ...shower, omittedGateSides: [...new Set([...(shower.omittedGateSides ?? []), item.gateSide])] }
+    }
     if (item.deskOwner) throw Error(item.label + '의 책상 주인을 먼저 변경하세요.')
-    if (item.capabilities.includes('gown')) throw Error('에어샤워는 출입 동선에 필요합니다.')
     for (const a of Object.values(office.activities)) {
       if (
         a.main === id ||

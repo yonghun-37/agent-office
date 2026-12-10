@@ -20,7 +20,8 @@ export async function runDecorFlow(page, viewer) {
     ['테스트·신뢰성', 'rt-memory-ate'],
     ['계측', 'met-shadow-moire'],
   ]) {
-    assert.ok(!Object.values(before.world.items).some((item) => item.type === type))
+    if (group === 'HBM') assert.ok(Object.values(before.world.items).some(item => item.type === type))
+    else assert.ok(!Object.values(before.world.items).some(item => item.type === type))
     await cat.selectOption(group)
     await page.locator('[data-type="' + type + '"] img').waitFor()
   }
@@ -38,8 +39,8 @@ export async function runDecorFlow(page, viewer) {
   const [l, n, r, s] = before.world.rooms.cleanroom.bounds
   const rect = await canvas.boundingBox()
   const drop = {
-    x: nw.x + ((45 - l) * (se.x - nw.x)) / (r - l) - rect.x,
-    y: nw.y + ((3 - n) * (se.y - nw.y)) / (s - n) - rect.y,
+    x: nw.x + ((42 - l) * (se.x - nw.x)) / (r - l) - rect.x,
+    y: nw.y + ((1 - n) * (se.y - nw.y)) / (s - n) - rect.y,
   }
   await page.getByRole('button', { name: '가구·설비', exact: true }).click()
   await page.locator('[data-type="pkg-wire-bonder"]').dragTo(canvas, { targetPosition: drop })
@@ -62,20 +63,20 @@ export async function runDecorFlow(page, viewer) {
   await page.getByRole('button', { name: '적용', exact: true }).click()
   await page.getByLabel('편집 구역').selectOption('meeting')
   await page.getByRole('button', { name: '벽·모서리', exact: true }).click()
-  const east = await pixel(before.world.rooms.meeting.label + ' 동쪽 벽')
-  const west = await pixel(before.world.rooms.meeting.label + ' 서쪽 벽')
-  const width = before.world.rooms.meeting.bounds[2] - before.world.rooms.meeting.bounds[0]
-  await page.mouse.move(east.x, east.y)
+  const north = await pixel(before.world.rooms.meeting.label + ' 북쪽 벽')
+  const south = await pixel(before.world.rooms.meeting.label + ' 남쪽 벽')
+  const depth = before.world.rooms.meeting.bounds[3] - before.world.rooms.meeting.bounds[1]
+  await page.mouse.move(north.x, north.y)
   await page.mouse.down()
-  await page.mouse.move(east.x + ((east.x - west.x) / width) * 0.5, east.y, { steps: 4 })
+  await page.mouse.move(north.x, north.y - ((south.y - north.y) / depth) * 0.5, { steps: 4 })
   await page.mouse.up()
   await page.getByRole('button', { name: '배치 저장' }).click()
   await page.getByText('배치를 저장했습니다.', { exact: true }).waitFor()
   const saved = await native()
   assert.equal(saved.world.items[id].pose[3], 90)
   assert.equal(saved.world.items[id].label, 'R3 와이어 본더')
-  assert.ok(saved.world.rooms.meeting.bounds[2] > before.world.rooms.meeting.bounds[2])
-  assert.equal(saved.world.walls['meeting-east-north'].from[0], saved.world.rooms.meeting.bounds[2])
+  assert.ok(saved.world.rooms.meeting.bounds[1] < before.world.rooms.meeting.bounds[1])
+  assert.equal(saved.world.walls['meeting-entry'].from[1], saved.world.rooms.meeting.bounds[1])
   await viewer.getByRole('button', { name: '사람 또는 장소 선택' }).click()
   const dialog = viewer.getByRole('dialog')
   await dialog.getByRole('combobox').selectOption(id)

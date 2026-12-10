@@ -135,7 +135,7 @@
         if (innerWidth < 960) close()
       }}><Icon name="stats" />도구 통계</a
     >
-    <button class="quiet" onclick={settings}><Icon name="settings" />관리자 설정</button>
+    <button class="quiet" data-guide="settings" onclick={settings}><Icon name="settings" />관리자 설정</button>
     <button class="quiet" onclick={toggle}
       ><Icon name={dark ? 'sun' : 'moon'} />{dark ? '밝은 화면' : '어두운 화면'}</button
     >

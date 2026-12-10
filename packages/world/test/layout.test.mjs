@@ -1,27 +1,37 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { catalogLayout } from './fixtures/catalog-office.mjs'
 import * as world from '../dist/index.js'
 
-test('fresh offices have one named work area, two meeting rooms, one lounge and C.PKG', () => {
-  const o = world.createDefaultOffice(['agent/kim'])
-  assert.equal(o.schemaVersion, 4)
-  assert.equal(o.parts.length, 1)
-  assert.equal(Object.values(o.world.rooms).filter((r) => r.kind === 'meeting').length, 2)
-  assert.ok(o.parts.some((p) => p.memberIds.includes('agent/kim')))
-  assert.deepEqual(
-    o.lines.map((l) => l.name),
-    ['C.PKG'],
-  )
+test('fresh offices and the wizard match the two-part reference and route real members to their own line', () => {
+  const members = ['agent/kim', 'agent/lee', 'agent/park', 'agent/yun', 'agent/cho']
+  const o = world.createDefaultOffice(members)
+  const recipe = world.defaultLayoutRecipe(members)
+  assert.deepEqual(o.parts.map(p => p.name), ['C.PKG 파트', 'S.PKG 파트'])
+  assert.deepEqual(o.parts.map(p => p.memberIds), [[members[0], members[2], members[4]], [members[1], members[3]]])
+  assert.deepEqual(o.parts.map(p => p.leadAgent), members.slice(0, 2))
+  assert.deepEqual(o.parts.map(p => p.lineIds), [['cpkg'], ['spkg']])
+  assert.deepEqual(recipe.parts, o.parts)
+  const regenerated = world.generateOfficeLayout(catalogLayout(), world.defaultLayoutRecipe())
+  assert.deepEqual(regenerated.routing, o.routing)
+  assert.deepEqual(regenerated.world, world.createDefaultOffice().world)
+  assert.deepEqual(Object.values(o.world.items).filter(i => i.gateFor === 'airlock').map(i => i.gateSide), ['entry', 'exit'])
+  assert.deepEqual(o.lines.map(l => [l.id, l.name]), [['cpkg', 'C.PKG'], ['spkg', 'S.PKG (HBM)']])
+  assert.deepEqual(recipe.lines.map(l => l.template), ['pkg', 'hbm'])
+  assert.equal(Object.values(o.world.rooms).filter(r => r.kind === 'meeting').length, 2)
+  assert.equal(Object.values(o.world.rooms).filter(r => r.kind === 'lounge').length, 1)
+  assert.ok(o.world.rooms['office-analysis'])
+  assert.ok(o.world.rooms.analysis)
+  assert.deepEqual(world.generateOfficeLayout(o, recipe).world, o.world)
+  for (const [question, part] of [['hbm 수율', 'spkg'], ['S.PKG 검사', 'spkg'], ['C.PKG 현황', 'cpkg'], ['오늘 현황', 'cpkg']])
+    assert.equal(world.matchQuestion(o, question).partId, part)
   for (const part of o.parts)
     for (const member of part.memberIds)
-      assert.ok(
-        Object.values(o.world.items).some((i) => i.room === part.areaId && i.deskOwner === member),
-        member,
-      )
+      assert.ok(Object.values(o.world.items).some(i => i.room === part.areaId && i.deskOwner === member), member)
 })
 
 test('v2 migration retains edited geometry and groups the roster and existing bays', () => {
-  const source = world.createDefaultOffice()
+  const source = catalogLayout()
   for (const key of ['parts', 'lines', 'routing', 'brand']) delete source[key]
   source.schemaVersion = 2
   source.display.monitorScreen = 'claude'
@@ -34,7 +44,7 @@ test('v2 migration retains edited geometry and groups the roster and existing ba
   assert.ok(migrated.lines.some((l) => l.name === 'A동 패키징' && l.bayIds.includes('pkg')))
   const layout = structuredClone(migrated.world)
   for (const item of Object.values(layout.items)) delete item.deskOwner
-  assert.deepEqual(layout, source.world)
+  assert.deepEqual(layout, world.repairShowerGates(source).office.world)
   assert.deepEqual(migrated.display, source.display)
   assert.deepEqual(world.migrateOffice(JSON.parse(JSON.stringify(migrated))), migrated)
 })
@@ -50,12 +60,12 @@ test('a template recipe builds requested rooms, assigned desks and distinct opti
     { id: 'line-b', name: '신뢰성/평가', template: 'reliability', metrology: false },
   ]
   recipe.parts[0].lineIds = ['line-a']
-  recipe.parts.push({
-    ...recipe.parts[0],
+  recipe.parts.splice(1, 1, {
+    ...recipe.parts[1],
     id: 'part-2',
     name: '검사',
     areaId: 'work-2',
-    memberIds: [recipe.parts[0].memberIds.pop()],
+    memberIds: ['agent/b'],
     lineIds: ['line-b'],
   })
   const o = world.generateOfficeLayout(base, recipe)
@@ -93,6 +103,7 @@ test('repeated and mixed production templates each have a connected OHT network 
     template: t,
     metrology: true,
   }))
+  recipe.parts.forEach((part, i) => { part.lineIds = [recipe.lines[i].id] })
   const o = world.generateOfficeLayout(base, recipe)
   const floors = o.lines.map((l) => o.world.bays[l.bayIds[0]].room)
   assert.equal(new Set(floors).size, floors.length)
@@ -135,15 +146,17 @@ test('office-only layouts fit empty and large parts and tolerate zero common roo
   const recipe = world.defaultLayoutRecipe(Array.from({ length: 25 }, (_, i) => 'agent/user-' + i))
   recipe.parts.push({
     ...recipe.parts[0],
+    leadAgent: undefined,
     id: 'empty',
     areaId: 'empty-room',
     name: '신규 파트',
     memberIds: [],
   })
+  recipe.parts.forEach(p => { p.lineIds = [] })
   Object.assign(recipe, { meetingRooms: 0, lounges: 0, analysis: false, lines: [] })
   const o = world.generateOfficeLayout(world.createDefaultOffice(), recipe)
   world.assertOffice(o)
-  assert.equal(Object.values(o.world.rooms).length, 3)
+  assert.equal(Object.values(o.world.rooms).length, 4)
   assert.equal(Object.values(o.world.items).filter((i) => i.deskOwner).length, 25)
   assert.ok(world.siteAccess(o).entrance)
 })
@@ -182,6 +195,7 @@ test('automatic OHT schedules each TEST floor when both lines keep their origina
   const recipe = world.defaultLayoutRecipe()
   recipe.analysis = false
   recipe.lines = ['a', 'b'].map((id) => ({ id, name: 'TEST ' + id, template: 'test', metrology: false }))
+  recipe.parts.forEach((part, i) => { part.lineIds = [recipe.lines[i].id] })
   const office = world.generateOfficeLayout(world.createDefaultOffice(), recipe)
   for (const floor of Object.values(office.world.rooms)) delete floor.ohtRouting
   const network = world.deriveOht(office)
@@ -199,6 +213,7 @@ test('optional office analysis area supports reference work without a fab or a g
   const recipe = world.defaultLayoutRecipe(['agent/analyst'])
   recipe.analysis = true
   recipe.lines = []
+  recipe.parts.forEach(p => { p.lineIds = [] })
   const o = world.generateOfficeLayout(world.createDefaultOffice(), recipe)
   const area = Object.entries(o.world.rooms).find(([, r]) => r.kind === 'analysis' && r.parent === 'office')
   assert.ok(area)

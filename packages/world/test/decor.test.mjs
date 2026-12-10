@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { createDefaultOffice, assertOffice, deriveNavigation, deriveOht, tourPool } from '../dist/index.js'
+import { catalogLayout } from './fixtures/catalog-office.mjs'
+import { assertOffice, deriveNavigation, deriveOht, tourPool } from '../dist/index.js'
 import {
   placeItems,
   moveItems,
@@ -12,7 +13,7 @@ import {
 } from '../dist/decor.js'
 
 test('catalog placement snaps and rebuilds navigation, tour candidates and production ports', () => {
-  const office = createDefaultOffice()
+  const office = catalogLayout()
   const layout = placeItems(office, office.world.items['pkg-wire-bonder'], 45.08, 3.1, false)
   const [id] = layout.ids
   const placed = layout.office.world.items[id]
@@ -31,7 +32,7 @@ test('catalog placement snaps and rebuilds navigation, tour candidates and produ
 })
 
 test('group transforms and duplication preserve work spots while protecting owned facilities', () => {
-  const office = createDefaultOffice(['agent/engineer'])
+  const office = catalogLayout(['agent/engineer'])
   const a = placeItems(office, office.world.items['instrument-histogram'], 45, -4, false)
   const b = placeItems(a.office, office.world.items['instrument-histogram'], 45, 3, false)
   const ids = [...a.ids, ...b.ids]
@@ -57,7 +58,7 @@ test('group transforms and duplication preserve work spots while protecting owne
 })
 
 test('room resize updates associated wall segments and rescales meeting furniture when requested', () => {
-  const office = createDefaultOffice()
+  const office = catalogLayout()
   office.world.rooms.meeting.scaleTable = true
   const bounds = [...office.world.rooms.meeting.bounds]
   bounds[2] += 0.5
@@ -71,7 +72,7 @@ test('room resize updates associated wall segments and rescales meeting furnitur
 })
 
 test('resizing a lounge grows its building; shrinking the building fits all children and bays', () => {
-  const office = createDefaultOffice()
+  const office = catalogLayout()
   const b = [...office.world.rooms.lounge.bounds]
   b[0] -= 5
   const grown = resizeRoom(office, 'lounge', b)
@@ -84,7 +85,7 @@ test('resizing a lounge grows its building; shrinking the building fits all chil
 
 test('room copies have independently selectable places, names, furniture and removable walls', async () => {
   const { addSpace, duplicateSpace, renameSpace, removeSpace } = await import('../dist/decor.js')
-  const office = createDefaultOffice()
+  const office = catalogLayout()
   const a = addSpace(office, 'meeting', 'office')
   const b = duplicateSpace(a.office, a.id)
   const renamed = renameSpace(b.office, b.id, '협업실')
@@ -103,7 +104,7 @@ test('room copies have independently selectable places, names, furniture and rem
 
 test('v1 migration preserves authored settings and resolves duplicate eligible instruments by availability', async () => {
   const { migrateOffice, createInterpreter } = await import('../dist/index.js')
-  const old = createDefaultOffice()
+  const old = catalogLayout()
   old.schemaVersion = 1
   old.activities.terminal.main = 'instrument-terminal'
   old.display.titles.teamName = '맞춤 사무실'
@@ -129,7 +130,7 @@ test('v1 migration preserves authored settings and resolves duplicate eligible i
 
 test('a crossed sibling edge offers a geometry correction and preserves the other resized edge', async () => {
   const { resizeConflict } = await import('../dist/decor.js')
-  const o = createDefaultOffice()
+  const o = catalogLayout()
   const old = o.world.rooms.meeting.bounds
   const crossed = [old[0] - 1, old[1], old[2] + 1, old[3]]
   const next = resizeRoom(o, 'meeting', crossed)
@@ -144,7 +145,7 @@ test('a crossed sibling edge offers a geometry correction and preserves the othe
 
 test('duplicating a populated production bay keeps outlying operator spots routable', async () => {
   const { duplicateSpace, removeSpace } = await import('../dist/decor.js')
-  const o = createDefaultOffice()
+  const o = catalogLayout()
   const copy = duplicateSpace(o, 'pkg')
   const members = Object.values(copy.office.world.items).filter((i) => i.bay === copy.id)
   assert.equal(members.length, Object.values(o.world.items).filter((i) => i.bay === 'pkg').length)
@@ -156,7 +157,7 @@ test('duplicating a populated production bay keeps outlying operator spots routa
 
 test('room-tag dispatch finds both the default C.PKG bay and its copy', async () => {
   const { duplicateSpace } = await import('../dist/decor.js')
-  const { office, id } = duplicateSpace(createDefaultOffice(), 'pkg')
+  const { office, id } = duplicateSpace(catalogLayout(), 'pkg')
   office.activities.review = { label: '확인', verb: '확인', zone: 'cleanroom', places: ['room-tag:pkg'] }
   const places = tourPool(office, 'review')
   assert.deepEqual(places.map((place) => office.world.items[place].bay).sort(), ['pkg', id])
@@ -167,7 +168,7 @@ test('room-tag dispatch finds both the default C.PKG bay and its copy', async ()
 test('room-tag dispatch uses the closest free meeting place from the actor desk', async () => {
   const { addSpace, removeSpace } = await import('../dist/decor.js')
   const { createInterpreter } = await import('../dist/index.js')
-  const extra = addSpace(removeSpace(createDefaultOffice(), 'meeting-2'), 'meeting', 'office')
+  const extra = addSpace(removeSpace(catalogLayout(), 'meeting-2'), 'meeting', 'office')
   const o = extra.office
   const [second, table] = Object.entries(o.world.items).find(([, i]) => i.room === extra.id)
   const first = o.world.items['meeting-table']
@@ -198,7 +199,7 @@ test('room-tag dispatch uses the closest free meeting place from the actor desk'
 test('each catalog space can be created independently, copied, named, removed and restored from an empty site', async () => {
   const { addSpace, duplicateSpace, renameSpace, removeSpace, spaceKinds, spaceList } =
     await import('../dist/decor.js')
-  const base = createDefaultOffice()
+  const base = catalogLayout()
   const empty = removeSpace(removeSpace(base, 'office'), 'cleanroom')
   assert.deepEqual(spaceList(empty), [])
   assertOffice(empty)
@@ -226,7 +227,7 @@ test('each catalog space can be created independently, copied, named, removed an
 })
 
 test('shrinking a fab keeps the shared wall attached to its airshower and opening', async () => {
-  const o = createDefaultOffice()
+  const o = catalogLayout()
   o.world.items = { airlock: o.world.items.airlock }
   o.world.bays = {}
   const before = o.world.rooms.cleanroom.bounds

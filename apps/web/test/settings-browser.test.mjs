@@ -3,6 +3,7 @@ import test from 'node:test'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { startDemo } from './demo.mjs'
+import { placeItems } from '@agent-office/world/decor'
 import { runDecorFlow } from './decor-flow.mjs'
 import { chromium } from 'playwright'
 const pages = {
@@ -100,6 +101,18 @@ test('R3 settings on real opencode, stub provider and demo MCP', { timeout: 3300
   await t.test(
     'agent appearance persists across reload and the connected viewer loads its selected parts',
     async () => {
+      // A fresh generated floor has one seat per resident. Add the vacant seat this reassignment exercises.
+      const response = await fetch(demo.url + '/api/office')
+      const floor = await response.json()
+      const seat = Object.values(floor.world.items).find(i => i.deskOwner === 'agent/r3-worker')
+      const [, north, east] = floor.world.rooms[seat.room].bounds
+      const spare = placeItems(floor, seat, east - 3, north + 3, false)
+      const seeded = await fetch(demo.url + '/api/office', {
+        method: 'PUT',
+        headers: { authorization: 'Bearer ' + demo.adminPassword, 'content-type': 'application/json', 'if-match': response.headers.get('etag') },
+        body: JSON.stringify(spare.office),
+      })
+      assert.equal(seeded.status, 200)
       await viewer.goto(demo.url)
       await viewer
         .locator('.scene-footer span')
@@ -132,8 +145,7 @@ test('R3 settings on real opencode, stub provider and demo MCP', { timeout: 3300
       await choose('agent/r3-worker')
       await page.getByRole('button', { name: '외형', exact: true }).click()
       await field('표시 이름').fill('수율 조사원')
-      const assignedDesk = await field('자리').locator('option').evaluateAll(options =>
-        options.find(option => option.value && !option.selected).value)
+      const assignedDesk = spare.ids[0]
       await field('자리').selectOption(assignedDesk)
       await field('아바타 프리셋').selectOption('query')
       await field('머리').selectOption('mohawk')
@@ -201,8 +213,11 @@ test('R3 settings on real opencode, stub provider and demo MCP', { timeout: 3300
       await page.locator('.mapping-row select').first().selectOption('terminal')
       await page.getByLabel('편집할 활동').selectOption('terminal')
       await page.getByLabel('담당자', { exact: true }).selectOption('agent/r3-worker')
-      await page.getByLabel('주 작업 장소').fill('instrument-terminal')
-      await page.getByLabel('장소 1', { exact: true }).fill('instrument-terminal')
+      const layout = await office()
+      const line = layout.lines.find(line => line.id === 'cpkg')
+      const [machine, equipment] = Object.entries(layout.world.items).find(([, item]) => line.bayIds.includes(item.bay) && item.oht)
+      await page.getByLabel('주 작업 장소').fill(machine)
+      await page.getByLabel('장소 1', { exact: true }).fill(machine)
       await page.getByLabel('도구', { exact: true }).fill('r3_catalog:catalog_search')
       await save()
       await page.emulateMedia({ reducedMotion: 'no-preference' })
@@ -212,20 +227,20 @@ test('R3 settings on real opencode, stub provider and demo MCP', { timeout: 3300
       await page.getByLabel('후속 질문').fill('R3-DELEGATE 수율 자료를 조사해 주세요.')
       await page.getByLabel('후속 질문').press('Enter')
       await page.waitForFunction(
-        async () => {
+        async place => {
           const { scene } = await (await fetch('/api/snapshot')).json()
           return (
             scene.timeline.some((s) => s.kind === 'delegation') &&
             scene.assignments.some(
               (a) =>
                 a.actor === 'agent/r3-worker' &&
-                a.place === 'instrument-terminal' &&
+                a.place === place &&
                 a.spot &&
                 a.status === 'succeeded',
             )
           )
         },
-        null,
+        machine,
         { timeout: 45000 },
       )
       const member = page.locator('.chat-entry[data-actor="agent/r3-worker"]')
@@ -237,10 +252,10 @@ test('R3 settings on real opencode, stub provider and demo MCP', { timeout: 3300
       await member.locator('.tool-list').getByText('r3_catalog.catalog_search', { exact: true }).waitFor()
       await page.getByRole('button', { name: '위치 보기', exact: true }).click()
       await page.waitForFunction(
-        () =>
-          document.querySelector('.callout small')?.textContent.includes('조회 장비') &&
+        name =>
+          document.querySelector('.callout small')?.textContent.includes(name) &&
           document.querySelector('.callout small')?.textContent.trim().endsWith('작업'),
-        null,
+        equipment.label,
         { timeout: 100000 },
       )
     },

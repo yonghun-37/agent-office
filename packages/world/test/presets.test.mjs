@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { createDefaultOffice } from '../dist/legacy.js'
+import { catalogLayout } from './fixtures/catalog-office.mjs'
 import { optionalEquipmentTemplates } from '../dist/equipment.js'
 import { assertOffice } from '../dist/validate.js'
 import { deriveNavigation } from '../dist/paths.js'
@@ -8,7 +8,7 @@ import { tourPool } from '../dist/projection.js'
 import { itemBounds, transform } from '../dist/scene.js'
 import { applyBayPreset, bayPresets } from '../dist/presets/index.js'
 
-const defaults = createDefaultOffice()
+const defaults = catalogLayout()
 const members = (office, id) => Object.entries(office.world.items).filter(([, item]) => item.bay === id)
 const overlaps = (a, b) => a[0] < b[2] && a[2] > b[0] && a[1] < b[3] && a[3] > b[1]
 const encloses = (a, b) => a[0] <= b[0] && a[1] <= b[1] && a[2] >= b[2] && a[3] >= b[3]

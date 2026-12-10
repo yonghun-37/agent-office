@@ -1,4 +1,33 @@
-import type { Office } from './types.js'
+import type { Office, OfficePart } from './types.js'
+
+function packagingParts(office: Office): [OfficePart, OfficePart] | undefined {
+  if (office.parts.length !== 2) return
+  const cpkg = office.parts.find(p => p.id === 'cpkg')
+  const spkg = office.parts.find(p => p.id === 'spkg')
+  if (cpkg && spkg) return [cpkg, spkg]
+}
+
+export function nextMemberPart(office: Office): OfficePart | undefined {
+  const pair = packagingParts(office)
+  if (!pair) return office.parts.find(p => p.id === office.routing.defaultPartId)
+  const [cpkg, spkg] = pair
+  return cpkg.memberIds.length <= spkg.memberIds.length ? cpkg : spkg
+}
+
+// Empty lead on an occupied part is a valid administrator choice. Only select a
+// lead when a stock part gets its first member or its previous lead departs.
+export function removePartMember(office: Office, part: OfficePart, member: string) {
+  part.memberIds = part.memberIds.filter(id => id !== member)
+  if (part.leadAgent === member) {
+    if (packagingParts(office) && part.memberIds.length) part.leadAgent = part.memberIds[0]
+    else delete part.leadAgent
+  }
+}
+
+export function addPartMember(office: Office, part: OfficePart, member: string) {
+  if (!part.memberIds.length && packagingParts(office)) part.leadAgent = member
+  if (!part.memberIds.includes(member)) part.memberIds.push(member)
+}
 
 export interface RoutingDecision {
   partId: string

@@ -10,6 +10,13 @@ function footprint(item: Item): Bounds {
 // position make rotation visible even for symmetrical equipment footprints.
 function symbol(ctx: CanvasRenderingContext2D, item: Item, selected: boolean, stroke: number) {
   const [l, n, r, s] = footprint(item)
+  if (item.type === 'speedGate') {
+    ctx.fillStyle = selected ? '#bd572e' : '#526d77'
+    for (const x of [l, r - 0.32]) ctx.fillRect(x, n, 0.32, s - n)
+    ctx.fillStyle = '#709eac'
+    ctx.fillRect(l + 0.32, -0.09, r - l - 0.64, 0.18)
+    return
+  }
   ctx.fillStyle = item.tags.includes('partition')
     ? '#658778'
     : item.tags.includes('fab')

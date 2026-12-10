@@ -18,8 +18,8 @@
   let meeting = $state(defaults.meetingRooms),
     lounge = $state(defaults.lounges),
     analysis = $state(defaults.analysis)
-  let names = $state(base.parts.length ? base.parts.map((p) => p.name) : ['사무 공간 1'])
-  let chosen = $state<LineTemplateId[]>(['pkg']),
+  let names = $state(defaults.parts.map((p) => p.name))
+  let chosen = $state<LineTemplateId[]>(defaults.lines.map(l => l.template)),
     metrology = $state<LineTemplateId[]>([])
   let native = $state<string[]>([]),
     rosterLoading = $state(true),
@@ -49,18 +49,19 @@
     const lines = templates
       .filter((id) => chosen.includes(id))
       .map((id) => ({
-        id,
+        id: defaults.lines.find(l => l.template === id)?.id ?? id,
         name: lineTemplateNames[id],
         template: id,
         metrology: metrology.includes(id),
       }))
-    const usedIds = new Set(base.parts.map((p) => p.id))
+    const usedIds = new Set([...base.parts, ...defaults.parts].map((p) => p.id))
     const parts: OfficePart[] = names.map((name, i) => {
-      const prior = base.parts[i]
+      const initial = defaults.parts[i]
+      const prior = initial ? (base.parts.find(p => p.id === initial.id) ?? initial) : undefined
       const id = prior?.id ?? nextEntityId('part-', usedIds)
       const line =
         lines.find((l) =>
-          name.toLowerCase().includes(l.id === 'hbm' ? 's.pkg' : l.name.toLowerCase().split('(')[0]),
+          name.toLowerCase().includes(l.name.toLowerCase().split('(')[0].trim()),
         ) ?? lines[i]
       return {
         id,
@@ -79,8 +80,8 @@
       const assigned = target || parts[i % parts.length]
       assigned.memberIds.push(id)
     })
-    parts.forEach((p, i) => {
-      const previousLead = base.parts[i]?.leadAgent
+    parts.forEach(p => {
+      const previousLead = base.parts.find(previous => previous.id === p.id)?.leadAgent
       const lead =
         retainTeam && previousLead && p.memberIds.includes(previousLead)
           ? previousLead

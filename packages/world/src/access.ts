@@ -1,4 +1,4 @@
-import { contains, itemBounds } from './geometry.js'
+import { contains, itemBounds, showerFootprint } from './geometry.js'
 import type { Bounds, Office, Position } from './types.js'
 
 export function wallPieces(w: Office['world']['walls'][string]): Bounds[] {
@@ -57,11 +57,21 @@ export function siteAccess(office: Office) {
         }
         const locks = items
           .filter((i) => i.capabilities.includes('gown') && Math.abs(i.pose[axis * 2] - boundary) < 1)
-          .map((i) => i.pose[along * 2])
-          .sort((l, r) => l - r)
-        for (const center of locks) {
-          segment(Math.min(end, center - 1.55))
-          start = Math.max(start, center + 1.55)
+          .map((i) => {
+            const yaw = i.pose[3] * Math.PI / 180
+            const vx = Math.abs(axis === 0 ? Math.sin(yaw) : Math.cos(yaw))
+            const vz = Math.abs(axis === 0 ? Math.cos(yaw) : Math.sin(yaw))
+            // Intersect the shared edge through the chamber with its local X/Z rectangle.
+            const half = 0.03 + Math.min(
+              showerFootprint[2] * (i.scale?.[0] ?? 1) / vx,
+              showerFootprint[3] * (i.scale?.[2] ?? 1) / vz,
+            )
+            return [i.pose[along * 2] - half, i.pose[along * 2] + half]
+          })
+          .sort(([left], [right]) => left - right)
+        for (const [left, right] of locks) {
+          segment(Math.min(end, left))
+          start = Math.max(start, right)
         }
         segment(end)
       }

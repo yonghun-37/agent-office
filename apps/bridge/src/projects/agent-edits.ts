@@ -1,5 +1,5 @@
 import { FileConflict, type Document, type ProjectFiles } from '@agent-office/opencode-adapter/files'
-import { reconcileOfficeAgents, type Office } from '@agent-office/world'
+import { addPartMember, nextMemberPart, reconcileOfficeAgents, removePartMember, type Office } from '@agent-office/world'
 import { HttpError, type Fields } from '../transport.js'
 import { agentFileId, memberIds, projectAgent, type ProjectAgents } from './agents.js'
 
@@ -15,15 +15,14 @@ function placement(office: Office, key: string, input: Fields) {
   // Roster reconciliation creates a work area for the first agent on an empty floor.
   if (!office.parts.length && input.partId === undefined && !input.deskId) return
   const target = input.partId === undefined
-    ? office.parts.find(p => p.memberIds.includes(key)) ?? office.parts.find(p => p.id === office.routing.defaultPartId)
+    ? office.parts.find(p => p.memberIds.includes(key)) ?? nextMemberPart(office)
     : office.parts.find(p => p.id === input.partId)
   if (!target) throw new HttpError(422, '에이전트의 파트를 선택하세요.', 'partId')
   for (const p of office.parts) {
     if (p === target) continue
-    p.memberIds = p.memberIds.filter(id => id !== key)
-    if (p.leadAgent === key) delete p.leadAgent
+    removePartMember(office, p, key)
   }
-  if (!target.memberIds.includes(key)) target.memberIds.push(key)
+  addPartMember(office, target, key)
   if (!input.deskId) return
   const seat = typeof input.deskId === 'string' ? office.world.items[input.deskId] : undefined
   if (

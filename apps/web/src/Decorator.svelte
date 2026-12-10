@@ -1,6 +1,7 @@
 <script lang="ts">
   import { apiUrl } from "./operations/routes"
   import { onMount, untrack } from 'svelte'
+  import { catalogOffice } from '@agent-office/world/layout'
   import LayoutWizard from './LayoutWizard.svelte'
   import BayLayoutPreview from './BayLayoutPreview.svelte'
   import {
@@ -18,6 +19,7 @@
     duplicateItems,
     moveItems,
     placeItems,
+    repairShowerGates,
     removeItems,
     addSpace,
     duplicateSpace,
@@ -111,11 +113,11 @@
   }
   let catalog = $derived.by(() => {
     const entries = new Map<string, Item>()
-    for (const source of [templates, draft]) {
+    for (const source of [templates, draft, catalogOffice]) {
       for (const i of Object.values(source.world.items)) {
         if (
           entries.has(i.type) ||
-          i.capabilities.includes('gown') ||
+          i.gateFor ||
           i.type === 'stocker' ||
           i.type === 'queryTool'
         )
@@ -148,6 +150,10 @@
       Object.values(draft.world.rooms).some((r) => !r.parent && r.kind !== 'cleanroom') &&
       !Object.values(draft.world.items).some((i) => i.capabilities.includes('gown')),
   )
+  let gateRepair = $derived(repairShowerGates(draft, undefined, { restoreOmitted: true }))
+  function repairGates() {
+    if (gateRepair.added.length) change(() => gateRepair.office)
+  }
   let dirty = $derived(draft !== base)
   let canUndo = $derived.by(() => {
     void draft
@@ -191,7 +197,11 @@
   $effect(() => {
     view?.setWorld(draft)
   })
-  $effect(() => view?.highlight(selected, hover?.boxes, !!hover?.error))
+  let highlighted = $derived(Object.keys(draft.world.items).filter(id => {
+    const owner = draft.world.items[id].gateFor
+    return selected.includes(id) || (!!owner && selected.includes(owner))
+  }))
+  $effect(() => view?.highlight(highlighted, hover?.boxes, !!hover?.error))
   $effect(() => {
     const v = view,
       rows = visible
@@ -247,12 +257,13 @@
     query = ''
     mode = 'items'
     const zone = g === groups[0] ? 'office' : 'cleanroom'
-    room =
-      Object.keys(draft.world.rooms).find(
-        (id) => !draft.world.rooms[id].parent && zoneOf(draft, id) === zone,
-      ) ?? room
-    const bay = ({ PKG: 'pkg', HBM: 'hbm', '테스트·신뢰성': 'reltest', 계측: 'metrology' } as Record<string, string>)[g]
-    focus(draft.world.bays[bay] ? bay : room)
+    const tag = ({ PKG: 'pkg', HBM: 'hbm', '테스트·신뢰성': 'reltest', 계측: 'metrology' } as Record<string, string>)[g]
+    const matchingBays = tag ? Object.entries(draft.world.bays).filter(([id, bay]) => id === tag || bay.tags?.includes(tag)) : []
+    const bay = matchingBays.find(([id, bay]) => id === room || bay.room === room) ?? matchingBays[0]
+    room = bay?.[1].room ?? Object.keys(draft.world.rooms).find(
+      id => !draft.world.rooms[id].parent && zoneOf(draft, id) === zone,
+    ) ?? room
+    focus(bay?.[0] ?? room)
   }
   function sync() {
     draft = history.current
@@ -314,8 +325,9 @@
         },
       }
   }
-  function rotate(deg: number) {
-    if (selected.length) change(() => rotateItems(draft, selected, deg))
+  function rotate(direction: number) {
+    const increment = selected.some(id => draft.world.items[id].capabilities.includes('gown')) ? 15 : 90
+    if (selected.length) change(() => rotateItems(draft, selected, direction * increment))
   }
   function remove() {
     if (selected.length) change(() => removeItems(draft, selected))
@@ -350,7 +362,7 @@
     else if (mod && key === 'z') e.shiftKey ? redo() : undo()
     else if (mod && key === 'y') redo()
     else if (mod && key === 'd') copy()
-    else if (!mod && key === 'r') rotate(e.shiftKey ? -90 : 90)
+    else if (!mod && key === 'r') rotate(e.shiftKey ? -1 : 1)
     else if (key === 'delete' || key === 'backspace') remove()
     else return
     e.preventDefault()
@@ -473,12 +485,21 @@
           const b = itemBounds(draft.world.items[id])
           return [b[0] + sx, b[1] + sz, b[2] + sx, b[3] + sz]
         })
-        moveItems(draft, d.ids, dx, dz, e.altKey)
+        const moved = moveItems(draft, d.ids, dx, dz, e.altKey, { preview: true })
+        point = [moved.world.items[d.ids[0]].pose[0], moved.world.items[d.ids[0]].pose[2]]
+        boxes = Object.entries(moved.world.items)
+          .filter(([id, i]) => d.ids.includes(id) || (i.gateFor && d.ids.includes(i.gateFor)))
+          .map(([, i]) => itemBounds(i))
       } else {
         const item = catalog.get(type)
         if (!item) return
         boxes = [itemBounds({ ...item, pose: [point[0], item.pose[1], point[1], 0] })]
-        placeItems(draft, item, ...p, e.altKey)
+        const placed = placeItems(draft, item, ...p, e.altKey, { preview: true })
+        const primary = placed.office.world.items[placed.ids[0]]
+        point = [primary.pose[0], primary.pose[2]]
+        boxes = Object.entries(placed.office.world.items)
+          .filter(([id, i]) => id === placed.ids[0] || i.gateFor === placed.ids[0])
+          .map(([, i]) => itemBounds(i))
       }
     } catch (e) {
       reason = e instanceof Error ? e.message : String(e)
@@ -877,7 +898,7 @@
                 selectedItem.pose[3],
               )}°</span
             >{/if}
-          <button title="R / Shift+R" disabled={!editEnabled || !selected.length} onclick={() => rotate(90)}
+          <button title="R / Shift+R" disabled={!editEnabled || !selected.length} onclick={() => rotate(1)}
             >회전</button
           >
           <button disabled={!editEnabled || !selected.length} onclick={copy}>복제</button>
@@ -905,6 +926,12 @@
           createSpace()
         }}>에어샤워 연결</button
       >
+    </div>
+  {/if}
+  {#if gateRepair.warnings.length || gateRepair.added.length}
+    <div class="warning" role="status">
+      <span>{gateRepair.warnings.join(' ') || '에어샤워에 연결할 수 있는 스피드게이트가 있습니다.'}</span>
+      <button disabled={!editEnabled || !gateRepair.added.length} onclick={repairGates}>스피드게이트 보정</button>
     </div>
   {/if}
   <footer>

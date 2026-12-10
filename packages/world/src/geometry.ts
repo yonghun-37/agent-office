@@ -28,6 +28,8 @@ export function corners([l, n, r, s]: Bounds): Position[] {
     [r, 0, s],
   ];
 }
+// Physical base of the R5 air-shower assembly in its own X/Z coordinate system.
+export const showerFootprint: Bounds = [-2.025, -1.52, 2.025, 1.52];
 export function itemBounds(item: Item): Bounds {
   return envelope(
     corners(item.footprint ?? [-0.5, -0.5, 0.5, 0.5]).map((p) => transform(p, item.pose, item.scale)),
@@ -57,4 +59,10 @@ export function matches(id: string, item: Item, selector: string) {
   if (selector.startsWith('tag:')) return item.tags.includes(selector.slice(4));
   if (selector.startsWith('cap:')) return item.capabilities.includes(selector.slice(4));
   return id === selector;
+}
+
+// The authored R5 gate is two metres across and the wings swing along local Z.
+// Both readers face away from the shower so the approach node is outside the wings.
+export function gateApproach(gate: Item): Position {
+  return transform([0, 0, 1.05], gate.pose)
 }

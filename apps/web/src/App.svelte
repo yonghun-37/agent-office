@@ -1,6 +1,6 @@
 <script lang="ts">
   import { matchQuestion } from '@agent-office/world/routing'
-  import { onMount, tick } from 'svelte'
+  import { onMount, tick, untrack } from 'svelte'
   import type { Bubble } from '@agent-office/scene'
   import type { Office } from '@agent-office/world/scene'
   import {
@@ -15,6 +15,9 @@
   import { openViewerNotifications } from './viewer-notifications'
   import './operations/operations.css'
   import Sidebar from './Sidebar.svelte'
+  import HelpPanel from './HelpPanel.svelte'
+  import CoachTour from './CoachTour.svelte'
+  import type { TourKind, TourStep } from './help-guide'
   import ScenePane from './ScenePane.svelte'
   import RecordPanel from './Record.svelte'
   import Icon from './Icon.svelte'
@@ -292,6 +295,66 @@
       }
     }
   }
+  let helpPanel: HelpPanel
+  let tour = $state<TourKind>(), checkingInitialAccess = $state(currentPath().startsWith('/settings'))
+  const offered = new Set<TourKind>()
+  let originalView: { side: boolean; tab: 'scene' | 'record' } | undefined
+  const tourKey = (kind: TourKind) => 'agent-office:tour:' + kind
+  function startTour(kind: TourKind) {
+    offered.add(kind)
+    if (kind === 'viewer' && path.split('?')[0] !== '/') navigate('/')
+    originalView = { side, tab }
+    tour = kind
+  }
+  function offerTour(kind: TourKind) {
+    if (offered.has(kind) || tour || document.querySelector('dialog:modal')) return
+    try {
+      if (localStorage.getItem(tourKey(kind)) || sessionStorage.getItem(tourKey(kind))) return
+    } catch { /* The tour also works for this visit with browser storage disabled. */ }
+    startTour(kind)
+  }
+  function finishTour(reason: 'skip' | 'done' | 'outside') {
+    if (!tour) return
+    try {
+      const storage = reason === 'done' ? localStorage : sessionStorage
+      storage.setItem(tourKey(tour), reason)
+    } catch { /* offered still remembers the choice for this page. */ }
+    tour = undefined
+    if (reason !== 'outside') {
+      if (originalView) ({ side, tab } = originalView)
+      void tick().then(() => document.querySelector<HTMLButtonElement>('.help-button')?.focus({ preventScroll: true }))
+    }
+    originalView = undefined
+  }
+  function prepareTourStep(step: TourStep) {
+    if (!step.view) return
+    if (step.view === 'sidebar') side = true
+    else {
+      if (innerWidth < 960) side = false
+      if (innerWidth < 768) tab = step.view
+    }
+  }
+  function offerCurrentTour() {
+    const kind = settings ? 'admin' : 'viewer'
+    const ready = settings ? Settings && !checkingInitialAccess : office && path.split('?')[0] === '/'
+    if (ready && !modal) untrack(() => offerTour(kind))
+  }
+  $effect(offerCurrentTour)
+  $effect(() => {
+    path
+    untrack(() => {
+      if (tour && (tour === 'admin' ? !settings : path.split('?')[0] !== '/')) finishTour('outside')
+    })
+  })
+  function openHelp() {
+    finishTour('outside')
+    void helpPanel.open()
+  }
+  function followGuideLink(target: string) {
+    if (!settings && target.startsWith('/settings')) void openSettings(target)
+    else navigate(target)
+  }
+
   const themeKey = projectId() === 'default' ? 'office-theme' : 'office-theme:' + projectId()
   onMount(() => {
     const mq = matchMedia('(prefers-color-scheme: dark)')
@@ -305,7 +368,7 @@
     const closeNotifications = openViewerNotifications(apiUrl('notifications/stream'))
     void loadProjects().catch(fail)
     if (currentPath().startsWith('/settings'))
-      void needsLogin().then((ask) => ask && guard(() => {}))
+      void needsLogin().then((ask) => { if (ask) guard(() => {}) }).finally(() => (checkingInitialAccess = false))
     function localLink(event: MouseEvent) {
       if (
         event.defaultPrevented ||
@@ -324,6 +387,7 @@
       event.preventDefault()
       navigate('/' + url.pathname.slice(prefix.length) + url.search + url.hash)
     }
+    document.addEventListener('close', offerCurrentTour, true)
     document.addEventListener('click', localLink)
     window.addEventListener('popstate', pop)
     void connect()
@@ -334,6 +398,7 @@
       clearTimeout(timer)
       clearTimeout(refreshTimer)
       mq.removeEventListener('change', theme)
+      document.removeEventListener('close', offerCurrentTour, true)
       document.removeEventListener('click', localLink)
       window.removeEventListener('popstate', pop)
     }
@@ -576,7 +641,15 @@
   }
 </script>
 
+{#snippet helpButton()}
+  <button class="help-button icon" aria-label="도움말" aria-haspopup="dialog" title="도움말" onclick={openHelp}>
+    <Icon name="help" size={20} />
+  </button>
+{/snippet}
+
 {#if settings}
+  <div class="admin-frame">
+    <header class="admin-header"><strong>관리자 설정</strong>{@render helpButton()}</header>
   {#if Settings}<Settings
       {path}
       {password}
@@ -587,6 +660,7 @@
       {logout}
       changed={() => void loadProjects().catch(fail)}
     />{/if}
+  </div>
 {:else}
   <div class="app">
     {#if side}
@@ -644,6 +718,7 @@
             <h1>{report ? '리포트' : stats ? '도구 통계' : '조사 다시 보기'}</h1>
           </div>
           {#if report || stats}<button onclick={() => navigate('/')}>현장으로 돌아가기</button>{/if}
+          {@render helpButton()}
         {:else}
           <div class="heading">
             <small
@@ -690,6 +765,7 @@
               aria-label="사람 또는 장소 선택"
               onclick={() => openModal('places')}>⌄</button
             >
+            {@render helpButton()}
           </div>
         {/if}
       </header>
@@ -775,6 +851,9 @@
     </main>
   </div>
 {/if}
+<HelpPanel bind:this={helpPanel} path={path === '/' && tab === 'scene' ? '/scene' : path}
+  kind={settings ? 'admin' : 'viewer'} go={followGuideLink} restart={() => startTour(settings ? 'admin' : 'viewer')} />
+{#if tour}<CoachTour kind={tour} prepare={prepareTourStep} finish={finishTour} />{/if}
 <dialog
   bind:this={dialog}
   oncancel={() => {
@@ -842,3 +921,19 @@
       </div>
     </form>{/if}
 </dialog>
+
+<style>
+  .admin-frame { display: flex; flex-direction: column; height: 100dvh; }
+  .admin-frame :global(.settings-shell) { flex: 1; min-height: 0; height: auto; }
+  .admin-header { display: flex; align-items: center; justify-content: space-between;
+    gap: 12px; padding: 5px 16px; border-bottom: 1px solid var(--line); background: var(--paper); }
+  .help-button { background: transparent; border: 0; color: var(--soft); }
+  @media (max-width: 959px) {
+    .help-button { min-width: 44px; min-height: 44px; }
+  }
+  @media (max-width: 767px) {
+    .views { flex-wrap: wrap; }
+    .views .fresh-layout { order: 1; }
+    .views .help-button { margin-inline-start: auto; }
+  }
+</style>

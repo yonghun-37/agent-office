@@ -150,8 +150,12 @@ export function deriveOht(office: Office): OhtNetwork {
   return routing(office).network;
 }
 
+export function disconnectedDocks(office: Office) {
+  return routing(office).unreachable;
+}
+
 export function verifyOht(office: Office) {
-  const { unreachable } = routing(office);
+  const unreachable = disconnectedDocks(office);
   if (unreachable.length) throw Error('Invalid office.json: disconnected OHT: ' + unreachable.join(', '));
 }
 

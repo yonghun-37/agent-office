@@ -356,3 +356,18 @@ test('a failed nested MCP call can show its parent error without leaking the mes
   office.display.shareText = false
   assert.equal(store.stats().find((row) => row.tool === 'query').lastFailure.message, undefined)
 })
+
+test('equipment markers use only that machine’s calls for the failing tool', async () => {
+  const { warningMarkers } = await import('../dist/reports/stats.js')
+  const call = { server: 'fab', tool: 'query', at: 20, session: 's', agent: 'a', latency: null }
+  const calls = [
+    { ...call, equipment: 'pkg-tool', failed: true },
+    { ...call, equipment: 'pkg-tool', failed: false, agent: 'b' },
+    { ...call, equipment: 'hbm-tool', failed: false },
+    { ...call, equipment: null, failed: true },
+  ]
+  assert.deepEqual(warningMarkers(calls, 21, 0.2), [
+    { equipment: 'pkg-tool', server: 'fab', tool: 'query', failureRate: 0.5 },
+  ])
+  assert.deepEqual(warningMarkers(calls, 21, 0.5), [])
+})

@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte'
   import type { Office } from '@agent-office/world/scene'
-  import { matchQuestion } from '@agent-office/world/routing'
+  import { addPartMember, matchQuestion, removePartMember } from '@agent-office/world/routing'
   import { nextEntityId, memberName, nativeMembers } from './part-roster'
   let { draft, writable }: { draft: Office; writable: boolean } = $props()
   let selected = $state(''),
@@ -23,12 +23,11 @@
     }
   })
   function toggleMember(id: string, checked: boolean) {
-    for (const p of draft.parts) {
-      p.memberIds = p.memberIds.filter((m) => m !== id)
-      if (p.leadAgent === id && (!checked || p.id !== part.id)) delete p.leadAgent
-    }
     const target = checked ? part : draft.parts.find(p => p.id === draft.routing.defaultPartId)
-    if (target) target.memberIds.push(id)
+    for (const p of draft.parts) {
+      if (p === target) addPartMember(draft, p, id)
+      else removePartMember(draft, p, id)
+    }
   }
   function move(index: number, offset: number) {
     const rules = [...draft.routing.rules]

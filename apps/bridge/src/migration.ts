@@ -24,7 +24,7 @@ import { localAgentSources, memberIds, ProjectAgents } from './projects/agents.j
 import { agentMarkdown } from './agent-markdown.js'
 import type { OpenCodeClient } from '@agent-office/opencode-adapter'
 import { updateJsonText } from './native-edits.js'
-import { assertOffice, officeFromLegacy, migrateOffice, reconcileOfficeAgents } from '@agent-office/world'
+import { assertOffice, repairShowerGates, officeFromLegacy, migrateOffice, reconcileOfficeAgents } from '@agent-office/world'
 
 const repo = fileURLToPath(new URL('../../../', import.meta.url))
 type Fields = Record<string, unknown>
@@ -346,17 +346,26 @@ export async function migrateProject(
   }
   if (nativeUpgrade && currentOffice.text !== null) {
     const next = migrateOffice(previousOffice, await projectMembers())
+    warnings.push(...repairShowerGates(next).warnings)
     entries.push({
       path: officePath,
       etag: currentOffice.etag,
       text: updateJsonText(currentOffice.text, previousOffice, next),
       fields: ['schemaVersion'],
     })
-  } else if (previousOffice) {
+  } else if (previousOffice && currentOffice.text !== null) {
     assertOffice(previousOffice)
+    const repaired = repairShowerGates(previousOffice)
+    warnings.push(...repaired.warnings)
+    if (repaired.added.length) {
+      assertOffice(repaired.office)
+      plan(officePath, updateJsonText(currentOffice.text, previousOffice, repaired.office), ['world.items'], true)
+    }
   } else {
     const office = officeFromLegacy({ manifest, team, layout, activities, activityMap, officeConfig: config })
-    plan(officePath, encode(reconcileOfficeAgents(office, await projectMembers())))
+    const next = reconcileOfficeAgents(office, await projectMembers())
+    warnings.push(...repairShowerGates(next).warnings)
+    plan(officePath, encode(next))
   }
   const sessionMarkers = new Map<string, boolean | null>()
   if (conversations !== undefined) {
@@ -410,7 +419,7 @@ export async function migrateProject(
     // Leave the original stores in place. Back up just the allowlisted sources;
     // service credentials and opencode's own database are never opened here.
     const originals = new Map(sources)
-    if (nativeUpgrade && currentOffice.text !== null) originals.set(officePath, currentOffice.text)
+    if (currentOffice.text !== null && entries.some(entry => entry.path === officePath)) originals.set(officePath, currentOffice.text)
     backup = backupSources(files.root, originals, sessionMarkers)
     for (const e of entries) files.write(e.path, e.etag, e.text)
     for (const id of ids) await upstream!.updateMetadata(id, ownedMetadata)

@@ -1,0 +1,12 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { searchGuide } from '../src/help-guide.ts'
+
+test('도움말은 현재 화면 안내를 먼저 보여주고 검색어를 제목과 설명에서 찾는다', () => {
+  assert.equal(searchGuide('/reports?period=week', '')[0].title, '리포트')
+  assert.equal(searchGuide('/settings/space?wizard=1', '')[0].title, '레이아웃 만들기')
+  assert.equal(searchGuide('/replay/session-1', '')[0].title, '조사 다시 보기')
+  assert.deepEqual(searchGuide('/reports', ' oHt ').map(item => item.title), ['OHT 라인 최적화'])
+  assert.ok(searchGuide('/', 'HBM').some(item => item.title === '파트 칩과 질문 라우팅'))
+  assert.deepEqual(searchGuide('/settings/privacy', '검색되지 않는 단어'), [])
+})

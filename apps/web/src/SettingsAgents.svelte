@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { addPartMember, nextMemberPart, removePartMember } from '@agent-office/world/routing'
   import { onMount } from 'svelte'
   import { previewTool, type Office } from '@agent-office/world/scene'
   import { ApiError } from './api'
@@ -188,7 +189,7 @@
       draft = agentDraft(e.id, meta, originalTemplate, !e.id)
       if (!e.id) draft.permissions = rulesForLevel('read', runtime.tools)
       look = officeAppearance(office, actorKey(e))
-      partId = office.parts.find(p => p.memberIds.includes(actorKey(e)))?.id ?? office.routing.defaultPartId ?? office.parts[0]?.id ?? ''
+      partId = office.parts.find(p => p.memberIds.includes(actorKey(e)))?.id ?? nextMemberPart(office)?.id ?? office.parts[0]?.id ?? ''
       originalPart = partId
       if (remember) rememberActor(e)
       showSection(nextSection)
@@ -255,12 +256,8 @@
       } else if (placementChanged) {
         let next = officeAssignment(office, key, look)
         for (const p of next.parts) {
-          if (p.id === partId) {
-            if (!p.memberIds.includes(key)) p.memberIds.push(key)
-          } else {
-            p.memberIds = p.memberIds.filter(m => m !== key)
-            if (p.leadAgent === key) delete p.leadAgent
-          }
+          if (p.id === partId) addPartMember(next, p, key)
+          else removePartMember(next, p, key)
         }
         if (!look.desk) {
           const { assignPartDesks } = await import('@agent-office/world/layout')

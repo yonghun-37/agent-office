@@ -1,0 +1,86 @@
+// 도움말과 투어 문구를 함께 관리한다. screens의 첫 번째 일치 항목이 해당 화면 안내가 된다.
+type GuideTopic = { title: string; description?: string; screens?: string[]; link?: string }
+const topics: GuideTopic[] = [
+  { title: '질문하기', screens: ['/'],
+    description: '사이드바에서 새 대화를 누르고 조사할 내용을 입력하세요. Enter로 보내고 Shift+Enter로 줄을 바꿉니다. 처음 보낼 때 관리자 로그인이 필요합니다.' },
+  { title: '파트 칩과 질문 라우팅', screens: ['/settings/routing'], link: '/settings/routing',
+    description: '질문 입력창 아래에 담당 파트와 선택 이유가 표시됩니다. 기본 규칙에서는 HBM 질문을 S.PKG 파트로 보냅니다. 칩을 눌러 담당을 직접 바꾸거나 관리자 설정의 라우팅에서 규칙 순서를 조정하세요.' },
+  { title: '3D 현장과 위치 보기', screens: ['/scene'],
+    description: '사무실 또는 팹을 눌러 공간을 이동하세요. 조사 기록을 고른 뒤 위치 보기를 누르면 해당 직원이나 설비로 이동합니다. 위치 보기 옆 화살표에서 직접 장소를 고를 수도 있습니다.' },
+  { title: '조사 다시 보기', screens: ['/replay'],
+    description: '사이드바의 대화 옆 ↺ 또는 리포트의 기록을 선택하세요. 재생을 누르거나 재생 단계 막대를 움직여 당시의 작업과 대화를 함께 볼 수 있습니다.' },
+  { title: '채팅과 산출물',
+    description: '조사 기록에서 질문, 답변, 도구 호출을 시간순으로 봅니다. 파일이 생기면 답변의 파일 카드에서 열거나 내려받으세요. 조사 기록 위의 산출물을 펼치면 대화 전체의 파일을 모아 볼 수 있습니다.' },
+  { title: '리포트', screens: ['/reports'], link: '/reports',
+    description: '사이드바에서 리포트를 열고 기준 날짜와 일간 또는 주간 집계 기간을 고르세요. 질문이나 실패 기록을 누르면 해당 시점의 조사를 다시 볼 수 있습니다.' },
+  { title: '도구 통계', screens: ['/stats'], link: '/stats',
+    description: '사이드바에서 도구 통계를 열고 조회 기간을 정하세요. 도구별, 장비별 또는 에이전트별로 묶어 호출 수와 실패율을 확인할 수 있습니다.' },
+  { title: '알림', screens: ['/settings/notifications'], link: '/settings/notifications',
+    description: '관리자 설정에서 알림을 열어 받을 채널과 알림 규칙을 고른 뒤 저장하세요. 브라우저에서 받으려면 브라우저 알림 허용도 선택하세요.' },
+  { title: '프로젝트 폴더 열기', screens: ['/settings/projects'], link: '/settings/projects',
+    description: '관리자 설정의 프로젝트에서 찾아보기를 눌러 서버 컴퓨터의 폴더를 고르거나 절대 경로를 입력하세요. 폴더 열기를 누르면 해당 프로젝트에서 opencode가 시작됩니다.' },
+  { title: '에이전트 만들기와 외형', screens: ['/settings/agents', '/settings'], link: '/settings/agents',
+    description: '관리자 설정의 에이전트에서 새 에이전트를 선택하고 기본 정보와 소속 파트를 입력하세요. 외형 탭에서 모습과 색을 고른 뒤 에이전트 저장을 누르세요.' },
+  { title: '권한', screens: ['/settings/permissions'], link: '/settings/permissions',
+    description: '관리자 설정의 권한에서 프로젝트의 도구 사용 규칙을 편집하고 권한 저장을 누르세요. 개별 에이전트의 규칙은 에이전트 편집 화면에서 설정할 수 있습니다.' },
+  { title: '공간 꾸미기', screens: ['/settings/space'], link: '/settings/space',
+    description: '관리자 설정의 공간 꾸미기에서 카탈로그의 가구나 설비를 지도로 끌어 놓으세요. 지도에서 위치와 방향을 조정하고 배치 저장을 누르세요.' },
+  { title: '레이아웃 만들기', screens: ['/settings/space?wizard'], link: '/settings/space?wizard=1',
+    description: '공간 꾸미기에서 레이아웃 만들기를 열어 파트, 회의실, 라운지와 생산 라인을 정하세요. 미리보기에서 동선을 확인한 뒤 배치 적용을 누르고 편집기에서 배치를 저장하세요.' },
+  { title: '기본 배치 적용', link: '/settings/space',
+    description: '공간 꾸미기에서 기본 배치 적용을 열어 대상 공간과 프리셋을 고르세요. 미리보기에서 교체될 항목을 확인하고 적용한 뒤 편집기에서 배치를 저장하세요.' },
+  { title: 'OHT 라인 최적화', link: '/settings/space',
+    description: '공간 꾸미기에서 OHT 라인 최적화를 열고 팹 전체나 베이를 고르세요. 기존 경로와 최적화 경로를 비교한 뒤 최적화 적용을 누르고 배치를 저장하세요.' },
+  { title: '애니메이션', screens: ['/settings/animations', '/settings/activities'], link: '/settings/animations' },
+  { title: '화면과 제목', screens: ['/settings/display'], link: '/settings/display',
+    description: '관리자 설정의 화면 · 제목에서 회사 표지와 화면에 표시할 이름, 조명과 작업 말풍선을 조정하세요. 변경 저장을 누르면 현장에 적용됩니다.' },
+  { title: '공개 범위', screens: ['/settings/privacy'], link: '/settings/privacy',
+    description: '관리자 설정의 공개 범위에서 대화 공개를 켜거나 끈 뒤 변경 저장을 누르세요. 끄면 질문과 응답, 조사 기록의 내용을 관리자로 로그인한 뒤 읽을 수 있습니다.' },
+  { title: '연결과 모델', screens: ['/settings/connections'], link: '/settings/connections',
+    description: '관리자 설정의 연결 · 모델에서 현재 프로젝트의 공급자와 사용할 모델을 확인하세요.' },
+  { title: 'MCP 서버', screens: ['/settings/mcp'], link: '/settings/mcp',
+    description: '관리자 설정의 MCP 서버에서 프로젝트에 연결한 서버와 서버가 제공하는 도구를 확인하세요.' },
+]
+
+export function guideScreen(path: string) {
+  const url = new URL(path, 'http://localhost')
+  if (url.pathname.startsWith('/replay/')) return '/replay'
+  if (url.pathname === '/settings/space' && url.searchParams.has('wizard')) return '/settings/space?wizard'
+  return url.pathname.replace(/\/$/, '') || '/'
+}
+export function searchGuide(path: string, query: string) {
+  const screen = guideScreen(path)
+  const words = query.trim().toLowerCase().split(/\s+/)
+  return topics.filter(topic => {
+    const text = [topic.title, topic.description].join(' ').toLowerCase()
+    return words.every(word => text.includes(word))
+  }).sort((a, b) => Number(!!b.screens?.includes(screen)) - Number(!!a.screens?.includes(screen)))
+}
+
+export type TourKind = 'viewer' | 'admin'
+export type TourStep = { title: string; description: string; anchor: string; view?: 'record' | 'scene' | 'sidebar' }
+export const tourTitles = { viewer: '첫 방문 투어', admin: '관리자 투어' }
+export const tourSteps: Record<TourKind, TourStep[]> = {
+  viewer: [
+    { title: '새 대화에서 질문하기', description: '새 대화를 누르고 질문을 입력하세요. 이전 대화를 선택하면 그 기록에 이어서 질문할 수 있습니다.',
+      anchor: '.sidebar .new, .compose textarea', view: 'record' },
+    { title: '담당 파트 확인하기', description: '질문 담당 파트와 선택 이유를 이 칩에서 확인하세요. 파트 이름을 누르면 다른 파트를 지정할 수 있습니다.',
+      anchor: '.route-chip label', view: 'record' },
+    { title: '3D 현장 둘러보기', description: '사무실과 팹에서 직원의 움직임을 살펴보세요. 위치 보기로 특정 사람이나 설비를 바로 찾을 수 있습니다.',
+      anchor: '.workspace .site', view: 'scene' },
+    { title: '채팅과 산출물 보기', description: '조사 기록에서 답변과 도구 호출을 확인하세요. 생성된 파일은 답변 카드와 산출물 목록에서 열 수 있습니다.',
+      anchor: '.chat-thread', view: 'record' },
+    { title: '리포트 확인하기', description: '리포트를 열면 일간·주간 질문과 조사 결과를 볼 수 있습니다. 기록을 선택해 당시 작업을 재생하세요.',
+      anchor: '.sidebar a[href$="/reports"]', view: 'sidebar' },
+    { title: '관리자 설정 열기', description: '관리자 설정에서 에이전트와 권한, 공간 배치와 공개 범위를 관리하세요. 설정 화면에서도 도움말을 열 수 있습니다.',
+      anchor: '[data-guide="settings"]', view: 'sidebar' },
+  ],
+  admin: [
+    { title: '에이전트 관리하기', description: '에이전트 메뉴에서 프로젝트의 구성원을 만들고 파트, 권한과 외형을 설정하세요.',
+      anchor: '.settings-shell nav a[href$="/settings/agents"]' },
+    { title: '현장 배치하기', description: '공간 꾸미기에서 파트와 생산 라인을 배치하세요. 레이아웃 만들기로 전체 구성을 미리 볼 수 있습니다.',
+      anchor: '.settings-shell nav a[href$="/settings/space"]' },
+    { title: '공개 범위 정하기', description: '공개 범위에서 방문자가 질문과 조사 기록을 읽을 수 있는지 정하세요. 변경 저장을 누르면 적용됩니다.',
+      anchor: '.settings-shell nav a[href$="/settings/privacy"]' },
+  ],
+}
