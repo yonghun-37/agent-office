@@ -1,4 +1,4 @@
-import { hbmEquipment, isHbmEquipment, type PropType } from './props/catalog.ts';
+import { hbmEquipment, isHbmEquipment, isReltestEquipment, reltestEquipment, type PropType } from './props/catalog.ts';
 import type { StepEvent } from './types';
 
 /** The costume changes halfway through the turn, while both rigs have the same pose. */
@@ -41,6 +41,7 @@ export function instrumentPose(type: PropType, seconds: number, waiting: boolean
   if (reduced) return type === 'queryTool' ? 'read_screen' : 'idle';
   if (type === 'visualization') return seconds % 8 < 4 ? 'write_whiteboard' : 'point_screen_explain';
   const cycle = seconds % 8;
+  if (isReltestEquipment(type)) return reltestEquipment[type].motions[cycle < 2.8 ? 0 : cycle < 4.8 ? 1 : 2];
   if (cycle >= 6) return waitingClip(seconds - 6, false);
   if (isHbmEquipment(type)) return hbmEquipment[type].motions[cycle < 3.2 ? 0 : 1];
   if (type.startsWith('pkg-')) return cycle < 3.2 ? 'operate_panel' : 'think';

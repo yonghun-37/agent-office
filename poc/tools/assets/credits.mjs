@@ -36,10 +36,11 @@ export async function writeCredits(root, sources, recipes) {
   const fabCredit = `assets/instruments/의 분포 분석기, 상관 분석 스테이션, 시계열 스코프, 이상 탐지 챔버, 검증 벤치, 샘플링 로봇과 시각화 월은 자체 제작한 Blender 메시와 동작입니다. ${sources.instruments.credit}.`;
   const pkgCredit = `assets/pkg/의 반도체 후공정 장비 12종과 공정별 동작, 기판·리드프레임 매거진 및 웨이퍼 프레임 카세트는 Agent Office가 Blender로 직접 제작했습니다. ${sources.pkg.credit}.`;
   const hbmCredit = `assets/hbm/의 HBM 적층 공정 장비 11종과 가동 동작은 Agent Office가 Blender로 직접 제작했습니다. ${sources.hbm.credit}.`;
+  const reltestCredit = `assets/reltest/의 메모리 테스트 장비 8종과 신뢰성 장비 9종의 모델·가동 동작은 Agent Office가 Blender로 직접 제작했습니다. ${sources.reltest.credit}.`;
   const furnitureCredit = `assets/furniture/의 사무실 가구 GLB 16종과 동작은 Agent Office가 Blender로 직접 제작했습니다. 웨이퍼 액자는 웹 코드로 그립니다. ${sources.furniture.credit}.`;
   const md = cell => Array.isArray(cell) ? `[${cell[0]}](${cell[1]})` : cell;
   const markdown = [
-    '# Third-party assets', '', intro, '', characterCredit, '', fabCredit, '', pkgCredit, '', hbmCredit, '', furnitureCredit, '',
+    '# Third-party assets', '', intro, '', characterCredit, '', fabCredit, '', pkgCredit, '', hbmCredit, '', reltestCredit, '', furnitureCredit, '',
     `| ${columns.join(' | ')} |`,
     `| ${columns.map(() => '---').join(' | ')} |`,
     ...rows.map(cells => `| ${cells.map(md).join(' | ')} |`), '',
@@ -68,6 +69,7 @@ export async function writeCredits(root, sources, recipes) {
   <p>${fabCredit}</p>
   <p>${pkgCredit}</p>
   <p>${hbmCredit}</p>
+  <p>${reltestCredit}</p>
   <p>${furnitureCredit}</p>
   <div class="table"><table>
     <thead><tr>${columns.map(cell => `<th scope="col">${cell}</th>`).join('')}</tr></thead>

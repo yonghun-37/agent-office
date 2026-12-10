@@ -1,5 +1,5 @@
 import type { PkgEquipmentSpec, Position } from './types';
-import { isHbmEquipment, type PropSpec } from './props/catalog.ts';
+import { equipmentTag, isReltestEquipment, type PropSpec } from './props/catalog.ts';
 
 /** Floor coordinates in metres, ordered west, north, east, south. */
 export type Bounds = [number, number, number, number];
@@ -12,8 +12,10 @@ export function* packagingLinks(cells: readonly PkgEquipmentSpec[]) {
     const cell = cells[i];
     const upstream = cell.process_from ? cells.find(other => other.id === cell.process_from) : cells[i - 1];
     if (!upstream) continue;
-    const sameFamily = isHbmEquipment(cell.prop.type) === isHbmEquipment(upstream.prop.type);
-    if (sameFamily || cell.process_from) yield [upstream, cell] as const;
+    // PKG and HBM use manifest order for their production lines. Reliability
+    // and test stations perform independent procedures in the same bay.
+    if (cell.process_from || (!isReltestEquipment(cell.prop.type) &&
+        equipmentTag(cell.prop.type) === equipmentTag(upstream.prop.type))) yield [upstream, cell] as const;
   }
 }
 

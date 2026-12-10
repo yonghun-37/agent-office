@@ -348,5 +348,31 @@
       "avatar-catalog.json": "a87f296c30f44453ddea95e40b02669bb3c5f1f09034610ac87e2ffc14896a96",
       "parts/thumbnails.webp": "a9a2214cd48535a5468a7c20d0a568eb3d0528c60dcb48058d1c969b6844dcf3"
     }
+  },
+  "reltest": {
+    "title": "메모리 테스트 및 신뢰성 장비 17종",
+    "author": "Agent Office",
+    "credit": "Agent Office original, our own work",
+    "generator": "poc/tools/assets/reltest-equipment.py",
+    "repositoryDirectory": "poc/web/public/assets/reltest",
+    "files": {
+      "bib-loader.glb": "bdf8e2d1282d2090885232c2752795dd24f7c0e1bedabbfe4c21e280fe52af53",
+      "burn-in-oven.glb": "e15620da5be29d15c873934ee343941951dd9e6b6904598241ac55dc47f0d0dd",
+      "curve-tracer.glb": "6f433aabee03c934d808e003369c672e770f5285a3e6b504e6bc8f45dd65d6c6",
+      "esd-tester.glb": "00942e3fde6f0a5ea1117deec8368fffff6f270f3080ab62a354afba7aa43fa5",
+      "fa-bench.glb": "4a7028a575a525f5997dd537e0629af2c70531bf52d95b5c9c0c79b7d10c401f",
+      "hast-vessel.glb": "41f75159d3ca8706c40a8cd75ae677697c5d6eb146e81ed9687e60d6cc5aaf7c",
+      "htol-rack.glb": "8d60c6095ce2463cb24ee0b09e412f760714b5031bca901b58461122b5e18fca",
+      "laser-repair.glb": "a7aa61a4172bd2a2bbd1b0f7de62e0e32ffda938bd86d8aa0f27550e4aa74be5",
+      "memory-ate.glb": "cbc245e06117e772517805a0264c82b95dd9afb7affe1d7e5a9558835a74994a",
+      "slt-rack.glb": "b2aade0769304866efd0e2c36e1af7a79b26f363033064f63bf654a220c37ba7",
+      "tape-reel.glb": "ae706b127cb41285265666a1268fa27729d22c7460b20a3d91d9b68cfd7bfff9",
+      "thb-chamber.glb": "8c22618a18131a04eb32a162182173d61ac45f4d8301fe16b30df6db3597c4fd",
+      "thermal-shock.glb": "02931eadff845b178c0a086585bba7654b7c0824f0a3a64ab94dec32bb79ebf6",
+      "tray-handler.glb": "fe321f0605985af0786ec36044cf1875348c1b11977001c9d1e5db05823b2283",
+      "turret-handler.glb": "8ccc77d74e88c48265ba11861bc3dde3ded6db90aeee10e6115a426b29103245",
+      "vibration-shaker.glb": "3d9f3d754a0988ab110ccbeee927593004266a072f247eb01d9f6cb48466068a",
+      "wafer-prober.glb": "fa5d7f75b3774f99736e1e551469b95abe83a8a1abaac35ae351a83bda630f79"
+    }
   }
 }

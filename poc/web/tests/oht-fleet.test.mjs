@@ -126,7 +126,7 @@ test('shipped vehicles serve every material port via adjacent hops and keep clea
   const manifest = JSON.parse(readFileSync(new URL('../public/manifest.json', import.meta.url)));
   const terminal = manifest.stations.find(s => s.prop.type === 'queryTool');
   const { network, ports } = planFabRails(manifest.cleanroom, terminal, railObstacles(manifest));
-  for (const visits of exercise(network, 300)) {
+  for (const visits of exercise(network, 600)) {
     assert.deepEqual(new Set(visits), new Set(ports.map(port => port.id)));
   }
 });

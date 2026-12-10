@@ -340,7 +340,9 @@ test('editing below an overhead rail rebuilds docks and keeps the fleet on the r
   const old = rails(base);
   const edits = { 'new-hbm': { type: 'hbm-tc-bonder', x: 10, z: 32 }, 'pkg-wire-bonder': { x: 32, z: 15 },
     'pkg-die-bonder': null };
-  const draft = overlay(edits, { sizes: { cleanroom: { width: 52, depth: 80 } } });
+  const [west, north, east, south] = base.cleanroom.bounds;
+  const cleanroom = { width: east - west + 2, depth: Math.ceil(south - north) + 2 };
+  const draft = overlay(edits, { sizes: { cleanroom } });
   const [l,n,r,s] = model.placedItems(base, draft).find(p => p.id === 'new-hbm').bounds;
   assert.ok(old.network.polylines.some(line => line.some(([x,,z], i) => {
     if (!i) return false;

@@ -590,7 +590,9 @@ def contact_sheet(directory, path, models=MODELS, title='PKG  /  Back-end proces
     scene.render.engine = 'CYCLES'
     scene.cycles.samples = 14
     scene.cycles.use_denoising = True
-    scene.render.resolution_x, scene.render.resolution_y = 1760, 1140
+    extra_height = max(0, math.ceil(len(models) / 4) - 3) * 3.02
+    scene.render.resolution_x = 1760
+    scene.render.resolution_y = 1140 + round(extra_height * 1760 / 15.6)
     scene.render.resolution_percentage = 100
     scene.view_settings.view_transform = 'Standard'
     world = bpy.data.worlds.new('Softbox')
@@ -609,6 +611,8 @@ def contact_sheet(directory, path, models=MODELS, title='PKG  /  Back-end proces
     basis = cam.rotation_euler.to_matrix()
     right = basis @ Vector((1, 0, 0))
     up = basis @ Vector((0, 1, 0))
+    cam.location -= up * (extra_height / 2)
+    camera.ortho_scale = 15.6 * max(1, scene.render.resolution_y / scene.render.resolution_x)
 
     def print_mat(name, color):
         mat = bpy.data.materials.new(name)

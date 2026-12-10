@@ -130,7 +130,7 @@ test('a delegate reports within speaking distance without walking through the le
   assert.equal(route.at(-1), destination);
 });
 
-test('every tour leg and the legacy pickup route clear the analysis and PKG machines', () => {
+test('every tour leg and the legacy pickup route clear all machines and working operators', () => {
   const { nodes, edges, obstacles } = manifest.office.navigation;
   const radius = 1.318 / 2;
   const fab = manifest.cleanroom;
@@ -169,6 +169,7 @@ test('every tour leg and the legacy pickup route clear the analysis and PKG mach
 test('the process metadata branches to leadframe trim/form and BGA ball attach after laser marking', () => {
   const links = [...packagingLinks(manifest.cleanroom.equipment)];
   const parent = new Map(links.map(([a,b]) => [b.prop.type, a.prop.type]));
+  assert.ok(links.every(([a,b]) => !a.id.startsWith('rt-') && !b.id.startsWith('rt-')));
   const ancestry = type => {
     const steps = [];
     while (type) {
@@ -185,7 +186,7 @@ test('the process metadata branches to leadframe trim/form and BGA ball attach a
     'pkg-xray-aoi','pkg-final-test-handler']);
 });
 
-test('PKG cells fit the cleanroom and leave space between workstations', () => {
+test('all equipment fits the cleanroom and leaves space between workstations', () => {
   const fab = manifest.cleanroom;
   const [west, north, east, south] = fab.bounds;
   const fixtures = manifest.office.navigation.obstacles;

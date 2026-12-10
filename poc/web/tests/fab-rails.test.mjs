@@ -10,7 +10,7 @@ const obstacles = railObstacles(manifest);
 
 test('every shelf bay feeds the separate query hoist and the spine ends at the physical terminal dock', () => {
   const { delivery, network, ports } = planFabRails(fab, station, obstacles);
-  assert.equal(ports.length, 22);
+  assert.equal(ports.length, 34);
   const [[x, y, z], [exitX, , exitZ]] = delivery;
   assert.equal(z, exitZ);
   for (const slot of [...fab.stocker.slots.map(s => s.position), fab.stocker.generic_position]) {

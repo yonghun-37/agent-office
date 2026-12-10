@@ -6,6 +6,7 @@ import { OfficePaths } from '../src/office-motion.ts';
 import { validateManifest } from '../src/manifest.ts';
 import { mergeLayout } from '../src/editor/model.ts';
 import { FabTours } from '../src/fab-tours.ts';
+import { reltestEquipment } from '../src/props/catalog.ts';
 
 const manifest = JSON.parse(readFileSync(new URL('../public/manifest.json', import.meta.url)));
 const workplaces = [...manifest.cleanroom.instruments, ...manifest.cleanroom.equipment];
@@ -386,6 +387,23 @@ test('an HBM activity pool visits a tagged tool under its placement ID', () => {
   config.stations.find(s => s.id === 'terminal').fab_pool = ['tag:hbm'];
   const env = lab(['terminal'], config);
   assert.deepEqual(complete(env, env.tasks[0]).map(stop => stop.id), [machine.id, 'terminal']);
+});
+
+test('operators visit every test and reliability machine through the two activity pools', () => {
+  assert.ok(manifest.cleanroom.bay_signs.some(sign => sign.label === '신뢰성·테스트'));
+  for (const tag of ['tag:test', 'tag:reliability']) {
+    const expected = Object.keys(reltestEquipment).filter(type => reltestEquipment[type].tag === tag);
+    const config = structuredClone(manifest);
+    config.stations.find(s => s.id === 'validation').fab_pool = [tag];
+    const env = lab(['validation'], config);
+    const seen = new Set();
+    for (let i = 0; i < expected.length; i++) {
+      const stops = complete(env, { ...env.tasks[0], id: i ? tag + i : 'validation' });
+      assert.ok(stops.some(stop => stop.id === 'validation'));
+      for (const { id } of stops) if (id !== 'validation') seen.add(id);
+    }
+    assert.deepEqual(seen, new Set(expected));
+  }
 });
 
 test('moving an active station reuses its visit, suit, and completed work at the edited operator spot', () => {

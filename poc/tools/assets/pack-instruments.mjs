@@ -1,4 +1,4 @@
-// Pack the raw Blender exports for fab instruments, PKG/HBM equipment and carriers.
+// Pack the raw Blender exports for fab instruments, process, reliability and test equipment, and carriers.
 import { mkdir, readdir, stat } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
@@ -14,11 +14,11 @@ await Promise.all([MeshoptDecoder.ready, MeshoptEncoder.ready]);
 const io = new NodeIO().registerExtensions(ALL_EXTENSIONS).registerDependencies({
   'meshopt.encoder': MeshoptEncoder, 'meshopt.decoder': MeshoptDecoder,
 });
-const counts = { instruments: 7, pkg: 12, hbm: 11, carriers: 2 };
+const counts = { instruments: 7, pkg: 12, hbm: 11, reltest: 17, carriers: 2 };
 const raw = process.argv[2];
 const pack = process.argv[3] ?? 'instruments';
 if (!raw || !Object.hasOwn(counts, pack)) {
-  throw new Error('Usage: node pack-instruments.mjs RAW_DIRECTORY [instruments|pkg|hbm|carriers]');
+  throw new Error('Usage: node pack-instruments.mjs RAW_DIRECTORY [instruments|pkg|hbm|reltest|carriers]');
 }
 const output = fileURLToPath(new URL(`../../web/public/assets/${pack === 'carriers' ? 'pkg' : pack}/`, import.meta.url));
 await mkdir(output, { recursive: true });
@@ -71,7 +71,8 @@ for (const file of files) {
     assert(max[0] - min[0] <= 4.4 && max[2] - min[2] <= 3.2, file);
   }
   const bytes = (await stat(path)).size;
-  if (pack !== 'instruments') assert(bytes <= 250000, `${file}: exceeds 250 KB`);
+  if (pack === 'reltest') assert(bytes < 70000, `${file}: exceeds reliability/test size limit`);
+  else if (pack !== 'instruments') assert(bytes <= 250000, `${file}: exceeds 250 KB`);
   size += bytes;
   console.log(file, bytes, 'bytes');
 }
