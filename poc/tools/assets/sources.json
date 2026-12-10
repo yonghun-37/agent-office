@@ -145,5 +145,26 @@
       "validation.glb": "048e42064c075c3d6e51927e09cda9201c34f987e44bd939f707d503e44eb675",
       "visualization.glb": "4182b1ea6463b57b6ca8007de25c0a59e355f8233c70bbaae5fdffe8d540eb64"
     }
+  },
+  "pkg": {
+    "title": "반도체 후공정 장비 12종",
+    "author": "Agent Office",
+    "credit": "Agent Office original, our own work",
+    "generator": "poc/tools/assets/pkg-equipment.py",
+    "repositoryDirectory": "poc/web/public/assets/pkg",
+    "files": {
+      "back-grinder.glb": "934e3b7d12bf1523fd129f088eb49ab23f636c54259fc09ebb641f86f980b89d",
+      "ball-attach.glb": "798fa06e45666f0487993ca3ce8f5098fb57a8e94c79eb15afaff375d6a9087a",
+      "dicing-saw.glb": "ad287a2f9c7553f936f3255397b87c343adec2e1a2560fb2f33f830008384304",
+      "die-bonder.glb": "21134e5f72a13d24bfeecaf30c03319e693d002230191a309d6c3441b75e5a20",
+      "final-test-handler.glb": "ad6cf928d68cf3a221f0604fe7a8e2b8bf41298aed7926b1eadbeff28ecf988f",
+      "laser-marker.glb": "b6522a90c8f61da09071be4cf45c16a56a0b7124d8ca13589a082d372be3a169",
+      "mold-press.glb": "494caa760ad6346abd1618af2cf8a944e4708be58212716fdf886ab3d2e1d65a",
+      "reflow-oven.glb": "53119ba29c2e482b296b59f1b8795a86e61e57ae77b7a1b6a330b8a6169cb9c9",
+      "trim-form.glb": "26d17e137baed3184160d26e8d297d4349f782dc05632dc3d5f99fb298a4e5a0",
+      "wafer-mounter.glb": "d885ff557200461fd61a0ed28f91d9b2b9026a020252e29b6c663dd4fd81b3bc",
+      "wire-bonder.glb": "44fb421bfb59357925f0dee9c2b8cc18b558867bec36c4666c5b76e77fa52c00",
+      "xray-aoi.glb": "c5f1118acfd02d88426358ac11d8b2fe9eccf7624b82a2617d85ace466828f14"
+    }
   }
 }

@@ -98,6 +98,17 @@ export function validateManifest(value: unknown, schema: AnySchema): Manifest {
   for (const id of Object.keys(facing)) node(id, '/office/navigation/facing/' + id);
   const instruments = cleanroom.instruments ?? [];
   const instrumentIds = unique(instruments.map(item => item.id), '/cleanroom/instruments');
+  const previousEquipment = new Set<string>();
+  for (const [i, item] of (cleanroom.equipment ?? []).entries()) {
+    const path = '/cleanroom/equipment/' + i;
+    check(!previousEquipment.has(item.id), path + '/id', `중복 항목 '${item.id}'`);
+    if (item.process_from) {
+      check(previousEquipment.has(item.process_from), path + '/process_from', `앞 공정 설비 '${item.process_from}'이 없습니다.`);
+    }
+    check(instrumentIds.has(item.linked_instrument), path + '/linked_instrument',
+      `설비 '${item.linked_instrument}'이 없습니다.`);
+    previousEquipment.add(item.id);
+  }
   unique(instruments.map(item => item.spot), '/cleanroom/instruments/spot');
   if (instruments.length) node('fab-entry', '/office/navigation/nodes');
   instruments.forEach((item, i) => node(item.spot, '/cleanroom/instruments/' + i + '/spot'));

@@ -199,6 +199,35 @@
           "additionalProperties": false
         },
         "bounds": {"$ref": "#/definitions/bounds"},
+        "equipment": {
+          "type": "array",
+          "items": {
+            "type": "object", "additionalProperties": false,
+            "required": ["id", "label", "position", "linked_instrument", "prop"],
+            "properties": {
+              "id": {"type": "string", "pattern": "^[a-z][a-z0-9-]*$"},
+              "label": {"type": "string", "minLength": 1},
+              "position": {"$ref": "#/definitions/position"},
+              "yaw": {"type": "number"},
+              "linked_instrument": {"type": "string", "minLength": 1},
+              "process_from": {"type": "string", "pattern": "^[a-z][a-z0-9-]*$"},
+              "prop": {
+                "type": "object", "required": ["type"], "additionalProperties": false,
+                "properties": {
+                  "type": {"enum": [
+                    "pkg-back-grinder", "pkg-wafer-mounter", "pkg-dicing-saw", "pkg-die-bonder",
+                    "pkg-wire-bonder", "pkg-reflow-oven", "pkg-mold-press", "pkg-laser-marker",
+                    "pkg-trim-form", "pkg-ball-attach", "pkg-xray-aoi", "pkg-final-test-handler"
+                  ]},
+                  "params": {
+                    "$ref": "#/definitions/propParams",
+                    "type": "object", "not": {"required": ["asset"]}
+                  }
+                }
+              }
+            }
+          }
+        },
         "instruments": {
           "type": "array",
           "items": {

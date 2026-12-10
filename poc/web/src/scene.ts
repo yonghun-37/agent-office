@@ -189,7 +189,7 @@ export class Cleanroom {
     this.airlock = new Airlock(this.scene, manifest.airlock);
     this.tours = new FabTours(manifest, this.paths, this.airlock);
     this.instruments = new FabInstruments(this.scene,
-      [...(manifest.cleanroom.instruments ?? []), ...standaloneInstruments], this.labels);
+      [...(manifest.cleanroom.instruments ?? []), ...standaloneInstruments], this.labels, manifest.cleanroom.equipment);
     void this.instruments.ready.then(() => { this.renderer.shadowMap.needsUpdate = true; })
       .catch(error => console.warn('팹 설비 GLB 로드 실패', error));
     this.airlockCard = article('airlock-feedback');

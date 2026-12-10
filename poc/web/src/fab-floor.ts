@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { sign } from './fab';
 import { at } from './office-props';
-import { officeFloor, originalFabFloor } from './office-layout';
+import { officeFloor, originalFabFloor, packagingLinks } from './office-layout';
 import type { Manifest, Position } from './types';
 
 export function buildFabFloor(scene: THREE.Scene, manifest: Manifest) {
@@ -31,8 +31,26 @@ export function buildFabFloor(scene: THREE.Scene, manifest: Manifest) {
   scene.add(new THREE.LineSegments(new THREE.BufferGeometry().setAttribute('position',
     new THREE.Float32BufferAttribute(grid, 3)), new THREE.LineBasicMaterial({ color: '#627d87', transparent: true, opacity: .17 })));
 
+  // Process order is authored in the manifest. Paint links and chevrons between
+  // cells so the return leg of the packaging line can be read from either end.
+  const cells = manifest.cleanroom.equipment ?? [];
+  const flowPaint = '#ac8549';
+  for (const [from, to] of packagingLinks(cells)) {
+    const [ax,,az] = from.position, [bx,,bz] = to.position;
+    const dx = bx - ax, dz = bz - az, length = Math.hypot(dx, dz);
+    if (length < .01) continue;
+    const x = (ax + bx) / 2, z = (az + bz) / 2;
+    const yaw = Math.atan2(dx, dz);
+    piece(flowPaint, [.075, .008, length], [x, .010, z], yaw);
+    for (const side of [-1, 1]) {
+      piece(flowPaint, [.085, .010, .47],
+        [x + side * .13 * dz / length, .013, z - side * .13 * dx / length], yaw - side * .62);
+    }
+  }
+
   // Equipment pads and the inset service grilles share the floor's single opaque draw.
-  const pads = new Set(manifest.cleanroom.instruments?.map(item => 'instrument-' + item.id));
+  const pads = new Set([...(manifest.cleanroom.instruments ?? []).map(item => 'instrument-' + item.id),
+    ...cells.map(item => item.id)]);
   for (const obstacle of manifest.office.navigation.obstacles) {
     if (!pads.has(obstacle.id)) continue;
     const [left, top, right, bottom] = obstacle.bounds;
@@ -74,7 +92,7 @@ export function buildFabFloor(scene: THREE.Scene, manifest: Manifest) {
   });
   batch.castShadow = batch.receiveShadow = true;
   scene.add(batch);
-  const section = at(scene, [midX, .09, south - 1.1]);
+  const section = at(scene, [midX, .09, south - .27]);
   section.rotation.x = -.60;
   sign(section, 5.4, .87, 0, .30, 0, '#537779', '#f2faf7', manifest.cleanroom.label);
 }

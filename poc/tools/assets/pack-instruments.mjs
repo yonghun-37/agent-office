@@ -1,4 +1,4 @@
-// Input is the directory of raw Blender exports from fab-instruments.py.
+// Pack the raw exports from fab-instruments.py or pkg-equipment.py.
 import { mkdir, readdir, stat } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
@@ -15,11 +15,14 @@ const io = new NodeIO().registerExtensions(ALL_EXTENSIONS).registerDependencies(
   'meshopt.encoder': MeshoptEncoder, 'meshopt.decoder': MeshoptDecoder,
 });
 const raw = process.argv[2];
-if (!raw) throw new Error('Pass the directory with the seven raw Blender exports.');
-const output = fileURLToPath(new URL('../../web/public/assets/instruments/', import.meta.url));
+const pack = process.argv[3] ?? 'instruments';
+if (!raw || !['instruments', 'pkg'].includes(pack)) {
+  throw new Error('Usage: node pack-instruments.mjs RAW_DIRECTORY [instruments|pkg]');
+}
+const output = fileURLToPath(new URL(`../../web/public/assets/${pack}/`, import.meta.url));
 await mkdir(output, { recursive: true });
 const files = (await readdir(raw)).filter(file => file.endsWith('.glb')).sort();
-assert.equal(files.length, 7);
+assert.equal(files.length, pack === 'pkg' ? 12 : 7, `Incomplete ${pack} exports`);
 let size = 0;
 for (const file of files) {
   const doc = await io.read(join(raw, file));
@@ -30,12 +33,30 @@ for (const file of files) {
   assert(check.listExtensionsRequired().some(ext => ext.extensionName === 'EXT_meshopt_compression'));
   assert.equal(check.listAnimations().length, 1);
   assert(check.listAnimations()[0].listChannels().length > 0);
-  assert.equal(check.listMeshes().flatMap(mesh => mesh.listPrimitives()).length, 2);
+  if (pack === 'pkg') {
+    const [clip] = check.listAnimations();
+    assert.equal(clip.getName(), 'Work', file);
+    const body = check.listNodes().find(node => node.getName() === 'Body');
+    assert(body?.getMesh(), `${file}: missing fixed body`);
+    const materials = new Set(check.listMaterials().map(material => material.getName()));
+    for (const name of ['pkg-body', 'pkg-accent', 'pkg-signal']) assert(materials.has(name), `${file}: ${name}`);
+    for (const channel of clip.listChannels()) {
+      const part = channel.getTargetNode();
+      assert(part?.getName() && part !== body, `${file}: expected a named moving part`);
+    }
+  } else {
+    assert.equal(check.listMeshes().flatMap(mesh => mesh.listPrimitives()).length, 2);
+  }
   const { min, max } = getBounds(check.listScenes()[0]);
-  assert(max[0] - min[0] <= 4.4 && max[2] - min[2] <= 3.2, file);
+  if (pack === 'pkg') {
+    assert(max[0] - min[0] <= 2.802 && max[2] - min[2] <= 1.652, `${file}: PKG footprint`);
+  } else {
+    assert(max[0] - min[0] <= 4.4 && max[2] - min[2] <= 3.2, file);
+  }
   const bytes = (await stat(path)).size;
+  if (pack === 'pkg') assert(bytes <= 250000, `${file}: exceeds 250 KB`);
   size += bytes;
   console.log(file, bytes, 'bytes');
 }
-assert(size <= 1500000);
+if (pack === 'instruments') assert(size <= 1500000);
 console.log(size, 'bytes total');

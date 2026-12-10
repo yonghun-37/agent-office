@@ -6,7 +6,11 @@ export function isInstrumentType(type: string): type is InstrumentType {
   return (instrumentTypes as readonly string[]).includes(type);
 }
 
-export type PropType = InstrumentType | 'workstation' | 'sofa' | 'tea' | 'coffeeTable' | 'meetingTable' | 'screen' |
+export type PkgEquipmentType = 'pkg-back-grinder' | 'pkg-wafer-mounter' | 'pkg-dicing-saw' |
+  'pkg-die-bonder' | 'pkg-wire-bonder' | 'pkg-reflow-oven' | 'pkg-mold-press' |
+  'pkg-laser-marker' | 'pkg-trim-form' | 'pkg-ball-attach' | 'pkg-xray-aoi' | 'pkg-final-test-handler';
+
+export type PropType = InstrumentType | PkgEquipmentType | 'workstation' | 'sofa' | 'tea' | 'coffeeTable' | 'meetingTable' | 'screen' |
   'plant' | 'reception' | 'kiosk' | 'catalogShelf' | 'libraryShelf' | 'evidenceBoard' |
   'structureTable' | 'wallMonitor' | 'desk' | 'glb' | 'stocker' | 'queryTool' | 'oht' | 'existing';
 
@@ -27,6 +31,10 @@ export interface PropParams {
 export interface PropSpec {
   type: PropType;
   params?: PropParams;
+}
+
+export function propPalette(params?: PropParams) {
+  return new Map(Object.entries(params?.colors ?? {}).map(([from, to]) => [from.toLowerCase(), to]));
 }
 
 export function propScale(scale: PropParams['scale'] = 1): Position {

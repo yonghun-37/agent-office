@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import { box, material } from './models';
 import type { Artifact, Position } from './types';
-import { propScale } from './props/catalog';
+import { propPalette, propScale } from './props/catalog';
+export { propPalette } from './props/catalog';
 import type { PropParams } from './props/catalog';
 
 const shelfColors = ['#355c6c', '#53766f', '#bbaa87', '#548c83', '#507489', '#9caea4'];
@@ -14,10 +15,6 @@ export function at(parent: THREE.Object3D, position: Position) {
   group.position.set(...position);
   parent.add(group);
   return group;
-}
-
-export function propPalette(params?: PropParams) {
-  return new Map(Object.entries(params?.colors ?? {}).map(([from, to]) => [from.toLowerCase(), to]));
 }
 
 export function configureProp(group: THREE.Object3D, params?: PropParams) {

@@ -82,6 +82,22 @@ test('reduced motion goes straight to the assigned main instruments; fast result
   }
 });
 
+test('each specialty tour reaches its configured instruments in order', () => {
+  for (const station of manifest.stations.filter(item => item.fab_route)) {
+    const { tours, tasks, actors, tick } = lab([station.id]);
+    const id = tasks[0].member.id;
+    const stops = new Set();
+    for (let i = 0; i < 2800 && stops.size < station.fab_route.length; i++) {
+      tick();
+      const visit = tours.visits.get(id);
+      if (visit?.passage.phase !== 'data') continue;
+      assert.deepEqual(actors.get(id).asset.object.position.toArray(), manifest.office.navigation.nodes[visit.stop.spot]);
+      stops.add(visit.stop.id);
+    }
+    assert.deepEqual([...stops], station.fab_route, station.id + ' tour');
+  }
+});
+
 test('a second operator keeps their door appointment while a colleague moves between instruments', () => {
   const { tours, actors, tasks, tick } = lab(['terminal','validation']);
   const second = tasks[1].member.id;

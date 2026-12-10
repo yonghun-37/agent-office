@@ -1,5 +1,5 @@
 import type { Bounds, OfficeLayout, OfficeNavigation } from './office-layout';
-import type { PropSpec } from './props/catalog';
+import type { PkgEquipmentType, PropParams, PropSpec } from './props/catalog';
 export type StepType = 'turn' | 'thinking' | 'retrieval' | 'tool' | 'answer' | 'verify' |
   'user_input' | 'handoff' | 'report' | 'speech';
 export type Status = 'started' | 'running' | 'waiting' | 'succeeded' | 'failed' | 'cancelled';
@@ -154,6 +154,16 @@ export interface FabInstrument {
   yaw?: number;
 }
 
+export interface PkgEquipmentSpec {
+  id: string;
+  label: string;
+  position: Position;
+  yaw?: number;
+  linked_instrument: string;
+  process_from?: string;
+  prop: { type: PkgEquipmentType; params?: Omit<PropParams, 'asset'> };
+}
+
 export interface Manifest extends Routing {
   spare_members?: SpareMember[];
   mcp_servers?: ServerRule[];
@@ -166,6 +176,7 @@ export interface Manifest extends Routing {
   cleanroom: {
     bounds?: Bounds;
     instruments?: FabInstrument[];
+    equipment?: PkgEquipmentSpec[];
     label: string;
     stocker: Place & { prop: PropSpec; generic_position: Position; slots: { table: string; position: Position }[] };
     query_tool: Place;
