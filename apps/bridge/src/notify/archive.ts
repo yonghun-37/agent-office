@@ -7,6 +7,9 @@ const path = (date: string) => '.agent-office/reports/' + date + '.json'
 function activityOnly(report: Report): Report {
   return {
     ...report,
+    artifacts: (report.artifacts ?? []).map(({ session, artifacts }) => ({
+      session, artifacts: artifacts.map(({ member: _, ...item }) => item),
+    })),
     questions: report.questions.map(({ text: _, ...row }) => row),
     conclusions: report.conclusions.map(({ text: _, ...row }) => row),
     failures: report.failures.map(({ text: _, ...row }) => row),

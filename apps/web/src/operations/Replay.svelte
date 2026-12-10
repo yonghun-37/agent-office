@@ -3,8 +3,9 @@
   import ScenePane from '../ScenePane.svelte'
   import RecordPanel from '../Record.svelte'
   import { api, type Step, type Display } from '../api'
+  import { replayCursor } from './routes'
   import { latestQuestion, recordBubbles, records } from '../records'
-  let { office, dark, path, live }: { office: Office; dark: boolean; path: string; live: () => void } =
+  let { office, dark, path, live, password }: { password: string; office: Office; dark: boolean; path: string; live: () => void } =
     $props()
   let steps = $state.raw<Step[]>([]),
     cursor = $state(1),
@@ -34,8 +35,7 @@
       .then((data) => {
         if (!current) return
         steps = data.steps
-        const index = time === null ? -1 : steps.findIndex((s) => s.created >= Number(time))
-        cursor = Math.min(steps.length, index < 0 ? 1 : index + 1)
+        cursor = replayCursor(steps, time)
       })
       .catch((e) => {
         if (current) error = e.message
@@ -138,6 +138,10 @@
     <RecordPanel
       bind:this={recordPanel}
       replay
+      {password}
+      shared={office.display.shareText}
+      cutoff={current?.created ?? -Infinity}
+      memberName={(member) => office.avatars['agent/' + member]?.displayName ?? member}
       {rows}
       {selected}
       question={latestQuestion(scene.timeline, []) ?? ''}

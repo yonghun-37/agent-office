@@ -1,3 +1,4 @@
+import { retainedSources, recoveredMutationSources, publicStep } from '../artifacts/archive.js'
 import { randomUUID } from 'node:crypto'
 import {
   closeSync,
@@ -67,6 +68,8 @@ function project(s: HistoryStep, shared: boolean): HistoryStep {
     lot: s.lot,
     rootSessionID: s.rootSessionID,
     equipment: s.equipment,
+    artifactSources: retainedSources(s, shared),
+    artifactFinal: s.artifactFinal,
     description: shared ? s.description : undefined,
     text: publicText ? s.text : undefined,
     errorMessage: publicText ? s.errorMessage : undefined,
@@ -254,18 +257,22 @@ export class HistoryStore {
     this.shareFrom = shareFrom
     this.invalidate()
   }
-  append(s: Step, equipment?: string | null) {
+  canShareArtifacts(created: number) {
+    this.refreshPrivacy()
+    return this.publicText && created >= this.shareFrom
+  }
+  append(s: HistoryStep, equipment?: string | null) {
     if (this.closed) return false
     this.prune()
     this.refreshPrivacy()
-    if (
-      !s.id ||
-      !s.sessionID ||
-      !Number.isFinite(s.created) ||
-      s.created < this.cutoff() ||
-      this.records.has(s.id)
-    )
+    if (!s.id || !s.sessionID || !Number.isFinite(s.created) || s.created < this.cutoff()) return false
+    const saved = this.records.get(s.id)
+    if (saved) {
+      for (const supplement of recoveredMutationSources(saved, s)) {
+        if (!this.records.has(supplement.id)) this.append(supplement)
+      }
       return false
+    }
     const value = project(s, this.publicText && s.created >= this.shareFrom)
     value.equipment = equipment
     const fd = file(
@@ -307,6 +314,7 @@ export class HistoryStore {
       { id: string; title: string; started: number; ended: number; steps: number; lots: Set<string> }
     >()
     for (const s of this.steps()) {
+      if (s.id.startsWith('artifact/')) continue
       const id = sessionOf(s)
       const row = rows.get(id) ?? {
         id,
@@ -327,7 +335,7 @@ export class HistoryStore {
       .sort((a, b) => b.ended - a.ended)
   }
   replay(steps: Step[], at: number) {
-    const timeline = steps.slice(0, at)
+    const timeline = steps.filter((s) => !s.id.startsWith('artifact/')).slice(0, at).map(publicStep)
     const world = createInterpreter(this.office())
     const scene = world.applyMany(timeline)
     return { ...scene, chat: this.publicText ? scene.chat : [], timeline }

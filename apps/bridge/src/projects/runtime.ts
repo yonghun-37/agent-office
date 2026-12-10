@@ -5,6 +5,9 @@ import { OpenCodeClient, type ConnectionOptions } from '@agent-office/opencode-a
 import { FileConflict, ProjectFiles, parseConfig } from '@agent-office/opencode-adapter/files'
 import { createDefaultOffice, assertOffice, migrateOffice, type Office } from '@agent-office/world'
 import { projectMemberIds } from '../config-view.js'
+import { artifactRoute, privateArtifactTokens } from '../artifacts/routes.js'
+import { archiveArtifactMessages } from '../artifacts/archive.js'
+import { turnCaptures } from '../artifacts/capture.js'
 import { ConversationRouting } from '../conversation-routing.js'
 import { Feed } from '../feed.js'
 import { confirmPermissions, ifMatch, projectRoute } from '../project-routes.js'
@@ -80,8 +83,8 @@ export async function openProject(
     notify = new ProjectNotifications(stateRoot, {
       steps: () => history.steps(),
       projectId: project.id,
-      report: (date) => {
-        refresh()
+      report: async (date) => {
+        await artifactsReady()
         return history.report(date)
       },
       shareText: () => state.office.display.shareText,
@@ -101,6 +104,12 @@ export async function openProject(
       feed.update(state.office)
     }
   }
+  const visible = () => {
+    refresh()
+    return state.office.display.shareText
+  }
+  const mask = privateArtifactTokens()
+  const captures = turnCaptures(history, client, location, abort.signal, refresh)
   const unsubscribe = capabilities.eventPath
     ? subscriptions.add(
         project.url,
@@ -111,7 +120,10 @@ export async function openProject(
           apply(step) {
             refresh()
             const equipment = feed.apply(step)
-            if (history.append(step, equipment)) void notify.observe(step).catch(() => {})
+            if (history.append(step, equipment)) {
+              void notify.observe(step).catch(() => {})
+              if (capabilities.messages) captures.completed(step)
+            }
           },
         },
       )
@@ -119,6 +131,11 @@ export async function openProject(
   const recovered = capabilities.sessions
     ? backfillHistory(history, client, location, abort.signal, refresh).catch(() => {})
     : Promise.resolve()
+  const artifactsReady = async (root?: string) => {
+    await recovered
+    await captures.ready(root)
+    refresh()
+  }
   return {
     name,
     editable: !!nativeFiles,
@@ -132,7 +149,20 @@ export async function openProject(
     ) {
       const method = req.method
       refresh()
+      if (url.pathname.startsWith('/api/artifacts/')) {
+        return await artifactRoute(req, res, url, {
+          mask,
+          ready: artifactsReady,
+          steps: (id) => history.session(id),
+          directory: location.directory,
+          localRoot: nativeFiles?.root,
+          visible,
+          canShare: (created) => history.canShareArtifacts(created),
+          admin,
+        })
+      }
       if (await notify.route(req, res, url, admin)) return
+      if (url.pathname === '/api/reports' && method === 'GET') await artifactsReady()
       if (await historyRoute(req, res, url, history, requireAdmin, project.id, notify.threshold())) return
       if (url.pathname === '/api/settings/access' && method === 'GET')
         return json(res, 200, {
@@ -210,11 +240,10 @@ export async function openProject(
           client,
           location,
           admin,
-          () => {
-            refresh()
-            return state.office.display.shareText
-          },
+          visible,
           routing,
+          (session, messages) => archiveArtifactMessages(history, session, session.id, messages),
+          (created) => history.canShareArtifacts(created),
         )
       }
       throw new HttpError(404, 'Not found')

@@ -23,6 +23,15 @@ export function replayPath(session: string, lot?: string, at?: number) {
   if (at !== undefined) params.set('time', String(at))
   return '/replay/' + encodeURIComponent(session) + (params.size ? '?' + params : '')
 }
+// A report timestamp may identify both a completion and the reply it produced.
+export function replayCursor(steps: readonly { created: number }[], time: string | null) {
+  if (time === null || !Number.isFinite(Number(time))) return Math.min(1, steps.length)
+  const at = Number(time)
+  const last = steps.findLastIndex(s => s.created === at)
+  if (last >= 0) return last + 1
+  const next = steps.findIndex(s => s.created > at)
+  return next < 0 ? steps.length : next + 1
+}
 export function day(date = new Date()) {
   return [
     date.getFullYear(),

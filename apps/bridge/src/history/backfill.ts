@@ -7,6 +7,7 @@ import {
   type Session,
   type Step,
 } from '@agent-office/opencode-adapter'
+import { archiveArtifactMessages } from '../artifacts/archive.js'
 import { routingHistory } from '../conversation-routing.js'
 import { isObject } from '../transport.js'
 import { setImmediate as yieldToIO } from 'node:timers/promises'
@@ -167,7 +168,7 @@ export async function backfillHistory(
     if (signal.aborted) return
     const normalizer = new StepNormalizer(servers)
     const events: Record<string, unknown>[] = []
-    const messages: Session[] = []
+    const messages: { session: Session; log: boolean }[] = []
     // Related sessions have separate logs. Interleave native timestamps so a delegated
     // child is associated with the parent LOT at the same point as in the live stream.
     normalizer.seedSession(root, byID.get(root)?.agent)
@@ -189,7 +190,7 @@ export async function backfillHistory(
           if (!(error instanceof OpenCodeError && [404, 405, 501].includes(error.status))) throw error
         }
       }
-      if (!received && caps.messages) messages.push(s)
+      if (caps.messages) messages.push({ session: s, log: received })
     }
     events.sort((a, b) => Number(a.created) - Number(b.created))
     const place = reconstructPlaces(history.office())
@@ -201,12 +202,13 @@ export async function backfillHistory(
       }
       for (const step of normalizer.normalize(events[i])) history.append(step, place(step))
     }
-    for (const s of messages) {
+    for (const { session: s, log } of messages) {
       try {
         const data = await pages((cursor) => client.messages(s.id, { cursor }), signal)
         if (signal.aborted) return
         beforeBatch?.()
-        fallback(history, s, root, data, normalizer)
+        if (!log) fallback(history, s, root, data, normalizer)
+        archiveArtifactMessages(history, s, root, data)
       } catch (error) {
         if (signal.aborted) return
         if (!(error instanceof OpenCodeError && [404, 405, 501].includes(error.status))) throw error

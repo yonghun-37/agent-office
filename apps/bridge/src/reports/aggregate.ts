@@ -1,4 +1,5 @@
 import type { Step } from '@agent-office/opencode-adapter'
+import { reportArtifacts } from '../artifacts/report.js'
 import { periodBounds } from '../history/dates.js'
 
 export const sessionOf = (step: Step) => step.rootSessionID ?? step.sessionID
@@ -30,6 +31,7 @@ export function aggregate(steps: Step[], date: string, period: 'day' | 'week' = 
   const lastMessage = new Map<string, string | undefined>()
   const failedRuns = new Set<string>()
   for (const s of steps) {
+    if (s.id.startsWith('artifact/')) continue
     const key = lotKey(s)
     const session = sessionOf(s)
     // Session creation and deletion may be days away from the investigation itself.
@@ -85,7 +87,7 @@ export function aggregate(steps: Step[], date: string, period: 'day' | 'week' = 
   const agents = [...work.values()]
     .map((w) => ({ ...w, sessions: [...w.sessions] }))
     .sort((a, b) => b.calls - a.calls || b.steps - a.steps)
-  return { date, period, questions, lots, agents, conclusions, failures, longest }
+  return { date, period, questions, lots, agents, conclusions, failures, longest, artifacts: reportArtifacts(steps, from, to) }
 }
 
 export type Report = ReturnType<typeof aggregate>

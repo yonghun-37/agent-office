@@ -99,7 +99,7 @@ export async function request(path: string, method = 'GET', data?: unknown, pass
     body: data === undefined ? undefined : JSON.stringify(data),
   })
   if (!r.ok) {
-    if (r.status === 422 || (r.status === 409 && path.startsWith('conversations/')) || (r.status === 403 && path.startsWith('native/'))) {
+    if (path.startsWith('artifacts/') || r.status === 422 || (r.status === 409 && path.startsWith('conversations/')) || (r.status === 403 && path.startsWith('native/'))) {
       const body = await r.json().catch(() => ({}))
       throw new ApiError(
         r.status,

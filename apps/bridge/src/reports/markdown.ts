@@ -48,6 +48,11 @@ export function markdownReport(report: Report, projectId: string) {
       report.conclusions.map((c) => plain(c.text ?? '비공개 결론') + ' ' + link(c.session, c.lot, c.at)),
     ],
     [
+      '산출물',
+      (report.artifacts ?? []).map((group) =>
+        group.artifacts.map((item) => plain(item.name)).join(', ') + ' ' + link(group.session)),
+    ],
+    [
       '실패와 중단',
       report.failures.map(
         (f) =>

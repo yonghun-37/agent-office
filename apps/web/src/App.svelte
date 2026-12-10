@@ -131,6 +131,8 @@
   let steps = $derived(
     scene.timeline.filter((s) => (active ? s.rootSessionID === active || s.sessionID === active : !fresh)),
   )
+  let artifactRoots = $derived(active || fresh ? [] : [...new Set(steps.map(s => s.rootSessionID ?? s.sessionID))])
+  let artifactEvent = $derived(steps.findLast(s => s.timelineKind === 'execution' || s.timelineKind === 'speech' || s.kind === 'text')?.id)
   let rows = $derived(fresh && !active ? [] : records(scene, office, active, detail?.messages ?? []))
   let bubbles = $derived.by(() => {
     if (!office || office.display.bubbles === 'off') return []
@@ -701,6 +703,7 @@
               {path}
               {office}
               {dark}
+              {password}
               live={() => navigate('/')}
             />{/await}{/if}
       {:else}
@@ -726,6 +729,11 @@
             {#key office?.display.shareText}<RecordPanel
                 bind:this={recordPanel}
                 observing={info?.local === false}
+                {password}
+                shared={office?.display.shareText ?? false}
+                {artifactRoots}
+                artifactRevision={[detail, artifactEvent]}
+                memberName={(member) => office?.avatars['agent/' + member]?.displayName ?? member}
                 {rows}
                 {selected}
                 {question}
