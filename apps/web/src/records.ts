@@ -2,6 +2,7 @@ import { eventActorId, type Office } from '@agent-office/world/scene'
 import type { Bubble } from '@agent-office/scene'
 import type { Display, Message, Step } from './api'
 export interface Row {
+  evidenceAnswer?: { sessionID: string; messageID: string }
   artifactRoot?: string
   kind: 'question' | 'reply' | 'attachment' | 'delegation' | 'work' | 'activity' | 'error'
   preset?: string
@@ -113,6 +114,7 @@ export function records(
       put(key, speaker, answer || '발화', s.created, scope, answer ? 'reply' : 'activity', {
         bubble: bubble('발화', answer || '발화'),
         artifactRoot: s.rootSessionID ?? scope,
+        evidenceAnswer: { sessionID: scope, messageID: mid },
       })
     } else if (s.kind === 'delegation' || s.timelineKind === 'delegation') {
       const who = office?.avatars[speaker]?.displayName ?? (speaker.replace(/^agent\//, '') || '에이전트')
@@ -217,7 +219,7 @@ export function records(
       m.created ?? 0,
       session,
       shared ? (user ? 'question' : 'reply') : 'activity',
-      user ? {} : { artifactRoot: session },
+      user ? {} : { artifactRoot: session, evidenceAnswer: { sessionID: session, messageID: m.id } },
     )
   }
   const out: Entry[] = []

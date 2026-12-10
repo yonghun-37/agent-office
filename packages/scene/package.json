@@ -5,6 +5,7 @@
   "type": "module",
   "exports": {
     ".": "./dist/index.js",
+    "./office-objects": "./dist/office-objects.js",
     "./avatar": "./dist/avatar.js",
     "./avatar-preview": "./dist/avatar-preview.js",
     "./editor": "./dist/editor.js",

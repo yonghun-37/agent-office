@@ -1,3 +1,4 @@
+import { captureToolEvidence, evidenceExcerpt, type ToolEvidence } from './evidence.js'
 import { mutationPaths } from './artifact-paths.js'
 import { modelRef, number, object, string, tokenTotal } from './protocol.js'
 
@@ -22,6 +23,7 @@ export interface Step {
     | 'usage'
   sessionID: string
   created: number
+  evidence?: ToolEvidence
   artifactPaths?: string[]
   directory?: string
   agent?: string
@@ -81,7 +83,9 @@ interface TimelineStep {
   observedModel?: string
   metrics?: { total?: number; completed?: number; tokens?: number }
   todos?: Step['todo']
+  evidence?: ToolEvidence
   artifactPaths?: string[]
+  childID?: string
   hookCallId?: string
 }
 interface KnownSession {
@@ -109,6 +113,8 @@ export class StepNormalizer {
   private readonly run = new Map<string, string>()
   private readonly compactions = new Map<string, string>()
   private readonly mutationTargets = new Map<string, string[]>()
+  private readonly inputs = new Map<string, ToolEvidence>()
+  private readonly returns = new Map<string, { step?: string; lot?: string; child: string; recipient?: string; evidence?: ToolEvidence }>()
   private readonly names = new Map<string, string>()
   private readonly phases = new Map<string, Phase>()
   private readonly seen = new Set<string>()
@@ -243,9 +249,9 @@ export class StepNormalizer {
     } else if (type === 'session.inbox.enqueued' && item.type === 'synthetic') {
       const report = object(payload.metadata),
         child = string(report.childID)
-      if (report.source === 'subagent' && child && this.childOwner.has(child)) {
-        const owner = this.childOwner.get(child)!
-        lot = owner.lot
+      if (report.source === 'subagent' && child) {
+        const owner = this.childOwner.get(child)
+        lot = owner?.lot ?? lot
         const partial = string(payload.text)?.startsWith(
           '<subagent sessionID="' + child + '" state="running" ',
         )
@@ -260,9 +266,23 @@ export class StepNormalizer {
                 completed: 'completed',
               } as Record<string, Phase>
             )[String(report.state)]
-        if (owner.step && phase)
-          emit('delegation', phase, owner.step, { recipient: this.sessions.get(child)?.agent })
+        const recipient = this.sessions.get(child)?.agent ?? string(report.agent)
+        if (owner?.step && phase) emit('delegation', phase, owner.step, { recipient })
+        if (inbox && phase) {
+          this.returns.set(inbox, { step: owner?.step, lot, child, recipient,
+            evidence: this.publicText ? { output: evidenceExcerpt(payload.text), observed: basic.time } : undefined })
+          if (this.returns.size > this.maxSeen) this.returns.delete(this.returns.keys().next().value!)
+        }
       }
+    } else if (type === 'session.inbox.delivered' && inbox && this.returns.has(inbox)) {
+      const receipt = this.returns.get(inbox)!
+      this.returns.delete(inbox)
+      lot = receipt.lot
+      emit('session', 'completed', session + ':receipt:' + inbox, {
+        recipient: receipt.recipient, childID: receipt.child, parentStep: receipt.step, evidence: receipt.evidence,
+      })
+    } else if (type === 'session.inbox.cancelled' && inbox && this.returns.has(inbox)) {
+      this.returns.delete(inbox)
     } else if (type === 'session.inbox.delivered' && inbox && this.pending.has(inbox)) {
       this.active.set(session, this.pending.get(inbox)!)
       this.pending.delete(inbox)
@@ -321,6 +341,10 @@ export class StepNormalizer {
       if (!name) return output
       const tool = this.toolIdentity(name),
         args = object(d.input)
+      if (this.publicText && type === 'session.tool.called') {
+        this.inputs.set(key, { ...captureToolEvidence(tool.tool, tool.server, d.input, undefined), observed: basic.time })
+        if (this.inputs.size > this.maxSeen) this.inputs.delete(this.inputs.keys().next().value!)
+      }
       if (this.publicText && !tool.server && type === 'session.tool.called') {
         const paths = mutationPaths(tool.tool, args)
         if (paths.length) this.mutationTargets.set(key, paths)
@@ -385,6 +409,7 @@ export class StepNormalizer {
             emit('tool', p, id, {
               ...inner,
               parentStep: key,
+              evidence: this.publicText && terminal(p) ? captureToolEvidence(inner.tool, inner.server, row.input, row.output ?? row.content ?? row.error) : undefined,
               artifactPaths: paths.length ? paths : undefined,
             })
             if (inner.tool === 'todowrite') todo(row.input, id)
@@ -397,9 +422,18 @@ export class StepNormalizer {
             : []
         const destinations =
           phase === 'completed' ? (paths.length ? paths : this.mutationTargets.get(key)) : undefined
-        emit(delegated ? 'delegation' : 'tool', phase, key, { ...tool, artifactPaths: destinations })
+        const done = type === 'session.tool.success' || type === 'session.tool.failed'
+        let evidence: ToolEvidence | undefined
+        if (this.publicText && done) {
+          const stored = this.inputs.get(key)
+          const result = captureToolEvidence(tool.tool, tool.server, undefined, d.content ?? d.output ?? d.error)
+          evidence = { ...stored, output: stored?.output ?? result.output,
+            resources: [...new Set([...(stored?.resources ?? []), ...(result.resources ?? [])])] }
+        }
+        emit(delegated ? 'delegation' : 'tool', phase, key, { ...tool, artifactPaths: destinations, evidence })
       }
       if (type === 'session.tool.success' || type === 'session.tool.failed') {
+        this.inputs.delete(key)
         this.names.delete(key)
         this.mutationTargets.delete(key)
       }
@@ -443,7 +477,7 @@ export class StepNormalizer {
       )
         kind = item.kind
       else kind = 'session.status'
-      const childID =
+      const childID = item.childID ??
         string(object(d.metadata).sessionID) ??
         string(object(object(object(d.item).payload).metadata).childID)
       const step: Step = {
@@ -472,6 +506,8 @@ export class StepNormalizer {
       }
       const partId = (item.lot && this.parts.get(item.lot)) || this.sessions.get(sessionID)?.partId
       if (partId) step.partId = partId
+      if (item.evidence) step.evidence = item.evidence
+      if (item.childID) step.id = 'artifact/receipt/' + step.id
       if (item.artifactPaths?.length) step.artifactPaths = item.artifactPaths
       if (item.todos) step.todo = item.todos
       if (kind === 'usage') step.tokens = d.tokens as Usage
@@ -514,7 +550,7 @@ export class StepNormalizer {
           string(row.error) ??
           (nested ? string(row.output) : string(d.message)) ??
           string(object(failureContent).text)
-        if (msg) step.errorMessage = msg.slice(0, 1000)
+        if (msg) step.errorMessage = evidenceExcerpt(msg)?.slice(0, 1000)
       }
       steps.push(step)
     }

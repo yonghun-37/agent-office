@@ -1,3 +1,4 @@
+import { evidenceFiles } from '../history/evidence.js'
 import { createHmac, randomBytes } from 'node:crypto'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { Step } from '@agent-office/opencode-adapter'
@@ -63,7 +64,8 @@ export async function artifactRoute(req: IncomingMessage, res: ServerResponse, u
     (ctx.canShare?.(item.created) ?? true) && (!!item.path || item.content !== undefined)
   const visible = (item: ArtifactCandidate) => ctx.visible() && canShare(item)
   if (id && !ctx.visible()) throw new HttpError(403, '이 산출물의 내용은 비공개입니다.')
-  const items = detectArtifacts(ctx.steps(session), [], session, ctx.directory)
+  const steps = ctx.steps(session)
+  const items = id?.startsWith('read-') ? evidenceFiles(steps) : detectArtifacts(steps, [], session, ctx.directory)
   if (!id) {
     const shared = ctx.visible()
     const artifacts = []

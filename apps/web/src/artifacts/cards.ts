@@ -36,6 +36,7 @@ export function fileOnlyAnswers(rows: Row[], files: Card[]) {
     existing.add(id)
     extra.push({
       id, kind: 'attachment', artifactRoot: file.root, time: file.created,
+      evidenceAnswer: { sessionID: file.sessionID, messageID: file.messageID },
       actor: '', who: '', what: '파일 첨부', tool: '',
     })
   }

@@ -1,5 +1,7 @@
 import { sameDirectory } from '@agent-office/opencode-adapter/files'
 import {
+  captureToolEvidence,
+  evidenceExcerpt,
   OpenCodeError,
   StepNormalizer,
   type Location,
@@ -43,9 +45,7 @@ function fallback(
   // Durable native steps win when the server still has messages but no longer has a log.
   const prompts = new Set(existing.filter((s) => s.timelineKind === 'prompt').map((s) => s.inboxID))
   const texts = new Set(existing.filter((s) => s.kind === 'text').map((s) => s.messageID))
-  const tools = new Set(
-    existing.filter((s) => s.kind === 'tool.end').map((s) => JSON.stringify([s.messageID, s.callID])),
-  )
+  const calls = new Map(existing.filter(s => s.kind === 'tool.end').map(s => [JSON.stringify([s.messageID, s.callID]), s]))
   let lot: string | undefined
   let partId: string | undefined
   if (session.parentID)
@@ -86,44 +86,50 @@ function fallback(
         })
     }
     if (m.type !== 'assistant') continue
-    const text = m.content
-      ?.filter((p) => p.type === 'text' && typeof p.text === 'string')
-      .map((p) => p.text)
-      .join('')
-    if (text && !texts.has(m.id))
-      history.append({
-        ...base,
-        lot,
-        kind: 'text',
-        phase: 'completed',
-        status: 'succeeded',
-        timelineKind: 'speech',
-        text,
-      })
-    for (const part of m.content ?? []) {
-      if (
-        part.type !== 'tool' ||
-        typeof part.name !== 'string' ||
-        typeof part.id !== 'string' ||
-        !isObject(part.state) ||
-        tools.has(JSON.stringify([m.id, part.id]))
-      )
+    const content = m.content ?? []
+    const speech = content.filter(p => p.type === 'text' && p.text)
+    const lastSpeech = speech.at(-1)
+    for (const part of content) {
+      // R12 joins an assistant message's text parts. Place its single reply at
+      // the last text part, preserving the position of tools around that reply.
+      if (part === lastSpeech && !texts.has(m.id)) {
+        history.append({
+          ...base, lot, kind: 'text', phase: 'completed', status: 'succeeded',
+          timelineKind: 'speech', text: speech.map(p => p.text).join(''),
+        })
+      }
+      if (part.type !== 'tool' || typeof part.name !== 'string' || typeof part.id !== 'string' || !isObject(part.state))
         continue
-      const status = (
-        { completed: 'succeeded', error: 'failed', interrupted: 'cancelled' } as Record<string, string>
-      )[String(part.state.status)]
-      if (!status) continue
-      history.append({
-        ...base,
-        id: base.id + '/tool/' + part.id,
-        lot,
-        kind: 'tool.end',
-        timelineKind: 'tool',
-        ...normalizer.toolIdentity(part.name),
-        callID: part.id,
-        status,
-        errorMessage: typeof part.state.error === 'string' ? part.state.error : undefined,
-      })
+      const state = part.state
+      const parent = JSON.stringify([session.id, m.id, part.id])
+      const appendCall = (
+        name: string, callID: string, record: Record<string, unknown>, input: unknown, nested: boolean,
+      ) => {
+        const status = ({ completed: 'succeeded', error: 'failed', interrupted: 'cancelled' } as Record<string, string>)[String(record.status)]
+        if (!status) return
+        const known = calls.get(JSON.stringify([m.id, callID]))
+        if (known?.evidence) return
+        const identity = normalizer.toolIdentity(name)
+        const evidence = captureToolEvidence(identity.tool, identity.server, input, record.content ?? record.output ?? record.error)
+        history.append({
+          ...base, lot, kind: 'tool.end', timelineKind: 'tool', ...identity, callID, status,
+          id: base.id + '/tool/' + callID,
+          stepId: nested ? callID : parent,
+          parentStep: nested ? parent : undefined,
+          parentCallID: nested ? String(part.id) : undefined,
+          errorMessage: evidenceExcerpt(record.error),
+          ...known,
+          directory: session.location.directory, evidence,
+        })
+      }
+      const nested = isObject(state.metadata) ? state.metadata.toolCalls : undefined
+      if (part.name === 'execute' && Array.isArray(nested)) {
+        nested.forEach((row, i) => {
+          if (isObject(row) && typeof row.tool === 'string')
+            appendCall(row.tool, parent + ':' + i, row, row.input, true)
+        })
+      }
+      appendCall(part.name, part.id, state, state.input ?? part.input, false)
     }
     // A partial assistant message can contain prose while a run is still active.
     if (m.finish === 'stop' || m.finishReason === 'stop')
@@ -201,7 +207,10 @@ export async function backfillHistory(
         if (signal.aborted) return
         beforeBatch?.()
       }
-      for (const step of normalizer.normalize(events[i])) history.append(step, place(step))
+      for (const step of normalizer.normalize(events[i])) {
+        step.directory ??= location.directory
+        history.append(step, place(step))
+      }
     }
     for (const { session: s, log } of messages) {
       try {

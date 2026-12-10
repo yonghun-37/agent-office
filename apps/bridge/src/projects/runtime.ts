@@ -15,6 +15,7 @@ import {
 } from '@agent-office/world'
 import { memberIds, ProjectAgents } from './agents.js'
 import { writeAgent } from './agent-edits.js'
+import { assembleEvidence } from '../history/evidence.js'
 import { artifactRoute, privateArtifactTokens } from '../artifacts/routes.js'
 import { archiveArtifactMessages } from '../artifacts/archive.js'
 import { turnCaptures } from '../artifacts/capture.js'
@@ -165,7 +166,9 @@ export async function openProject(
           client,
           apply(step) {
             refresh()
-            const equipment = feed.apply(step)
+            if (step.id.startsWith('artifact/receipt/')) { history.append(step); return }
+            const { evidence, ...visibleStep } = step
+            const equipment = feed.apply(visibleStep)
             if (history.append(step, equipment)) {
               void notify.observe(step).catch(() => {})
               if (capabilities.messages) captures.completed(step)
@@ -198,6 +201,16 @@ export async function openProject(
         await agents.refresh()
       refresh()
       if (url.pathname === '/api/native/agents' && method === 'GET') return json(res, 200, agents.view())
+      const evidence = /^\/api\/evidence\/([^/]+)$/.exec(url.pathname)
+      if (evidence && method === 'GET') {
+        const root = decodeURIComponent(evidence[1])
+        await artifactsReady(root)
+        const sessionID = url.searchParams.get('session')
+        const messageID = url.searchParams.get('message')
+        if (!!sessionID !== !!messageID) throw new HttpError(400, '답변 식별자를 확인하세요.')
+        const answer = sessionID && messageID ? { sessionID, messageID } : undefined
+        return json(res, 200, { rows: assembleEvidence(history.session(root), root, answer, visible(), !!nativeFiles) })
+      }
       if (url.pathname.startsWith('/api/artifacts/')) {
         return await artifactRoute(req, res, url, {
           mask,

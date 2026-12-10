@@ -10,6 +10,7 @@
   import './chat.css'
   let {
     rows,
+    showEvidence,
     password = '',
     shared = true,
     artifactRevision,
@@ -31,6 +32,7 @@
     session,
     notice,
   }: {
+    showEvidence?: (root: string, answer: { sessionID: string; messageID: string }) => void
     password?: string
     shared?: boolean
     artifactRevision?: unknown
@@ -193,6 +195,10 @@
             {#if r.kind === 'error'}<b>!</b>{/if}{r.what}
           </button>
         {/if}
+        {#if showEvidence && r.artifactRoot && r.evidenceAnswer}
+          <button class="evidence-button" aria-haspopup="dialog"
+            onclick={() => showEvidence?.(r.artifactRoot!, r.evidenceAnswer!)}>근거</button>
+        {/if}
         {#if artifacts.byReply.has(r.id)}
           <ArtifactCards files={artifacts.byReply.get(r.id)!} {password} {shared} {memberName} />
         {/if}
@@ -239,6 +245,8 @@
 </aside>
 
 <style>
+  .evidence-button { min-height: 30px; padding: 2px 10px; font-size: 12px; }
+  @media (max-width: 959px) { .evidence-button { min-height: 44px; } }
   .file-answer { color: var(--soft); font-size: 12px; }
   .artifact-panel { flex: none; overflow: auto; max-height: 42%; border-bottom: 1px solid var(--line); }
   .artifact-toggle {

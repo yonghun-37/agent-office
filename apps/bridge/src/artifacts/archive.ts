@@ -60,7 +60,7 @@ export function recoveredMutationSources(
   return evidence
 }
 
-export function publicStep({ artifactSources, artifactPaths, artifactFinal, ...step }: ArtifactStep): Step {
+export function publicStep({ artifactSources, artifactPaths, artifactFinal, evidence, ...step }: ArtifactStep): Step {
   return step
 }
 

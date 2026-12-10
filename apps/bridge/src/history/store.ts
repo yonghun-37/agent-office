@@ -1,4 +1,5 @@
 import { openRegular, openSubdirectory, type LocalDirectory } from '@agent-office/opencode-adapter/files'
+import { retainedEvidence } from './evidence.js'
 import { retainedSources, recoveredMutationSources, publicStep } from '../artifacts/archive.js'
 import type { LocationNormalizer } from '../artifacts/sources.js'
 import { randomUUID } from 'node:crypto'
@@ -32,8 +33,8 @@ function checkDays(value: unknown): number {
   return value
 }
 
-// Store only the normalized projection. Never persist upstream envelopes, directories, or tool inputs/results.
-function project(s: HistoryStep, shared: boolean, normalizeLocal?: LocationNormalizer): HistoryStep {
+// Persist only the normalized projection and bounded, redacted evidence permitted by this privacy epoch.
+function project(s: HistoryStep, shared: boolean, normalizeLocal?: LocationNormalizer, shareFrom = 0): HistoryStep {
   const publicText = shared && !(s.timelineKind === 'prompt' && s.parentSessionID)
   return {
     id: s.id,
@@ -60,6 +61,7 @@ function project(s: HistoryStep, shared: boolean, normalizeLocal?: LocationNorma
     lot: s.lot,
     rootSessionID: s.rootSessionID,
     equipment: s.equipment,
+    evidence: retainedEvidence(s, shared && (s.evidence?.observed ?? s.created) >= shareFrom, normalizeLocal),
     artifactSources: retainedSources(s, shared, normalizeLocal),
     artifactFinal: s.artifactFinal,
     description: shared ? s.description : undefined,
@@ -249,14 +251,17 @@ export class HistoryStore {
     this.refreshPrivacy()
     if (!s.id || !s.sessionID || !Number.isFinite(s.created) || s.created < this.cutoff()) return false
     const saved = this.records.get(s.id)
+    const shared = this.publicText && s.created >= this.shareFrom
     if (saved) {
       for (const supplement of recoveredMutationSources(saved, s, this.normalizeLocal)) {
         if (!this.records.has(supplement.id)) this.append(supplement)
       }
-      return false
+      if (saved.evidence || !s.evidence || !shared) return false
     }
-    const value = project(s, this.publicText && s.created >= this.shareFrom, this.normalizeLocal)
-    value.equipment = equipment
+    const value = saved
+      ? { ...saved, evidence: retainedEvidence(s, (s.evidence?.observed ?? s.created) >= this.shareFrom, this.normalizeLocal) }
+      : project(s, shared, this.normalizeLocal, this.shareFrom)
+    if (!saved) value.equipment = equipment
     const fd = openRegular(
       this.path(localDate(s.created) + '.jsonl'),
       constants.O_CREAT | constants.O_APPEND | constants.O_WRONLY,
@@ -274,6 +279,7 @@ export class HistoryStore {
     const recovered = recoveredMessage(s)
     if (recovered && this.records.delete(recovered)) this.invalidate()
     this.records.set(s.id, value)
+    if (saved) { this.invalidate(); return false }
     if (this.sorted && (!this.sorted.length || this.sorted[this.sorted.length - 1].created <= value.created))
       this.sorted.push(value)
     else this.sorted = undefined

@@ -14,6 +14,7 @@
   } from './operations/routes'
   import { openViewerNotifications } from './viewer-notifications'
   import './operations/operations.css'
+  import { officeObjectAction, type OfficeObjectAction } from '@agent-office/scene/office-objects'
   import Sidebar from './Sidebar.svelte'
   import Notifications from './Notifications.svelte'
   import HelpPanel from './HelpPanel.svelte'
@@ -124,7 +125,9 @@
     scene.timeline.filter((s) => (active ? s.rootSessionID === active || s.sessionID === active : !fresh)),
   )
   let artifactRoots = $derived(active || fresh ? [] : [...new Set(steps.map(s => s.rootSessionID ?? s.sessionID))])
-  let artifactEvent = $derived(steps.findLast(s => s.timelineKind === 'execution' || s.timelineKind === 'speech' || s.kind === 'text')?.id)
+  const answerEvent = (step: Display['timeline'][number]) => step.timelineKind === 'execution' || step.timelineKind === 'speech' || step.kind === 'text'
+  let artifactEvent = $derived(steps.findLast(answerEvent)?.id)
+  let projectAnswerEvent = $derived(scene.timeline.findLast(answerEvent)?.id)
   let rows = $derived(fresh && !active ? [] : records(scene, office, active, detail?.messages ?? []))
   let bubbles = $derived.by(() => {
     if (!office || office.display.bubbles === 'off') return []
@@ -371,6 +374,7 @@
     theme()
     mq.addEventListener('change', theme)
     function pop() {
+      objectPanel = undefined
       path = currentPath()
       restoreLiveView()
     }
@@ -452,6 +456,7 @@
     return true
   }
   function navigate(p: string) {
+    objectPanel = undefined
     if (settings && p === '/') void loadOperations().catch(fail)
     if (linkedId && linkedId === conversationId(p)) {
       closeMobile()
@@ -668,8 +673,36 @@
       }
     })
   }
+  type AnswerRef = { sessionID: string; messageID: string }
+  let objectPanel = $state<{
+    mode: OfficeObjectAction
+    root: string
+    board: boolean
+    answer?: AnswerRef
+  }>()
+  let replayPane = $state<import('./operations/Replay.svelte').default>()
+  let latestRoot = $derived(listed[0]?.id ?? scene.timeline.at(-1)?.rootSessionID ?? scene.timeline.at(-1)?.sessionID ?? '')
+  function openObject(id: string, current: string) {
+    const mode = officeObjectAction(office?.world.items[id]?.type)
+    if (!mode) return false
+    const board = mode === 'evidence'
+    objectPanel = { mode, root: board ? latestRoot || current : current || latestRoot, board }
+    return true
+  }
+  function showEvidence(root: string, answer: AnswerRef) {
+    objectPanel = { mode: 'evidence', root, board: false, answer }
+  }
+  async function locateEvidence(id: string) {
+    objectPanel = undefined
+    if (replay) await replayPane?.focusPlace(id)
+    else {
+      selected = id
+      await focus(id)
+    }
+  }
   function pick(id: string) {
     selected = id
+    if (openObject(id, active)) return
     const row = rows.findLast((r) => r.actor === id || r.place === id)
     if (row)
       void tick().then(() => document.querySelector('.row.chosen')?.scrollIntoView({ block: 'nearest' }))
@@ -831,6 +864,9 @@
               {path}
             />{/await}{/key}
       {:else if replay}{#if office}{#await import('./operations/Replay.svelte') then module}<module.default
+              bind:this={replayPane}
+              {openObject}
+              {showEvidence}
               {path}
               {office}
               {dark}
@@ -866,6 +902,7 @@
             {:else}
             {#key office?.display.shareText}<RecordPanel
                 bind:this={recordPanel}
+                {showEvidence}
                 observing={info?.local === false}
                 {password}
                 shared={office?.display.shareText ?? false}
@@ -913,6 +950,14 @@
       {/if}
     </main>
   </div>
+{/if}
+{#if objectPanel && office}
+  {#await import('./objects/ObjectDialog.svelte') then module}
+    <module.default mode={objectPanel.mode} active={objectPanel.root} board={objectPanel.board}
+      answer={objectPanel.answer} {office} {password} sessions={listed} revision={projectAnswerEvent}
+      close={() => (objectPanel = undefined)} locate={locateEvidence}
+      switchBoard={(mode) => { if (objectPanel) objectPanel.mode = mode }} />
+  {/await}
 {/if}
 <HelpPanel bind:this={helpPanel} path={path === '/' && tab === 'scene' ? '/scene' : path}
   kind={settings ? 'admin' : 'viewer'} go={followGuideLink} restart={() => startTour(settings ? 'admin' : 'viewer')} />

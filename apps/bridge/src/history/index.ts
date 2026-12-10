@@ -1,6 +1,9 @@
 import { publicStep } from '../artifacts/archive.js'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { body, HttpError, json } from '../transport.js'
+import { reportLibrary } from '../reports/library.js'
+import { aggregate } from '../reports/aggregate.js'
+import { markdownReport } from '../reports/markdown.js'
 import { localDate, midnight, shift } from './dates.js'
 import { HistoryStore } from './store.js'
 import type { Group } from '../reports/stats.js'
@@ -45,18 +48,28 @@ export async function historyRoute(
       json(res, 200, { scene: history.replay(steps, Number(at)), count: steps.length })
     }
   } else if (path === '/api/reports') {
-    const period = query.get('period') ?? 'day',
-      date = query.get('date') ?? localDate(history.now())
-    if (period !== 'day' && period !== 'week') throw new HttpError(400, '리포트 기간을 확인하세요.')
+    if (query.get('view') === 'library') {
+      json(res, 200, reportLibrary(history.steps(), history.office().parts))
+      return true
+    }
+    const session = query.get('session')
+    const requestedPeriod = query.get('period') ?? 'day'
+    if (requestedPeriod !== 'day' && requestedPeriod !== 'week')
+      throw new HttpError(400, '리포트 기간을 확인하세요.')
+    const steps = session ? history.session(session) : history.steps()
+    if (session && !steps.length) throw new HttpError(404, '저장된 조사 기록이 없습니다.')
+    const period = session ? 'conversation' : requestedPeriod
+    const date = session ? localDate(steps.at(-1)!.created) : query.get('date') ?? localDate(history.now())
+    const report = aggregate(steps, date, period)
     if (query.get('format') === 'markdown') {
-      const markdown = history.markdown(date, projectId, period)
+      const markdown = markdownReport(report, projectId)
       res.writeHead(200, {
         'content-type': 'text/markdown; charset=utf-8',
         'cache-control': 'no-store',
         'content-disposition': 'attachment; filename="agent-office-' + date + '-' + period + '.md"',
       })
       res.end(markdown)
-    } else json(res, 200, history.report(date, period))
+    } else json(res, 200, report)
   } else {
     const from = query.get('from'),
       to = query.get('to'),

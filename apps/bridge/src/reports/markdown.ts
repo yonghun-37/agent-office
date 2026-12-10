@@ -76,7 +76,7 @@ export function markdownReport(report: Report, projectId: string) {
   ]
   return (
     [
-      '# ' + (report.period === 'week' ? '주간' : '일일') + ' 리포트 · ' + report.date,
+      '# ' + (report.period === 'conversation' ? '대화' : report.period === 'week' ? '주간' : '일일') + ' 리포트 · ' + report.date,
       ...sections.flatMap(([title, rows]) => [
         '## ' + title,
         rows.length ? rows.map((r) => '- ' + r).join('\n') : '기록 없음',
