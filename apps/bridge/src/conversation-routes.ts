@@ -20,8 +20,9 @@ function summarize(s: Session) {
     time: { created: s.time.created, updated: s.time.updated },
   }
 }
-function project(m: Message) {
-  if (m.type === 'user') return { id: m.id, type: m.type, text: m.text, created: m.time?.created }
+function project(m: Message, shareText: boolean) {
+  if (m.type === 'user')
+    return { id: m.id, type: m.type, text: shareText ? m.text : undefined, created: m.time?.created }
   if (m.type === 'assistant')
     return {
       id: m.id,
@@ -34,10 +35,12 @@ function project(m: Message) {
         const state = isObject(part.state) ? part.state.status : undefined
         return [{ id: part.id, name: part.name, status: typeof state === 'string' ? state : undefined }]
       }),
-      text: m.content
-        ?.filter((p) => p.type === 'text')
-        .map((p) => p.text ?? '')
-        .join(''),
+      text: !shareText
+        ? undefined
+        : m.content
+            ?.filter((p) => p.type === 'text')
+            .map((p) => p.text ?? '')
+            .join(''),
     }
   if (m.type === 'compaction') return { id: m.id, type: m.type, status: m.status }
   return undefined
@@ -51,6 +54,8 @@ export async function conversationRoute(
   admin: boolean,
   visible: () => boolean,
   routing: ConversationRouting,
+  archiveMessages: (session: Session, messages: Message[]) => void,
+  canShare: (created: number) => boolean,
 ) {
   const canRead = () => {
     if (!admin && !visible()) throw new HttpError(403, 'Conversations are private')
@@ -96,10 +101,12 @@ export async function conversationRoute(
           )?.limit?.context
         : undefined
     canRead()
+    const shared = visible()
+    archiveMessages(session, page.data)
     return json(res, 200, {
       ...summarize(session),
       contextLimit,
-      messages: page.data.map(project).filter(Boolean),
+      messages: page.data.map((m) => project(m, shared && canShare(m.time?.created ?? 0))).filter(Boolean),
       cursor: page.cursor,
     })
   }

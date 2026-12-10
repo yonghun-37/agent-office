@@ -1,3 +1,4 @@
+import { publicStep } from '../artifacts/archive.js'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { body, HttpError, json } from '../transport.js'
 import { localDate, midnight, shift } from './dates.js'
@@ -35,10 +36,10 @@ export async function historyRoute(
   if (path === '/api/history') json(res, 200, { sessions: history.sessions() })
   else if (path.startsWith('/api/history/')) {
     const id = decodeURIComponent(path.slice('/api/history/'.length))
-    const steps = history.session(id, query.get('lot') ?? undefined)
+    const steps = history.session(id, query.get('lot') ?? undefined).filter((s) => !s.id.startsWith('artifact/'))
     if (!steps.length) throw new HttpError(404, '저장된 조사 기록이 없습니다.')
     const at = query.get('at')
-    if (at === null) json(res, 200, { steps })
+    if (at === null) json(res, 200, { steps: steps.map(publicStep) })
     else {
       if (!/^\d+$/.test(at) || Number(at) > steps.length)
         throw new HttpError(400, '재생할 단계를 확인하세요.')

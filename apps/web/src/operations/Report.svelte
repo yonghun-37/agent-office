@@ -9,6 +9,7 @@
     questions: EventRow[]
     lots: Investigation[]
     agents: { agent: string; steps: number; calls: number; sessions: string[] }[]
+    artifacts?: { session: string; artifacts: { name: string; type: string; member?: string; created?: number }[] }[]
     conclusions: EventRow[]
     failures: EventRow[]
     longest: Investigation[]
@@ -93,6 +94,19 @@
         {:else}<p>기록이 없습니다.</p>{/each}
       </section>
     {/each}
+    {#if data.artifacts?.length}
+      <section>
+        <h2>산출물</h2>
+        {#each data.artifacts as group}
+          <h3>{data.questions.find(q => q.session === group.session)?.text || group.session}</h3>
+          {#each group.artifacts as file}
+            <a class="report-line" href={link({session: group.session, at: file.created})}>
+              <strong>{file.name}</strong><span>{file.member || file.type}</span><small>다시 보기 ↗</small>
+            </a>
+          {/each}
+        {/each}
+      </section>
+    {/if}
     <section>
       <h2>조사한 LOT</h2>
       {#each data.lots as r}<a class="report-line" href={link(r)}

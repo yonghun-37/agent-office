@@ -2,7 +2,8 @@ import type { Office } from '@agent-office/world/scene'
 import type { Bubble } from '@agent-office/scene'
 import type { Display, Message, Step } from './api'
 export interface Row {
-  kind: 'question' | 'reply' | 'delegation' | 'work' | 'activity' | 'error'
+  artifactRoot?: string
+  kind: 'question' | 'reply' | 'attachment' | 'delegation' | 'work' | 'activity' | 'error'
   preset?: string
   color?: string
   calls?: { id: string; tool: string; place?: string | null; running: boolean }[]
@@ -106,6 +107,7 @@ export function records(
       const answer = shared && ((scope === session && nativeMessages.get(mid)?.text) || parts.join('\n'))
       put(key, speaker, answer || '발화', s.created, scope, answer ? 'reply' : 'activity', {
         bubble: bubble('발화', answer || '발화'),
+        artifactRoot: s.rootSessionID ?? scope,
       })
     } else if (s.kind === 'delegation' || s.timelineKind === 'delegation') {
       const who = office?.avatars[speaker]?.displayName ?? speaker.split('/').at(-1)
@@ -210,6 +212,7 @@ export function records(
       m.created ?? 0,
       session,
       shared ? (user ? 'question' : 'reply') : 'activity',
+      user ? {} : { artifactRoot: session },
     )
   }
   const out: Entry[] = []

@@ -1,7 +1,8 @@
+import type { ArtifactStep } from '../artifacts/detect.js'
 import type { Step } from '@agent-office/opencode-adapter'
 import { createInterpreter, type Office } from '@agent-office/world'
 
-export type HistoryStep = Step & { equipment?: string | null }
+export type HistoryStep = ArtifactStep & { equipment?: string | null }
 
 export const assignmentID = (s: Step) =>
   s.stepId ?? JSON.stringify([s.sessionID, s.messageID ?? '', s.callID ?? s.id])

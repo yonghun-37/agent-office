@@ -60,7 +60,7 @@ async function ready(check, label, child, signal) {
 
 // The fixture makes one read-only demo MCP call per user turn. OpenCode owns
 // tool discovery, execution, session storage, compaction and SSE delivery.
-async function respond(req, res, selectTool) {
+async function respond(req, res, selectTool, finalText) {
   if (req.method === 'GET') {
     res.setHeader('content-type', 'application/json')
     res.end(JSON.stringify({ data: [{ id: 'fixture' }] }))
@@ -99,23 +99,22 @@ async function respond(req, res, selectTool) {
         ? { code: 'return await tools.r3_catalog.catalog_search({query:"yield"})' }
         : { query: 'yield' }
   }
+  let calls = name ? [{ name, args }] : []
   if (selectTool && needsTool) {
     const call = selectTool(prompt, names)
-    if (call) ({ name, args } = call)
+    if (call) calls = Array.isArray(call) ? call : [call]
   }
-  const result = name
+  const result = calls.length
     ? {
-        tool_calls: [
-          {
-            index: 0,
-            id: 'call_' + randomBytes(5).toString('hex'),
-            type: 'function',
-            function: { name, arguments: JSON.stringify(args) },
-          },
-        ],
+        tool_calls: calls.map(({ name, args }, index) => ({
+          index,
+          id: 'call_' + randomBytes(5).toString('hex'),
+          type: 'function',
+          function: { name, arguments: JSON.stringify(args) },
+        })),
       }
-    : { content: '조회 결과를 확인했습니다.' }
-  const reason = name ? 'tool_calls' : 'stop'
+    : { content: finalText ?? '조회 결과를 확인했습니다.' }
+  const reason = calls.length ? 'tool_calls' : 'stop'
   const common = { id: 'chatcmpl-demo', created: 1, model: 'fixture' },
     usage = { prompt_tokens: 24, completion_tokens: 4, total_tokens: 28 }
   if (!body.stream) {
@@ -149,7 +148,7 @@ async function respond(req, res, selectTool) {
 }
 export async function startDemo(
   adminPassword = process.env.AGENT_OFFICE_ADMIN_PASSWORD,
-  { settings = false, signal, selectTool, testPorts, upstreamOnly = false } = {},
+  { settings = false, signal, selectTool, finalText, testPorts, upstreamOnly = false } = {},
 ) {
   const ports = testPorts ?? (await choosePorts())
   const url = 'http://' + host + ':' + ports.upstream
@@ -160,7 +159,7 @@ export async function startDemo(
     children = []
   const local = createServer(
     (req, res) =>
-      void respond(req, res, selectTool).catch(() => {
+      void respond(req, res, selectTool, finalText).catch(() => {
         res.statusCode = 500
         res.end()
       }),

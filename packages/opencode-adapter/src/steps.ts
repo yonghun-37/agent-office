@@ -1,3 +1,4 @@
+import { mutationPaths } from './artifact-paths.js'
 import { modelRef, number, object, string, tokenTotal } from './protocol.js'
 
 export type Phase = 'started' | 'progress' | 'completed' | 'failed' | 'cancelled'
@@ -21,6 +22,7 @@ export interface Step {
     | 'usage'
   sessionID: string
   created: number
+  artifactPaths?: string[]
   directory?: string
   agent?: string
   childAgent?: string
@@ -79,6 +81,7 @@ interface TimelineStep {
   observedModel?: string
   metrics?: { total?: number; completed?: number; tokens?: number }
   todos?: Step['todo']
+  artifactPaths?: string[]
   hookCallId?: string
 }
 interface KnownSession {
@@ -105,6 +108,7 @@ export class StepNormalizer {
   private readonly childOwner = new Map<string, { lot?: string; step?: string }>()
   private readonly run = new Map<string, string>()
   private readonly compactions = new Map<string, string>()
+  private readonly mutationTargets = new Map<string, string[]>()
   private readonly names = new Map<string, string>()
   private readonly phases = new Map<string, Phase>()
   private readonly seen = new Set<string>()
@@ -317,6 +321,12 @@ export class StepNormalizer {
       if (!name) return output
       const tool = this.toolIdentity(name),
         args = object(d.input)
+      if (this.publicText && !tool.server && type === 'session.tool.called') {
+        const paths = mutationPaths(tool.tool, args)
+        if (paths.length) this.mutationTargets.set(key, paths)
+        if (this.mutationTargets.size > this.maxSeen)
+          this.mutationTargets.delete(this.mutationTargets.keys().next().value!)
+      }
       const delegated = tool.tool === 'subagent'
       const child = string(metadata.sessionID)
       if (delegated && child && metadata.status === 'running') this.childOwner.set(child, { step: key, lot })
@@ -368,12 +378,31 @@ export class StepNormalizer {
               id = key + ':' + i
             if (terminal(p) && !this.phases.has(id))
               emit('tool', 'started', id, { ...inner, parentStep: key })
-            emit('tool', p, id, { ...inner, parentStep: key })
+            const paths =
+              this.publicText && !inner.server && p === 'completed'
+                ? mutationPaths(inner.tool, row.input, row.metadata)
+                : []
+            emit('tool', p, id, {
+              ...inner,
+              parentStep: key,
+              artifactPaths: paths.length ? paths : undefined,
+            })
             if (inner.tool === 'todowrite') todo(row.input, id)
           }
         })
-      if (phase) emit(delegated ? 'delegation' : 'tool', phase, key, tool)
-      if (type === 'session.tool.success' || type === 'session.tool.failed') this.names.delete(key)
+      if (phase) {
+        const paths =
+          this.publicText && !tool.server && phase === 'completed'
+            ? mutationPaths(tool.tool, {}, metadata)
+            : []
+        const destinations =
+          phase === 'completed' ? (paths.length ? paths : this.mutationTargets.get(key)) : undefined
+        emit(delegated ? 'delegation' : 'tool', phase, key, { ...tool, artifactPaths: destinations })
+      }
+      if (type === 'session.tool.success' || type === 'session.tool.failed') {
+        this.names.delete(key)
+        this.mutationTargets.delete(key)
+      }
     } else if (
       type === 'rpc.agent-office-observer.hook' &&
       typeof d.callID === 'string' &&
@@ -443,6 +472,7 @@ export class StepNormalizer {
       }
       const partId = (item.lot && this.parts.get(item.lot)) || this.sessions.get(sessionID)?.partId
       if (partId) step.partId = partId
+      if (item.artifactPaths?.length) step.artifactPaths = item.artifactPaths
       if (item.todos) step.todo = item.todos
       if (kind === 'usage') step.tokens = d.tokens as Usage
       if (kind === 'tool.detail') {

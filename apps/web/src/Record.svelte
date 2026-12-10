@@ -4,9 +4,18 @@
   import type { Row } from './records'
   import ChatWork from './ChatWork.svelte'
   import ChatAnswer from './ChatAnswer.svelte'
+  import ArtifactCards from './artifacts/ArtifactCards.svelte'
+  import { artifactFeed } from './artifacts/feed.svelte'
+  import { artifactIndex, fileOnlyAnswers } from './artifacts/cards'
   import './chat.css'
   let {
     rows,
+    password = '',
+    shared = true,
+    artifactRevision,
+    artifactRoots = [],
+    cutoff,
+    memberName,
     replay = false,
     observing = false,
     selected,
@@ -22,6 +31,12 @@
     session,
     notice,
   }: {
+    password?: string
+    shared?: boolean
+    artifactRevision?: unknown
+    artifactRoots?: string[]
+    cutoff?: number
+    memberName?: (member: string) => string
     observing?: boolean
     replay?: boolean
     rows: Row[]
@@ -39,14 +54,19 @@
     session: string
     notice: string
   } = $props()
+  let showFiles = $state(false)
+  let roots = $derived(JSON.stringify(session ? [session] : artifactRoots))
+  const feed = artifactFeed(() => ({ roots, password, shared, revision: artifactRevision }))
   let list: HTMLOListElement
   let frozen = $state.raw<Row[] | null>(null),
     chosen = $state(''),
     lastSession = ''
-  let shown = $derived(frozen ?? rows),
+  let thread = $derived(replay ? rows : fileOnlyAnswers(rows, feed.files))
+  let shown = $derived(frozen ?? thread),
     pending = $derived(
-      frozen ? rows.filter((r) => !frozen!.some((old) => old.id === r.id && old.what === r.what)).length : 0,
+      frozen ? thread.filter((r) => !frozen!.some((old) => old.id === r.id && old.what === r.what)).length : 0,
     )
+  let artifacts = $derived(artifactIndex(feed.files, shown, cutoff))
   let active = $derived(shown.find((r) => r.id === chosen && matches(r))?.id ?? shown.findLast(matches)?.id)
   function matches(r: Row) {
     return (
@@ -76,10 +96,12 @@
       lastSession = session
       frozen = null
       chosen = ''
+      showFiles = false
     }
   })
   $effect(() => {
-    rows
+    thread
+    artifacts.byReply
     if (!untrack(() => frozen))
       void tick().then(() => {
         if (list && !frozen) list.scrollTop = list.scrollHeight
@@ -95,7 +117,7 @@
   function scroll() {
     if (replay) return
     if (list.scrollHeight - list.clientHeight - list.scrollTop > 32) {
-      if (!frozen) frozen = rows
+      if (!frozen) frozen = thread
     } else frozen = null
   }
   export async function reveal(id: string) {
@@ -112,6 +134,19 @@
 </script>
 
 <aside class="record" aria-label="조사 기록">
+  {#if artifacts.panel.length || feed.error}
+    <div class="artifact-panel">
+      <button class="artifact-toggle" aria-label="산출물" aria-expanded={showFiles} onclick={() => (showFiles = !showFiles)}>
+        <span aria-hidden="true" class:expanded={showFiles}>›</span> 산출물 <small>{artifacts.panel.length}</small>
+      </button>
+      {#if showFiles}
+        <div class="artifact-inventory">
+          {#if feed.error}<p role="status">{feed.error} <button onclick={() => feed.retry()}>다시 시도</button></p>{/if}
+          {#if artifacts.panel.length}<ArtifactCards files={artifacts.panel} {password} {shared} {memberName} compact />{/if}
+        </div>
+      {/if}
+    </div>
+  {/if}
   <ol class="chat-thread" aria-label="대화 내역" bind:this={list} onscroll={scroll}>
     {#each shown as r, i (r.id)}
       {@const prev = shown[i - 1]}
@@ -149,12 +184,17 @@
             ></button>
             <ChatAnswer text={r.what} />
           </div>
+        {:else if r.kind === 'attachment'}
+          <span class="file-answer">{r.what}</span>
         {:else if r.kind === 'work'}
           <ChatWork row={r} chosen={active === r.id} {select} />
         {:else}
           <button class="event-chip row" class:chosen={active === r.id} onclick={() => select(r)}>
             {#if r.kind === 'error'}<b>!</b>{/if}{r.what}
           </button>
+        {/if}
+        {#if artifacts.byReply.has(r.id)}
+          <ArtifactCards files={artifacts.byReply.get(r.id)!} {password} {shared} {memberName} />
         {/if}
       </li>
     {/each}
@@ -197,3 +237,18 @@
       </form>
     </div>{/if}
 </aside>
+
+<style>
+  .file-answer { color: var(--soft); font-size: 12px; }
+  .artifact-panel { flex: none; overflow: auto; max-height: 42%; border-bottom: 1px solid var(--line); }
+  .artifact-toggle {
+    display: flex; align-items: center; gap: 7px; width: 100%; min-height: 36px;
+    padding: 5px 14px; border: 0; border-radius: 0; font-weight: 600; text-align: left;
+  }
+  .artifact-toggle span { font: 21px/1 sans-serif; color: var(--soft); }
+  .artifact-toggle span.expanded { transform: rotate(90deg); }
+  .artifact-toggle small { margin-inline-start: auto; color: var(--soft); font-variant-numeric: tabular-nums; }
+  .artifact-inventory { padding: 4px 12px 12px; }
+  .artifact-inventory p { margin: 0 0 6px; }
+  @media (max-width: 959px) { .artifact-toggle { min-height: 44px; } }
+</style>
