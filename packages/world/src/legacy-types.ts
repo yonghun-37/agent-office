@@ -28,11 +28,13 @@ interface Station extends Omit<Placed, 'position'> {
   zone: string;
   member: string;
   requires_cleanroom: boolean;
+  tool_kinds?: string[];
   fab_route?: string[];
   fab_pool?: string[];
   tool_name_patterns: string[];
 }
 export interface Manifest {
+  default_station: string;
   office: {
     label: string;
     bounds?: Bounds;
@@ -46,6 +48,7 @@ export interface Manifest {
     };
     navigation: {
       nodes: Record<string, Position>;
+      edges: [string, string][];
       facing: Record<string, number>;
       obstacles: { id: string; bounds: Bounds }[];
     };
@@ -56,9 +59,13 @@ export interface Manifest {
     bounds?: Bounds;
     instruments: Placed[];
     equipment: Placed[];
+    oht_path?: Position[];
+    oht_auto?: boolean;
+    query_tool: { position: Position };
     bay_signs?: { label: string; position: Position }[];
     stocker: {
       position: Position;
+      prop?: Prop;
       generic_position: Position;
       slots: { table: string; position: Position }[];
     };
@@ -68,13 +75,14 @@ export interface Manifest {
       id: string;
       label: string;
       desk: Position;
+      color?: string;
       desk_owner?: string;
       desk_prop?: Prop;
       character?: string;
       suit?: string;
     }[];
   };
-  spare_members?: { id: string; label: string }[];
+  spare_members?: { id: string; label: string; home: string; lounge: string }[];
   stations: Station[];
   tool_routing?: Record<string, string>;
   legacy_tool_routing?: Record<string, string>;

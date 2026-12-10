@@ -10,9 +10,10 @@ import {
 } from 'node:fs'
 import { createHash, randomUUID } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
-import { join, resolve, isAbsolute } from 'node:path'
+import { basename, join, resolve, isAbsolute } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import { editJson, parseConfig, ProjectFiles } from '@agent-office/opencode-adapter/files'
+import { agentMarkdown } from './agent-markdown.js'
 import type { OpenCodeClient } from '@agent-office/opencode-adapter'
 import { assertOffice, officeFromLegacy } from '@agent-office/world'
 
@@ -27,15 +28,8 @@ interface Team extends Fields {
   models: Record<string, string>
 }
 type Compiled = { config: Fields; documents: Record<string, string> }
-interface LegacyReader {
-  expandAgents(
-    team: unknown,
-    path: string,
-    readAgent: (ref: string) => string,
-  ): { team: Team; promptBodies: Record<string, string> }
-}
-interface LegacyCompiler {
-  compile(team: Team, options: { promptBodies: Record<string, string>; preview: boolean }): Compiled
+interface TeamConverter {
+  convertTeam(team: Team, options: { promptBodies: Record<string, string>; preview: boolean }): Compiled
 }
 const encode = (value: unknown) => JSON.stringify(value, null, 2) + '\n'
 const hash = (text: string) => createHash('sha256').update(text).digest('hex').slice(0, 12)
@@ -143,15 +137,54 @@ function mergeConfig(text: string, additions: Fields, name: string) {
   return { text, changes }
 }
 
+// A generated v1 roster contains the resolved model IDs. This allows an existing
+// demo to migrate without access to the original provider environment.
+function recoverDemoModels(team: Team, dir: string) {
+  const source = readSource(resolve(dir), 'opencode/roster.json')
+  if (!source) return
+  let roster: unknown
+  try {
+    roster = JSON.parse(source)
+  } catch {
+    throw new Error('Invalid demo model roster')
+  }
+  if (!object(roster) || !Array.isArray(roster.agents)) throw new Error('Invalid demo model roster')
+  for (const entry of roster.agents) {
+    if (!object(entry) || typeof entry.model_alias !== 'string' || typeof entry.model_id !== 'string')
+      continue
+    const alias = entry.model_alias,
+      model = team.models[alias]
+    const match =
+      typeof model === 'string' && /^([^/]+)\/\{env:(OFFICE_LLM_MODEL(?:_[A-Z0-9_]+)?)\}$/.exec(model)
+    if (!match || process.env[match[2]] || !entry.model_id.startsWith(match[1] + '/')) continue
+    if (/^[\w./:-]+$/.test(entry.model_id.slice(match[1].length + 1))) team.models[alias] = entry.model_id
+  }
+}
+
 export interface MigrationOptions {
   apply?: boolean
+  legacyDir?: string
+  demo?: boolean
+  expectedDiff?: readonly string[]
   upstream?: OpenCodeClient
 }
-export async function migrateProject(project: string, { apply = false, upstream }: MigrationOptions = {}) {
+export async function migrateProject(
+  project: string,
+  { apply = false, upstream, legacyDir, demo = false, expectedDiff }: MigrationOptions = {},
+) {
   const files = new ProjectFiles(resolve(project))
   const sources = new Map<string, string | undefined>()
+  const sourceBytes = (name: string) => {
+    if (!legacyDir || !name.startsWith('.agent-office/')) return readSource(files.root, name)
+    const bytes = readSource(resolve(legacyDir), name.slice('.agent-office/'.length))
+    if (bytes !== undefined || !demo) return bytes
+    const local = readSource(files.root, name)
+    if (local !== undefined || name !== '.agent-office/team.demo.json') return local
+    // The old demo launcher used the bundled team when the operator had no override.
+    return readSource(repo, 'opencode/demo/team.demo.json')
+  }
   const read = (name: string) => {
-    const bytes = readSource(files.root, name)
+    const bytes = sourceBytes(name)
     sources.set(name, bytes)
     return bytes
   }
@@ -170,7 +203,7 @@ export async function migrateProject(project: string, { apply = false, upstream 
     if (value !== undefined && !object(value)) throw new Error('Invalid legacy store: ' + name)
     return value
   }
-  const teamSource = objectStore('team')
+  const teamSource = objectStore('team') ?? (legacyDir ? objectStore('team.demo') : undefined)
   const config = objectStore('office-config'),
     activityMap = objectStore('activity-map')
   const layout = objectStore('office-layout'),
@@ -181,11 +214,9 @@ export async function migrateProject(project: string, { apply = false, upstream 
     throw new Error('Invalid activities.json definitions')
   if (layout && (!object(layout.items) || layout.version !== 1))
     throw new Error('Invalid office-layout.json version or items')
+  // A project being imported may still keep its custom manifest in the v1 web tree.
   const manifest =
-    json('.agent-office/manifest.json') ??
-    json('manifest.json') ??
-    json('poc/web/public/manifest.json') ??
-    JSON.parse(readFileSync(join(repo, 'poc/web/public/manifest.json'), 'utf8'))
+    json('.agent-office/manifest.json') ?? json('manifest.json') ?? json('poc/web/public/manifest.json')
   if (![teamSource, config, activityMap, layout, activities, conversations].some((v) => v !== undefined))
     throw new Error('No legacy stores under .agent-office')
   const entries: { path: string; etag: string; text: string; fields: string[] }[] = []
@@ -199,35 +230,49 @@ export async function migrateProject(project: string, { apply = false, upstream 
   }
   let team: Team | undefined
   if (teamSource !== undefined) {
-    const legacy: LegacyReader = await import(
-      new URL('../../../opencode/studio-agents.mjs', import.meta.url).href
-    )
-    const generator: LegacyCompiler = await import(
-      new URL('../../../opencode/build-team-config.mjs', import.meta.url).href
-    )
-    const expanded = legacy.expandAgents(teamSource, join(files.root, '.agent-office/team.json'), (ref) => {
-      const body = read('.agent-office/' + ref)
-      if (body === undefined || Buffer.byteLength(body) > 256 * 1024)
-        throw new Error('Missing or oversized agent Markdown')
-      return body.replace(/^\uFEFF/, '')
-    })
-    team = expanded.team
+    const generator: TeamConverter = await import(new URL('../migration-data/team.mjs', import.meta.url).href)
+    if (!object(teamSource.agents)) throw new Error('Invalid legacy team agents')
+    const agents: Fields = Object.create(null)
+    const promptBodies: Record<string, string> = Object.create(null)
+    for (const [id, entry] of Object.entries(teamSource.agents)) {
+      if (typeof entry !== 'string') {
+        agents[id] = entry
+        continue
+      }
+      if (!/^[a-z0-9][a-z0-9_-]{0,127}$/.test(id) || entry !== 'agents/' + id + '.md')
+        throw new Error('Invalid legacy agent reference')
+      const text = read('.agent-office/' + entry)?.replace(/^\uFEFF/, '')
+      if (!text || !text.startsWith('---') || Buffer.byteLength(text) > 256 * 1024)
+        throw new Error('Missing or invalid agent Markdown')
+      const { metadata, prompt } = agentMarkdown(text)
+      if (Object.hasOwn(metadata, 'prompt')) throw new Error('Conflicting legacy Markdown prompt')
+      agents[id] = metadata
+      promptBodies[id] = prompt
+    }
+    team = { ...teamSource, agents } as Team
     for (const [id, agent] of Object.entries(team.agents)) {
-      if (agent.prompt && !Object.hasOwn(expanded.promptBodies, id)) {
+      if (agent.prompt && !Object.hasOwn(promptBodies, id)) {
         if (!agent.prompt.endsWith('.md')) throw new Error('Expected a Markdown prompt')
         let body = read(agent.prompt)
         if (
           body === undefined &&
           /^opencode\/agents\/(office-analyst|office-researcher)\.prompt\.md$/.test(agent.prompt)
         ) {
-          body = readSource(repo, agent.prompt)
+          body = readSource(repo, 'apps/bridge/migration-data/' + basename(agent.prompt))
         }
         if (body === undefined) throw new Error('Missing prompt for agent ' + id)
-        expanded.promptBodies[id] = body
+        promptBodies[id] = body
       }
     }
-    // Markdown frontmatter in 2.3.2 does not expand variables. The old generator
-    // already resolves non-secret model IDs from the process environment.
+    // OpenCode 2.3.2 needs concrete model IDs in Markdown frontmatter.
+    if (
+      legacyDir &&
+      object(team.models) &&
+      Object.values(team.models).some(
+        (template) => typeof template === 'string' && /\{env:OFFICE_LLM_MODEL/.test(template),
+      )
+    )
+      recoverDemoModels(team, legacyDir)
     const modelVars = new Set(
       Object.values(team.models).flatMap((s) =>
         [...String(s).matchAll(/\{env:(OFFICE_LLM_MODEL(?:_[A-Z0-9_]+)?)\}/g)].map((m) => m[1]),
@@ -237,8 +282,8 @@ export async function migrateProject(project: string, { apply = false, upstream 
     if (unresolved.length) problems.push('Set model IDs in the process environment: ' + unresolved.join(', '))
     let compiled: Compiled
     try {
-      compiled = generator.compile(team, {
-        promptBodies: expanded.promptBodies,
+      compiled = generator.convertTeam(team, {
+        promptBodies,
         preview: unresolved.length > 0,
       })
     } catch {
@@ -329,13 +374,15 @@ export async function migrateProject(project: string, { apply = false, upstream 
       (e.fields.length ? ' [' + e.fields.join(', ') + ']' : ''),
   )
   diff.push(...ids.map((id) => '+ session/' + id + '/metadata/' + marker))
+  if (expectedDiff && !isDeepStrictEqual(expectedDiff, diff))
+    throw new Error('Migration plan changed since dry run')
   let backup: string | undefined
   if (apply && problems.length) throw new Error(problems.join('\n'))
   if (apply && (entries.length || ids.length)) {
     for (const e of entries)
       if (files.read(e.path).etag !== e.etag) throw new Error('Destination changed before migration')
     for (const [name, bytes] of sources)
-      if (readSource(files.root, name) !== bytes) throw new Error('Source changed before migration')
+      if (sourceBytes(name) !== bytes) throw new Error('Source changed before migration')
     // Leave the original stores in place. Back up just the allowlisted sources;
     // service credentials and opencode's own database are never opened here.
     backup = backupSources(files.root, sources, sessionMarkers)

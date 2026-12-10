@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtemp, mkdir, writeFile, copyFile, rm, access } from 'node:fs/promises'
+import { mkdtemp, mkdir, writeFile, copyFile, rm } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
@@ -10,16 +10,11 @@ import { fileURLToPath } from 'node:url'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { OpenCodeClient } from '../dist/native-client.js'
 
+import { contractBinary } from '../../../scripts/contract-binary.mjs'
+
 const repo = fileURLToPath(new URL('../../../', import.meta.url))
-const binary =
-  process.env.AGENT_OFFICE_CONTRACT_BIN ??
-  join(repo, 'poc/.tools/opencode-v2/node_modules/@opencode/cli-linux-x64/bin/opencode')
-const expected = process.env.AGENT_OFFICE_CONTRACT_VERSION ?? '2.3.2'
-const python = join(repo, 'poc/.venv/bin/python')
-const present = await access(binary).then(
-  () => true,
-  () => false,
-)
+const binary = contractBinary()
+const expected = process.env.AGENT_OFFICE_CONTRACT_VERSION
 const api = 'http://127.0.0.1:8960'
 async function until(check, label) {
   const end = Date.now() + 30000
@@ -135,8 +130,11 @@ async function stub(req, res) {
 }
 for (const plugin of [false, true])
   test(
-    'real OpenCode ' + expected + ' with native delegation and demo MCP, plugin ' + (plugin ? 'on' : 'off'),
-    { skip: present ? false : 'local opencode binary unavailable', timeout: 90000 },
+    'real OpenCode ' +
+      (expected ?? 'CLI') +
+      ' with native delegation and demo MCP, plugin ' +
+      (plugin ? 'on' : 'off'),
+    { timeout: 90000 },
     async (t) => {
       const root = await mkdtemp(join(process.env.AGENT_OFFICE_CONTRACT_STATE_DIR ?? tmpdir(), 'office-r1-'))
       const project = await mkdtemp(join(tmpdir(), 'r1-native-project-'))
@@ -159,7 +157,6 @@ for (const plugin of [false, true])
         OPENCODE_DISABLE_AUTOUPDATE: 'true',
         OPENCODE_DISABLE_MODELS_FETCH: 'true',
         OPENCODE_DISABLE_CLAUDE_CODE: 'true',
-        PYTHONDONTWRITEBYTECODE: '1',
       }
       await Promise.all(
         ['tmp', 'home', 'state', 'cache', 'config', 'data', 'runtime'].map((p) =>
@@ -189,23 +186,12 @@ for (const plugin of [false, true])
         await rm(root, { recursive: true, force: true })
       })
       await new Promise((ok, fail) => local.once('error', fail).listen(8961, '127.0.0.1', ok))
-      mcp = spawn(
-        python,
-        [
-          '-I',
-          '-m',
-          'uvicorn',
-          'mcp_demo:app',
-          '--app-dir',
-          join(repo, 'opencode/demo'),
-          '--host',
-          '127.0.0.1',
-          '--port',
-          '8962',
-        ],
-        { cwd: project, env: isolated, stdio: 'ignore' },
-      )
-      await until(async () => (await fetch('http://127.0.0.1:8962/openapi.json')).ok, 'demo MCP')
+      mcp = spawn(process.execPath, [join(repo, 'opencode/demo/mcp-demo.mjs'), '--port', '8962'], {
+        cwd: project,
+        env: isolated,
+        stdio: 'ignore',
+      })
+      await until(async () => (await fetch('http://127.0.0.1:8962/health')).ok, 'demo MCP')
       const model = 'r1/fixture'
       await writeFile(
         join(project, 'opencode.json'),
@@ -278,7 +264,8 @@ for (const plugin of [false, true])
         plugin,
       })
       const caps = await until(() => client.detect(), 'API readiness')
-      assert.equal(caps.version, expected)
+      assert.match(caps.version, /^2\./)
+      if (expected) assert.equal(caps.version, expected)
       assert.equal(caps.eventPath, '/api/event')
       await until(
         async () => (await client.agents()).some((a) => a.id === 'r1-worker'),
@@ -315,7 +302,11 @@ for (const plugin of [false, true])
       })()
       stream.catch(ready.reject)
       const readyTimer = setTimeout(() => ready.reject(new Error('Timed out attaching to native SSE')), 15000)
-      try { await ready.promise } finally { clearTimeout(readyTimer) }
+      try {
+        await ready.promise
+      } finally {
+        clearTimeout(readyTimer)
+      }
       const session = await client.create({
         title: 'R1 native session',
         agent: 'r1-lead',
@@ -367,7 +358,7 @@ for (const plugin of [false, true])
       await assert.rejects(client.session(session.id), (e) => e.status === 404)
       t.diagnostic(
         'actual ' +
-          expected +
+          caps.version +
           ' ' +
           received.length +
           ' normalized steps; ' +

@@ -1,27 +1,9 @@
-# Python
-.venv/
-__pycache__/
-*.py[cod]
-
-# Node / build
 node_modules/
-poc/web/dist/
-poc/.tools/
-
-# Optional upstream archive cache. Build inputs live in poc/assets/sources/.
-poc/assets-src/
-
-
-# Local secrets
-.env
-# Includes activity-map.json and office-config.json created by the collector.
-/.agent-office/
-
-# Offline build inputs
-/offline/
-/.dev-archive/
-
-# Rebuild workspace compiler output
-/packages/*/dist/
-/apps/*/dist/
+dist/
 *.tsbuildinfo
+__pycache__/
+*.pyc
+/assets/.cache/
+.env
+.agent-office/
+/.dev-archive/

@@ -1,0 +1,65 @@
+# 3D 에셋 관리
+
+브리지가 `assets/runtime/`을 `/assets/`에서 제공한다. 현장에서 사용하는 URL은 예를 들어 `/assets/hbm/tc-bonder.glb`다. 저장소에는 GLB 246개, 아바타 카탈로그 JSON 1개, 썸네일·방진복 동작 미리보기 WebP 6개가 있다. 서비스 실행과 기본 에셋 검증에는 Blender가 필요하지 않다.
+
+| 경로 | 용도 |
+| --- | --- |
+| `assets/runtime/` | 실제 배포 파일. `characters/`, `furniture/`, `instruments/`, `pkg/`, `hbm/`, `reltest/` 하위 디렉터리 |
+| `assets/sources/` | 빌드에 쓰는 원본 GLB와 텍스처. 외부 팩마다 원문 `License.txt` 보관 |
+| `assets/tools/sources.json` | 외부 출처, 파일별 SHA-256, 제작 프로그램과 배포 경로 |
+| `assets/tools/` | 조합 레시피, Blender Python 스크립트, Meshopt 패커와 독립 npm 잠금 파일 |
+| `packages/world/data/office.json` | 배포 기본 현장의 배치와 장비 크기 |
+| `assets/THIRD_PARTY_ASSETS.md` | 원작자, 라이선스와 모델별 변경 내역. 웹 배포본은 `/asset-credits.html` |
+
+## 배포 파일 검증
+
+저장소 루트에서 다음 명령을 실행한다. Node.js 기본 모듈만으로 원본 79개와 배포 파일 253개의 SHA-256을 검사한다. 파일 누락, 체크섬 변경, 명세에 없는 배포 파일이 있으면 실패한다.
+
+```sh
+node assets/tools/verify.mjs
+```
+
+원본을 수정하거나 새 파일을 배포할 때는 모델·라이선스와 변경 내역을 검토한 뒤 `sources.json`을 함께 갱신한다. `authored.files`의 의상·소품·동작 파일은 `sources/characters/meshopt/`와 `runtime/characters/`에 같은 바이트로 들어간다. 외부 팩의 원본 라이선스는 원본과 함께 보관한다. 크레디트 문서와 웹 페이지는 `credits.mjs`로 동시 생성한다. 웹 글꼴의 원문 라이선스는 `apps/web/public/IBM-Plex-LICENSE.txt`에 있다.
+
+## 조합 모델과 원본 복구
+
+```sh
+npm --prefix assets/tools ci
+npm --prefix assets/tools run build -- office-chair airlock
+npm --prefix assets/tools run build -- characters
+node assets/tools/verify.mjs
+```
+
+빌드 대상 이름을 생략하면 모든 레시피 모델과 에어샤워를 생성하고 자체 제작 캐릭터 세트를 복사한다. 원본이 누락됐을 때는 Git에서 복원하거나 `npm --prefix assets/tools run fetch-sources -- airlock`처럼 팩 이름을 지정해 복구한다. 이 명령은 `assets/.cache/`의 다운로드 원본 또는 등록된 URL을 사용하며 SHA-256이 맞는 파일만 복구에 쓴다.
+
+## Blender 제작과 패킹
+
+Blender 4.5에서 모델을 미터 단위로 만들고, GLB의 로컬 +Y가 위를 향하게 바닥 중앙에 원점을 둔다. 각 제작 스크립트가 임시 폴더에 GLB를 내보내고 패커가 크기·재질·애니메이션을 확인한 뒤 `assets/runtime/`에 배포 파일을 쓴다. 예를 들어 HBM 장비를 다시 만들 때 다음 명령을 사용한다.
+
+```sh
+raw=$(mktemp -d)
+blender -b --factory-startup --python-exit-code 1 -P assets/tools/hbm-equipment.py -- "$raw"
+node assets/tools/pack-instruments.mjs "$raw" hbm
+node assets/tools/verify.mjs
+```
+
+| 모델 | Blender 스크립트 | 패커와 인수 |
+| --- | --- | --- |
+| 분석 설비 7종 | `fab-instruments.py` | `pack-instruments.mjs RAW instruments` |
+| 후공정 장비 12종 | `pkg-equipment.py` | `pack-instruments.mjs RAW pkg` |
+| 매거진과 웨이퍼 프레임 카세트 | `pkg-carriers.py` | `pack-instruments.mjs RAW carriers` |
+| HBM 장비 11종 | `hbm-equipment.py` | `pack-instruments.mjs RAW hbm` |
+| 메모리 테스트·신뢰성 장비 17종 | `reltest-equipment.py` | `pack-instruments.mjs RAW reltest` |
+| 사무실 가구 16종 | `office-furniture.py` | `pack-furniture.mjs RAW` |
+
+여기서 `RAW`는 해당 팩만 내보낸 폴더다. 장비의 고정 외장은 `Body`, 동작 클립은 `Work`, 신호탑 재질은 `pkg-signal`이다. 캐리어는 `Payload01`부터 `Payload08`까지의 노드를 보존한다. 에어샤워 모델은 문 노드 `door_front`, `door_back`을 사용한다.
+
+## 캐릭터와 방진복
+
+`assets/runtime/characters/avatar-catalog.json`은 배역 프리셋 20개, 파츠, 염색 슬롯, 썸네일 순서를 정의한다. 파츠 GLB 124개는 같은 19개 조인트와 소품 부착점을 공유한다. `animations.glb`에는 59개 클립이 있다. 방진복을 갈아입는 시점은 착용·탈의 클립의 `extras.suitSwapFrame`을 24로 나눈 초다.
+
+```sh
+node assets/tools/avatar/pack.mjs --check
+```
+
+이 검사는 에셋 도구의 npm 의존성을 사용해 파츠의 바인드 행렬, 색상 슬롯, 해시, 용량을 확인한다. 전체 파츠·썸네일의 배포 한도는 2.5 MB다. 원본 패턴부터 다시 제작하려면 기존 캐릭터 제작 키트를 `CHARACTER_KIT`로 지정하고 Blender 4.5에서 `bash assets/tools/avatar/build.sh atlas`를 실행한다. `BLENDER`로 실행 파일, `AVATAR_SCREENSHOTS`로 작업 시트 출력 폴더를 바꿀 수 있다. 웹과 에셋 제작 의존성, Playwright Chromium이 설치된 환경에서는 `node assets/tools/gowning/preview.mjs`로 배포 동작에서 5종의 착용 미리보기를 생성한다.

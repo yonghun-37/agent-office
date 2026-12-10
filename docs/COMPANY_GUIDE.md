@@ -1,0 +1,78 @@
+# 사내 설치와 운영
+
+## 팀의 opencode에 연결
+
+팀의 opencode 서버를 먼저 실행한다. 로컬 파일을 편집하려면 브리지와 opencode를 같은 Linux 호스트에 두고, opencode가 연 프로젝트의 실제 절대경로와 루프백 주소를 사용한다.
+
+```bash
+npm ci
+export AGENT_OFFICE_OPENCODE_URL=http://127.0.0.1:8960
+export AGENT_OFFICE_PROJECT_DIR=/srv/team/project
+export AGENT_OFFICE_PORT=8969
+export AGENT_OFFICE_HOST=127.0.0.1
+read -rsp '브리지 관리자 암호: ' AGENT_OFFICE_ADMIN_PASSWORD; echo
+export AGENT_OFFICE_ADMIN_PASSWORD
+```
+
+opencode가 Basic 인증을 사용하면 다음 두 값도 설정한다. `.env.example`에 변수 목록이 있다. 셸 실행은 프로세스 환경을 사용하므로 운영 서비스에는 서비스 관리자의 환경 파일로 전달한다.
+
+```bash
+export AGENT_OFFICE_OPENCODE_USERNAME=opencode
+read -rsp 'opencode 서버 암호: ' AGENT_OFFICE_OPENCODE_PASSWORD; echo
+export AGENT_OFFICE_OPENCODE_PASSWORD
+```
+
+`npm start`를 실행하고 브라우저에서 `http://127.0.0.1:8969`를 연다. 설정에서 **브리지 관리자 암호**로 로그인한다. 암호를 비우면 읽기 전용이다. 대화 본문은 기본 공개이므로 사내 공개 전에 **설정 → 공개 범위**를 확인한다. 다른 PC에는 사내 HTTPS 프록시를 통해 제공하거나 `AGENT_OFFICE_HOST`에 서비스 인터페이스를 지정한다. 원격 opencode는 URL만 지정해 연결한다. 로컬 프로젝트의 모델·도구는 `opencode.json(c)`에, 에이전트는 `.opencode/agents/*.md`에 저장된다.
+
+## 폐쇄망에 설치
+
+외부망이 연결된 운영 서버와 같은 CPU 아키텍처의 머신에서 이미지 하나를 만들어 반입한다. 웹, 글꼴, 3D 에셋과 브리지 실행 의존성이 포함된다.
+
+```bash
+docker build -t agent-office:rebuild .
+docker save -o agent-office-rebuild.tar agent-office:rebuild
+```
+
+폐쇄망 서버로 tar 파일과 `docker-compose.yml`을 복사한다. 위의 접속·인증 환경 변수를 설정한 뒤 실행한다.
+
+```bash
+docker load -i agent-office-rebuild.tar
+export AGENT_OFFICE_UID="$(id -u)" AGENT_OFFICE_GID="$(id -g)"
+docker compose up --no-build --pull never -d bridge
+```
+
+Compose는 Linux 호스트 네트워크를 사용한다. 프로젝트를 지정하면 같은 절대경로로 마운트하므로 실행 UID와 GID에 해당 디렉터리 쓰기 권한이 있어야 한다. 모델 공급자와 MCP의 주소·인증은 팀 opencode 서비스에 설정한다.
+
+## 기존 프로젝트 전환
+
+1. 기존 프로젝트 설정과 opencode 데이터를 백업한다. v1 팀이 모델 ID를 환경 변수로 참조한다면 변환할 셸에 실제 `OFFICE_LLM_MODEL`과 해당 별칭 변수(예: `OFFICE_LLM_MODEL_FAST`)를 설정한다. 공급자 키·URL의 참조는 보존하므로 opencode 서비스에 그 값을 제공한다.
+2. 아래 명령으로 변경 경로와 충돌을 확인하고 적용한다. 프로젝트의 `.agent-office/`가 기본 입력이다. 예전 저장소에 설정이 따로 있으면 두 명령에 `--legacy-dir /absolute/path/to/.agent-office`를 추가한다.
+3. `.agent-office/office.json`, 네이티브 설정과 에이전트 Markdown을 확인한다. opencode가 변경을 감지하는지 확인하고 필요하면 팀의 절차로 설정을 다시 읽힌다. 전환할 때 운영자가 기존 서비스를 내리고 새 브리지를 같은 포트에서 실행한다. 프록시나 모니터링의 상태 확인 경로는 `/api/snapshot`으로 지정한다.
+
+```bash
+npx --offline agent-office migrate "$AGENT_OFFICE_PROJECT_DIR"
+npx --offline agent-office migrate "$AGENT_OFFICE_PROJECT_DIR" --apply
+```
+
+기존 데모를 계속 연결할 경우 전환 중에는 그 opencode와 MCP 서비스, 접속 파일을 유지한다. v1 수집기로 이벤트를 보내던 opencode 플러그인은 전환 후 해당 서버 설정에서 해제한다.
+
+원본 입력 백업은 프로젝트의 `.agent-office/backups/migration-*/`에 남는다. 충돌하는 기존 네이티브 설정은 운영자가 병합해야 한다. 대화 인덱스가 있으면 원래 opencode 서버에서 프로젝트·루트 세션 범위를 확인하며, 적용 시 해당 세션에 소유권 표식을 추가한다.
+
+## 기존 데모에 연결
+
+```bash
+export AGENT_OFFICE_ASK_DEMO=1
+export AGENT_OFFICE_DEMO_DIR="$PWD/.agent-office/demo"
+export AGENT_OFFICE_PROJECT_DIR="$PWD/opencode/demo/project"
+AGENT_OFFICE_PORT=8965 ./scripts/run.sh
+```
+
+두 경로는 기본값이다. 데모 상태 디렉터리의 `opencode.url`과 `opencode.password`는 실행 사용자 소유의 비공개 파일로 유지한다. 브리지가 이 파일에서 인증 정보를 읽는다. 첫 실행은 데모 상태 폴더와 프로젝트에 남은 팀·활동·배치를 변환하고 백업과 dry-run 결과를 남긴다. 팀 파일이 없던 v1 데모는 당시 런처와 같은 기본 데모 팀을 사용한다. 프로젝트의 `.agent-office/migration-complete.log`에서 변경 경로와 백업 위치를 확인할 수 있다. 이후 실행은 관리자가 편집한 네이티브 파일을 사용한다. 복사본에서 검증하려면 두 디렉터리를 복사하고 `AGENT_OFFICE_DIRECTORY`에 실행 중인 opencode의 원래 프로젝트 절대경로를 지정한다.
+
+## MCP 도구를 장소에 연결
+
+1. **설정 → MCP 서버**에서 서버가 활성 상태인지 확인한다. **활동·장소 → 도구와 활동**에서 규칙을 추가한다. 예를 들어 `plant_clickhouse:clickhouse_query`를 `terminal` 활동에 연결한다. `plant_clickhouse:*` 규칙이 있으면 구체적인 규칙을 위로 옮긴다. 처음 일치한 규칙이 적용된다.
+2. **활동별 장소**에서 같은 활동을 선택한다. 구역은 **팹**, 주 작업 장소는 `instrument-terminal`로 지정한다. 여러 후보를 쓰려면 장소 목록에 장비 ID나 `type:queryTool` 같은 선택자를 추가한다.
+3. **이 도구가 실행되면**에 도구 이름을 입력해 담당자·활동·장소를 확인하고 저장한다. 실제 도구 호출 뒤 조사 기록에서 위치를 확인한다.
+
+관찰된 도구는 기본 연결에서 볼 수 있다. 아직 호출되지 않은 도구까지 열거하려면 `packages/opencode-adapter/plugin/agent-office.mjs`를 프로젝트의 `.opencode/plugins/office.ts`로 설치하고 opencode가 플러그인을 읽은 뒤 브리지에 `AGENT_OFFICE_PLUGIN=1`을 설정한다.

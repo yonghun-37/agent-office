@@ -1,5 +1,5 @@
 {
-  "$schema": "../team.schema.json",
+  "$schema": "../../apps/bridge/migration-data/team.schema.json",
   "default_agent": "office-analyst",
   "providers": {
     "llm": {

@@ -77,7 +77,7 @@ export async function openBridge(options: BridgeOptions, upstream?: OpenCodeClie
         if (path.startsWith('/assets/'))
           return serveStatic(
             res,
-            fileURLToPath(new URL('../../../poc/web/public/assets/', import.meta.url)),
+            fileURLToPath(new URL('../../../assets/runtime/', import.meta.url)),
             path.slice(7),
             method === 'HEAD',
           )

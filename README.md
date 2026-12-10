@@ -1,30 +1,47 @@
-# Agent Office
+# Agent Office · 에이전트 오피스
 
-opencode 및 사내 에이전트의 반도체 후공정 이상감지 분석을 시각화하는 프로젝트입니다. 리더는 데이터 팀에 조사를 배정하고 근거를 모아 최종 판정을 내립니다. 생산 데이터를 조회할 때는 쿼리 엔지니어가 에어샤워를 지나 데이터 팹에 입실하고, OHT가 테이블 캐리어를 조회 장비로 운반합니다. 팀 대화에서 질문별 배정과 조회 결과를 읽고, 회의실 화면과 리더의 판정 카드에서 결론을 확인할 수 있습니다.
+opencode의 대화와 도구 호출을 3D 반도체 현장에서 관찰한다. 조사 기록을 선택하면 담당자와 작업 설비로 이동한다. 관리자는 같은 화면에서 질문을 이어 가고 모델·MCP·배치·공개 범위를 편집할 수 있다.
 
-## 회사 연동
+![사무실에서 진행 중인 조사와 오른쪽 대화 기록](docs/images/office.png)
 
-opencode 터미널 세션을 같은 사무실에서 볼 수 있습니다. 프로젝트에 플러그인 한 파일을 복사하면 MCP별 담당자, 하위 에이전트의 위임·보고, 할 일 진행률이 질문별 LOT에 표시됩니다. [opencode 설치 및 확인](opencode/README.md)
+## 팀 서버에 연결
 
-팀 대화에서 직접 질문하는 기능도 선택해 켤 수 있습니다. 후속 질문은 선택한 opencode 대화의 맥락을 이어받고, 사무실에서는 질문마다 새 LOT가 열립니다. 대화 목록에서 이전 대화를 다시 열거나 새 대화를 시작할 수 있습니다. 기본 보존 기간은 마지막 활동 후 30일입니다. [질문 서버 설치와 보안 설정](poc/docs/COMPANY_GUIDE.md#직접-질문)
-
-![직접 제작한 분석팀이 회의실에서 조사 결과를 발표하는 장면](screenshots/chars-5-meeting.png)
-
-기본 팀원 5명은 각자의 사무복과 방진복을 입습니다. 배정, 타이핑, 에어샤워 환복, FOUP 운반, 판정 발표가 실제 이벤트에 맞춰 이어집니다. 매니페스트에서 예비 배역과 역할색을 지정해 팀을 확장할 수 있습니다. [전체 평면](screenshots/chars-1-overview.png) · [SPC 분석가 추가 예제](poc/docs/ADD_A_TOOL.md)
-
-| 경로 | 내용 |
-|---|---|
-| [`poc/`](poc/README.md) | 동작하는 PoC: FastAPI collector(SSE), Three.js + glTF 화면, emitter SDK, 시뮬레이터 |
-| [`poc/docs/INTEGRATION_GUIDE.md`](poc/docs/INTEGRATION_GUIDE.md) | 사내 에이전트 서버 SDK 연결 가이드 |
-| [`poc/THIRD_PARTY_ASSETS.md`](poc/THIRD_PARTY_ASSETS.md) | 자체 제작 캐릭터와 CC0 설비·가구의 출처 |
-| [`screenshots/`](screenshots/) | 문서에 쓰이는 대표 화면 |
-
-## 빠른 실행
+Linux, Node.js 22.18 이상, npm과 util-linux의 `flock`이 필요하다. 저장소 루트에서 실행한다.
 
 ```bash
-cd poc
-uv venv --python 3.12 && uv pip install -r collector/requirements.txt
-npm --prefix web ci && npm --prefix web run build
-.venv/bin/python -m uvicorn collector.app:app --host 127.0.0.1 --port 8000   # http://127.0.0.1:8000/
-.venv/bin/python collector/simulator.py --scenario bond_lift                     # 다른 터미널
+npm ci
+export AGENT_OFFICE_OPENCODE_URL=http://127.0.0.1:8960
+export AGENT_OFFICE_PROJECT_DIR=/srv/team/project
+npm start
 ```
+
+`npm ci`가 웹과 브리지를 빌드한다. `npm start`는 `./scripts/run.sh`를 실행한다. 기본 접속 주소는 `http://127.0.0.1:8969`다. 원격 서버를 관찰할 때는 프로젝트 경로를 생략한다. 관리자 암호를 설정하면 질문과 대화 관리가 열리고, 일치하는 로컬 프로젝트에서는 설정도 저장할 수 있다. [인증과 폐쇄망 설치](docs/COMPANY_GUIDE.md)
+
+## 데모 실행
+
+새 머신에서는 `npm install --global @opencode/cli@2.3.2`로 opencode를 설치한다. 이미 설치했다면 PATH에 두거나 `AGENT_OFFICE_OPENCODE_BIN`에 실행 파일의 절대경로를 지정한다. 아래 명령은 데모용 opencode, 모델 대역, 조회 MCP와 브리지를 함께 시작한다. 빈 포트를 골라 접속 주소를 출력하며 Ctrl+C로 종료하면 임시 프로젝트를 정리한다.
+
+```bash
+npm ci
+read -rsp '데모 관리자 암호: ' AGENT_OFFICE_ADMIN_PASSWORD; echo
+export AGENT_OFFICE_ADMIN_PASSWORD
+./scripts/demo.sh
+```
+
+이미 실행 중인 데모와 대화를 이어 가려면 마지막 줄 대신 아래 명령을 사용한다. [접속 파일과 최초 변환](docs/COMPANY_GUIDE.md#기존-데모에-연결)
+
+```bash
+AGENT_OFFICE_ASK_DEMO=1 AGENT_OFFICE_PORT=8965 npm start
+```
+
+## 변경 후 확인
+
+실제 연동·브라우저 테스트에는 opencode 실행 파일과 Playwright Chromium이 필요하다. 검증할 때는 8960–8969 포트를 비워 둔다.
+
+```bash
+npx --offline playwright install chromium
+npm run typecheck
+npm test
+```
+
+`npm test`는 프로덕션 빌드, 데모 MCP, 워크스페이스·브라우저 테스트와 에셋 체크섬을 실행한다. 빌드 후 브라우저만 다시 검사하려면 `npm run test:browser`, 파일 해시만 검사하려면 `npm run test:assets`를 실행한다. [3D 에셋 관리](docs/ASSETS.md) · [제작자와 라이선스](assets/THIRD_PARTY_ASSETS.md)

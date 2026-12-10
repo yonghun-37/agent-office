@@ -1,0 +1,6 @@
+[
+  ["agent/office-researcher", "기준 자료를 확인하겠습니다."],
+  ["agent/office-analyst", "조사원의 보고를 기다립니다."],
+  ["agent/office-researcher", "기준과 표본을 확인했습니다."],
+  ["agent/office-analyst", "**판정**\n\n수율은 기준을 충족했습니다."]
+]

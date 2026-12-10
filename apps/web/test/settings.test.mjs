@@ -103,7 +103,7 @@ test('avatar edits preserve independent slots, accessories and a preset shared b
     await (
       await import('node:fs/promises')
     ).readFile(
-      new URL('../../../poc/web/public/assets/characters/avatar-catalog.json', import.meta.url),
+      new URL('../../../assets/runtime/characters/avatar-catalog.json', import.meta.url),
       'utf8',
     ),
   )

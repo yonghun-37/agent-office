@@ -6,10 +6,11 @@ import test from 'node:test'
 import { migrateProject } from '../dist/migration.js'
 import { parseConfig } from '@agent-office/opencode-adapter/files'
 import { assertOffice } from '@agent-office/world'
+import { agentMarkdown } from '../dist/agent-markdown.js'
 
 const source = (path) => readFile(new URL('../../../' + path, import.meta.url), 'utf8')
 
-async function project(t, name = 'opencode/team.example.json') {
+async function project(t, name = 'apps/bridge/test/fixtures/team.json') {
   const root = await mkdtemp(join(tmpdir(), 'r1-project-'))
   t.after(() => rm(root, { recursive: true, force: true }))
   const state = join(root, '.agent-office')
@@ -22,11 +23,11 @@ async function project(t, name = 'opencode/team.example.json') {
     ]),
   )
   await writeFile(join(state, 'team.json'), JSON.stringify(team))
-  await writeFile(join(state, 'activity-map.json'), await source('opencode/activity-map.example.json'))
+  await writeFile(join(state, 'activity-map.json'), await source('packages/world/data/v1/activity-map.json'))
   return { root, state, team }
 }
 
-for (const name of ['opencode/team.example.json', 'opencode/demo/team.demo.json']) {
+for (const name of ['apps/bridge/test/fixtures/team.json', 'opencode/demo/team.demo.json']) {
   test(name + ' dry-runs, preserves native comments and round-trips without further writes', async (t) => {
     const { root, state, team } = await project(t, name)
     const config = join(root, 'opencode.jsonc')
@@ -52,7 +53,24 @@ for (const name of ['opencode/team.example.json', 'opencode/demo/team.demo.json'
     assert.equal(native.default_agent, team.default_agent)
     for (const id of Object.keys(team.agents)) {
       const markdown = await readFile(join(root, '.opencode/agents', id + '.md'), 'utf8')
-      assert.match(markdown, /permissions:/)
+      const { permissions } = agentMarkdown(markdown).metadata
+      assert.deepEqual(permissions[0], { action: '*', resource: '*', effect: 'deny' })
+      assert.deepEqual(
+        permissions.filter((rule) => rule.effect === 'allow'),
+        [
+          ...team.agents[id].tools.map((action) => ({ action, resource: '*', effect: 'allow' })),
+          ...(team.agents[id].delegates_to ?? []).map((resource) => ({
+            action: 'subagent',
+            resource,
+            effect: 'allow',
+          })),
+        ],
+      )
+      assert.ok(
+        permissions.some(
+          (rule) => rule.action === 'read' && rule.resource === '*.env*' && rule.effect === 'deny',
+        ),
+      )
       assert.ok(markdown.length > 200)
       assert.doesNotMatch(markdown, /\{\{(?:DEFAULT_AGENT|MODEL|TOOLS)\}\}/)
     }
@@ -119,7 +137,7 @@ test('rejects a source symlink and never overwrites a locally edited native agen
 
 test('project manifest, layout, activity definition and visual preferences convert together', async (t) => {
   const { root, state } = await project(t)
-  const manifest = JSON.parse(await source('poc/web/public/manifest.json'))
+  const manifest = JSON.parse(await source('packages/world/data/v1/manifest.json'))
   await writeFile(join(root, 'manifest.json'), JSON.stringify(manifest))
   const layout = { version: 1, items: {}, signs: {} }
   await writeFile(join(state, 'office-layout.json'), JSON.stringify(layout))
@@ -206,4 +224,34 @@ test('an external legacy agent retains its Markdown body, resolved macros, permi
     await readFile(join(root, migration.backup, '.agent-office/agents', id + '.md'), 'utf8'),
     document,
   )
+})
+
+test('legacy migration rejects inline credentials and undeclared write permissions before creating any files', async (t) => {
+  const { root, state, team } = await project(t)
+  const inputs = await readdir(state)
+  for (const change of [
+    (draft) => {
+      draft.providers.llm.api_key = 'fixture-private-value'
+    },
+    (draft) => {
+      draft.mcp.plant_catalog.headers.Authorization = 'Bearer fixture-private-value'
+    },
+    (draft) => {
+      draft.agents[draft.default_agent].tools.push('edit')
+    },
+    (draft) => {
+      draft.agents[draft.default_agent].tools.push('subagent')
+    },
+  ]) {
+    const draft = structuredClone(team)
+    change(draft)
+    await writeFile(join(state, 'team.json'), JSON.stringify(draft))
+    await assert.rejects(migrateProject(root, { apply: true }), (error) => {
+      assert.match(error.message, /Legacy team validation failed/)
+      assert.doesNotMatch(error.message, /fixture-private-value/)
+      return true
+    })
+    assert.deepEqual(await readdir(root), ['.agent-office'])
+    assert.deepEqual(await readdir(state), inputs)
+  }
 })

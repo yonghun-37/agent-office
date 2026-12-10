@@ -1,0 +1,35 @@
+{
+  "fab.yield_summary": {
+    "description": "합성 후공정 최종 검사 수율. Synthetic backend final test yield by day and line.",
+    "schema": {
+      "observed_date": "TEXT",
+      "line": "TEXT",
+      "process": "TEXT",
+      "tested_units": "INTEGER",
+      "pass_units": "INTEGER",
+      "missing_units": "INTEGER"
+    },
+    "lineage": ["demo.final_test_events → fab.yield_summary"],
+    "freshness_hours": 2,
+    "rows": [
+      ["2026-12-07", "DEMO-LINE-A", "최종 검사", 1000, 997, 0],
+      ["2026-12-08", "DEMO-LINE-A", "최종 검사", 1000, 991, 0],
+      ["2026-12-08", "DEMO-LINE-B", "최종 검사", 1000, 991, 0]
+    ]
+  },
+  "fab.anomaly_mart": {
+    "description": "합성 이상 코드와 건수. Synthetic yield and anomaly counts by day and line.",
+    "schema": {
+      "observed_date": "TEXT",
+      "line": "TEXT",
+      "anomaly_code": "TEXT",
+      "event_count": "INTEGER"
+    },
+    "lineage": ["fab.yield_summary → fab.anomaly_mart"],
+    "freshness_hours": 36,
+    "rows": [
+      ["2026-12-06", "DEMO-LINE-A", "DEMO-DATA-LAG", 1],
+      ["2026-12-07", "DEMO-LINE-A", "DEMO-YIELD-LOW", 1]
+    ]
+  }
+}

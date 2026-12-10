@@ -1,13 +1,10 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { mkdir, readFile } from 'node:fs/promises'
-import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { startDemo } from '../../../scripts/viewer-demo.mjs'
 import { runDecorFlow } from './decor-flow.mjs'
-if (!process.env.PLAYWRIGHT_BROWSERS_PATH && existsSync('/tmp/aa-browsers'))
-  process.env.PLAYWRIGHT_BROWSERS_PATH = '/tmp/aa-browsers'
-const { chromium } = await import('playwright')
+import { chromium } from 'playwright'
 const pages = {
   connections: '연결 · 모델',
   mcp: 'MCP 서버',
@@ -32,7 +29,15 @@ async function login(page, password) {
 }
 test('R3 settings on real opencode, stub provider and demo MCP', { timeout: 330000 }, async (t) => {
   const demo = await startDemo('settings-browser-test', { settings: true })
-  const browser = await chromium.launch({ args: ['--enable-unsafe-swiftshader'] })
+  let browser
+  t.after(async () => {
+    try {
+      await browser?.close()
+    } finally {
+      await demo.close()
+    }
+  })
+  browser = await chromium.launch({ args: ['--enable-unsafe-swiftshader'] })
   const context = await browser.newContext({
     viewport: { width: 1440, height: 900 },
     colorScheme: 'light',
@@ -47,10 +52,6 @@ test('R3 settings on real opencode, stub provider and demo MCP', { timeout: 3300
   })
   context.setDefaultTimeout(15000)
   await viewer.setViewportSize({ width: 1024, height: 640 })
-  t.after(async () => {
-    await browser.close()
-    await demo.close()
-  })
   const office = async () => await (await fetch(demo.url + '/api/office')).json()
   const save = async () => {
     await page.getByRole('button', { name: '변경 저장' }).click()
@@ -213,7 +214,7 @@ test('R3 settings on real opencode, stub provider and demo MCP', { timeout: 3300
         const bridge = await demo.readOnlyBridge(local)
         const ro = await context.newPage()
         try {
-          await ro.goto('http://127.0.0.1:8963/settings/display')
+          await ro.goto(bridge.url + '/settings/display')
           if (!local) await login(ro, demo.adminPassword)
           await ro
             .locator('.read-only')

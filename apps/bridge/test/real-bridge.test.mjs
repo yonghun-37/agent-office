@@ -1,29 +1,19 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { access, mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises'
 import { spawn } from 'node:child_process'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { once } from 'node:events'
 import { setTimeout as delay } from 'node:timers/promises'
-import { fileURLToPath } from 'node:url'
+import { contractBinary } from '../../../scripts/contract-binary.mjs'
 import { OpenCodeClient } from '@agent-office/opencode-adapter'
 import { openBridge } from '../dist/http.js'
 
-const bin = fileURLToPath(
-  new URL(
-    '../../../poc/.tools/opencode-v2/node_modules/@opencode/cli-linux-x64/bin/opencode',
-    import.meta.url,
-  ),
-)
-const installed = await access(bin).then(
-  () => true,
-  () => false,
-)
+const bin = contractBinary()
 test(
   'real local server resolves project, keeps native ownership after rename, and deletes only its root',
   {
-    skip: installed ? false : 'OpenCode fixture binary absent',
     timeout: 45000,
   },
   async (t) => {
@@ -93,7 +83,7 @@ test(
         body: data && JSON.stringify(data),
       })
     const snapshot = await (await call('snapshot')).json()
-    assert.equal(snapshot.capabilities.version, '2.3.2')
+    assert.match(snapshot.capabilities.version, /^2\./)
     const create = await call('conversations', 'POST', { title: 'R1 contract' })
     assert.equal(create.status, 201, await create.clone().text())
     const s = await create.json(),

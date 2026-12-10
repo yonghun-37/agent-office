@@ -14,9 +14,13 @@
   },
   "scripts": {
     "build": "tsc -b --force && npm run build -w @agent-office/web",
-    "test": "npm run build && npm test --workspaces",
+    "test": "npm run build && node --test opencode/demo/mcp-demo.test.mjs && npm test --workspaces && npm run test:assets",
     "prepare": "npm run build",
-    "demo": "npm run build && node scripts/viewer-demo.mjs"
+    "demo": "./scripts/demo.sh",
+    "start": "./scripts/run.sh",
+    "typecheck": "tsc -b && svelte-check --workspace apps/web --tsconfig ./tsconfig.json",
+    "test:assets": "node assets/tools/verify.mjs",
+    "test:browser": "node --test --test-concurrency=1 apps/web/test/viewer.test.mjs apps/web/test/settings-browser.test.mjs"
   },
   "devDependencies": {
     "typescript": "5.8.3",

@@ -1,0 +1,62 @@
+{
+  "$schema": "../../migration-data/team.schema.json",
+  "default_agent": "office-analyst",
+  "providers": {
+    "llm": {
+      "package": "@opencode/ai/providers/openai-compatible",
+      "base_url": "{env:OFFICE_LLM_BASE_URL}",
+      "api_key": "{env:OFFICE_LLM_API_KEY}"
+    }
+  },
+  "models": {
+    "strong": "llm/{env:OFFICE_LLM_MODEL}",
+    "fast": "llm/{env:OFFICE_LLM_MODEL_FAST}"
+  },
+  "mcp": {
+    "plant_catalog": {
+      "url": "{env:OFFICE_CATALOG_MCP_URL}",
+      "headers": {
+        "Authorization": "Bearer {env:OFFICE_CATALOG_READ_TOKEN}"
+      }
+    },
+    "plant_clickhouse": {
+      "url": "{env:OFFICE_CLICKHOUSE_MCP_URL}",
+      "headers": {
+        "Authorization": "Bearer {env:OFFICE_CLICKHOUSE_READ_TOKEN}"
+      }
+    }
+  },
+  "agents": {
+    "office-analyst": {
+      "role": "leader",
+      "description": "반도체 후공정의 이상 징후를 읽기 전용 자료로 조사하고 한국어로 판정합니다.",
+      "model": "strong",
+      "tools": [
+        "read",
+        "grep",
+        "glob",
+        "todowrite",
+        "plant_catalog_search",
+        "plant_clickhouse_clickhouse_query"
+      ],
+      "delegates_to": [
+        "office-researcher"
+      ],
+      "prompt": "opencode/agents/office-analyst.prompt.md"
+    },
+    "office-researcher": {
+      "role": "subagent",
+      "description": "승인된 자료를 조회하고 후공정 지표와 데이터 품질을 교차 확인합니다.",
+      "model": "fast",
+      "tools": [
+        "read",
+        "grep",
+        "glob",
+        "todowrite",
+        "plant_catalog_search",
+        "plant_clickhouse_clickhouse_query"
+      ],
+      "prompt": "opencode/agents/office-researcher.prompt.md"
+    }
+  }
+}

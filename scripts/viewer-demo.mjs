@@ -1,19 +1,55 @@
 import { randomBytes } from 'node:crypto'
 import { spawn } from 'node:child_process'
 import { createServer } from 'node:http'
+import { createServer as createSocket } from 'node:net'
 import { once } from 'node:events'
 import { mkdir, mkdtemp, rm, writeFile, copyFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { isAbsolute, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { setTimeout as delay } from 'node:timers/promises'
 import { OpenCodeClient } from '@agent-office/opencode-adapter'
-import { openBridge } from '../apps/bridge/dist/http.js'
+import { startBridge } from '../apps/bridge/dist/startup.js'
 
 const root = fileURLToPath(new URL('../', import.meta.url))
 const host = '127.0.0.1'
-async function ready(check, label) {
+const demoPorts = Array.from({ length: 10 }, (_, i) => 8960 + i)
+async function choosePorts(
+  choices = [
+    ['bridge', process.env.AGENT_OFFICE_PORT, 8969],
+    ['upstream', process.env.AGENT_OFFICE_OPENCODE_PORT, 8960],
+    ['model', process.env.AGENT_OFFICE_MODEL_PORT, 8961],
+    ['mcp', process.env.AGENT_OFFICE_MCP_PORT, 8962],
+  ],
+) {
+  const result = {}
+  const chosen = new Set()
+  // Honor explicitly requested ports before selecting defaults for other services.
+  choices.sort((a, b) => Number(!!b[1]) - Number(!!a[1]))
+  for (const [role, setting, preferred] of choices) {
+    for (const port of setting ? [Number(setting)] : [preferred, ...demoPorts]) {
+      if (chosen.has(port) || !demoPorts.includes(port)) continue
+      const probe = createSocket()
+      try {
+        await new Promise((ok, fail) => probe.once('error', fail).listen(port, host, ok))
+        await new Promise((ok) => probe.close(ok))
+        result[role] = port
+        chosen.add(port)
+        break
+      } catch (error) {
+        if (error.code !== 'EADDRINUSE') throw error
+      }
+    }
+    if (!result[role]) throw new Error('No available demo port (8960–8969) for ' + role)
+  }
+  return result
+}
+
+async function ready(check, label, child, signal) {
   for (let n = 0; n < 140; n++) {
+    signal?.throwIfAborted()
+    if (child.exitCode !== null || child.signalCode !== null)
+      throw new Error(label + ' exited during startup')
     try {
       if (await check()) return
     } catch {}
@@ -103,8 +139,12 @@ async function respond(req, res) {
 }
 export async function startDemo(
   adminPassword = process.env.AGENT_OFFICE_ADMIN_PASSWORD,
-  { settings = false } = {},
+  { settings = false, signal } = {},
 ) {
+  const ports = await choosePorts()
+  const url = 'http://' + host + ':' + ports.upstream
+  const providerUrl = 'http://' + host + ':' + ports.model + '/v1'
+  const mcpUrl = 'http://' + host + ':' + ports.mcp
   const dir = await mkdtemp(join(process.env.AGENT_OFFICE_CONTRACT_STATE_DIR ?? tmpdir(), 'viewer-'))
   const project = join(dir, 'hbm-analysis'),
     children = []
@@ -115,8 +155,9 @@ export async function startDemo(
         res.end()
       }),
   )
-  let bridge
-  const close = async () => {
+  let bridge, closing
+  const close = () => (closing ??= cleanup())
+  async function cleanup() {
     const draining = bridge?.close()
     bridge?.server.closeAllConnections()
     await Promise.all(
@@ -140,11 +181,14 @@ export async function startDemo(
     await rm(dir, { recursive: true, force: true })
   }
   try {
+    signal?.throwIfAborted()
     await mkdir(join(project, '.opencode', 'agents'), { recursive: true })
+    for (const name of ['README.md', 'anomaly-codes.md', 'yield-guide.md'])
+      await copyFile(join(root, 'opencode/demo/project', name), join(project, name))
     const env = {
       PATH: process.env.PATH,
       LANG: 'C.UTF-8',
-      PYTHONDONTWRITEBYTECODE: '1',
+
       OPENCODE_DISABLE_AUTOUPDATE: 'true',
       OPENCODE_DISABLE_MODELS_FETCH: 'true',
       OPENCODE_PASSWORD: randomBytes(16).toString('hex'),
@@ -183,14 +227,14 @@ export async function startDemo(
             local: {
               name: '데모',
               package: '@opencode/ai/providers/openai-compatible',
-              settings: { baseURL: 'http://127.0.0.1:8961/v1', apiKey: 'demo' },
+              settings: { baseURL: providerUrl, apiKey: 'demo' },
               models: { fixture: { name: 'fixture', limit: { context: 32000, output: 2000 } } },
             },
           },
           agents: { title: { model } },
           mcp: {
             servers: {
-              plant_clickhouse: { type: 'remote', oauth: false, url: 'http://127.0.0.1:8962/clickhouse/mcp' },
+              plant_clickhouse: { type: 'remote', oauth: false, url: mcpUrl + '/clickhouse/mcp' },
             },
           },
         }),
@@ -213,58 +257,67 @@ export async function startDemo(
         '조회 도구로 확인하세요.',
       ].join('\n'),
     )
-    await new Promise((ok, fail) => local.once('error', fail).listen(8961, host, ok))
+    await new Promise((ok, fail) => local.once('error', fail).listen(ports.model, host, ok))
     async function launch(bin, args) {
       const proc = spawn(bin, args, { cwd: project, env, stdio: 'ignore' })
       await once(proc, 'spawn')
       children.push(proc)
+      return proc
     }
-    await launch(join(root, 'poc/.venv/bin/python'), [
-      '-I',
-      '-m',
-      'uvicorn',
-      'mcp_demo:app',
-      '--app-dir',
-      join(root, 'opencode/demo'),
-      '--host',
-      host,
+    const mcp = await launch(process.execPath, [
+      join(root, 'opencode/demo/mcp-demo.mjs'),
       '--port',
-      '8962',
+      String(ports.mcp),
     ])
-    await ready(async () => (await fetch('http://127.0.0.1:8962/openapi.json')).ok, 'MCP')
-    await launch(join(root, 'poc/.tools/opencode-v2/node_modules/@opencode/cli-linux-x64/bin/opencode'), [
+    await ready(async () => (await fetch(mcpUrl + '/health')).ok, 'MCP', mcp, signal)
+    const configuredBin = process.env.AGENT_OFFICE_OPENCODE_BIN || 'opencode'
+    const binary =
+      configuredBin.includes('/') && !isAbsolute(configuredBin) ? resolve(configuredBin) : configuredBin
+    const upstream = await launch(binary, [
       'serve',
       '--hostname',
       host,
       '--port',
-      '8960',
+      String(ports.upstream),
       '--log-level',
       'error',
     ])
-    const url = 'http://127.0.0.1:8960',
-      password = env.OPENCODE_PASSWORD
+    const password = env.OPENCODE_PASSWORD
     const client = new OpenCodeClient({ url, password, directory: project })
     await ready(
       async () =>
         (await client.mcp()).some((m) => m.name === 'plant_clickhouse' && m.status.status === 'connected'),
       'opencode',
+      upstream,
+      signal,
     )
-    bridge = await openBridge({ url, project, password, adminPassword, plugin: settings })
-    await new Promise((ok, fail) => bridge.server.once('error', fail).listen(8969, host, ok))
+    bridge = await startBridge(
+      { url, project, password, adminPassword, plugin: settings },
+      host,
+      ports.bridge,
+    )
+    signal?.throwIfAborted()
     return {
-      url: 'http://127.0.0.1:8969',
+      url: 'http://' + host + ':' + ports.bridge,
+      providerUrl,
+      mcpUrl,
+      children,
       adminPassword,
       project,
       close,
       async readOnlyBridge(local) {
-        const readOnly = await openBridge({
-          url,
-          password,
-          plugin: settings,
-          ...(local ? { project } : { directory: project, adminPassword }),
-        })
-        await new Promise((ok, fail) => readOnly.server.once('error', fail).listen(8963, host, ok))
-        return readOnly
+        const { readOnly: readOnlyPort } = await choosePorts([['readOnly', undefined, 8963]])
+        const readOnly = await startBridge(
+          {
+            url,
+            password,
+            plugin: settings,
+            ...(local ? { project } : { directory: project, adminPassword }),
+          },
+          host,
+          readOnlyPort,
+        )
+        return { ...readOnly, url: 'http://' + host + ':' + readOnlyPort }
       },
       reload: () =>
         fetch(url + '/api/location/reload', {
@@ -278,16 +331,32 @@ export async function startDemo(
   }
 }
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const demo = await startDemo(process.env.AGENT_OFFICE_ADMIN_PASSWORD)
-  console.log('현장 ' + demo.url)
-  if (!process.env.AGENT_OFFICE_ADMIN_PASSWORD)
-    console.log('AGENT_OFFICE_ADMIN_PASSWORD가 설정되지 않아 읽기 전용입니다.')
-  let stopping = false
+  const stop = new AbortController()
+  let demo
   for (const signal of ['SIGINT', 'SIGTERM'])
-    process.once(signal, async () => {
-      if (!stopping) {
-        stopping = true
-        await demo.close()
-      }
+    process.once(signal, () => {
+      stop.abort()
+      void demo?.close()
     })
+  try {
+    demo = await startDemo(process.env.AGENT_OFFICE_ADMIN_PASSWORD, { settings: true, signal: stop.signal })
+    console.log('현장 ' + demo.url)
+    if (!demo.adminPassword) console.log('AGENT_OFFICE_ADMIN_PASSWORD가 설정되지 않아 읽기 전용입니다.')
+    for (const child of demo.children)
+      child.once('exit', () => {
+        if (!stop.signal.aborted) {
+          console.error('Demo service exited')
+          stop.abort()
+          process.exitCode = 1
+          void demo.close()
+        }
+      })
+  } catch (error) {
+    if (!stop.signal.aborted) {
+      console.error(
+        error.code === 'ENOENT' ? 'Install OpenCode or set AGENT_OFFICE_OPENCODE_BIN.' : error.message,
+      )
+      process.exitCode = 1
+    }
+  }
 }

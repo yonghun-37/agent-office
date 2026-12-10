@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
 import { spawn } from 'node:child_process'
-import { access, copyFile, mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { copyFile, mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
@@ -10,17 +10,10 @@ import test from 'node:test'
 import { OpenCodeClient } from '@agent-office/opencode-adapter'
 import { openBridge } from '../dist/http.js'
 
+import { contractBinary } from '../../../scripts/contract-binary.mjs'
+
 const repo = fileURLToPath(new URL('../../../', import.meta.url))
-const bin = join(repo, 'poc/.tools/opencode-v2/node_modules/@opencode/cli-linux-x64/bin/opencode')
-const python = join(repo, 'poc/.venv/bin/python')
-const present = await Promise.all(
-  [bin, python].map((p) =>
-    access(p).then(
-      () => true,
-      () => false,
-    ),
-  ),
-)
+const bin = contractBinary()
 const upstream = 'http://127.0.0.1:8967'
 async function waitFor(fn, label) {
   const end = Date.now() + 15000
@@ -47,7 +40,7 @@ async function stop(proc) {
 
 test(
   'live native settings add demo MCP and a Markdown worker, preserve hand edits and survive a reload',
-  { timeout: 70000, skip: present.every(Boolean) ? false : 'Native fixtures unavailable' },
+  { timeout: 70000 },
   async (t) => {
     const root = await mkdtemp(
       join(process.env.AGENT_OFFICE_CONTRACT_STATE_DIR || tmpdir(), 'settings-test-'),
@@ -79,7 +72,6 @@ test(
       XDG_DATA_DIRS: join(root, 'data'),
       OPENCODE_DISABLE_AUTOUPDATE: 'true',
       OPENCODE_DISABLE_MODELS_FETCH: 'true',
-      PYTHONDONTWRITEBYTECODE: '1',
       OPENCODE_PASSWORD: 'fixture-upstream',
     }
     const proc = spawn(bin, ['serve', '--port', '8967', '--hostname', '127.0.0.1', '--log-level', 'error'], {
@@ -88,26 +80,15 @@ test(
       stdio: 'ignore',
     })
     t.after(() => stop(proc))
-    const demo = spawn(
-      python,
-      [
-        '-I',
-        '-m',
-        'uvicorn',
-        'mcp_demo:app',
-        '--app-dir',
-        join(repo, 'opencode/demo'),
-        '--host',
-        '127.0.0.1',
-        '--port',
-        '8965',
-      ],
-      { cwd: project, env, stdio: 'ignore' },
-    )
+    const demo = spawn(process.execPath, [join(repo, 'opencode/demo/mcp-demo.mjs'), '--port', '8965'], {
+      cwd: project,
+      env,
+      stdio: 'ignore',
+    })
     t.after(() => stop(demo))
     const client = new OpenCodeClient({ url: upstream, directory: project, password: env.OPENCODE_PASSWORD })
     await waitFor(async () => (await client.location()).directory === project, 'opencode boot')
-    await waitFor(async () => (await fetch('http://127.0.0.1:8965/openapi.json')).ok, 'demo MCP boot')
+    await waitFor(async () => (await fetch('http://127.0.0.1:8965/health')).ok, 'demo MCP boot')
     const bridge = await openBridge({
       url: upstream,
       project,

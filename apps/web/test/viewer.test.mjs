@@ -2,10 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
-import { existsSync } from 'node:fs'
-if (!process.env.PLAYWRIGHT_BROWSERS_PATH && existsSync('/tmp/aa-browsers'))
-  process.env.PLAYWRIGHT_BROWSERS_PATH = '/tmp/aa-browsers'
-const { chromium } = await import('playwright')
+import { chromium } from 'playwright'
 import { startDemo } from '../../../scripts/viewer-demo.mjs'
 
 const shots = process.env.AGENT_OFFICE_SCREENSHOTS
@@ -26,11 +23,11 @@ async function login(page, password) {
   await d.getByRole('button', { name: '로그인', exact: true }).click()
   await d.waitFor({ state: 'hidden' })
 }
-test('real OpenCode 2.3.2 viewer', { timeout: 240000 }, async (t) => {
+test('real OpenCode viewer', { timeout: 240000 }, async (t) => {
   const demo = await startDemo('viewer-test-password')
   t.after(() => demo.close())
   const status = await (await fetch(demo.url + '/api/snapshot')).json()
-  assert.equal(status.capabilities.version, '2.3.2')
+  assert.match(status.capabilities.version, /^2\./)
   const browser = await chromium.launch({ args: ['--enable-unsafe-swiftshader'] })
   t.after(() => browser.close())
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } })

@@ -1,14 +1,10 @@
 import { readFileSync } from 'node:fs';
-import { createRequire } from 'node:module';
+import { mergeLayout } from './v1-layout/overlay.js';
 import { convertLegacyOffice } from './convert.js';
 import type { LegacyInput, Manifest, Layout } from './legacy-types.js';
 import type { Office } from './types.js';
 import { assertOffice } from './validate.js';
 
-// v1 owns the overlay format. Let its editor validate, rotate and apply the
-// overlay, then translate that finalized manifest to placed items exactly once.
-const requireV1 = createRequire(new URL('../../../poc/web/src/manifest.ts', import.meta.url));
-const editor: { mergeLayout(base: Manifest, layout: Layout): Manifest } = requireV1('./editor/model.ts');
 const read = (p: string): unknown => JSON.parse(readFileSync(new URL(p, import.meta.url), 'utf8'));
 interface Stores {
   manifest?: unknown;
@@ -20,7 +16,7 @@ interface Stores {
 }
 
 export function officeFromLegacy(input: Stores): Office {
-  const base = (input.manifest ?? read('../../../poc/web/public/manifest.json')) as Manifest;
+  const base = (input.manifest ?? read('../data/v1/manifest.json')) as Manifest;
   const layout = input.layout as Layout | undefined;
   const { signs, ...geometry } = layout ?? { version: 1, items: {} };
   const edits: Layout['items'] = {};
@@ -32,14 +28,14 @@ export function officeFromLegacy(input: Stores): Office {
     const { label, ...rest } = edit;
     edits[id] = rest;
   }
-  const m = editor.mergeLayout(base, { ...geometry, items: edits });
+  const m = mergeLayout(base, { ...geometry, items: edits });
   const { office, warnings } = convertLegacyOffice({
     manifest: m,
     team: input.team as LegacyInput['team'],
     config: input.officeConfig as LegacyInput['config'],
     activities: input.activities as LegacyInput['activities'],
     activityMap: (input.activityMap ??
-      read('../../../opencode/activity-map.example.json')) as LegacyInput['activityMap'],
+      read('../data/v1/activity-map.json')) as LegacyInput['activityMap'],
     layout: { version: 1, items: geometry.items, signs },
   });
   if (warnings.length) throw new Error(warnings.join('\n'));
@@ -69,6 +65,10 @@ export function officeFromLegacy(input: Stores): Office {
 }
 let baseline: Office | undefined;
 export function createDefaultOffice(): Office {
-  baseline ??= officeFromLegacy({});
+  if (!baseline) {
+    const data = read('../data/office.json');
+    assertOffice(data);
+    baseline = data;
+  }
   return structuredClone(baseline);
 }

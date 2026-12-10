@@ -4,10 +4,7 @@ import { readFile } from 'node:fs/promises'
 import { StepNormalizer } from '../dist/index.js'
 
 test('replays native v2 fixture with exact MCP identity and child ownership', async () => {
-  const input = await readFile(
-    new URL('../../../opencode/fixtures/v2.3.2-timeline.jsonl', import.meta.url),
-    'utf8',
-  )
+  const input = await readFile(new URL('./fixtures/v2.3.2-timeline.jsonl', import.meta.url), 'utf8')
   const normalizer = new StepNormalizer(['plant', 'plant_catalog', 'plant_docs'])
   const events = input.trim().split('\n').map(JSON.parse)
   const steps = events.flatMap((event) => [...normalizer.normalize(event), ...normalizer.normalize(event)])
