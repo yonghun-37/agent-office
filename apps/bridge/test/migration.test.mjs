@@ -303,6 +303,7 @@ test('v2 CLI migration preserves the edited floor and includes Markdown and conf
     if (item.gateFor) delete geometry.items[id]
     else delete item.deskOwner
   }
+  for (const [id, wall] of Object.entries(geometry.walls)) if (wall.auto) delete geometry.walls[id]
   assert.deepEqual(geometry, legacy.world)
   assert.deepEqual(Object.values(office.world.items).flatMap(i => i.deskOwner ?? []).sort(), ['agent/reliability', 'agent/spkg'])
   assert.equal(office.parts[0].name,'사무 공간 1')
@@ -362,4 +363,24 @@ test('v4 gate repair can be previewed and keeps the exact pre-repair document in
     assert.equal(Object.values(repaired.world.items).filter(item => item.gateFor === id).length, 2)
   }
   assert.deepEqual((await migrateProject(root)).diff, [])
+})
+
+test('v4 window migration preserves authored walls, backs up exact bytes and has no second write', async (t) => {
+  const { root, state } = await project(t)
+  const office = JSON.parse(await source('packages/world/data/office.json'))
+  for (const [id, wall] of Object.entries(office.world.walls)) if (wall.auto) delete office.world.walls[id]
+  const original = '\uFEFF// 기존 창문 배치\r\n' + JSON.stringify(office, null, 2).replaceAll('\n', '\r\n')
+  const path = join(state, 'office.json')
+  await writeFile(path, original)
+  const preview = await migrateProject(root)
+  assert.equal(preview.diff.length, 1)
+  assert.equal(await readFile(path, 'utf8'), original)
+  const result = await migrateProject(root, { apply: true, expectedDiff: preview.diff })
+  assert.equal(await readFile(join(root, result.backup, '.agent-office/office.json'), 'utf8'), original)
+  const saved = await readFile(path, 'utf8')
+  const walls = parseConfig(saved).world.walls
+  assert.ok(Object.values(walls).some(wall => wall.kind === 'window' && wall.auto))
+  for (const [id, wall] of Object.entries(office.world.walls)) assert.deepEqual(walls[id], wall)
+  assert.equal((await migrateProject(root, { apply: true })).backup, undefined)
+  assert.equal(await readFile(path, 'utf8'), saved)
 })

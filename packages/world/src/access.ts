@@ -79,7 +79,8 @@ export function siteAccess(office: Office) {
   }
   const obstacles = [
     ...items.filter((i) => i.footprint).map(itemBounds),
-    ...Object.values(office.world.walls).flatMap(wallPieces),
+    // The facade generator reserves this entrance before placing its panes.
+    ...Object.values(office.world.walls).filter(w => !w.auto).flatMap(wallPieces),
   ]
   let entrance:
     | { x: number; z: number; room: string; yaw: number; inside: Position; outside: Position }

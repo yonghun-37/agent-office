@@ -1,3 +1,5 @@
+import { repairOfficeWindows } from './office-windows.js'
+export { moveWindow, removeWindow, repairOfficeWindows } from './office-windows.js'
 import { checkShower, placeShower, repairShowerGates, snapShowerMove } from './shower-gates.js'
 export { repairShowerGates } from './shower-gates.js'
 import { equipmentDock } from './oht.js'
@@ -320,7 +322,7 @@ export function resizeRoom(office: Office, id: string, bounds: Bounds): Office {
   const nextWalls = { ...walls },
     nextItems = { ...items }
   for (const [key, w] of Object.entries(walls)) {
-    if (rooms[w.room] === nextRooms[w.room]) continue
+    if (w.auto || office.world.omittedWindowSlots?.includes(key) || rooms[w.room] === nextRooms[w.room]) continue
     const before = rooms[w.room].bounds,
       after = nextRooms[w.room].bounds
     const point = (p: Point): Point =>
@@ -363,7 +365,7 @@ export function resizeRoom(office: Office, id: string, bounds: Bounds): Office {
       }
     }
   }
-  return { ...office, world: { ...office.world, rooms: nextRooms, walls: nextWalls, items: nextItems } }
+  return repairOfficeWindows({ ...office, world: { ...office.world, rooms: nextRooms, walls: nextWalls, items: nextItems } }).office
 }
 
 export {

@@ -375,3 +375,40 @@ test('first animation edit backs up the original office bytes, even with BOM, CR
   assert.deepEqual(readFileSync(join(backups, files[0])), original)
   assert.equal((await request(bridge.server, route)).data.rules[0].match, 'factory:histogram')
 })
+
+test('opening a v4 office repairs windows once and a saved window deletion survives reopening', async (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'office-window-repair-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const state = join(root, '.agent-office')
+  mkdirSync(state)
+  const path = join(state, 'office.json')
+  const office = JSON.parse(readFileSync(new URL('../../../packages/world/data/office.json', import.meta.url)))
+  for (const [id, wall] of Object.entries(office.world.walls)) if (wall.auto) delete office.world.walls[id]
+  const original = '// 기존 현장\n' + JSON.stringify(office, null, 2) + '\n'
+  writeFileSync(path, original)
+  const open = () => openBridge({ url: 'http://localhost', project: root, adminPassword: 'admin' }, {
+    location: async () => ({ directory: root, project: { id: 'plant' } }),
+    detect: async () => ({}),
+  })
+  let bridge = await open()
+  t.after(() => bridge.close())
+  const route = '/api/office'
+  const loaded = await request(bridge.server, route)
+  const id = Object.keys(loaded.data.world.walls).find(id => loaded.data.world.walls[id].auto)
+  assert.ok(id)
+  const backups = join(state, 'backups')
+  const originals = readdirSync(backups).filter(name => name.endsWith('-office.json.bak'))
+  assert.equal(originals.length, 1)
+  assert.equal(readFileSync(join(backups, originals[0]), 'utf8'), original)
+  await request(bridge.server, route)
+  assert.deepEqual(readdirSync(backups).filter(name => name.endsWith('-office.json.bak')), originals)
+  delete loaded.data.world.walls[id]
+  const saved = await request(bridge.server, route, 'PUT', loaded.data, true, loaded.headers.etag)
+  assert.equal(saved.statusCode, 200)
+  assert.equal(saved.data.world.walls[id], undefined)
+  await bridge.close()
+  bridge = await open()
+  const reopened = await request(bridge.server, route)
+  assert.equal(reopened.data.world.walls[id], undefined)
+  assert.equal(reopened.headers.etag, saved.headers.etag)
+})

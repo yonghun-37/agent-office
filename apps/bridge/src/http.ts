@@ -27,7 +27,12 @@ export async function openBridge(options: BridgeOptions, upstream?: OpenCodeClie
       const method = req.method
       if (!url.pathname.startsWith('/api/')) {
         if (method !== 'GET' && method !== 'HEAD') throw new HttpError(405, 'Unsupported method')
-        const path = decodeURIComponent(url.pathname)
+        let path: string
+        try {
+          path = decodeURIComponent(url.pathname)
+        } catch {
+          throw new HttpError(400, 'Invalid URL encoding')
+        }
         if (path.startsWith('/assets/'))
           return serveStatic(
             res,
@@ -37,7 +42,7 @@ export async function openBridge(options: BridgeOptions, upstream?: OpenCodeClie
           )
         const route = path.replace(/^\/p\/[a-zA-Z0-9_-]+(?=\/|$)/, '') || '/'
         const shell =
-          route === '/' || /^\/(?:settings(?:\/[a-z-]+)?|reports?|stats|replay\/[^/]+)\/?$/.test(route)
+          route === '/' || /^\/(?:settings(?:\/[a-z-]+)?|reports?|stats|replay\/[^/]+|c\/[\w-]+)\/?$/.test(route)
         return serveStatic(
           res,
           options.staticDir ?? fileURLToPath(new URL('../../web/dist/', import.meta.url)),

@@ -87,6 +87,9 @@ export function buildWalls(scene: T.Scene, office: Office, barriers: Bounds[]) {
     frame.rotation.y = angle
     frame.updateMatrix()
   }
+  const floors = Object.values(office.world.rooms).filter(room => !room.parent)
+  const originX = Math.min(...floors.map(room => room.bounds[0]))
+  const originZ = Math.min(...floors.map(room => room.bounds[1]))
   for (const wall of Object.values(office.world.walls)) {
     const [x, z] = wall.from,
       dx = wall.to[0] - x,
@@ -105,7 +108,10 @@ export function buildWalls(scene: T.Scene, office: Office, barriers: Bounds[]) {
       const geo = new T.PlaneGeometry(w, h)
       if (exterior) {
         const uv = geo.attributes.uv
-        for (let i = 0; i < uv.count; i++) uv.setX(i, start + uv.getX(i) * w)
+        const direction = Math.sign(Math.abs(dx) >= Math.abs(dz) ? dx : dz)
+        const offset = ((x - originX) * dx + (z - originZ) * dz) / length
+        for (let i = 0; i < uv.count; i++)
+          uv.setX(i, direction * (offset + start + uv.getX(i) * w))
       }
       const windowMaterial = zoneOf(office, wall.room) === 'cleanroom' ? fabPanorama : panorama
       const pane = new T.Mesh(geo, exterior ? windowMaterial : glass)

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
-import { readFile, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { join } from 'node:path'
 import test from 'node:test'
@@ -38,6 +38,17 @@ test(
     const browser = await chromium.launch({ args: ['--enable-unsafe-swiftshader'] })
     t.after(() => browser.close())
     const context = await browser.newContext({ reducedMotion: 'reduce' })
+    await context.addInitScript(() => {
+      localStorage.setItem('agent-office:tour:viewer', 'done')
+      localStorage.setItem('agent-office:tour:admin', 'done')
+    })
+    const screenshot = async (page, name) => {
+      const folder = process.env.AGENT_OFFICE_R21_SCREENSHOTS
+      if (folder) {
+        await mkdir(folder, { recursive: true })
+        await page.screenshot({ path: join(folder, 'r21-' + name + '.png') })
+      }
+    }
     const page = await context.newPage()
     const inbox = await context.newPage()
     const login = async (page) => {
@@ -79,6 +90,13 @@ test(
       received.map((n) => [n.title, n.link]),
       [['답변 완료', demo.url + '/c/' + session]],
     )
+    const headerBell = page.locator('main.viewer > header').getByLabel('최근 알림 · 읽지 않은 알림 1건')
+    await headerBell.click()
+    const liveInbox = page.getByRole('region', { name: '최근 알림' })
+    await liveInbox.getByText('답변 완료', { exact: true }).waitFor()
+    await screenshot(page, 'header-bell')
+    await page.keyboard.press('Escape')
+    await liveInbox.waitFor({ state: 'hidden' })
     const history = await (await page.request.get(demo.url + '/api/history/' + session)).json()
     assert.ok(history.steps.some((s) => s.kind === 'tool.end' && s.status === 'failed'))
     await panel.getByRole('button', { name: '모두 읽음' }).click()
@@ -90,8 +108,7 @@ test(
     await ask(followup)
     await inbox.getByLabel('최근 알림 · 읽지 않은 알림 1건', { exact: true }).click()
     await panel.getByText(new RegExp(followup)).waitFor()
-    await panel.getByRole('button', { name: '읽음 표시' }).click()
-    await inbox.getByLabel('최근 알림 · 읽지 않은 알림 0건', { exact: true }).click()
+    await inbox.getByLabel('최근 알림 · 읽지 않은 알림 1건', { exact: true }).click()
 
     // Send just this isolated project's model requests to a rejecting provider.
     const configPath = join(demo.project, 'opencode.jsonc')
@@ -100,9 +117,69 @@ test(
     await writeFile(configPath, config.replace(demo.providerUrl, base + '/v1'))
     assert.ok((await demo.reload()).ok)
     await ask('거절된 질문')
-    await inbox.getByLabel('최근 알림 · 읽지 않은 알림 1건', { exact: true }).click()
+    await inbox.getByLabel('최근 알림 · 읽지 않은 알림 2건', { exact: true }).click()
     await panel.getByText('답변 실패·중단', { exact: true }).waitFor()
     await t.waitFor(() => received.length === 3, { timeout: 10000 })
+    const authorization = 'Bearer ' + password
+    const created = await inbox.request.post(demo.url + '/api/conversations', {
+      headers: { authorization }, data: { title: '별도 대화' },
+    })
+    assert.equal(created.status(), 201)
+    const other = await created.json()
+    const linkedURL = demo.url + '/c/' + session
+    await inbox.setViewportSize({ width: 390, height: 844 })
+    await inbox.goto(demo.url)
+    await inbox.getByRole('heading', { name: '별도 대화' }).waitFor()
+    await inbox.getByRole('button', { name: '3D 현장', exact: true }).click()
+    await inbox.locator('.equipment-warning:visible').first().waitFor()
+    await inbox.getByLabel('최근 알림 · 읽지 않은 알림 2건', { exact: true }).click()
+    await screenshot(inbox, 'mobile-bell')
+    const mobileBounds = await panel.boundingBox()
+    assert.ok(mobileBounds.x >= 0 && mobileBounds.x + mobileBounds.width <= 390)
+    assert.ok(await panel.evaluate((list) => {
+      const bounds = list.getBoundingClientRect()
+      for (const marker of document.querySelectorAll('.equipment-warning:not([hidden])')) {
+        const rect = marker.getBoundingClientRect()
+        const left = Math.max(bounds.left, rect.left), right = Math.min(bounds.right, rect.right)
+        const top = Math.max(bounds.top, rect.top), bottom = Math.min(bounds.bottom, rect.bottom)
+        if (left < right && top < bottom &&
+          !list.contains(document.elementFromPoint((left + right) / 2, (top + bottom) / 2))) return false
+      }
+      return true
+    }), 'open notification list receives pointer events above equipment warnings')
+    const failed = panel.getByRole('article').filter({ hasText: '답변 실패·중단' })
+    await failed.getByRole('button', { name: '읽음 표시' }).click()
+    await inbox.getByLabel('최근 알림 · 읽지 않은 알림 1건', { exact: true }).waitFor()
+    const completed = panel.getByRole('article').filter({ hasText: followup })
+    await completed.getByText('답변 완료', { exact: true }).waitFor()
+    await completed.getByRole('link', { name: '대화 열기' }).click()
+    await inbox.waitForURL(linkedURL)
+    await inbox.getByRole('heading', { name: question }).waitFor()
+    await inbox.locator('.chat-reply').filter({ hasText: '조회 결과를 확인했습니다.' }).first().waitFor()
+    await inbox.getByLabel('최근 알림 · 읽지 않은 알림 0건', { exact: true }).waitFor()
+    await inbox.reload()
+    await inbox.getByRole('heading', { name: question }).waitFor()
+    await inbox.locator('.chat-reply').filter({ hasText: '조회 결과를 확인했습니다.' }).first().waitFor()
+    await screenshot(inbox, 'conversation-link')
+    await inbox.goBack()
+    await inbox.getByRole('heading', { name: '별도 대화' }).waitFor()
+    assert.equal(await inbox.locator('.workspace').getAttribute('data-tab'), 'scene')
+    await inbox.goForward()
+    await inbox.getByRole('heading', { name: question }).waitFor()
+    assert.ok((await inbox.request.delete(demo.url + '/api/conversations/' + other.id, {
+      headers: { authorization },
+    })).ok())
+    await inbox.goto(demo.url + '/c/' + other.id)
+    await inbox.getByText('대화를 찾을 수 없습니다.', { exact: true }).waitFor()
+    const office = await inbox.request.get(demo.url + '/api/office')
+    const layout = await office.json()
+    layout.display.shareText = false
+    assert.ok((await inbox.request.put(demo.url + '/api/office', {
+      headers: { authorization, 'if-match': office.headers().etag }, data: layout,
+    })).ok())
+    await inbox.goto(linkedURL)
+    await inbox.getByText('이 대화는 비공개입니다.', { exact: true }).waitFor()
+    assert.doesNotMatch(await inbox.locator('body').innerText(), /R9-FAIL|거절된 질문|조회 결과를 확인했습니다/)
     assert.deepEqual(
       received.map((n) => [n.title, n.question]),
       [

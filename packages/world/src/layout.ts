@@ -1,3 +1,4 @@
+import { repairOfficeWindows } from './office-windows.js'
 import authored from '../data/office.json' with { type: 'json' }
 import catalogFloor from '../data/catalog-office.json' with { type: 'json' }
 import templates from './layout-templates.json' with { type: 'json' }
@@ -366,7 +367,15 @@ export function generateOfficeLayout(source: Office, recipe: LayoutRecipe): Offi
       indicator.targets = indicator.targets.map(selector)
     }
   }
-  const result = repairShowerGates(office).office
+  if (source.world.omittedWindowSlots?.length) {
+    office.world.omittedWindowSlots = [...source.world.omittedWindowSlots]
+    for (const id of office.world.omittedWindowSlots) {
+      const manual = source.world.walls[id]
+      if (manual?.kind === 'window' && !manual.auto && office.world.rooms[manual.room])
+        office.world.walls[id] = structuredClone(manual)
+    }
+  }
+  const result = repairOfficeWindows(repairShowerGates(office).office).office
   assertOffice(result)
   return result
 }

@@ -147,7 +147,6 @@ export function createPlanEditor(host: HTMLElement, changed: () => void): Editor
       rect(bay.bounds, '', dark ? '#88a9b4' : '#628591')
       ctx.setLineDash([])
     }
-    ctx.strokeStyle = dark ? '#c8d6d3' : '#536b6b'
     for (const wall of Object.values(world.world.walls)) {
       const [x, z] = wall.from,
         dx = wall.to[0] - x,
@@ -161,7 +160,9 @@ export function createPlanEditor(host: HTMLElement, changed: () => void): Editor
         ctx.lineTo(x + (dx * end) / length, z + (dz * end) / length)
         ctx.stroke()
       }
-      ctx.lineWidth = Math.max(1.4 / m, wall.thickness ?? 0.12)
+      const window = wall.kind === 'window'
+      ctx.strokeStyle = window ? (dark ? '#9fdae5' : '#237585') : (dark ? '#c8d6d3' : '#536b6b')
+      ctx.lineWidth = Math.max((window ? 3 : 1.4) / m, wall.thickness ?? 0.12)
       for (const opening of [...wall.openings].sort((a, b) => a.at - b.at)) {
         line(opening.at - opening.width / 2)
         start = opening.at + opening.width / 2

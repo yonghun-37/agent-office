@@ -3,7 +3,16 @@ import { join, resolve } from 'node:path'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { OpenCodeClient, type ConnectionOptions } from '@agent-office/opencode-adapter'
 import { FileConflict, ProjectFiles, parseConfig, sameDirectory, locationPaths, localLocation } from '@agent-office/opencode-adapter/files'
-import { createDefaultOffice, assertOffice, assertOfficeShape, repairShowerGates, migrateOffice, reconcileOfficeAgents, type Office } from '@agent-office/world'
+import {
+  assertOffice,
+  assertOfficeShape,
+  createDefaultOffice,
+  migrateOffice,
+  reconcileOfficeAgents,
+  repairOfficeWindows,
+  repairShowerGates,
+  type Office,
+} from '@agent-office/world'
 import { memberIds, ProjectAgents } from './agents.js'
 import { writeAgent } from './agent-edits.js'
 import { artifactRoute, privateArtifactTokens } from '../artifacts/routes.js'
@@ -32,10 +41,10 @@ function officeDocument(files: ProjectFiles, stored: ReturnType<ProjectFiles['re
     const previous = parseConfig(stored.text)
     if (previous.schemaVersion === 4) {
       assertOfficeShape(previous)
-      const repaired = repairShowerGates(previous)
-      office = reconcileOfficeAgents(repaired.office, members)
-      if (repaired.added.length) {
-        const text = updateJsonText(stored.text, previous, repaired.office)
+      const repaired = repairOfficeWindows(repairShowerGates(previous).office).office
+      office = reconcileOfficeAgents(repaired, members)
+      if (repaired !== previous) {
+        const text = updateJsonText(stored.text, previous, repaired)
         etag = files.write(officePath, etag, text).etag
       }
     } else {
@@ -239,12 +248,13 @@ export async function openProject(
         if (!nativeFiles) throw new HttpError(403, 'A matching local project is required')
         const expected = ifMatch(req),
           value: unknown = await body(req)
+        let next: Office
         try {
           assertOffice(value)
+          next = reconcileOfficeAgents(repairOfficeWindows(value, state.office).office, members())
         } catch (error) {
           throw new HttpError(422, error instanceof Error ? error.message : 'Invalid office document')
         }
-        const next = reconcileOfficeAgents(value, members())
         const saved = save(next, expected)
         state = { office: next, etag: saved.etag, members: JSON.stringify(members()) }
         publish()
