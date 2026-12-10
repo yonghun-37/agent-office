@@ -1,8 +1,9 @@
 import { type Box3, OrthographicCamera, Vector2, Vector3 } from 'three';
-import { clampCamera, fitCamera, type CameraPose } from './camera-math';
+import { clampCamera, fitCamera, type CameraPose } from './camera-math.ts';
 
 const initial: CameraPose = { zoom: 1, x: 0, y: 0 };
-const sight = new Vector3(0.16, 0.94, 1.28).normalize();
+// Looking along Z keeps the floor grid aligned with the viewport.
+const sight = new Vector3(0, 0.94, 1.28).normalize();
 const right = new Vector3(0, 1, 0).cross(sight).normalize();
 const up = sight.clone().cross(right);
 
@@ -18,7 +19,12 @@ export class FloorCamera {
   private defaultFraming = true;
   private motion = matchMedia('(prefers-reduced-motion: reduce)');
 
-  constructor(private camera: OrthographicCamera, private element: HTMLElement) {
+  private camera: OrthographicCamera;
+  private element: HTMLElement;
+
+  constructor(camera: OrthographicCamera, element: HTMLElement) {
+    this.camera = camera;
+    this.element = element;
     camera.near = 0.1;
     camera.far = 160;
     camera.position.copy(sight).multiplyScalar(65);

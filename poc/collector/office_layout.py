@@ -45,6 +45,7 @@ class ItemEdit(TypedDict, total=False):
     accent: Color
     linked_instrument: ItemId
     visitable: bool
+    desk_owner: Annotated[str, StringConstraints(max_length=128, pattern=r"^[a-z0-9][a-z0-9_-]*$")]
     station: ItemId
 
 
@@ -132,6 +133,7 @@ def validate_items(manifest, edits, error_status):
                       if key not in base_items and edit and edit.get("type") in instrument_types)
     machine_links = {m["id"]: m["linked_instrument"] for m in equipment}
     type_links = {m["prop"]["type"]: m["linked_instrument"] for m in reversed(equipment)}
+    desk_owners = set()
     for key, edit in edits.items():
         if edit is None:
             machine_links.pop(key, None)
@@ -144,6 +146,11 @@ def validate_items(manifest, edits, error_status):
             raise HTTPException(error_status, "새 배치 항목의 ID, 종류와 바닥 좌표를 확인하세요.")
         if kind not in types or base_type and kind != base_type:
             raise HTTPException(error_status, "배치할 수 없는 종류입니다.")
+        if "desk_owner" in edit:
+            owner = edit["desk_owner"]
+            if kind not in {"desk", "workstation"} or owner in desk_owners:
+                raise HTTPException(error_status, "책상 한 개에만 자리 주인을 지정하세요.")
+            desk_owners.add(owner)
         if "station" in edit and edit["station"] not in stations:
             raise HTTPException(error_status, "매니페스트에 없는 스테이션입니다.")
         if "visitable" in edit and kind not in machine_types and kind not in instrument_types:

@@ -571,12 +571,35 @@ export function buildOfficeInterior(scene: THREE.Scene, manifest: Manifest, mode
   }
   let setVerdict: (message: string, tone?: string) => void = () => {};
   const seats: Seat[] = [];
+  const screensavers = new Map<string, THREE.Group>();
+  function screensaver(spot: string, position: Position, yaw: number, leader: boolean, params?: PropParams) {
+    const mount = at(scene, position);
+    mount.rotation.y = yaw;
+    mount.scale.set(...propScale(params?.scale));
+    const x = leader ? -.17 : -.16;
+    sign(mount, (leader ? 1.33 : .99) - .09, .48, x, 1.39, -.12, '#284953', '#bdd0c9', '작업 중', 0);
+    screensavers.set(spot, mount);
+  }
+  const deskPlates = new Map<string, (name: string) => void>();
+  function nameplate(id: string, position: Position, yaw: number, accent: string, params?: PropParams) {
+    const base = at(scene, position);
+    base.scale.set(...propScale(params?.scale));
+    const alongBench = Math.abs(Math.sin(yaw)) > .5;
+    const plateW = alongBench ? 1.08 : 1.72;
+    const plateZ = alongBench ? 1.20 : .55;
+    box(base, accent, [plateW, .29, .06], [0, .86, plateZ]);
+    const setText = sign(base, plateW - .04, .26, 0, .87, plateZ + .036, '', '#fff9e8', '');
+    deskPlates.set(id, name => setText(params?.label ?? name));
+    configureProp(base, { colors: params?.colors });
+  }
   for (const item of layout.furniture) {
     const update = furniture(scene, b, models, item.prop, item.position, item.yaw);
     if (item.prop.type === 'sofa') loungeRug(scene, item.position, item.yaw);
     if (update) setVerdict = update;
     if (item.prop.type === 'workstation' || item.prop.type === 'desk') {
+      nameplate(item.id, item.position, item.yaw, item.prop.params?.accent ?? teal, item.prop.params);
       const spot = itemSpotId(item.id);
+      if (item.prop.type === 'workstation') screensaver(spot, item.position, item.yaw, false, item.prop.params);
       if (navigation.nodes[spot]) seats.push({ pose: navigation.nodes[spot], yaw: navigation.facing[spot] ?? Math.PI + item.yaw });
     }
   }
@@ -586,16 +609,9 @@ export function buildOfficeInterior(scene: THREE.Scene, manifest: Manifest, mode
     const accent = params?.accent ?? member.color;
     b.place(member.desk, yaw, params);
     workstation(b, { ...member, color: accent }, member.id === 'leader');
-    const base = at(scene, member.desk);
-    base.scale.set(...propScale(params?.scale));
-    // Put the physical nameplate on the camera-facing short/long edge of each desk.
-    const alongBench = Math.abs(Math.sin(yaw)) > .5;
-    const plateW = alongBench ? 1.08 : 1.72;
-    const plateZ = alongBench ? 1.20 : .55;
-    box(base, accent, [plateW, .29, .06], [0, .86, plateZ]);
-    sign(base, plateW - .04, .26, 0, .87, plateZ + .036, '', '#fff9e8', params?.label ?? member.badge);
-    configureProp(base, { colors: params?.colors });
+    nameplate('desk-' + member.id, member.desk, yaw, accent, params);
     const key = 'home-' + member.id;
+    screensaver(key, member.desk, yaw, member.id === 'leader', params);
     seats.push({ pose: navigation.nodes[key], yaw: navigation.facing[key] ?? Math.PI });
   }
   // Keep the presenter and reporters' standing positions clear on both sides of the table.
@@ -633,5 +649,13 @@ export function buildOfficeInterior(scene: THREE.Scene, manifest: Manifest, mode
     floorSign(scene, room.label, x, bottom - .63, width, id === 'lounge' ? '#385f58' : '#3f5958');
   }
   b.finish(scene);
-  return { setVerdict };
+  return {
+    setVerdict,
+    setOccupiedScreens(spots: ReadonlySet<string>) {
+      for (const [spot, mount] of screensavers) mount.visible = !spots.has(spot);
+    },
+    setDeskNames(names: ReadonlyMap<string, string>) {
+      for (const [id, setName] of deskPlates) setName(names.get(id) ?? '빈 자리');
+    },
+  };
 }

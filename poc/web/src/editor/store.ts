@@ -1,5 +1,6 @@
 import { emptyOverlay, mergeLayout, placedItems, validateLayout, type Overlay } from './model.ts';
-import type { Manifest } from '../types';
+import type { Manifest, TeamRoster } from '../types';
+import { withTeamDesks } from './team-desks.ts';
 
 export interface LayoutResponse {
   overlay: Overlay;
@@ -41,18 +42,30 @@ export async function putLayout(overlay: Overlay, etag: string | null): Promise<
   return { overlay: await response.json(), etag: response.headers.get('etag'), editable: true };
 }
 
+export function resolveTeamLayout(base: Manifest, draft: Overlay, roster?: TeamRoster) {
+  try {
+    return { overlay: withTeamDesks(base, draft, roster), issue: '' };
+  } catch (error) {
+    // Keep a customized office editable so the user can restore the work room or place desks.
+    return { overlay: draft, issue: error instanceof Error ? error.message : '팀 책상을 배치할 수 없습니다.' };
+  }
+}
+
 // A custom manifest may include scenery outside the editable floor. Keep its live
 // viewer available even if the editor cannot derive a safe route to that scenery.
-export function initialViewerLayout(base: Manifest, saved: LayoutResponse) {
+export function initialViewerLayout(base: Manifest, saved: LayoutResponse, roster?: TeamRoster) {
   try {
+    const {overlay, issue} = resolveTeamLayout(base, saved.overlay, roster);
     return {
-      manifest: mergeLayout(base, saved.overlay),
-      items: placedItems(base, saved.overlay),
+      overlay,
+      manifest: mergeLayout(base, overlay),
+      items: placedItems(base, overlay),
       editorAvailable: true,
-      issue: '',
+      issue,
     };
   } catch (error) {
     return {
+      overlay: saved.overlay,
       manifest: base,
       items: [],
       editorAvailable: false,

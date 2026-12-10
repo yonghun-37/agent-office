@@ -120,7 +120,8 @@ export class OfficeState {
     if (routing.roles?.analyst) this.analystRoute = toolRouter(routing.roles.analyst);
   }
 
-  configure(roster: TeamRoster | undefined, config: OfficeConfig) {
+  configure(roster: TeamRoster | undefined, config?: OfficeConfig, manifest?: StateConfig) {
+    if (manifest) this.routing = manifest;
     this.team = memberRouter(this.routing, roster, config);
     this.indexCast();
   }

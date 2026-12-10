@@ -12,7 +12,6 @@ interface StudioTeam {
   characters: { id: string; label: string; suit: string }[];
   prompts: { path: string; label: string; text: string }[];
   revision: string;
-  available_desks: number;
   editable: boolean;
 }
 
@@ -270,12 +269,6 @@ export async function mountAgents(host: HTMLElement, onSaved: () => void, world:
     const save = el('button', '팀 저장', 'studio-primary');
     save.type = 'submit'; save.disabled = !team.editable || busy;
     actions.append(preview, save);
-    const overflow = draft.agents.length - team.available_desks;
-    if (overflow > 0) {
-      const waiting = draft.agents.filter(agent => agent.role !== 'leader').slice(team.available_desks - 1);
-      editor.append(el('p', '배치 가능한 자리 ' + team.available_desks + '개 · 자리 없는 에이전트 ' +
-        overflow + '명 (' + waiting.map(agent => agent.name || agent.id).join(', ') + ')', 'studio-status'));
-    }
     editor.append(controls, actions, previewDoc);
     editor.addEventListener('submit', async event => {
       event.preventDefault();

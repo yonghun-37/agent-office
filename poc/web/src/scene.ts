@@ -3,6 +3,7 @@ import { ScenePreview, type PlacementPreview } from './editor/scene-preview';
 import { officeSurface, resolveSceneTask } from './editor/scene-activities';
 import type { PlaceActivity } from './editor/activities';
 import type { PlacedItem } from './editor/model';
+import { ambientPlaces, ambientSchedule } from './ambient';
 import { Airlock } from './airlock';
 import { phaseLabel } from './analyst-passage';
 import { FabTours } from './fab-tours';
@@ -11,7 +12,7 @@ import { MapLabels } from './labels';
 import type { MapLabel } from './labels';
 import { box, teamCharacter } from './models';
 import type { TeamCharacter } from './models';
-import { Seat, Stride, workClip, reactionClip, loungeClip, deskIdleClip, meetingClip, workstationPose } from './character-motion';
+import { Seat, Stride, workClip, reactionClip, meetingClip, workstationPose } from './character-motion';
 import { at, catalogShelf, configureProp, consoleDesk, evidenceBoard, indicator, libraryShelf, packageModel } from './office-props';
 import { Meeting, OfficePaths, Walker } from './office-motion';
 import { buildFurnitureProp, buildOfficeInterior } from './office-interior';
@@ -49,14 +50,11 @@ type Actor = {
   stride: Stride;
   seat: Seat;
   slot: number;
-  arrivedAt: number;
   talkUntil?: number;
   location?: string;
   reaction?: { clip: string; until: number };
   label: MapLabel;
   walker: Walker;
-  lastBusy: number;
-  loungeDelay: number;
   overlay: ReturnType<MapLabels['overlay']>;
   ring: ReturnType<typeof indicator>;
 };
@@ -100,6 +98,12 @@ export class Cleanroom {
   private sun = new THREE.DirectionalLight('#fff3e5', 2);
   private activities: readonly PlaceActivity[] = [];
   private sourceTasks: Assignment[] = [];
+  private liveAssignments: Assignment[] = [];
+  private otherRunTasks: Assignment[] = [];
+  private otherRunPlaces: Assignment[] = [];
+  private readonly replay = new URLSearchParams(location.search).has('replay');
+  private ambientStart?: number;
+  private places = ambientPlaces([]);
   private staleTables = new Set<string>();
   private camera = new THREE.OrthographicCamera();
   private renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
@@ -182,6 +186,7 @@ export class Cleanroom {
 
   private buildLayout() {
     const manifest = this.manifest;
+    this.places = ambientPlaces(this.items.filter(item => Object.hasOwn(this.paths.nodes, item.spot)));
     const sun = this.sun;
     this.scene.add(this.architecture);
     this.floorBounds = [roomBox(manifest.office.bounds ?? officeFloor, 3.58), roomBox(manifest.cleanroom.bounds ?? originalFabFloor, QUERY_RAIL_HEIGHT + .7)];
@@ -204,6 +209,7 @@ export class Cleanroom {
 
     buildFabFloor(this.architecture, manifest);
     this.interior = buildOfficeInterior(this.architecture, manifest, this.furnitureModels);
+    this.refreshDeskNames();
     for (const [id, spec] of Object.entries(manifest.office.zones)) {
       if (!spec.prop) continue;
       const surface = this.surface(spec.label, at(this.architecture, spec.position), 1.35);
@@ -261,7 +267,9 @@ export class Cleanroom {
 
   get currentManifest() { return this.manifest; }
 
-  applyLayout(manifest: Manifest, items: readonly PlacedItem[]) {
+  applyLayout(manifest: Manifest, items: readonly PlacedItem[], team = this.team, tasks = this.sourceTasks) {
+    this.sourceTasks = tasks;
+    this.tours.cancelAmbient();
     const actors = [...this.actors.values()];
     this.instruments.retire();
     this.labels.retain(new Set(actors.map(actor => actor.label)), new Set(actors.map(actor => actor.overlay)));
@@ -274,11 +282,17 @@ export class Cleanroom {
     this.manifest = manifest;
     this.items = items;
     this.paths = new OfficePaths(manifest.office.navigation);
-    for (const actor of actors) {
+    const membershipChanged = team.members.some(member =>
+      team.isRegular(member) && !this.actors.has(member.id)) ||
+      actors.some(actor => this.team.isRegular(actor.member) && !team.isRegular(actor.member)) ||
+      [...team.cards].some(([id, agent]) => agent.name !== this.team.cards.get(id)?.name);
+    if (membershipChanged) this.replaceTeam(team);
+    else this.team = team;
+    for (const actor of this.actors.values()) {
+      actor.member = team.memberById(actor.member.id) ?? actor.member;
       actor.walker.rebind(this.paths, actor.member.home ?? 'home-' + actor.member.id);
       if (!this.tours.visits.has(actor.member.id)) actor.asset.object.position.set(...actor.walker.position);
-      const desk = manifest.team?.members.find(member => member.id === actor.member.id)?.desk;
-      if (desk) actor.deck.set(...desk);
+      actor.deck.set(...actor.member.desk);
     }
     const transport = this.fab.transport();
     this.buildLayout();
@@ -314,13 +328,20 @@ export class Cleanroom {
     this.refreshAssignments();
   }
 
-  private boundTasks() {
-    return this.sourceTasks.map(task => resolveSceneTask(task, this.manifest, this.items, this.activities,
+  reserveOtherRuns(tasks: Assignment[]) {
+    this.otherRunTasks = tasks;
+    this.otherRunPlaces = this.boundTasks(tasks);
+  }
+
+  private boundTasks(tasks = this.sourceTasks) {
+    return tasks.map(task => resolveSceneTask(task, this.manifest, this.items, this.activities,
       this.team.activityFor(task.event)?.id));
   }
 
   private refreshAssignments(geometryChanged = false) {
+    this.otherRunPlaces = this.boundTasks(this.otherRunTasks);
     const tasks = this.boundTasks();
+    this.liveAssignments = tasks.filter(task => !isFinished(task));
     this.queue.sync(tasks, performance.now(), false);
     this.tours.rebind(tasks, this.actors, geometryChanged);
   }
@@ -390,6 +411,14 @@ export class Cleanroom {
     configureProp(model, spec.params);
   }
 
+  private refreshDeskNames() {
+    const names = new Map<string, string>();
+    for (const member of this.team.members) {
+      if (member.deskId) names.set(member.deskId, member.displayName ?? this.team.cards.get(member.id)?.name ?? member.badge);
+    }
+    this.interior.setDeskNames(names);
+  }
+
   updateAvatars(team: ReturnType<typeof memberRouter>) {
     // Dropping a custom look may restore an independently authored legacy suit.
     const changes = [...this.actors.values()].flatMap(actor => {
@@ -408,6 +437,7 @@ export class Cleanroom {
 
   replaceTeam(team: ReturnType<typeof memberRouter>) {
     this.team = team;
+    this.refreshDeskNames();
     this.selected = undefined;
     this.tours.reset();
     for (const actor of this.actors.values()) {
@@ -426,7 +456,7 @@ export class Cleanroom {
 
   private addActor(member: TeamMember) {
     if (this.team.hasStudioRoster && !this.team.isRegular(member)) return;
-    const id = member.home ? (this.team.cards.has(member.id) ? member.home : 'entry-junction') : 'home-' + member.id;
+    const id = this.team.isRegular(member) ? member.home ?? 'home-' + member.id : 'entry-junction';
     const walker = new Walker(this.paths, id);
     const home = new THREE.Vector3(...walker.position);
     const asset = teamCharacter(this.manifest.characters, member);
@@ -446,9 +476,8 @@ export class Cleanroom {
     feedback.dataset.member = member.id;
     feedback.dataset.role = member.character ?? member.id;
     const overlay = this.labels.overlay(feedback, home.clone());
-    const desk = this.manifest.team?.members.find(entry => entry.id === member.id)?.desk ?? member.desk;
-    this.actors.set(member.id, { member, deck: new THREE.Vector3(...desk), asset, label,
-      walker, stride: new Stride(), seat: new Seat(), slot: this.actors.size, arrivedAt: 0, lastBusy: performance.now(), loungeDelay: this.actors.size * 950, ring, overlay });
+    this.actors.set(member.id, { member, deck: new THREE.Vector3(...member.desk), asset, label,
+      walker, stride: new Stride(), seat: new Seat(), slot: this.actors.size, ring, overlay });
   }
 
   private surface(label: string, group: THREE.Group, radius: number): Surface {
@@ -466,6 +495,7 @@ export class Cleanroom {
     this.sourceTasks = tasks;
     this.staleTables = staleTables;
     tasks = this.boundTasks();
+    this.liveAssignments = tasks.filter(task => !isFinished(task));
     const changed = lot?.runId !== this.activeRun;
     this.activeRun = lot?.runId;
     this.lot = lot;
@@ -493,7 +523,6 @@ export class Cleanroom {
       this.delivery = undefined;
       this.fab.reset();
       for (const actor of this.actors.values()) {
-        actor.lastBusy = now;
         actor.talkUntil = undefined;
         actor.reaction = undefined;
       }
@@ -551,7 +580,7 @@ export class Cleanroom {
   }
 
   private advance(actor: Actor, destination: string, dt: number, now: number, reduced: boolean,
-    pose: string, seated: boolean, backlog: boolean) {
+    pose: string, seated: boolean, backlog: boolean, printouts: boolean, occupied: ReadonlySet<string>) {
     const atStart = actor.walker.at(destination);
     if (!atStart && actor.reaction) {
       actor.stride.reset();
@@ -568,7 +597,7 @@ export class Cleanroom {
       const walking = backlog || paced ? 'walk_fast' : 'walk';
       playback = paced ? 4.8 : backlog ? 2.6 : destination.startsWith('lounge-') ? 1.35 : 2.2;
       const meters = actor.stride.step(walking, dt, playback, actor.asset.object.scale.x);
-      actor.walker.advance(destination, meters, reduced);
+      actor.walker.advance(destination, meters, reduced, occupied);
       const next = new THREE.Vector3(...actor.walker.position);
       this.face(actor, next);
       actor.asset.object.position.copy(next);
@@ -576,15 +605,17 @@ export class Cleanroom {
     }
     if (actor.walker.at(destination)) {
       if (!atStart) clip = actor.seat.pose(seated, now / 1000, reduced) ?? pose;
-      if (actor.location !== destination) actor.arrivedAt = now;
       actor.location = destination;
       actor.asset.object.rotation.y = this.manifest.office.navigation.facing[destination] ?? Math.PI;
       actor.stride.reset();
       playback = 1;
     } else actor.location = undefined;
     actor.asset.setState(clip, playback);
-    const prop = clip === 'coffee_drink' ? 'coffee-cup' :
-      clip === 'read_screen' && !destination.startsWith('home-') ? 'laptop' :
+    const prop = clip === 'coffee_drink' ? 'coffee-cup' : clip === 'seated:phone_call' ? 'phone' :
+      clip === 'carry_box' && printouts ? 'printouts' :
+      clip === 'seated:take_notes' || clip === 'take_notes' ? 'clipboard' :
+      clip === 'standing:read_screen' ? 'tablet' :
+      clip === 'read_screen' && destination !== (actor.member.home ?? 'home-' + actor.member.id) ? 'laptop' :
       (clip === 'think' || clip === 'present') ? 'tablet' : null;
     actor.asset.setProp(prop);
     actor.asset.tick(dt);
@@ -700,6 +731,33 @@ export class Cleanroom {
     const dispatch = frames.filter((frame) => frame.phase === 'dispatch');
     const reporting = frames.filter((frame) => frame.phase === 'report');
     for (const flight of this.flights.values()) flight.root.visible = false;
+    // Reserve accepted and queued real tasks before considering any ambient destinations.
+    const busy = new Set(this.meeting.members);
+    const occupied = new Set<string>();
+    if (this.lot?.active) busy.add(leader.member.id);
+    for (const task of [...this.liveAssignments, ...this.otherRunPlaces, ...frames.map(f => f.task)]) {
+      busy.add(task.member.id);
+      if (task.delegator) busy.add(task.delegator.id);
+      if (task.caller) busy.add(task.caller.id);
+      const spot = task.workSpot ?? task.station?.spot ?? 'zone-' + task.zone;
+      if (typeof spot === 'string') occupied.add(spot);
+    }
+    for (const id of this.tours.visits.keys()) busy.add(id);
+    if (this.tours.admission) busy.add(this.tours.admission);
+    const members = [];
+    for (const {member, talkUntil, reaction} of this.actors.values()) {
+      const home = member.home ?? 'home-' + member.id;
+      if (reaction || time < (talkUntil ?? 0)) busy.add(member.id);
+      if (busy.has(member.id)) occupied.add(home);
+      if ((!member.home || member.deskId) && this.tours.ambient?.member !== member.id) members.push({id: member.id, home});
+    }
+    this.ambientStart ??= time;
+    const seconds = (this.replay ? time - this.ambientStart : Date.now()) / 1000;
+    const ambient = ambientSchedule(seconds, members, this.places, busy, occupied, reduced);
+    const tour = [...ambient].find(([, action]) => action.kind === 'fab');
+    this.tours.tickAmbient(this.actors, tour && { member: tour[0], spot: tour[1].spot, ticket: tour[1].ticket! },
+      busy, occupied, time, dt, reduced);
+    this.interior.setOccupiedScreens(occupied);
     const fabFocus = this.movePassage(time, dt, reduced);
     const phase = fabFocus?.passage.phase ?? 'office';
     if (this.viewport.dataset.passage !== phase) this.viewport.dataset.passage = phase;
@@ -721,26 +779,24 @@ export class Cleanroom {
       const visit = this.tours.visits.get(id);
       const atFab = !!visit;
       const reviewing = invited && !finishingVisit && !goingInside && !atFab;
-      const busy = !!frame || goingInside || atFab || reviewing || (actor === leader && this.lot?.active);
-      if (busy) actor.lastBusy = time;
+      const ambientVisit = this.tours.ambient?.member === id ? this.tours.ambient : undefined;
+      const action = ambient.get(id);
       const homeNode = actor.member.home ?? 'home-' + id;
       const workNode = frame?.phase === 'work' ? frame.task.workSpot ?? frame.task.station?.spot ?? 'zone-' + frame.task.zone : '';
       const atOfficeStation = !frame?.task.station?.requires_cleanroom && typeof workNode === 'string' && Object.hasOwn(this.paths.nodes, workNode);
-      const idleSeconds = (time - actor.lastBusy) / 1000;
-      const lounge = actor.member.lounge ?? 'lounge-' + id;
-      const relax = !busy && (actor.member.lounge ? true : !reduced && Object.hasOwn(this.paths.nodes, lounge) &&
-        idleSeconds > (this.lot ? 20 : 4) + actor.loungeDelay / 1000 && actor.slot % 2 === 1);
+      const needsApproach = action?.kind === 'talk' || action?.kind === 'yield' && !action.seated;
+      const ambientSpot = needsApproach ? this.paths.reportingSpot(action.spot) :
+        action?.kind === 'fab' ? this.tours.ambientApproach(id, action.ticket!) ? 'airlock-entry' : homeNode : action?.spot;
       const recipient = frame?.phase === 'report' && !frame.task.caller ? frame.task.delegator : undefined;
       const reporters = recipient && reporting.filter(other => other.task.delegator?.id === recipient.id);
       const reportSpot = recipient && this.paths.reportingSpot(recipient.home ?? 'home-' + recipient.id,
         Math.max(0, reporters!.findIndex(other => other === frame)));
       const destination = reviewing ? 'meeting-' + id : goingInside ? 'airlock-entry' :
-        reportSpot ?? (atOfficeStation ? workNode : relax ? lounge : homeNode);
-      const here = actor.walker.at(destination);
-      const seconds = here && actor.location === destination ? (time - actor.arrivedAt) / 1000 : 0;
+        reportSpot ?? (atOfficeStation ? workNode : ambientSpot ?? homeNode);
       const home = destination === homeNode;
       const kind = frame?.task.station?.chat_kind ?? frame?.task.event.tool_kind;
-      const atDesk = (home && !actor.member.home) || !!atOfficeStation && !reviewing && !goingInside &&
+      const atDesk = (home && (!actor.member.home || !!actor.member.deskId)) || action?.seated && !home ||
+        !!atOfficeStation && !reviewing && !goingInside &&
         !frame?.task.workSpot && hasStationSeat(frame?.task.station?.prop.type);
       let pose: string;
       if (time < (actor.talkUntil ?? 0) && !actor.reaction) pose = (atDesk ? 'seated:' : '') + 'talk';
@@ -766,14 +822,15 @@ export class Cleanroom {
         const configured = task.status === 'waiting' ? undefined : task.motions?.working;
         const work = configured ?? workClip(kind, task.status, (time - start) / 1000, reduced);
         pose = configured && task.station?.id.startsWith('place/') ? configured : workstationPose(work, atDesk);
-      } else if (relax) pose = loungeClip(seconds, actor.slot, reduced);
-      else if (home && atDesk) pose = deskIdleClip(idleSeconds, actor.slot, reduced, !!this.lot?.active || actor.slot % 2 === 0);
-      else pose = 'idle';
-      const played = !atFab && this.advance(actor, destination, dt, time, reduced, pose, atDesk,
-        Boolean(frame?.queued || frame?.compressed || invited && !reviewing));
-      const arrived = !atFab && actor.walker.at(destination);
+      } else if (action?.kind === 'listen' && !this.actors.get(action.partner!)?.walker.at(this.paths.reportingSpot(action.spot))) {
+        pose = 'typing';
+      } else if (action && action.kind !== 'fab') pose = action.clip;
+      else pose = atDesk ? 'typing' : 'idle';
+      const played = !ambientVisit && !atFab && this.advance(actor, destination, dt, time, reduced, pose, atDesk,
+        Boolean(frame?.queued || frame?.compressed || invited && !reviewing), action?.kind === 'copier', occupied);
+      const arrived = !ambientVisit && !atFab && actor.walker.at(destination);
       if (arrived && !reviewing) {
-        const partnerId = recipient?.id ??
+        const partnerId = (action?.kind === 'talk' || action?.kind === 'listen' && pose === action.clip ? action.partner : undefined) ?? recipient?.id ??
           (dispatch.find(item => item.task.delegator?.id === id) ?? reporting.find(item => item.task.delegator?.id === id))?.task.member.id;
         const partner = partnerId && this.actors.get(partnerId);
         if (partner) this.face(actor, partner.asset.object.position);
@@ -784,7 +841,8 @@ export class Cleanroom {
         actor.ring.material.color.set(actor.label.color);
         actor.overlay.element.style.setProperty('--member', actor.label.color);
       }
-      actor.overlay.element.dataset.destination = visit && typeof visit.stop.spot === 'string' ? visit.stop.spot : destination;
+      actor.overlay.element.dataset.ambient = ambientVisit ? 'fab' : action?.kind ?? '';
+      actor.overlay.element.dataset.destination = ambientVisit?.spot ?? (visit && typeof visit.stop.spot === 'string' ? visit.stop.spot : destination);
       actor.overlay.element.dataset.phase = frame?.phase ?? 'idle';
       if (arrived && atOfficeStation && !reviewing && !actor.reaction && played === pose && frame && !this.worked.has(frame.task.id)) {
         this.worked.set(frame.task.id, time);
@@ -799,7 +857,7 @@ export class Cleanroom {
         actor.renderedLook = look;
       }
       if (invited && (!reviewing || !arrived)) gathered = false;
-      if (relax && arrived) loungers.push(id);
+      if (action?.kind === 'break' && arrived) loungers.push(id);
       if (atFab ? visit.passage.phase === 'data' : atOfficeStation && arrived) workingMembers++;
       actor.ring.visible = this.selected === actor || !!frame && !reviewing;
       const speaking = this.speech?.memberId === id && time < this.speechUntil;
@@ -807,7 +865,7 @@ export class Cleanroom {
       actor.label.status = taskStatus === 'failed' || actor.reaction ? 'error' :
         taskStatus === 'waiting' ? 'waiting' : taskStatus === 'progress' ? 'working' : undefined;
       actor.label.visible = !speaking && (this.selected === actor || !reviewing && this.view.zoom > 1.25 ||
-        ((!this.compact || !!frame) && !reviewing && !relax && (actor === leader || !!frame)));
+        ((!this.compact || !!frame) && !reviewing && action?.kind !== 'break' && (actor === leader || !!frame)));
       actor.overlay.element.hidden = !speaking;
       if (speaking) {
         actor.overlay.offsetX = reviewing && !this.compact ? 145 : 0;

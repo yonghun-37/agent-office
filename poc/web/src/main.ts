@@ -9,7 +9,7 @@ import { PlaybackDirector } from './playback';
 import { TimingDebug } from './timing';
 import { Cleanroom } from './scene';
 import { OfficeState, stageLabels, stageOf } from './state';
-import { loadOfficeConfig } from './office-config';
+import { agentOptionLabels, loadOfficeConfig } from './office-config';
 import type { OfficeConfig } from './office-config';
 import { mountTeamPanel, OfficePanel } from './office-panel';
 import { isFinished, memberRouter } from './team';
@@ -112,8 +112,11 @@ async function start() {
   ]);
   const base = validateManifest(config, schema);
   const layout = await loadLayout(base);
-  const viewer = initialViewerLayout(base, layout);
+  let office = initialOffice;
+  const viewer = initialViewerLayout(base, layout, office?.roster);
   const manifest = viewer.manifest;
+  let deskIssue = viewer.issue;
+  if (deskIssue) reportConfigError(new Error(deskIssue));
   const state = new OfficeState(manifest, roster, initialOffice);
   const teamCard = new TeamCard(state.team.cards, state.team.members);
   const history = new ChatHistory();
@@ -123,12 +126,35 @@ async function start() {
   let selectedRun: string | undefined;
   let displayedRun: string | undefined;
   let room: Cleanroom | undefined;
+  let editor: ReturnType<typeof connectLayoutEditor>;
   const regulars = () => state.team.members.filter(state.team.isRegular).map(member => member.id);
   const memberCount = element('member-count');
   memberCount.textContent = '분석팀 ' + regulars().length + '명';
   try {
     room = new Cleanroom(viewport, manifest, state.team, teamCard, viewer.items);
-    connectLayoutEditor(base, room, layout, viewer);
+    editor = connectLayoutEditor(base, room, layout, viewer, {
+      roster: () => office?.roster,
+      occupants: () => state.team.deskOccupants,
+      agents: () => {
+        const agents = state.team.members.filter(state.team.isRegular).map(member => ({
+          id: state.team.cards.get(member.id)?.name ?? member.id,
+          label: member.displayName ?? state.team.cards.get(member.id)?.name ?? member.label,
+        }));
+        const labels = agentOptionLabels(agents);
+        return agents.map(({id}, i) => [id, labels[i]]);
+      },
+      apply: (updated, items, issue) => {
+        if (deskIssue || issue) {
+          deskIssue = issue;
+          if (issue) reportConfigError(new Error(issue));
+          else element('office-config-error').hidden = true;
+        }
+        state.configure(roster, office, updated);
+        teamCard.update(state.team.cards, state.team.members);
+        room!.applyLayout(updated, items, state.team, state.assignments(displayedRun));
+        render();
+      },
+    });
     connectCamera(room, () => {
       if (selectedRun) { selectedRun = undefined; showOffice(); }
     });
@@ -150,6 +176,9 @@ async function start() {
     const lot = followedLot ?? (turn ? undefined : state.displayLot());
     const run = lot?.runId;
     const tasks = state.assignments(run);
+    const otherTasks = state.lots().filter(other => other.active && other.runId !== run)
+      .flatMap(other => state.assignments(other.runId).filter(task => !isFinished(task)));
+    room?.reserveOtherRuns(otherTasks);
     if (snapshot || displayedRun !== run || (live && live.run_id === run)) {
       room?.update(lot, tasks, state.leaderStep(run), live, state.staleTables(run), state.verdict(run));
     }
@@ -240,17 +269,24 @@ async function start() {
   function applyConfig(config: OfficeConfig) {
     const next = castingSignature(config);
     if (next !== signature) {
-      signature = next;
-      state.configure(roster, config);
-      teamCard.update(state.team.cards, state.team.members);
+      const previousRoster = office?.roster;
+      office = config;
       const nextTeamKey = teamSignature(config);
-      if (nextTeamKey !== teamKey || !room?.updateAvatars(state.team)) {
-        room?.replaceTeam(state.team);
-        render(undefined, true);
+      const rebuilt = JSON.stringify(previousRoster) !== JSON.stringify(config.roster) && editor?.refreshTeam();
+      if (!rebuilt) {
+        state.configure(roster, config, room?.currentManifest ?? manifest);
+        teamCard.update(state.team.cards, state.team.members);
+        if (nextTeamKey !== teamKey || !room?.updateAvatars(state.team)) {
+          room?.replaceTeam(state.team);
+          render(undefined, true);
+        }
       }
+      editor?.refreshPicker();
+      signature = next;
       teamKey = nextTeamKey;
     }
-    element('office-config-error').hidden = true;
+    if (deskIssue) reportConfigError(new Error(deskIssue));
+    else element('office-config-error').hidden = true;
     panel.refresh(config);
   }
   if (initialOffice) applyConfig(initialOffice);

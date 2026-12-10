@@ -75,6 +75,24 @@ test('office desk rotation and movement move the home seat, chair obstacle, faci
   assert(nav.obstacles.find((x) => x.id === 'home-query-chair-back').bounds[1] > 10);
 });
 
+test('desk ownership can be transferred and reset without dropping other layout edits', () => {
+  const saved = overlay({
+    'desk-query': { desk_owner: 'agent_8', color: '#112233' },
+    'desk-leader': { desk_owner: 'lead' },
+  });
+  const moved = model.setDeskOwner(saved, 'desk-leader', 'agent_8');
+  assert.deepEqual(moved.items['desk-query'], {color: '#112233'});
+  assert.equal(saved.items['desk-query'].desk_owner, 'agent_8');
+  assert.equal(model.validateLayout(base, moved), null);
+  assert.equal(model.mergeLayout(base, moved).team.members.find(m => m.id === 'leader').desk_owner, 'agent_8');
+  assert.equal(model.placedItems(base, moved).find(i => i.id === 'desk-leader').desk_owner, 'agent_8');
+  assert.equal(model.setDeskOwner(moved, 'desk-leader', '').items['desk-leader'], undefined);
+  for (const items of [
+    {'desk-query': {desk_owner: 'a'}, 'desk-leader': {desk_owner: 'a'}},
+    {'archive-files': {desk_owner: 'a'}}, {'desk-query': {desk_owner: ''}},
+  ]) assert.equal(typeof model.validateLayout(base, overlay(items)), 'string');
+});
+
 test('invalid imports, gate obstruction, overlapping furniture and unsafe deletion refuse the edit', () => {
   for (const invalid of [
     null,
@@ -276,6 +294,17 @@ test('a custom base without editable operator access remains available to live v
   assert.equal(result.manifest, custom);
   assert.equal(result.editorAvailable, false);
   assert.match(result.issue, /company-sign/);
+});
+
+test('a saved layout without a work room stays editable and explains the missing automatic desks', async () => {
+  const { initialViewerLayout } = await import('../src/editor/store.ts');
+  const saved = { overlay: overlay({}, {rooms: {work: null}}), etag: null, editable: true };
+  const roster = { agents: Array.from({length: 8}, (_, i) => ({name: 'agent-' + i})) };
+  const viewer = initialViewerLayout(base, saved, roster);
+  assert.equal(viewer.editorAvailable, true);
+  assert.equal(viewer.manifest.office.layout.rooms.work, undefined);
+  assert.match(viewer.issue, /업무 구역/);
+  assert.deepEqual(viewer.overlay, saved.overlay);
 });
 
 test('renamed rooms keep their perimeter attachment on the next floor resize', async () => {

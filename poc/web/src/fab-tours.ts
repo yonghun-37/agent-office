@@ -26,6 +26,9 @@ interface Job {
   recalled: boolean;
 }
 
+type AmbientRequest = { member: string; spot: string; ticket: string };
+type TourActor = { asset: TeamCharacter; walker: Walker };
+
 interface Visit {
   job: Job;
   passage: AnalystPassage;
@@ -42,6 +45,8 @@ interface Visit {
 /** Operators share the aisles and shower. A moving operator owns the walk to
  * their reserved spur, while colleagues continue their instrument work. */
 export class FabTours {
+  ambient?: AmbientRequest & { passage: AnalystPassage; asset: TeamCharacter; dwell: number };
+  private lastAmbientTicket = new Map<string, string>();
   readonly visits = new Map<string, Visit>();
   private jobs = new Map<string, Job>();
   private seen = new Set<string>();
@@ -119,7 +124,17 @@ export class FabTours {
     this.sync(tasks, true, false);
   }
 
+  cancelAmbient() {
+    if (!this.ambient) return;
+    const { passage, asset } = this.ambient;
+    // Release both the operator and shower immediately at the office-side waypoint.
+    passage.update(asset, false, true, 0, 0, true, 'idle');
+    this.ambient = undefined;
+  }
+
   reset() {
+    this.cancelAmbient();
+    this.lastAmbientTicket.clear();
     this.jobs.clear();
     this.visits.clear();
     this.seen.clear();
@@ -153,6 +168,37 @@ export class FabTours {
       }
       if (job.recalled && this.visits.get(task.member.id)?.job !== job) this.jobs.delete(task.id);
     }
+  }
+
+  get ambientAvailable() { return !this.jobs.size && !this.visits.size; }
+
+  tickAmbient(actors: ReadonlyMap<string, TourActor>, request: AmbientRequest | undefined,
+    busy: ReadonlySet<string>, occupied: ReadonlySet<string>, time: number, dt: number, reduced: boolean) {
+    const current = this.ambient ?? request;
+    if (!current) return;
+    if (reduced || !this.ambientAvailable || busy.has(current.member) || occupied.has(current.spot)) {
+      this.cancelAmbient();
+      return;
+    }
+    if (!this.ambient && request && this.lastAmbientTicket.get(request.member) !== request.ticket) {
+      const actor = actors.get(request.member);
+      const stop = [...this.instruments.values()].find(s => s.spot === request.spot &&
+        s.visitable !== false && equipmentTag(s.prop.type));
+      if (!stop || !actor?.walker.at('airlock-entry')) return;
+      const passage = new AnalystPassage(this.gate, this.fromGate(stop));
+      passage.place(actor.asset, false, stop.prop.type, undefined, stop.yaw, false);
+      this.ambient = { ...request, passage, asset: actor.asset, dwell: 0 };
+      this.lastAmbientTicket.set(request.member, request.ticket);
+    }
+    const visit = this.ambient;
+    if (!visit) return;
+    if (visit.passage.phase === 'data') visit.dwell += dt;
+    visit.passage.update(visit.asset, visit.dwell < 3, true, time, dt, false, 'inspect_crouch', undefined, true);
+    if (visit.passage.phase === 'office') this.ambient = undefined;
+  }
+
+  ambientApproach(member: string, ticket: string) {
+    return !this.ambient && this.ambientAvailable && this.lastAmbientTicket.get(member) !== ticket;
   }
 
   private coordinates(from: string, to: string) {
@@ -255,7 +301,7 @@ export class FabTours {
         }
       }
     }
-    if (![...this.visits.values()].some(v => phaseLabel[v.passage.phase])) this.gate.update('office', 0, time, reduced);
+    if (!this.ambient && ![...this.visits.values()].some(v => phaseLabel[v.passage.phase])) this.gate.update('office', 0, time, reduced);
     for (const [id, visit] of this.visits) {
       const { passage, job } = visit;
       const actor = actors.get(id)!.asset;

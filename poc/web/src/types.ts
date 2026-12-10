@@ -115,6 +115,9 @@ export interface TeamRoster {
 }
 
 export interface TeamMember {
+  /** Physical layout item occupied by this actor. */
+  deskId?: string;
+  desk_owner?: string;
   home?: string;
   lounge?: string;
   id: string;

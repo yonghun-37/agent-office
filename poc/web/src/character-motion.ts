@@ -81,32 +81,6 @@ export function reactionClip(event: StepEvent, assignmentTitle?: string) {
   }
 }
 
-// Slot offsets keep colleagues on different beats without per-frame randomness.
-function idleGesture(cycle: number) {
-  if (cycle >= 13 && cycle < 17) return 'neck_stretch';
-  if (cycle >= 29 && cycle < 33) return 'yawn';
-  if (cycle >= 43 && cycle < 46.5) return 'sleepy_nod';
-}
-
-export function loungeClip(seconds: number, slot: number, reduced: boolean) {
-  if (reduced) return 'idle';
-  const cycle = (seconds + slot * 7) % 51;
-  if (cycle < 3) return 'coffee_drink';
-  if (cycle >= 5 && cycle < 9) return 'idle_look_around';
-  if (cycle >= 20 && cycle < 23.5) return 'idle_stretch';
-  return idleGesture(cycle) ?? 'idle';
-}
-
-export function deskIdleClip(seconds: number, slot: number, reduced: boolean, typing: boolean) {
-  if (reduced) return 'sit_idle';
-  if (seconds >= 4) {
-    const gesture = idleGesture((seconds + slot * 7) % 51);
-    if (gesture) return 'seated:' + gesture;
-  }
-  if (seconds > 65) return 'sleep_doze';
-  return typing ? 'typing' : 'sit_idle';
-}
-
 export type Gait = 'walk' | 'walk_fast';
 /** Integrate the planted foot's cosine sweep in motion_v2.gait, including wraparound. */
 export function gaitStep(clip: Gait, start: number, end: number, scale: number) {

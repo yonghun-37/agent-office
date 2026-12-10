@@ -104,7 +104,7 @@ export class Walker {
 
   at(id: string) { return this.node === id && this.route.length === 0; }
 
-  advance(destination: string, meters: number, reduced: boolean) {
+  advance(destination: string, meters: number, reduced: boolean, occupied?: ReadonlySet<string>) {
     if (this.at(destination)) return;
     if (reduced) {
       Object.assign(this.position, this.paths.nodes[destination]);
@@ -115,7 +115,9 @@ export class Walker {
     if (destination !== this.destination) {
       // A new assignment can arrive halfway along an edge. Finish that edge
       // before turning so the next route cannot cut across a wall or a desk.
-      const next = this.route[0];
+      let next = this.route[0];
+      // Turn back along this edge when a live task claims the old errand's endpoint.
+      if (next === this.destination && occupied?.has(next)) next = this.node;
       this.route = next ? [next, ...this.paths.route(next, destination)] : this.paths.route(this.node, destination);
       this.destination = destination;
     }

@@ -1,3 +1,4 @@
+import { itemSpotId } from './editor/catalog.ts';
 import { globMatcher, compileRule, toolKey } from './studio/rules.ts';
 import { activityPlaces, choosePlace, placeMotion } from './studio/places.ts';
 import type { CastRule, Manifest, RosterAgent, ServerRule, Station, StepEvent, TeamMember, TeamRoster } from './types';
@@ -92,8 +93,9 @@ export function memberRouter(manifest: TeamConfig, roster?: TeamRoster, config?:
   const agents = roster?.agents ?? [];
   const primary = agents.find(agent => agent.name === roster?.default_agent);
   if (primary) assign(primary, leader);
-  // A studio team occupies the five permanent desks first, then the manifest spare stations.
-  const seats = studio ? members : pool;
+  // Permanents retain their actor IDs for routing. Extra studio agents have
+  // independent actors; legacy spares still represent visiting delegates.
+  const seats = studio ? configured : pool;
   // Claim named manifest matches before allocating unclaimed spares to new agents.
   for (const agent of agents) {
     const preferred = ids.get(agentRule(agent.name)?.member ?? '');
@@ -102,15 +104,56 @@ export function memberRouter(manifest: TeamConfig, roster?: TeamRoster, config?:
   for (const agent of agents) {
     if (agentMembers.has(keyForName(agent.name))) continue;
     let member = seats.find(candidate => !cards.has(candidate.id));
-    if (studio && !member) continue;
     if (!member) {
-      const spare = ids.get('generic') ?? spares[0];
+      const spare = ids.get('generic') ?? (studio ? leader : spares[0]);
       if (!spare) continue;
       member = { ...spare, id: 'agent/' + agent.name, label: agent.name };
       members.push(member);
       ids.set(member.id, member);
     }
     assign(agent, member);
+  }
+  // Assign physical seats separately from roles, event routing and the leader
+  // identity so even the leader can move to a user-placed desk.
+  const desks = [
+    ...configured.map(m => ({ id: 'desk-' + m.id, position: m.desk, spot: 'home-' + m.id, owner: m.desk_owner })),
+    ...(manifest.office?.layout?.furniture ?? [])
+      .filter(f => f.prop.type === 'desk' || f.prop.type === 'workstation')
+      .map(f => ({ id: f.id, position: f.position, spot: itemSpotId(f.id), owner: f.desk_owner })),
+  ];
+  const occupants = new Map<string, TeamMember>();
+  for (const member of members) {
+    const card = cards.get(member.id);
+    if (card) occupants.set(card.name, member);
+    else if (!studio && permanent.has(member.id)) occupants.set(member.id, member);
+  }
+  const deskOccupants = new Map<string, string>();
+  function seat(name: string, member: TeamMember, desk: typeof desks[number]) {
+    deskOccupants.set(desk.id, name);
+    member.deskId = desk.id;
+    member.desk = desk.position;
+    member.home = desk.spot === 'home-' + member.id ? undefined : desk.spot;
+  }
+  for (const desk of desks) {
+    const member = desk.owner && occupants.get(desk.owner);
+    if (desk.owner && member) seat(desk.owner, member, desk);
+  }
+  const regulars = [...occupants].filter(([, member]) => studio || permanent.has(member.id));
+  // A manual assignment displaces only the actor whose seat was claimed.
+  // Keep every available default before handing out the other free seats.
+  for (const [name, member] of regulars) {
+    if (member.deskId) continue;
+    const own = desks.find(d => !d.owner && d.id === 'desk-' + member.id);
+    if (own) seat(name, member, own);
+  }
+  const free = desks.filter(d => !deskOccupants.has(d.id));
+  // When someone leaves, keep their explicitly assigned desk vacant until
+  // another member needs it. An obsolete owner never reserves capacity.
+  free.sort((a, b) => Number(!!a.owner) - Number(!!b.owner));
+  for (const [name, member] of regulars) {
+    if (member.deskId) continue;
+    const desk = free.shift();
+    if (desk) seat(name, member, desk);
   }
   const choices = new Map(Object.entries(config?.choices ?? {}));
   const owners = new Map<string, TeamMember>();
@@ -290,9 +333,9 @@ export function memberRouter(manifest: TeamConfig, roster?: TeamRoster, config?:
     return activityFor(event) ? memberForAgent(event.agent_id === 'opencode' ? 'leader' : keyForName(event.agent_id), true) : leader;
   }
   return {
-    isRegular: (member: TeamMember) => cards.has(member.id) || (!studio && !member.home),
+    isRegular: (member: TeamMember) => cards.has(member.id) || (!studio && permanent.has(member.id)),
     hasStudioRoster: studio,
-    leader, members, roles, cards, stationFor, serverFor, indexRuns, activityFor, delegator,
+    leader, members, roles, cards, deskOccupants, stationFor, serverFor, indexRuns, activityFor, delegator,
     memberById(id: string) { return ids.get(id); },
     roleForAgent(key: string) {
       return choices.get(key)?.role ?? agentMembers.get(key)?.character ??

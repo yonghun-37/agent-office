@@ -1,11 +1,12 @@
 import './style.css';
 import type { Cleanroom } from '../scene';
-import type { Manifest } from '../types';
+import type { Manifest, TeamRoster } from '../types';
 import {
   catalog,
   emptyOverlay,
   mergeLayout,
   placedItems,
+  setDeskOwner,
   relocateOverflow,
   validateLayout,
   type CatalogEntry,
@@ -16,7 +17,7 @@ import {
 import { bindActivity, directPlace, fetchActivities, matchesPlace, type PlaceActivity } from './activities';
 import { button, el, field, newId, numberInput, options, snap } from './dom';
 import { SpaceControls } from './space';
-import { fetchLayout, putLayout, type LayoutResponse, type initialViewerLayout } from './store';
+import { fetchLayout, putLayout, resolveTeamLayout, type LayoutResponse, type initialViewerLayout } from './store';
 
 const groups = ['사무 가구', '라운지', '자료실', '팹 설비', '분석 장비'];
 function group(entry: CatalogEntry) {
@@ -28,9 +29,19 @@ function group(entry: CatalogEntry) {
 }
 type Cursor = { id: string; type: string; x: number; z: number; yaw: number; adding: boolean };
 
+interface EditorTeam {
+  roster(): TeamRoster | undefined;
+  agents(): [string, string][];
+  occupants(): ReadonlyMap<string, string>;
+  apply(manifest: Manifest, items: PlacedItem[], issue: string): void;
+}
+
 class LayoutEditor {
   private entries: CatalogEntry[];
   private items: PlacedItem[];
+  // The draft tracks user edits. The effective overlay also includes unsaved automatic desks.
+  private draft: Overlay;
+  private deskIssue: string;
   private overlay: Overlay;
   private merged: Manifest;
   private past: Overlay[] = [];
@@ -64,16 +75,18 @@ class LayoutEditor {
     private base: Manifest,
     private room: Cleanroom,
     private saved: LayoutResponse,
-    initial: Manifest,
-    items: PlacedItem[],
+    initial: ReturnType<typeof initialViewerLayout>,
+    private team: EditorTeam,
   ) {
     if (import.meta.env.DEV && new URLSearchParams(location.search).get('debug') === 'layout') {
       Object.assign(window, { officeFloorPoint: (x: number, z: number) => room.screenPoint(x, z) });
     }
-    this.overlay = saved.overlay;
-    this.merged = initial;
+    this.deskIssue = initial.issue;
+    this.draft = saved.overlay;
+    this.overlay = initial.overlay;
+    this.merged = initial.manifest;
     this.entries = catalog(base);
-    this.items = items;
+    this.items = initial.items;
     this.opener.id = 'editor-toggle';
     this.opener.setAttribute('aria-controls', 'editor-drawer');
     this.opener.onclick = () => this.toggle(!this.open);
@@ -121,7 +134,10 @@ class LayoutEditor {
     window.setTimeout(() => void this.poll(), 4000);
   }
   private get dirty() {
-    return JSON.stringify(this.overlay) !== JSON.stringify(this.saved.overlay);
+    return JSON.stringify(this.draft) !== JSON.stringify(this.saved.overlay);
+  }
+  private get canSave() {
+    return this.dirty || JSON.stringify(this.overlay) !== JSON.stringify(this.saved.overlay);
   }
   private get item() {
     return this.items.find((i) => i.id === this.selected);
@@ -147,8 +163,8 @@ class LayoutEditor {
     }
   }
   private message(text: string, bad = false) {
-    this.status.textContent = text;
-    this.status.classList.toggle('error', bad);
+    this.status.textContent = [text, this.deskIssue].filter(Boolean).join(' ');
+    this.status.classList.toggle('error', bad || !!this.deskIssue);
   }
   private clearCursor() {
     this.cursor = undefined;
@@ -193,7 +209,7 @@ class LayoutEditor {
     undo.disabled = !this.past.length;
     redo.disabled = !this.future.length;
     const save = button(this.busy ? '저장 중…' : '배치 저장', () => void this.save(), 'ed-save');
-    save.disabled = !this.dirty || !this.saved.editable || this.busy;
+    save.disabled = !this.canSave || !this.saved.editable || this.busy;
     this.toolbar.append(undo, redo, save);
   }
   private drawCatalog() {
@@ -305,6 +321,19 @@ class LayoutEditor {
       colors.append(field(name, input));
     }
     this.body.append(coords, actions, colors);
+    if (item.group === 'desk') {
+      const agents = this.team.agents();
+      const current = this.team.occupants().get(item.id);
+      const label = agents.find(([id]) => id === current)?.[1];
+      const assigned = agents.some(([id]) => id === item.desk_owner);
+      const picker = options(
+        [['', label && !assigned ? '자동 배정 · ' + label : '자동 배정'], ...agents],
+        assigned ? item.desk_owner! : '',
+        owner => this.apply(setDeskOwner(this.overlay, item.id, owner)),
+      );
+      picker.disabled = !this.saved.editable;
+      this.body.append(field('자리 주인', picker));
+    }
     if (item.zone === 'cleanroom') this.fabFields(item);
     this.activityFields(item);
   }
@@ -412,12 +441,23 @@ class LayoutEditor {
     else next.items[this.selected] = null;
     this.apply(next);
   }
-  private replace(next: Overlay) {
+  refreshTeam() {
+    const effective = resolveTeamLayout(this.base, this.draft, this.team.roster());
+    if (this.deskIssue === effective.issue && JSON.stringify(effective.overlay) === JSON.stringify(this.overlay)) return false;
+    this.replace(this.draft, effective);
+    return true;
+  }
+  refreshPicker() {
+    if (this.tab === 'items') this.draw();
+  }
+  private replace(draft: Overlay, {overlay: next, issue} = resolveTeamLayout(this.base, draft, this.team.roster())) {
     const merged = mergeLayout(this.base, next),
       items = placedItems(this.base, next);
     const resized = JSON.stringify(next.sizes) !== JSON.stringify(this.overlay.sizes);
-    this.room.applyLayout(merged, items);
+    this.team.apply(merged, items, issue);
     if (this.open && resized) this.room.view.reset();
+    this.deskIssue = issue;
+    this.draft = draft;
     this.overlay = next;
     this.items = items;
     this.merged = merged;
@@ -445,11 +485,17 @@ class LayoutEditor {
       return false;
     }
     if (JSON.stringify(next) === JSON.stringify(this.overlay)) return true;
-    const before = this.overlay;
+    const before = this.draft;
+    try {
+      this.replace(next);
+    } catch (error) {
+      this.message(error instanceof Error ? error.message : String(error), true);
+      return false;
+    }
     this.past.push(before);
     if (this.past.length > 64) this.past.shift();
     this.future = [];
-    this.replace(next);
+    this.drawToolbar();
     this.message('변경한 배치를 저장하세요.');
     return true;
   }
@@ -458,7 +504,7 @@ class LayoutEditor {
       other = redo ? this.past : this.future;
     const next = source.pop();
     if (!next) return;
-    other.push(this.overlay);
+    other.push(this.draft);
     this.replace(next);
     this.message(redo ? '다시 실행했습니다.' : '실행을 취소했습니다.');
   }
@@ -595,12 +641,13 @@ class LayoutEditor {
     e.preventDefault();
   }
   private async save() {
-    if (this.busy || !this.saved.editable || !this.dirty) return;
+    if (this.busy || !this.saved.editable || !this.canSave) return;
     this.busy = true;
     this.panel.inert = true;
     this.drawToolbar();
     try {
       this.saved = await putLayout(this.overlay, this.saved.etag);
+      this.draft = this.saved.overlay;
       this.remote = undefined;
       this.recovery.hidden = true;
       this.message('배치를 저장했습니다.');
@@ -677,9 +724,10 @@ export function connectLayoutEditor(
   room: Cleanroom,
   layout: LayoutResponse,
   viewer: ReturnType<typeof initialViewerLayout>,
+  team: EditorTeam,
 ) {
   if (viewer.editorAvailable) {
-    new LayoutEditor(base, room, layout, viewer.manifest, viewer.items);
+    return new LayoutEditor(base, room, layout, viewer, team);
   } else {
     const toggle = el('button', '꾸미기');
     toggle.id = 'editor-toggle';

@@ -21,6 +21,8 @@ EXAMPLE = {
         "pkg-wire-bonder": {"linked_instrument": "custom-sampler", "station": "catalog", "visitable": False},
         "custom-sampler": {"type": "sampler", "x": 40, "z": 4},
         "archive-files": None,
+        "desk-leader": {"desk_owner": "analysis_lead"},
+        "new-desk": {"type": "workstation", "x": -22, "z": 2, "desk_owner": "8th-agent"},
     },
     "sizes": {"office": {"width": 32.5, "depth": 29.08}},
     "rooms": {"archive": None, "quiet": {"label": "집중실", "bounds": [-4, 2, -1, 5.5], "finish": "carpet"}},
@@ -59,6 +61,9 @@ class OfficeLayoutTests(unittest.IsolatedAsyncioTestCase):
         for overlay in (
             {}, {"version": True, "items": {}}, dict(EMPTY, version=2), dict(EMPTY, choices={}),
             dict(EMPTY, items={"__proto__": None}), dict(EMPTY, items={"archive-files": {"asset": "external"}}),
+            dict(EMPTY, items={"desk-leader": {"desk_owner": ""}}),
+            dict(EMPTY, items={"desk-query": {"desk_owner": "same"}, "desk-leader": {"desk_owner": "same"}}),
+            dict(EMPTY, items={"archive-files": {"desk_owner": "someone"}}),
             dict(EMPTY, items={"archive-files": {"type": "unlisted"}}), dict(EMPTY, items={"archive-files": {"x": 0.125}}),
             dict(EMPTY, items={"archive-files": {"z": "2"}}), dict(EMPTY, items={"archive-files": {"yaw": -90}}),
             dict(EMPTY, items={"archive-files": {"visitable": 1}}), dict(EMPTY, items={"archive-files": {"accent": "red"}}),
