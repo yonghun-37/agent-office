@@ -67,3 +67,43 @@ test('a delegated session preserves its inherited part before the parent reports
   })
   assert.equal(steps[0].partId, 'spkg')
 })
+
+test('evidence pairs actual called arguments with the matching terminal result, with bounded redacted values', () => {
+  const n = new StepNormalizer(['catalog'])
+  let seq = 0
+  const event = (type, data) => n.normalize({id: String(++seq), created: seq, type,
+    data: {sessionID: 'root', assistantMessageID: 'm', id: 'call', ...data}})
+  event('session.tool.input.started', {name:'catalog_search'})
+  event('session.tool.called', {input: {query:'wafer', apiKey:'do-not-store', nested:{password:'do-not-store'}}})
+  const [end] = event('session.tool.success', {content:[
+    {type:'text', text:'Authorization: Bearer do-not-store\nresult: wafer ' + 'x'.repeat(6000)},
+    {type:'resource', resource:{uri:'mcp://catalog/wafer'}},
+  ]})
+  assert.equal(end.server, 'catalog')
+  assert.match(end.evidence?.input ?? '', /wafer/)
+  assert.match(end.evidence.output, /result: wafer/)
+  assert.deepEqual(end.evidence.resources, ['mcp://catalog/wafer'])
+  assert.ok(end.evidence.output.length <= 2048)
+  assert.doesNotMatch(JSON.stringify(end.evidence), /do-not-store/)
+})
+
+test('native inbox delivery, not enqueue or the child completion, exposes the returned member result', async () => {
+  const input = await readFile(new URL('./fixtures/v2.3.2-timeline.jsonl', import.meta.url), 'utf8')
+  const n = new StepNormalizer(['plant_catalog','plant_docs'])
+  const steps = input.trim().split('\n').map(JSON.parse).flatMap(event => n.normalize(event))
+  const receipts = steps.filter(s => s.id.startsWith('artifact/receipt/'))
+  assert.equal(receipts.length, 1)
+  assert.match(receipts[0].id, /evt_0043/)
+  assert.equal(receipts[0].childSessionID, 'ses_0020')
+  assert.equal(receipts[0].childAgent, 'office-researcher')
+  assert.equal(receipts[0].evidence.output, 'redacted')
+})
+
+test('binary attachments retain their type and suppress base64 payloads in excerpts', async () => {
+  const { captureToolEvidence } = await import('../dist/index.js')
+  const content = [{type:'image', mimeType:'image/png', data:'iVBORw0KGgo' + 'A'.repeat(1024*1024)}]
+  const e = captureToolEvidence('read', undefined, {path:'plot.png'}, content)
+  assert.match(e.output,/image\/png/)
+  assert.doesNotMatch(e.output,/iVBOR/)
+  assert.equal(e.filePath,'plot.png')
+})

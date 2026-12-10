@@ -1,11 +1,15 @@
 <script lang="ts">
   import { createInterpreter, type Office } from '@agent-office/world/scene'
+  import { tick } from 'svelte'
   import ScenePane from '../ScenePane.svelte'
   import RecordPanel from '../Record.svelte'
   import { api, type Step, type Display } from '../api'
   import { replayCursor } from './routes'
   import { latestQuestion, recordBubbles, records } from '../records'
-  let { office, dark, path, live, password }: { password: string; office: Office; dark: boolean; path: string; live: () => void } =
+  let { office, dark, path, live, password, openObject, showEvidence }: {
+    openObject: (id: string, current: string) => boolean
+    showEvidence: (root: string, answer: { sessionID: string; messageID: string }) => void
+    password: string; office: Office; dark: boolean; path: string; live: () => void } =
     $props()
   let steps = $state.raw<Step[]>([]),
     cursor = $state(1),
@@ -66,6 +70,13 @@
   }
   let seek = $derived(replayProjection(office, steps))
   let scene = $derived(seek(cursor))
+  let pane = $state<ScenePane>()
+  export async function focusPlace(id: string) {
+    selected = id
+    tab = 'scene'
+    await tick()
+    pane?.focus(id)
+  }
   let recordPanel = $state<RecordPanel>()
   let rows = $derived(records(scene, office, session, [])),
     bubbles = $derived(recordBubbles(rows, office.display.bubbles)),
@@ -122,6 +133,7 @@
   </div>
   <div class="workspace" data-tab={tab} data-replay-step={cursor}>
     <ScenePane
+      bind:this={pane}
       {office}
       {scene}
       {selected}
@@ -133,10 +145,14 @@
         void recordPanel?.reveal(bubble.row)
       }}
       at={current?.created ?? steps[0].created}
-      pick={(id) => (selected = id)}
+      pick={(id) => {
+        selected = id
+        openObject(id, session)
+      }}
     />
     <RecordPanel
       bind:this={recordPanel}
+      {showEvidence}
       replay
       {password}
       shared={office.display.shareText}

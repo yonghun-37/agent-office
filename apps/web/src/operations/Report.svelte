@@ -19,7 +19,8 @@
     period = $state('day'),
     data = $state.raw<Report>(),
     error = $state('')
-  let query = $derived(new URLSearchParams({ date, period }).toString())
+  let session = $derived(new URL(path, location.origin).searchParams.get('session'))
+  let query = $derived(new URLSearchParams(session ? { session } : { date, period }).toString())
   $effect(() => {
     const params = new URL(path, location.origin).searchParams
     date = params.get('date') ?? day()
@@ -57,12 +58,14 @@
 
 <div class="ops-page">
   <div class="ops-controls">
+    {#if session}<strong>대화 리포트 · {data?.questions[0]?.text || '조사 기록'}</strong>{:else}
     <label>기준 날짜<input type="date" bind:value={date} /></label>
     <label
       >집계 기간<select bind:value={period}
         ><option value="day">일간</option><option value="week">주간</option></select
       ></label
     >
+    {/if}
     <a
       class="ops-action"
       href={apiUrl('reports?' + query + '&format=markdown')}
@@ -71,7 +74,7 @@
     <button onclick={() => window.print()}>인쇄</button>
   </div>
   {#if error}<p role="alert">{error}</p>{:else if data}
-    <p class="print-period">{date} · {period === 'week' ? '주간 리포트' : '일일 리포트'}</p>
+    <p class="print-period">{data.date} · {session ? '대화 리포트' : period === 'week' ? '주간 리포트' : '일일 리포트'}</p>
     <div class="ops-counts">
       {#each [['질문', data.questions.length], ['조사 LOT', new Set(data.lots.map((r) => r.lot)).size], ['참여 에이전트', data.agents.length], ['실패 · 중단', data.failures.length]] as [label, count]}<div
         >

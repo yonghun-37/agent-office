@@ -2,6 +2,7 @@
   import { untrack } from 'svelte'
   import type { Office } from '@agent-office/world/scene'
   import type { Bubble, LightMode, SceneStatus, SiteView } from '@agent-office/scene'
+  import { officeObjectAction, officeObjectLabels, type OfficeObjectAction } from '@agent-office/scene/office-objects'
   import type { Display } from './api'
   let {
     office,
@@ -24,6 +25,21 @@
     warnings?: Parameters<SiteView['setWarnings']>[0]
     at?: number
   } = $props()
+  let objectMenu = $state<HTMLDetailsElement>()
+  let objectActions = $derived.by(() => {
+    const actions = new Map<OfficeObjectAction, string>()
+    for (const [id, item] of Object.entries(office.world.items)) {
+      const action = officeObjectAction(item.type)
+      if (action && !actions.has(action)) actions.set(action, id)
+    }
+    return [...actions]
+  })
+  function openFromMenu(id: string) {
+    if (!objectMenu) return
+    objectMenu.open = false
+    objectMenu.querySelector('summary')?.focus()
+    pick(id)
+  }
   let partId = $state('')
   let part = $derived(office.parts?.find((p) => p.id === partId))
   let lightOverride = $state<LightMode | ''>('')
@@ -49,6 +65,7 @@
           (s) => (status = s),
           () => (failed = true),
           bubbleClick,
+          true,
         )
         current.setState(initial, initialTime)
         view = current
@@ -97,6 +114,16 @@
 </script>
 
 <section class="site" aria-label="3D 현장">
+  {#if objectActions.length}
+    <details class="object-actions" bind:this={objectMenu}>
+      <summary>현장 자료</summary>
+      <div>
+        {#each objectActions as [action, id]}
+          <button onclick={() => openFromMenu(id)}>{officeObjectLabels[action]}</button>
+        {/each}
+      </div>
+    </details>
+  {/if}
   <div class="canvas" bind:this={host}></div>
   {#if failed}<p class="fallback" role="status">
       3D 현장을 표시할 수 없습니다. 조사 기록에서 대화를 이어가세요.
@@ -148,6 +175,34 @@
 </section>
 
 <style>
+  .object-actions {
+    position: absolute;
+    z-index: 2;
+    right: 12px;
+    bottom: 12px;
+    color: var(--ink);
+    font-size: 13px;
+  }
+  .object-actions summary, .object-actions div {
+    cursor: pointer;
+    background: var(--paper);
+    border: 1px solid var(--line);
+    border-radius: 6px;
+  }
+  .object-actions summary { padding: 9px 12px; }
+  .object-actions div {
+    position: absolute;
+    right: 0;
+    bottom: calc(100% + 4px);
+    padding: 4px;
+    min-width: max-content;
+    display: grid;
+  }
+  .object-actions button { text-align: left; border: 0; min-height: 42px; }
+  @media (pointer: coarse) {
+    .object-actions summary { padding-block: 13px; }
+    .object-actions button { min-height: 44px; }
+  }
   .part-controls {
     position: absolute;
     z-index: 1;

@@ -206,7 +206,8 @@ test('MCP failure messages and warning markers track the same tool across agents
   const steps = store.steps()
   assert.deepEqual(store.replay(steps, 2), store.replay(steps, 2))
   assert.notDeepEqual(store.replay(steps, 0), store.replay(steps, 2))
-  assert.ok(!JSON.stringify(steps).includes('결과'))
+  assert.match(steps.find(s => s.sessionID === 's0' && s.kind === 'tool.end').evidence.output, /결과/)
+  assert.ok(!JSON.stringify(store.replay(steps, steps.length)).includes('결과'))
 })
 
 test('delayed native backfill after re-enabling sharing cannot rehydrate private-period texts', (t) => {

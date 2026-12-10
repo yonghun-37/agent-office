@@ -19,8 +19,8 @@ export interface Investigation {
 }
 const entry = (s: Step): Entry => ({ session: sessionOf(s), lot: s.lot, at: s.created, text: s.text })
 
-export function aggregate(steps: Step[], date: string, period: 'day' | 'week' = 'day') {
-  const { from, to } = periodBounds(date, period)
+export function aggregate(steps: Step[], date: string, period: 'day' | 'week' | 'conversation' = 'day') {
+  const { from, to } = period === 'conversation' ? { from: -Infinity, to: Infinity } : periodBounds(date, period)
   const inside = (stamp: number) => stamp >= from && stamp < to
   const questions: Entry[] = []
   const failures: (Entry & { status: string })[] = []

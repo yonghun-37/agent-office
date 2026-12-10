@@ -2,6 +2,8 @@ import * as T from 'three'
 import { equipmentWarnings } from './equipment-warnings.js'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import type { Bounds, Office, SceneSnapshot } from '@agent-office/world/scene'
+import { officeObjectAction, officeObjectLabels } from './office-objects.js'
+import { itemBounds } from '@agent-office/world/scene'
 import { buildSite } from './site.js'
 import { sceneLighting, type LightMode } from './lighting.js'
 export type { LightMode } from './lighting.js'
@@ -25,6 +27,7 @@ export function createScene(
   onStatus: (s: SceneStatus) => void,
   onFailure: () => void,
   onBubble: (bubble: Bubble) => void = () => {},
+  interactiveObjects = false,
 ) {
   const renderer = new T.WebGLRenderer({ antialias: true, alpha: true })
   const canvas = renderer.domElement
@@ -177,6 +180,24 @@ export function createScene(
     towardCamera = new T.Vector3(),
     pointer = new T.Vector2(),
     pickRoots = [...site.entities.values(), people.group]
+  const actionBounds = new Map<T.Object3D, T.Box3>()
+  if (interactiveObjects) {
+    for (const [id, item] of Object.entries(office.world.items)) {
+      const root = site.entities.get(id)
+      if (!root || !officeObjectAction(item.type)) continue
+      // The footprint is available before asynchronous instrument meshes finish loading.
+      const [x, z, right, bottom] = itemBounds(item)
+      const [sx, sy, sz] = item.scale ?? [1, 1, 1]
+      const margin = Math.max(sx, sz)
+      actionBounds.set(root, new T.Box3(
+        new T.Vector3(x - margin, item.pose[1] - sy, z - margin),
+        new T.Vector3(right + margin, item.pose[1] + 5 * sy, bottom + margin),
+      ).union(new T.Box3().setFromObject(root)))
+    }
+  }
+  const outline = new T.Box3Helper(new T.Box3(), new T.Color('#d98248'))
+  outline.visible = false
+  scene.add(outline)
   let hovered = '', pointerOver = false, hoverDirty = false, lastPick = 0
 
   function aimPointer(x: number, y: number) {
@@ -187,21 +208,31 @@ export function createScene(
     ray.setFromCamera(pointer, camera)
     let roots = pickRoots
     if (hover) {
-      let nearHousing = false
+      let nearInteractive = false
       roots = pickRoots.filter((root) => {
-        const bounds = site.housingBounds.get(root)
+        const bounds = actionBounds.get(root) ?? site.housingBounds.get(root)
         if (!bounds) return true
         if (!ray.ray.intersectsBox(bounds)) return false
-        nearHousing = true
+        nearInteractive = true
         return true
       })
-      if (!nearHousing) return ''
+      if (!nearInteractive) return ''
     }
     const hit = ray.intersectObjects(roots, true)[0]
     return hit ? pickedEntity(hit.object) ?? '' : ''
   }
+  function showHover(id: string) {
+    if (hovered === id) return
+    hovered = id
+    const action = interactiveObjects && officeObjectAction(office.world.items[id]?.type)
+    canvas.style.cursor = action ? 'pointer' : ''
+    canvas.title = action ? officeObjectLabels[action] : ''
+    outline.visible = !!action
+    const root = action && site.entities.get(id)
+    if (root) outline.box.setFromObject(root).expandByScalar(0.035)
+  }
   function clearHover() {
-    hovered = ''
+    showHover('')
     pointerOver = hoverDirty = false
   }
   canvas.addEventListener('pointerleave', clearHover, opts)
@@ -227,7 +258,7 @@ export function createScene(
     'pointermove',
     (e) => {
       if (start && Math.hypot(start.x - e.clientX, start.y - e.clientY) > 5) drag = true
-      if (!e.buttons && e.pointerType !== 'touch' && (office.display.housingCutaway ?? 'working') === 'working') {
+      if (!e.buttons && e.pointerType !== 'touch' && (interactiveObjects || (office.display.housingCutaway ?? 'working') === 'working')) {
         aimPointer(e.clientX, e.clientY)
         pointerOver = hoverDirty = true
       }
@@ -378,7 +409,7 @@ export function createScene(
     }
     controls.update()
     if (hoverDirty && time - lastPick >= 80) {
-      hovered = pick(true)
+      showHover(pick(true))
       hoverDirty = false
       lastPick = time
     }
@@ -456,6 +487,7 @@ export function createScene(
       observer.disconnect()
       listeners.abort()
       controls.dispose()
+      outline.dispose()
       renderer.setAnimationLoop(null)
       bubbles.dispose()
       people.dispose()
