@@ -131,22 +131,12 @@ test(
     await inbox.goto(demo.url)
     await inbox.getByRole('heading', { name: '별도 대화' }).waitFor()
     await inbox.getByRole('button', { name: '3D 현장', exact: true }).click()
-    await inbox.locator('.equipment-warning:visible').first().waitFor()
+    await inbox.locator('.site canvas').waitFor()
+    assert.equal(await inbox.locator('.equipment-warning').count(), 0, 'failed tools leave no marker in the scene')
     await inbox.getByLabel('최근 알림 · 읽지 않은 알림 2건', { exact: true }).click()
     await screenshot(inbox, 'mobile-bell')
     const mobileBounds = await panel.boundingBox()
     assert.ok(mobileBounds.x >= 0 && mobileBounds.x + mobileBounds.width <= 390)
-    assert.ok(await panel.evaluate((list) => {
-      const bounds = list.getBoundingClientRect()
-      for (const marker of document.querySelectorAll('.equipment-warning:not([hidden])')) {
-        const rect = marker.getBoundingClientRect()
-        const left = Math.max(bounds.left, rect.left), right = Math.min(bounds.right, rect.right)
-        const top = Math.max(bounds.top, rect.top), bottom = Math.min(bounds.bottom, rect.bottom)
-        if (left < right && top < bottom &&
-          !list.contains(document.elementFromPoint((left + right) / 2, (top + bottom) / 2))) return false
-      }
-      return true
-    }), 'open notification list receives pointer events above equipment warnings')
     const failed = panel.getByRole('article').filter({ hasText: '답변 실패·중단' })
     await failed.getByRole('button', { name: '읽음 표시' }).click()
     await inbox.getByLabel('최근 알림 · 읽지 않은 알림 1건', { exact: true }).waitFor()
