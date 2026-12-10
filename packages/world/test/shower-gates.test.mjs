@@ -37,7 +37,7 @@ test('catalog and gowning space install a linked badge lane on both approaches',
   }
 })
 test('a move and rotation carry both gate poses; explicit removal survives migration', () => {
-  const { office: start } = world.repairShowerGates(fixture())
+  const start = world.repairOfficeWindows(world.repairShowerGates(fixture()).office).office
   const ids = linked(start, 'shower').map(([id]) => id)
   const moved = moveItems(start, ['shower', ...ids], 0.32, 4, true)
   const rotated = rotateItems(moved, ['shower', ...ids], 15)

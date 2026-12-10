@@ -45,6 +45,7 @@
             "$ref": "#/definitions/room"
           }
         },
+        "omittedWindowSlots": { "type": "array", "items": { "type": "string", "minLength": 1 }, "uniqueItems": true },
         "walls": {
           "type": "object",
           "propertyNames": {
@@ -370,6 +371,7 @@
           "minLength": 1,
           "pattern": "^[^\\u0000-\\u001f\\u007f]+$"
         },
+        "auto": { "const": true },
         "thickness": {
           "type": "number",
           "exclusiveMinimum": 0

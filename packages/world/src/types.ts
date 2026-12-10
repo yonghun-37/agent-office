@@ -97,6 +97,7 @@ export interface Office {
   assetSet: string;
   world: {
     rooms: Record<string, Room>;
+    omittedWindowSlots?: string[];
     walls: Record<
       string,
       {
@@ -104,6 +105,7 @@ export interface Office {
         from: Point;
         to: Point;
         kind: string;
+        auto?: true;
         thickness?: number;
         openings: { at: number; width: number; toRoom: string }[];
       }

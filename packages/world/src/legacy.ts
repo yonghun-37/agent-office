@@ -1,3 +1,4 @@
+import { repairOfficeWindows } from './office-windows.js';
 import { readFileSync } from 'node:fs';
 import { mergeLayout } from './v1-layout/overlay.js';
 import { convertLegacyOffice } from './convert.js';
@@ -64,14 +65,14 @@ export function officeFromLegacy(input: Stores): Office {
       ];
     });
   migratePlaceSelectors(office);
-  return assignPartDesks(repairShowerGates(office).office, 'reconcile');
+  return assignPartDesks(repairOfficeWindows(repairShowerGates(office).office).office, 'reconcile');
 }
 let baseline: Office | undefined;
 export function createDefaultOffice(memberIds: string[] = []): Office {
   if (!baseline) {
     const data = read('../data/office.json');
     assertOffice(data);
-    baseline = data;
+    baseline = repairOfficeWindows(data).office;
   }
   return memberIds.length ? generateOfficeLayout(baseline, defaultLayoutRecipe(memberIds)) : structuredClone(baseline);
 }

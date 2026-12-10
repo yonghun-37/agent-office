@@ -24,3 +24,5 @@ export * from './layout.js';
 export * from './routing.js';
 
 export { repairShowerGates } from './shower-gates.js';
+
+export { repairOfficeWindows } from './office-windows.js';

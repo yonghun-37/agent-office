@@ -10,11 +10,11 @@ const scope = (session: Session, location: Location) =>
   !session.parentID &&
   !session.fork &&
   session.metadata?.['agent-office'] === true
-function summarize(s: Session) {
+function summarize(s: Session, shareTitle = true) {
   const history = routingHistory(s)
   return {
     id: s.id,
-    title: s.title,
+    title: shareTitle ? s.title : '대화 1건',
     agent: s.agent,
     routing: history.at(-1),
     routingHistory: history,
@@ -72,7 +72,9 @@ export async function conversationRoute(
     const page = await client.sessions({ directory: location.directory, parentID: null, cursor })
     canRead()
     return json(res, 200, {
-      data: page.data.filter((s) => scope(s, location)).map(summarize),
+      data: page.data
+        .filter((s) => scope(s, location))
+        .map((s) => summarize(s, admin || canShare(s.time.created))),
       cursor: page.cursor,
     })
   }
@@ -88,7 +90,7 @@ export async function conversationRoute(
   }
   if (!id) throw new HttpError(405, 'Unsupported method')
   const session = await client.session(id)
-  if (!scope(session, location)) throw new HttpError(404, 'Conversation not found')
+  if (session.id !== id || !scope(session, location)) throw new HttpError(404, 'Conversation not found')
   if (!op && req.method === 'GET') {
     const page = await client.messages(id, { cursor })
     const observed = page.data
@@ -105,7 +107,7 @@ export async function conversationRoute(
     const shared = visible()
     archiveMessages(session, page.data)
     return json(res, 200, {
-      ...summarize(session),
+      ...summarize(session, admin || canShare(session.time.created)),
       contextLimit,
       messages: page.data.map((m) => project(m, shared && canShare(m.time?.created ?? 0))).filter(Boolean),
       cursor: page.cursor,

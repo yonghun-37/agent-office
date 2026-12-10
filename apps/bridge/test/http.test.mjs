@@ -103,6 +103,19 @@ async function setup(t, remote = false, password = 'test-password') {
     })
   return { root, request, calls, push: (step) => bus.emit('step', step), subscribers: () => subscribers }
 }
+test('conversation links serve the application shell only at the supported paths', async (t) => {
+  const { request } = await setup(t)
+  for (const path of ['/c/ses_office', '/p/second/c/ses_office']) {
+    const response = await request(path)
+    assert.equal(response.status, 200)
+    assert.equal(await response.text(), 'future web')
+    assert.equal((await request(path, { method: 'HEAD' })).status, 200)
+  }
+  assert.equal((await request('/c/%')).status, 400)
+  for (const path of ['/c/', '/c/id/extra', '/c/a%2Fb', '/c/illegal%3Fid', '/missing.js'])
+    assert.equal((await request(path)).status, 404)
+})
+
 test('ownership, public projection, conditional privacy toggle and native commands', async (t) => {
   const { request, calls } = await setup(t)
   const list = await (await request('/api/conversations')).json()
@@ -150,7 +163,14 @@ test('ownership, public projection, conditional privacy toggle and native comman
   assert.equal((await save()).status, 200)
   assert.equal((await save()).status, 412)
   assert.equal((await request('/api/conversations')).status, 403)
+  assert.equal((await request('/api/conversations/ses_office')).status, 403)
   assert.equal((await request('/api/conversations/ses_office', { admin: true })).status, 200)
+  value.display.shareText = true
+  headers['if-match'] = (await request('/api/office')).headers.get('etag')
+  assert.equal((await save()).status, 200)
+  assert.equal((await (await request('/api/conversations/ses_office')).json()).title, '대화 1건')
+  assert.equal((await (await request('/api/conversations')).json()).data[0].title, '대화 1건')
+  assert.equal((await request('/api/conversations/missing')).status, 404)
 })
 test('one upstream subscription and sequenced downstream resume across privacy changes', async (t) => {
   const { request, subscribers } = await setup(t)

@@ -189,6 +189,11 @@
           stroke-width=".1"
         />
       {/each}
+      {#each Object.entries(preview.world.walls).filter(([, wall]) =>
+        wall.kind === 'window' && zoneOf(preview!, wall.room) === previewZone) as [id, wall]}
+        <line data-window={id} x1={wall.from[0]} y1={wall.from[1]} x2={wall.to[0]} y2={wall.to[1]}
+          stroke="#237585" stroke-width=".4" />
+      {/each}
       {#each rooms.filter(([, r]) => r.parent) as [, r]}
         <text x={(r.bounds[0] + r.bounds[2]) / 2} y={r.bounds[1] + 1.2}>{r.label}</text>
       {/each}

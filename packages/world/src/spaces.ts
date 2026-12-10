@@ -1,3 +1,4 @@
+import { repairOfficeWindows } from './office-windows.js'
 import { contains, itemBounds, transform, zoneOf } from './geometry.js'
 import { registerBayLine } from './lines.js'
 import { equipmentDock } from './oht.js'
@@ -167,7 +168,7 @@ function addShower(o: Office, selected: string, defaults: Office) {
         ],
       }
   const result = placeShower(o, item, center(o.world.rooms[root].bounds))
-  return { office: result.office, id: result.id }
+  return { office: repairOfficeWindows(result.office).office, id: result.id }
 }
 function registerWorkPart(office: Office, areaId: string, originalAreaId?: string) {
   const original = office.parts.find(p => p.areaId === originalAreaId)
@@ -211,7 +212,7 @@ export function addSpace(source: Office, kind: SpaceKind, selected: string, defa
     starter(o, id, kind, defaults)
     if (kind === 'work') registerWorkPart(o, id)
   }
-  return { office: o, id }
+  return { office: repairOfficeWindows(o).office, id }
 }
 function subtree(o: Office, id: string) {
   const result = new Set([id])
@@ -286,7 +287,7 @@ export function duplicateSpace(source: Office, id: string) {
       registerBayLine(o, copiedId)
     }
   for (const [key, w] of Object.entries(walls))
-    if (descendants.has(w.room)) {
+    if (!w.auto && descendants.has(w.room)) {
       o.world.walls[newKey(key)] = {
         ...w,
         room: remap.get(w.room)!,
@@ -309,7 +310,7 @@ export function duplicateSpace(source: Office, id: string) {
     const i = o.world.items[key]
     if (i?.processFrom) i.processFrom = remap.get(items[old].processFrom!) ?? i.processFrom
   }
-  return { office: repairShowerGates(o, [...remap.values()]).office, id: remap.get(id)! }
+  return { office: repairOfficeWindows(repairShowerGates(o, [...remap.values()]).office).office, id: remap.get(id)! }
 }
 export function renameSpace(source: Office, id: string, label: string) {
   const o = structuredClone(source)
@@ -377,7 +378,7 @@ export function removeSpace(source: Office, id: string) {
   const partIds = new Set(o.parts.map(part => part.id))
   o.routing.rules = o.routing.rules.filter(rule => partIds.has(rule.partId))
   if (!partIds.has(o.routing.defaultPartId)) o.routing.defaultPartId = o.parts[0]?.id ?? ''
-  return o
+  return repairOfficeWindows(o).office
 }
 export function resizeSpace(o: Office, id: string, bounds: Bounds): Office {
   if (o.world.rooms[id]) return resizeRoom(o, id, bounds)

@@ -1,6 +1,14 @@
 export function projectId() {
   return location.pathname.match(/^\/p\/([\w-]+)(?:\/|$)/)?.[1] ?? 'default'
 }
+export function conversationId(path: string) {
+  const segment = /^\/c\/([^/?]+)\/?$/.exec(path.split('?')[0])?.[1]
+  if (!segment) return
+  try {
+    const id = decodeURIComponent(segment)
+    if (/^[\w-]+$/.test(id)) return id
+  } catch { /* A malformed URL has no conversation target. */ }
+}
 export function currentPath() {
   const pathname = location.pathname.replace(/^\/p\/[\w-]+(?:\/|$)/, '/')
   const oldAppearance = /^\/settings\/avatars\/?$/.test(pathname)
@@ -12,6 +20,7 @@ export function currentPath() {
   return path
 }
 export function projectLink(path: string, id = projectId()) {
+  if (id === 'default' && path.startsWith('/c/')) return path
   return '/p/' + encodeURIComponent(id) + path
 }
 export function apiUrl(path: string) {

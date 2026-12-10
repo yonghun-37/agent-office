@@ -24,7 +24,14 @@ import { localAgentSources, memberIds, ProjectAgents } from './projects/agents.j
 import { agentMarkdown } from './agent-markdown.js'
 import type { OpenCodeClient } from '@agent-office/opencode-adapter'
 import { updateJsonText } from './native-edits.js'
-import { assertOffice, repairShowerGates, officeFromLegacy, migrateOffice, reconcileOfficeAgents } from '@agent-office/world'
+import {
+  assertOffice,
+  migrateOffice,
+  officeFromLegacy,
+  reconcileOfficeAgents,
+  repairOfficeWindows,
+  repairShowerGates,
+} from '@agent-office/world'
 
 const repo = fileURLToPath(new URL('../../../', import.meta.url))
 type Fields = Record<string, unknown>
@@ -355,11 +362,20 @@ export async function migrateProject(
     })
   } else if (previousOffice && currentOffice.text !== null) {
     assertOffice(previousOffice)
-    const repaired = repairShowerGates(previousOffice)
-    warnings.push(...repaired.warnings)
-    if (repaired.added.length) {
-      assertOffice(repaired.office)
-      plan(officePath, updateJsonText(currentOffice.text, previousOffice, repaired.office), ['world.items'], true)
+    const gates = repairShowerGates(previousOffice)
+    const repaired = repairOfficeWindows(gates.office).office
+    warnings.push(...gates.warnings)
+    if (repaired !== previousOffice) {
+      assertOffice(repaired)
+      const fields = []
+      if (gates.added.length) fields.push('world.items')
+      if (repaired !== gates.office) fields.push('world.walls')
+      entries.push({
+        path: officePath,
+        etag: currentOffice.etag,
+        text: updateJsonText(currentOffice.text, previousOffice, repaired),
+        fields,
+      })
     }
   } else {
     const office = officeFromLegacy({ manifest, team, layout, activities, activityMap, officeConfig: config })

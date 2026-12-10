@@ -97,3 +97,49 @@ test('interior fixtures follow the time of day with a fixed lighting budget and 
   assert.ok(fills[0].intensity < night[1])
   lights.dispose()
 })
+
+test('window units share the R5 skyline across gaps and in every compass direction', async () => {
+  const T = await import('three')
+  const { buildWalls } = await import('../dist/windows.js')
+  const office = {
+    display: { lighting: { sunrise: 7, sunset: 19 } },
+    world: { rooms: { office: { bounds: [-14, -12, 14, 12], kind: 'office' } }, walls: {} },
+  }
+  const segments = [
+    [[-13, -12], [-10, -12]], [[-8, -12], [-5, -12]],
+    [[14, -10], [14, -7]], [[10, 12], [7, 12]], [[-14, 9], [-14, 6]],
+  ]
+  for (const [id, [from, to]] of segments.entries())
+    office.world.walls[id] = { from, to, kind: 'window', room: 'office', openings: [] }
+
+  const scene = new T.Scene()
+  const windows = buildWalls(scene, office, [])
+  const panes = scene.children.filter(mesh => mesh.material.isShaderMaterial)
+  assert.equal(panes.length, segments.length)
+  const [first, next] = panes.map(pane => pane.geometry.attributes.uv)
+  assert.equal(next.getX(0) - first.getX(0), 5)
+  for (const [i, pane] of panes.entries()) {
+    const [start, end] = segments[i]
+    const point = new T.Vector3()
+    const vertex = pane.geometry.attributes.position
+    for (const [index, expected] of [[0, start], [1, end]]) {
+      pane.localToWorld(point.fromBufferAttribute(vertex, index))
+      assert.ok(Math.hypot(point.x - expected[0], point.z - expected[1]) < 1e-6)
+    }
+    assert.equal(pane.material.side, T.DoubleSide)
+  }
+  const update = sceneLighting(scene, office, new T.HemisphereLight(), new T.DirectionalLight(),
+    40, { windows, setLampPower() {} }, () => {})
+  const sky = new Set()
+  for (const phase of ['day', 'dawn', 'sunset', 'night']) {
+    update(phase, 0, 1, true)
+    for (const pane of panes) {
+      assert.equal(pane.material.uniforms.horizon.value, windows.horizon.value)
+      assert.equal(pane.material.uniforms.night.value, Number(phase === 'night'))
+      assert.equal(pane.material.uniforms.dusk.value, Number(phase === 'sunset'))
+      assert.equal(pane.material.uniforms.dawn.value, Number(phase === 'dawn'))
+    }
+    sky.add(windows.horizon.value.getHex())
+  }
+  assert.equal(sky.size, 4)
+})

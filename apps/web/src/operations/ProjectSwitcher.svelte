@@ -43,7 +43,7 @@
   </button>
   {#if expanded}<div class="choices" aria-label="프로젝트 목록">
       {#each choices ?? projects as p (p.id)}<a
-          href={projectLink(route.startsWith('/replay') ? '/' : route, p.id)}
+          href={projectLink(route.startsWith('/replay/') || route.startsWith('/c/') ? '/' : route, p.id)}
           aria-label={p.name}
           aria-describedby={p.status ? 'switch-status-' + p.id : undefined}
           aria-current={projectId() === p.id ? 'true' : undefined}

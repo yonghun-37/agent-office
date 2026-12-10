@@ -8,6 +8,7 @@
     projectId,
     projectLink,
     currentPath,
+    conversationId,
     replayPath,
     type Project,
     type Marker,
@@ -15,6 +16,7 @@
   import { openViewerNotifications } from './viewer-notifications'
   import './operations/operations.css'
   import Sidebar from './Sidebar.svelte'
+  import Notifications from './Notifications.svelte'
   import HelpPanel from './HelpPanel.svelte'
   import CoachTour from './CoachTour.svelte'
   import type { TourKind, TourStep } from './help-guide'
@@ -75,6 +77,16 @@
     report = $derived(path.startsWith('/reports')),
     stats = $derived(path.startsWith('/stats')),
     replay = $derived(path.startsWith('/replay/'))
+  let conversationLink = $derived(path.startsWith('/c/')),
+    linkedId = $derived(conversationId(path)),
+    linkError = $state('')
+  let linkStatus = $derived.by(() => {
+    if (!conversationLink) return ''
+    if (!linkedId) return '대화를 찾을 수 없습니다.'
+    if (office && !office.display.shareText && !password) return '이 대화는 비공개입니다.'
+    if (linkError) return linkError
+    return detail?.id === linkedId ? '' : '대화를 불러오는 중…'
+  })
   let listed = $derived(
     [...sessions, ...archived.filter((a) => !sessions.some((s) => s.id === a.id))].sort(
       (a, b) => b.time.updated - a.time.updated,
@@ -164,7 +176,10 @@
   })
   let recordPanel = $state<RecordPanel>()
   async function bubbleClick(b: Bubble) {
-    if (active !== b.session && (office?.display.shareText || password)) await choose(b.session)
+    if (active !== b.session && (office?.display.shareText || password)) {
+      if (linkedId) navigate('/')
+      await choose(b.session)
+    }
     selected = b.actor
     tab = 'record'
     await tick()
@@ -185,7 +200,8 @@
       : undefined,
   )
   let title = $derived(
-    sessions.find((s) => s.id === active)?.title ?? (active ? detail?.title : undefined) ?? '새 대화',
+    linkStatus ? '대화' :
+      sessions.find((s) => s.id === active)?.title ?? (active ? detail?.title : undefined) ?? '새 대화',
   )
   let connected = $derived(
     'opencode ' +
@@ -230,13 +246,25 @@
     if (active === id && rev === detailRevision)
       detail = { ...page, messages: messages.sort((a, b) => (a.created ?? 0) - (b.created ?? 0)) }
   }
+  async function showDetail(id: string) {
+    const pending = loadDetail(id)
+    const revision = detailRevision
+    try {
+      await pending
+      if (active === id && revision === detailRevision) linkError = ''
+    } catch (e) {
+      if (active !== id || revision !== detailRevision) return
+      if (linkedId === id) linkError = e instanceof Error ? e.message : '대화를 열 수 없습니다.'
+      else fail(e)
+    }
+  }
   function refreshHistory() {
     clearTimeout(refreshTimer)
     refreshTimer = setTimeout(() => {
       void loadOperations().catch(fail)
       if (office?.display.shareText === false && !password) return
       void loadList().catch(fail)
-      if (active) void loadDetail(active).catch(fail)
+      if (active && !linkError) void showDetail(active)
     }, 300)
   }
   async function connect() {
@@ -285,7 +313,8 @@
       })
       if (layout.display.shareText || password) {
         await loadList()
-        if (!active && !fresh && sessions[0]) await choose(sessions[0].id, false)
+        if (!conversationLink && !active && !fresh && !restoreLiveView() && sessions[0])
+          await choose(sessions[0].id, false)
       }
     } catch (e) {
       if (!stopped) {
@@ -364,7 +393,10 @@
     }
     theme()
     mq.addEventListener('change', theme)
-    const pop = () => (path = currentPath())
+    function pop() {
+      path = currentPath()
+      restoreLiveView()
+    }
     const closeNotifications = openViewerNotifications(apiUrl('notifications/stream'))
     void loadProjects().catch(fail)
     if (currentPath().startsWith('/settings'))
@@ -383,9 +415,12 @@
       if (!a || a.target || a.hasAttribute('download')) return
       const url = new URL(a.href)
       const prefix = projectLink('/')
-      if (url.origin !== location.origin || !url.pathname.startsWith(prefix)) return
+      if (url.origin !== location.origin) return
+      const target = url.pathname.startsWith(prefix) ? '/' + url.pathname.slice(prefix.length)
+        : projectId() === 'default' && url.pathname.startsWith('/c/') ? url.pathname : undefined
+      if (!target) return
       event.preventDefault()
-      navigate('/' + url.pathname.slice(prefix.length) + url.search + url.hash)
+      navigate(target + url.search + url.hash)
     }
     document.addEventListener('close', offerCurrentTour, true)
     document.addEventListener('click', localLink)
@@ -415,10 +450,48 @@
       ' · ' +
       (office?.display.titles.browserTitle ?? office?.display.titles.product ?? 'Agent Office')
   })
+  $effect(() => {
+    const id = linkedId
+    const canRead = office && (office.display.shareText || password)
+    untrack(() => {
+      linkError = ''
+      if (id) {
+        closeMobile()
+        tab = 'record'
+        if (canRead) void choose(id, false)
+      }
+    })
+  })
+  function restoreLiveView() {
+    const live = history.state?.liveConversation
+    if (path.split('?')[0] !== '/' || !live) return false
+    if (sessions.some((s) => s.id === live.id) && (office?.display.shareText || password))
+      void choose(live.id, false)
+    else {
+      newChat()
+      fresh = !!live.fresh
+    }
+    tab = live.tab === 'scene' ? 'scene' : 'record'
+    return true
+  }
   function navigate(p: string) {
     if (settings && p === '/') void loadOperations().catch(fail)
+    if (linkedId && linkedId === conversationId(p)) {
+      closeMobile()
+      tab = 'record'
+      if (linkError) retryLink()
+      return
+    }
+    if (path.split('?')[0] === '/' && path !== p) {
+      history.replaceState({ ...history.state, liveConversation: { id: active, fresh, tab } }, '')
+    }
     history.pushState(null, '', projectLink(p))
     path = currentPath()
+  }
+  function retryLink() {
+    if (!linkedId) return
+    linkError = ''
+    void choose(linkedId)
   }
   function toggle() {
     dark = !dark
@@ -452,11 +525,7 @@
       notice = ''
     }
     fresh = false
-    try {
-      await loadDetail(id)
-    } catch (e) {
-      fail(e)
-    }
+    await showDetail(id)
   }
   async function openModal(m: typeof modal, value = '') {
     field = value
@@ -516,11 +585,14 @@
   }
   function logout() {
     password = ''
-    if (!office?.display.shareText) {
-      newChat()
-      sessions = []
-      listRevision++
-      detailRevision++
+    sessions = []
+    detail = undefined
+    listRevision++
+    detailRevision++
+    if (!office?.display.shareText) newChat()
+    else {
+      void loadList().catch(fail)
+      if (active) void showDetail(active)
     }
   }
   function changePart(partId: string) {
@@ -594,7 +666,10 @@
         modal === 'rename' ? { title: field.trim() } : undefined,
         password,
       )
-      if (modal === 'delete' && active === target!.id) newChat()
+      if (modal === 'delete' && active === target!.id) {
+        if (linkedId) navigate('/')
+        newChat()
+      }
       dismiss()
       await loadList()
     } catch (e) {
@@ -692,6 +767,8 @@
           if (!sessions.some((s) => s.id === id)) {
             navigate(replayPath(id))
             closeMobile()
+          } else if (conversationLink) {
+            navigate('/c/' + encodeURIComponent(id))
           } else {
             navigate('/')
             void choose(id)
@@ -766,6 +843,7 @@
               onclick={() => openModal('places')}>⌄</button
             >
             {@render helpButton()}
+            <Notifications bellOnly />
           </div>
         {/if}
       </header>
@@ -802,6 +880,14 @@
               {bubbleClick}
             />{:else}<section class="site"></section>{/if}
           <div class="conversation-pane">
+            {#if linkStatus}
+              <section class="link-status" aria-label="조사 기록">
+                <p role="status">{linkStatus}</p>
+                {#if office && !office.display.shareText && !password}
+                  <button onclick={() => guard(() => {})}>관리자 로그인</button>
+                {:else if linkError}<button onclick={retryLink}>다시 시도</button>{/if}
+              </section>
+            {:else}
             {#key office?.display.shareText}<RecordPanel
                 bind:this={recordPanel}
                 observing={info?.local === false}
@@ -845,6 +931,7 @@
                 {#if overridePart && !active}<button onclick={() => (overridePart = '')}>자동 선택</button
                   >{/if}
               </div>{/if}
+            {/if}
           </div>
         </div>
       {/if}
@@ -927,11 +1014,14 @@
   .admin-frame :global(.settings-shell) { flex: 1; min-height: 0; height: auto; }
   .admin-header { display: flex; align-items: center; justify-content: space-between;
     gap: 12px; padding: 5px 16px; border-bottom: 1px solid var(--line); background: var(--paper); }
+  .workspace { isolation: isolate; }
+  .link-status { padding: 16px; }
   .help-button { background: transparent; border: 0; color: var(--soft); }
   @media (max-width: 959px) {
     .help-button { min-width: 44px; min-height: 44px; }
   }
   @media (max-width: 767px) {
+    .viewer > header { position: relative; z-index: 2; }
     .views { flex-wrap: wrap; }
     .views .fresh-layout { order: 1; }
     .views .help-button { margin-inline-start: auto; }

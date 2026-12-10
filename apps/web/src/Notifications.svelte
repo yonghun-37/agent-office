@@ -14,6 +14,7 @@
     date?: string
     created: number
   }
+  let bellElement: HTMLDetailsElement
   let recent = $state<Entry[]>([])
   let read = $state<string[]>([])
   let unread = $derived(recent.filter((n) => !read.includes(n.id)).length)
@@ -28,6 +29,10 @@
     } catch {
       read = []
     }
+  }
+  function openEntry(id: string) {
+    markRead(id)
+    bellElement.open = false
   }
   function markRead(id?: string) {
     read = recent.filter((n) => !id || n.id === id || read.includes(n.id)).map((n) => n.id)
@@ -183,8 +188,20 @@
   }
 </script>
 
+<svelte:window
+  onpointerdown={(event) => {
+    if (bellElement?.open && !event.composedPath().includes(bellElement)) bellElement.open = false
+  }}
+  onkeydown={(event) => {
+    if (event.key === 'Escape' && bellElement?.open) {
+      bellElement.open = false
+      bellElement.querySelector('summary')?.focus()
+    }
+  }}
+/>
+
 {#snippet bell()}
-  <details class="n-bell">
+  <details class="n-bell" class:live={bellOnly} bind:this={bellElement}>
     <summary aria-label={'최근 알림 · 읽지 않은 알림 ' + unread + '건'}>
       <svg
         width="18"
@@ -218,8 +235,8 @@
             })}</time
           >
           <p>{n.link ? n.body.split('\n').slice(0, -1).join('\n') : n.body}</p>
-          {#if n.link}<a href={n.link} onclick={() => markRead(n.id)}>대화 열기</a>
-          {:else if n.date}<a href={projectLink('/reports?date=' + n.date)} onclick={() => markRead(n.id)}
+          {#if n.link}<a href={n.link} onclick={() => openEntry(n.id)}>대화 열기</a>
+          {:else if n.date}<a href={projectLink('/reports?date=' + n.date)} onclick={() => openEntry(n.id)}
               >리포트 열기</a
             >{/if}
           {#if !read.includes(n.id)}<button onclick={() => markRead(n.id)}>읽음 표시</button>{/if}
@@ -456,14 +473,15 @@
     margin-inline-start: auto;
     flex-shrink: 0;
   }
+  .n-bell.live { margin-inline-start: 0; }
   .n-bell summary {
     display: flex;
     align-items: center;
     justify-content: center;
     gap: 3px;
     cursor: pointer;
-    min-height: 42px;
-    min-width: 42px;
+    min-height: 44px;
+    min-width: 44px;
   }
   .n-bell summary::-webkit-details-marker {
     display: none;
@@ -485,6 +503,14 @@
     background: var(--paper);
     color: var(--ink);
     box-shadow: 0 5px 20px #0002;
+  }
+  @media (max-width: 767px) {
+    .n-bell.live { position: static; }
+    .n-bell.live .n-inbox {
+      inset: 100% 8px auto;
+      width: auto;
+      max-height: 55dvh;
+    }
   }
   .n-inbox article {
     border-top: 1px solid var(--line);

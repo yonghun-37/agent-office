@@ -18,9 +18,12 @@
     nearbyPlacement,
     duplicateItems,
     moveItems,
+    moveWindow,
     placeItems,
+    repairOfficeWindows,
     repairShowerGates,
     removeItems,
+    removeWindow,
     addSpace,
     duplicateSpace,
     removeSpace,
@@ -53,7 +56,7 @@
   let room = $state(
       Object.hasOwn(initial.world.rooms, 'office') ? 'office' : (Object.keys(initial.world.rooms)[0] ?? ''),
     ),
-    mode = $state<'items' | 'walls'>('items'),
+    mode = $state<'items' | 'walls' | 'windows'>('items'),
     plan = $state(true)
   let layoutTool = $state<'preset' | 'oht' | 'wizard' | undefined>(untrack(()=>openWizard && writable ? 'wizard' : undefined))
   let kind = $state<SpaceKind>('meeting')
@@ -145,6 +148,25 @@
     ),
   )
   let selectedItem = $derived(selected.length === 1 && draft.world.items[selected[0]])
+  let windowId = $state('')
+  let windowShift = $state<Point>([0, 0])
+  let windowWalls = $derived(Object.entries(draft.world.walls).filter(([, wall]) => wall.kind === 'window'))
+  let selectedWindow = $derived(draft.world.walls[windowId])
+  const windowLabel = (wall: Office['world']['walls'][string]) =>
+    draft.world.rooms[wall.room].label + ' · X ' + metres((wall.from[0] + wall.to[0]) / 2) +
+      ' · Z ' + metres((wall.from[1] + wall.to[1]) / 2) + ' m'
+  let windowRepair = $derived(mode === 'windows' ? repairOfficeWindows(draft) : undefined)
+  function editWindows() {
+    mode = 'windows'
+    armed = ''
+    selected = []
+    if (!draft.world.rooms[room] || zoneOf(draft, room) !== 'office')
+      room = Object.keys(draft.world.rooms).find(id => !draft.world.rooms[id].parent && zoneOf(draft, id) === 'office') ?? room
+    focus()
+  }
+  function deleteWindow() {
+    if (selectedWindow) change(() => removeWindow(draft, windowId))
+  }
   let missingPassage = $derived(
     Object.values(draft.world.rooms).some((r) => !r.parent && r.kind === 'cleanroom') &&
       Object.values(draft.world.rooms).some((r) => !r.parent && r.kind !== 'cleanroom') &&
@@ -361,6 +383,16 @@
     else if (mode === 'walls' && (key === 'delete' || key === 'backspace')) deleteSpace()
     else if (mod && key === 'z') e.shiftKey ? redo() : undo()
     else if (mod && key === 'y') redo()
+    else if (mode === 'windows') {
+      if (!selectedWindow) return
+      if (key === 'delete' || key === 'backspace') deleteWindow()
+      else if (key.startsWith('arrow') && stage.contains(e.target as Node)) {
+        const step = e.shiftKey ? 1 : 0.25
+        change(() => moveWindow(draft, windowId,
+          key === 'arrowleft' ? -step : key === 'arrowright' ? step : 0,
+          key === 'arrowup' ? -step : key === 'arrowdown' ? step : 0))
+      } else return
+    }
     else if (mod && key === 'd') copy()
     else if (!mod && key === 'r') rotate(e.shiftKey ? -1 : 1)
     else if (key === 'delete' || key === 'backspace') remove()
@@ -417,7 +449,7 @@
     start: Point
     pixel: Point
     moving: boolean
-    kind: 'place' | 'move' | 'resize'
+    kind: 'place' | 'move' | 'resize' | 'window'
     ids: string[]
     edges: number[]
   }
@@ -425,13 +457,15 @@
   function cancelDrag() {
     if (drag && stage.hasPointerCapture(drag.id)) stage.releasePointerCapture(drag.id)
     drag = undefined
+    windowShift = [0, 0]
     boundsPreview = undefined
     hover = undefined
   }
   function pointerDown(e: PointerEvent) {
     if (e.button || !view || !editEnabled || (e.target as HTMLElement).closest('input') || renaming) return
     const button = (e.target as HTMLElement).closest('button')
-    if (button && !button.dataset.edges) return
+    const window = button?.dataset.window
+    if (button && !button.dataset.edges && !window) return
     const start = view.ground(e.clientX, e.clientY)
     if (!start) return
     const id = mode === 'items' ? view.pick(e.clientX, e.clientY) : ''
@@ -440,9 +474,10 @@
       ?.getAttribute('data-edges')
       ?.split(',')
       .map(Number)
-    if (!edges && !armed && (!id || !draft.world.items[id])) return
+    if (!window && !edges && !armed && (!id || !draft.world.items[id])) return
+    if (window) windowId = window
     if (!edges && !armed && id && (e.shiftKey || !selected.includes(id))) choose(id, e.shiftKey)
-    const kind = edges ? 'resize' : armed ? 'place' : 'move'
+    const kind = window ? 'window' : edges ? 'resize' : armed ? 'place' : 'move'
     drag = {
       id: e.pointerId,
       start,
@@ -471,7 +506,10 @@
     let boxes: Bounds[] = [],
       reason = ''
     try {
-      if (d?.kind === 'resize') {
+      if (d?.kind === 'window') {
+        windowShift = [snap(p[0] - d.start[0], e.altKey), snap(p[1] - d.start[1], e.altKey)]
+        return
+      } else if (d?.kind === 'resize') {
         boundsPreview = proposed(d, p, e.altKey)
         resizeSpace(draft, room, boundsPreview)
       } else if (d?.kind === 'move' && d.ids.length) {
@@ -525,6 +563,8 @@
       p = view?.ground(e.clientX, e.clientY)
     if (!p || !d || e.pointerId !== d.id) return
     cancelDrag()
+    if (d.moving && d.kind === 'window')
+      change(() => moveWindow(draft, windowId, snap(p[0] - d.start[0], e.altKey), snap(p[1] - d.start[1], e.altKey)))
     if (d.kind === 'place') place(armed, p, e.altKey)
     if (d.moving && d.kind === 'move' && d.ids.length) {
       const move = (x: number, z: number) =>
@@ -590,6 +630,7 @@
     renaming = ''
   }
   function openName(e: MouseEvent) {
+    if (mode === 'windows') return
     if ((e.target as HTMLElement).closest('button,input')) return
     const id = view?.pick(e.clientX, e.clientY)
     if (id) rename(id)
@@ -625,7 +666,19 @@
     if (!view) return
     if (mode === 'walls' && roomBounds)
       return view.screen((roomBounds[0] + roomBounds[2]) / 2, roomBounds[1], 0)
-    if (selectedItem) return view.screen(selectedItem.pose[0], selectedItem.pose[2], 2)
+    if (mode === 'items' && selectedItem) return view.screen(selectedItem.pose[0], selectedItem.pose[2], 2)
+  })
+  let windowMarkers = $derived.by(() => {
+    void cameraVersion
+    if (!view || mode !== 'windows') return []
+    const camera = view
+    return windowWalls.map(([id, wall]) => {
+      const [dx, dz] = id === windowId ? windowShift : [0, 0]
+      const project = ([x, z]: Point) => camera.screen(x + dx, z + dz, plan ? 0 : 2)
+      const [x, y] = project(wall.from), [right, bottom] = project(wall.to)
+      return { id, label: windowLabel(wall), x: (x + right) / 2, y: (y + bottom) / 2,
+        width: Math.max(12, Math.hypot(right - x, bottom - y)), angle: Math.atan2(bottom - y, right - x) }
+    })
   })
   function keyboardResize(e: KeyboardEvent, edges: number[]) {
     if (!editEnabled) return
@@ -696,6 +749,7 @@
           focus()
         }}>벽·모서리</button
       >
+      <button class:current={mode === 'windows'} onclick={editWindows}>창문</button>
     </div>
     <div class="seg">
       <button
@@ -713,6 +767,20 @@
   </div>
   <div class="editor-layout">
     <aside aria-label="배치 카탈로그">
+      {#if mode === 'windows'}
+      <h2>외벽 창문</h2>
+      <label>창문 선택
+        <select value={selectedWindow ? windowId : ''} onchange={(e) => {
+          windowId = e.currentTarget.value
+          if (draft.world.walls[windowId]) focus(draft.world.walls[windowId].room)
+        }}>
+          <option value="">창문 선택</option>
+          {#each windowWalls as [id, wall]}<option value={id}>{windowLabel(wall)}</option>{/each}
+        </select>
+      </label>
+      <button disabled={!editEnabled || !windowRepair || windowRepair.office === draft}
+        onclick={() => change(() => repairOfficeWindows(draft).office)}>외벽 창문 보정</button>
+      {:else}
       <h2>카탈로그</h2>
       <div class="space-tools">
         <label
@@ -755,6 +823,7 @@
           </button>
         {:else}<p>검색 결과가 없습니다.</p>{/each}
       </div>
+      {/if}
     </aside>
     <div class="mapcol">
       <!-- svelte-ignore a11y_no_noninteractive_tabindex a11y_no_static_element_interactions -->
@@ -776,6 +845,13 @@
         }}
       >
         <div class="surface" bind:this={siteHost}></div>
+        {#each windowMarkers as marker (marker.id)}
+          <button class="window-marker" data-window={marker.id}
+            aria-label={'창문 선택 · ' + marker.label} aria-pressed={windowId === marker.id}
+            style:left={marker.x + 'px'} style:top={marker.y + 'px'} style:width={marker.width + 'px'}
+            style:transform={'translate(-50%, -50%) rotate(' + marker.angle + 'rad)'}
+            onclick={() => (windowId = marker.id)}></button>
+        {/each}
         {#if failed}<p class="loaderror">
             3D 보기를 열 수 없습니다. 브라우저의 WebGL 설정을 확인하세요.
           </p>{/if}
@@ -856,7 +932,13 @@
         </div>
       </div>
       <div class="inspector">
-        {#if mode === 'walls' && roomBounds}
+        {#if mode === 'windows'}
+          {#if selectedWindow}
+            <strong>{selectedWindow.auto ? '자동 창문' : '사용자 창문'}</strong>
+            <span>{windowLabel(selectedWindow)}</span>
+          {:else}<span>외벽 창문 {windowWalls.length}개</span>{/if}
+          <button disabled={!editEnabled || !selectedWindow} onclick={deleteWindow}>창문 삭제</button>
+        {:else if mode === 'walls' && roomBounds}
           <strong>{activeSpace?.label}</strong><span
             >{metres(roomBounds[2] - roomBounds[0])} × {metres(roomBounds[3] - roomBounds[1])} m</span
           >
@@ -906,7 +988,9 @@
         {/if}
       </div>
       <p class="hint">
-        {mode === 'walls'
+        {mode === 'windows'
+          ? '창문을 끌거나 선택 후 방향키로 옮기세요. 옮기거나 삭제한 창문은 자동 배치에서 제외됩니다.'
+          : mode === 'walls'
           ? '벽 중앙이나 모서리를 끌어 방 크기를 바꾸세요.'
           : '카탈로그에서 끌어 놓으세요. Shift로 다중 선택, Alt로 자유 배치합니다.'}
       </p>
@@ -1136,10 +1220,24 @@
     stroke-width: 2;
   }
   .handle,
+  .window-marker,
   .nametag {
     position: absolute;
     transform: translate(-50%, -50%);
     z-index: 1;
+  }
+  .window-marker {
+    height: 16px;
+    min-height: 0;
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    background: linear-gradient(transparent 29%, #267384 30% 70%, transparent 71%);
+    cursor: grab;
+    touch-action: none;
+  }
+  .window-marker[aria-pressed='true'] {
+    background: linear-gradient(transparent 17%, #c56127 18% 82%, transparent 83%);
   }
   .handle {
     border-radius: 50%;
