@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
-import { Box3 } from 'three';
+import { Box3, Vector3 } from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { PkgEquipment } from '../src/pkg-equipment.ts';
@@ -23,6 +23,11 @@ test('the shipped machines stay on their navigation pads throughout a work cycle
     for (let i = 0; i <= 32; i++) {
       if (i) machine.update(duration / 32, active, false);
       sweep.union(pose.setFromObject(machine.mount, true));
+    }
+    // Visible queryTool meshes in the app, including its keyboard ledge and stack light.
+    const size = sweep.getSize(new Vector3());
+    for (const [axis, reference] of [['x', 4.4], ['z', 3.845], ['y', 3.8]]) {
+      assert.ok(Math.abs(size[axis] / reference - 1) <= .15, `${name} ${axis} = ${size[axis]} m vs ${reference} m`);
     }
     const { bounds } = manifest.office.navigation.obstacles.find(item => item.id === record.id);
     const [left, north, right, south] = bounds;

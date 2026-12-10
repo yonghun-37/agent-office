@@ -49,7 +49,10 @@ for (const file of files) {
   }
   const { min, max } = getBounds(check.listScenes()[0]);
   if (pack === 'pkg') {
-    assert(max[0] - min[0] <= 2.802 && max[2] - min[2] <= 1.652, `${file}: PKG footprint`);
+    // Full query station, including its keyboard shelf: width, height, depth in metres.
+    for (const [axis, target] of [4.4, 3.8, 3.845].entries()) {
+      assert(Math.abs((max[axis] - min[axis]) / target - 1) <= .15, `${file}: PKG axis ${axis} vs queryTool`);
+    }
   } else {
     assert(max[0] - min[0] <= 4.4 && max[2] - min[2] <= 3.2, file);
   }

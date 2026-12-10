@@ -43,8 +43,8 @@ export function buildFabFloor(scene: THREE.Scene, manifest: Manifest) {
     const yaw = Math.atan2(dx, dz);
     piece(flowPaint, [.075, .008, length], [x, .010, z], yaw);
     for (const side of [-1, 1]) {
-      piece(flowPaint, [.085, .010, .47],
-        [x + side * .13 * dz / length, .013, z - side * .13 * dx / length], yaw - side * .62);
+      piece(flowPaint, [.11, .010, .73],
+        [x + side * .20 * dz / length, .013, z - side * .20 * dx / length], yaw - side * .62);
     }
   }
 

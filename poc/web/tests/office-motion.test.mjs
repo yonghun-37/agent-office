@@ -4,6 +4,7 @@ import test from 'node:test';
 import { Line3, Vector3 } from 'three';
 import { OfficePaths, Walker, Meeting } from '../src/office-motion.ts';
 import { packagingLinks } from '../src/office-layout.ts';
+import { pkgLabelFront } from '../src/pkg-equipment.ts';
 
 const manifest = JSON.parse(readFileSync(new URL('../public/manifest.json', import.meta.url)));
 const leader = 'leader';
@@ -176,9 +177,12 @@ test('the floor markings branch to leadframe trim/form and BGA ball attach after
     const marking = new Line3(new Vector3(...from.position), new Vector3(...to.position));
     for (const cell of manifest.cleanroom.equipment.filter(other => other !== from && other !== to)) {
       const body = new Vector3(...cell.position);
-      const label = body.clone().add(new Vector3(0,0,1.55));
+      const label = body.clone().add(new Vector3(0,0,pkgLabelFront));
       const distance = point => marking.closestPointToPoint(point, true, new Vector3()).distanceTo(point);
-      assert.ok(distance(body) > Math.hypot(1.4,.825), 'floor marking crosses ' + cell.id);
+      const bounds = manifest.office.navigation.obstacles.find(item => item.id === cell.id).bounds;
+      const halfWidth = Math.max(body.x - bounds[0], bounds[2] - body.x);
+      const halfDepth = Math.max(body.z - bounds[1], bounds[3] - body.z);
+      assert.ok(distance(body) > Math.hypot(halfWidth, halfDepth), 'floor marking crosses ' + cell.id);
       assert.ok(distance(label) > 2, 'floor marking crosses the nameplate of ' + cell.id);
     }
   }
@@ -198,19 +202,18 @@ test('PKG cells fit the cleanroom and keep the FOUP transfer and dock clear', ()
   const occupied = [...instruments.values()];
   assert.deepEqual(new Set(fab.equipment.map(item => item.linked_instrument)), new Set(instruments.keys()),
     'every instrument visit activates a packaging cell');
-  const analysisFront = Math.max(...occupied.map(item => item.bounds[3]));
   const {nodes} = manifest.office.navigation;
   for (const {id, position: [x,,z]} of fab.equipment) {
     const cell = fixtures.find(item => item.id === id);
     const [l,t,r,b] = cell.bounds;
     assert.ok(west < l && l < x && x < r && r < east && north < t && t < z && z < b && b < south, id);
-    assert.ok(t - analysisFront >= 2.5 * 1.318, id + ' needs a separate production bay');
     const [sx,,sz] = nodes['fab-service-' + id];
     assert.ok(l < sx && sx < r && sz - b >= .659 && sz - b <= 1, 'operator can reach the front of ' + id);
-    assert.ok(z + 1.55 < south - 1, id + ' label fits ahead of the tool');
+    assert.ok(z + pkgLabelFront < south - 1, id + ' label fits ahead of the tool');
     for (const other of occupied) {
       const [ol,ot,or,ob] = other.bounds;
-      assert.ok(l > or || r < ol || t > ob || b < ot, id + ' overlaps ' + other.id);
+      const gap = Math.hypot(Math.max(0, l-or, ol-r), Math.max(0, t-ob, ot-b));
+      assert.ok(gap >= 2.5 * 1.318, id + ' needs a passing aisle beside ' + other.id);
     }
     occupied.push(cell);
     for (let i = 1; i < rail.length; i++) {
@@ -225,7 +228,7 @@ test('PKG cells fit the cleanroom and keep the FOUP transfer and dock clear', ()
 test('equipment banks leave passing aisles 2.5 walking widths wide', () => {
   const obstacles = manifest.office.navigation.obstacles;
   const bounds = id => obstacles.find(o => o.id === 'instrument-' + id).bounds;
-  for (const bank of [['terminal', 'histogram', 'anomaly'], ['sampler', 'validation', 'timeseries', 'correlation']]) {
+  for (const bank of [['terminal', 'histogram', 'anomaly'], ['validation', 'timeseries', 'correlation', 'sampler']]) {
     for (let i = 1; i < bank.length; i++) {
       assert.ok(bounds(bank[i])[0] - bounds(bank[i-1])[2] >= 2.5 * 1.318, bank.join(', '));
     }

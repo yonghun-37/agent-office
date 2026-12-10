@@ -1,6 +1,7 @@
 """Build the 12 back-end process tools. Usage: blender -b -P pkg-equipment.py -- RAW_DIR [SHEET.png].
 
-All dimensions and pivots are in metres, written as (X, height, front).
+Workshop coordinates are (X, height, front). Convert vertices, pivots and strokes
+together to scene metres so rotating tooling, screens and load ports keep their proportions.
 """
 import argparse
 import math
@@ -26,9 +27,12 @@ COPPER = '#bf825e'
 SILVER = '#d1dbd8'
 
 
+METRES_PER_UNIT = 1.62
+
+
 def coord(point):
     x, height, front = point
-    return Vector((x, -front, height))
+    return Vector((x, -front, height)) * METRES_PER_UNIT
 
 
 def rgba(hexcode):
@@ -165,6 +169,8 @@ def spin(m, name, part, pivot, axis):
 
 def cabinet(m, w, d, h=.69):
     s = m.body
+    # Leave a service chase behind the tooling and a loading apron in front of it.
+    w, d = max(2.60, w + .16), d + .71
     s.box(0, .08, 0, w-.13, .16, d-.10, INK, .055)
     s.box(0, .12+(h-.12)/2, 0, w-.025, h-.12, d-.025, BODY, .07)
     s.box(0, h-.08, 0, w, .105, d, ACCENT)
@@ -177,13 +183,23 @@ def cabinet(m, w, d, h=.69):
     s.box(w*.235,.37,front-.004,w*.39,.32,.025,FOG)
     s.box(w*.235,.38,front+.010,w*.36,.28,.025,BODY)
     s.box(w*.11,.39,front+.029,.026,.11,.017,STEEL)
+    # The cassette nest projects beyond the cabinet, with a pair of retaining guides.
+    load_x = -w * .20
+    s.box(load_x, h-.10, front+.02, .68, .20, .24, BODY)
+    s.box(load_x, h+.015, front+.005, .92, .10, .44, STEEL)
+    s.box(load_x, h+.079, front+.012, .78, .046, .39, WINDOW)
+    for side in [-1, 1]:
+        s.box(load_x+side*.37, h+.122, front+.016, .044, .065, .35, FOG)
+    s.box(0, h+.12, -front+.12, w-.18, .19, .22, BODY)
+    for i in range(5):
+        s.box(-w*.30+i*.15, h+.222, -front+.12, .08, .018, .13, STEEL)
     # A slight tilt and a forward offset keep the operator screen legible at the load bay.
     x, y, z = w*.335, 1.00, front-.11
     s.disc(x,h+.077,z-.02,.085,.07,INK)
     s.box(x,(h+.98)/2,z-.02,.072,.98-h,.065,STEEL)
     panel_start = len(s.points)
-    s.box(x,y,z,.45,.235,.065,INK)
-    s.box(x-.048,y+.004,z+.036,.285,.15,.012,WINDOW)
+    s.box(x,y,z,.54,.29,.065,INK)
+    s.box(x-.048,y+.004,z+.036,.33,.185,.012,WINDOW)
     for i, height in enumerate([.045,.079,.107,.070]):
         s.box(x-.148+i*.057,y-.052+height/2,z+.046,.030,height,.008,MINT)
     for dy,color in [(.046,COPPER),(-.046,SILVER)]:
@@ -204,6 +220,11 @@ def cabinet(m, w, d, h=.69):
 
 
 def tower(s, x, y, z):
+    # On open worktops the signal stands above the reels, hopper and operator display.
+    base = max(y, 1.77)
+    if base > y:
+        s.disc(x, (base+y)/2, z, .043, base-y, STEEL)
+    y = base
     s.disc(x, y+.095, z, .031, .19, STEEL)
     s.disc(x, y+.205, z, .078, .06, INK)
     s.disc(x, y+.277, z, .079, .10, SIGNAL)
@@ -540,9 +561,9 @@ def handler(m):
 
 MODELS = {
     'back-grinder': grinder, 'wafer-mounter': mounter, 'dicing-saw': saw,
-    'die-bonder': die_bonder, 'wire-bonder': wire_bonder, 'reflow-oven': oven,
-    'mold-press': mold, 'laser-marker': marker, 'trim-form': trim,
-    'ball-attach': ball_attach, 'xray-aoi': inspection, 'final-test-handler': handler,
+    'die-bonder': die_bonder, 'wire-bonder': wire_bonder, 'mold-press': mold,
+    'laser-marker': marker, 'trim-form': trim, 'ball-attach': ball_attach,
+    'reflow-oven': oven, 'xray-aoi': inspection, 'final-test-handler': handler,
 }
 
 
@@ -627,15 +648,15 @@ def contact_sheet(directory, path):
         for obj in set(scene.objects) - before - {root}:
             if obj.parent is None:
                 obj.parent = root
-        root.location = right*x + up*(y-.40)
-        root.scale = (.76, .76, .76)
+        root.location = right*x + up*(y-.34)
+        root.scale = (.46, .46, .46)
         # A beveled presentation plinth picks up local contact shadows.
         pad = Part()
-        pad.box(0,-.047,0,2.98,.09,1.82,'Pad')
+        pad.box(0,-.047,0,3.15,.09,2.76,'Pad')
         pad_obj = pad.mesh('Display plinth', {'Pad': material('Porcelain', '#bccdcb')})
         pad_obj.parent = root
         caption = name.replace('-', ' ').upper().replace('XRAY AOI','X-RAY / AOI')
-        label(f'{i+1:02d}   {caption}', x, y-1.26, .195, navy, 'CENTER')
+        label(f'{i+1:02d}   {caption}', x, y-1.36, .195, navy, 'CENTER')
     for name, direction, power, angle in [
             ('Window',(-4,-5,8),2.0, .32), ('Rim',(4,3,5),1.0,.45)]:
         lamp = bpy.data.lights.new(name, 'SUN')

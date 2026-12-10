@@ -58,7 +58,9 @@ npm --prefix poc/tools/assets run fetch-sources -- pkg
 
 패커는 `web/public/assets/pkg/`에 장비별 GLB를 쓴다. 마지막 명령은 배포 파일을 `sources.json`의 `pkg.files` SHA-256과 대조한다. 장비를 수정했다면 검토한 GLB의 체크섬을 갱신한다. 웹에서 사용하는 노드 이름은 고정 외장 `Body`, 동작 클립은 `Work`, 신호탑 재질은 `pkg-signal`이다.
 
-장비는 분석 설비 남쪽 두 줄에 배치한다. `cleanroom.equipment`의 순서가 바닥 화살표 방향이다. 레이저 마킹처럼 한 공정에서 갈라지는 경우 후속 장비의 `process_from`에 앞선 장비 ID를 지정한다. 장비의 위치·방향·배율을 변경할 때는 같은 ID의 `office.navigation.obstacles` 경계와 정면 접근 노드 `fab-service-<장비 ID>`도 조정한다.
+조회 장비의 렌더링 크기는 폭 4.40 × 깊이 3.85 × 높이 3.80 m다(키보드 선반·신호탑 포함). 배율 1에서 후공정 장비 12종은 폭 4.21–4.76 m, 깊이 3.75–3.95 m, 높이 3.60–4.19 m다. 배포 GLB는 개당 49.1–63.2 KiB, 합계 670,640바이트다.
+
+팹 바닥은 50 × 51.55 m다. 백그라인더는 조회 장비 건너편, 샘플링 소터는 분석 장비 열의 동쪽 끝에 있다. 후공정은 백그라인더에서 남쪽 두 줄로 이어진다. 후공정 장비와 인접 설비의 장애물 경계 사이는 최소 3.30 m를 확보한다. `cleanroom.equipment`의 순서가 바닥 화살표 방향이다. 레이저 마킹처럼 한 공정에서 갈라지는 경우 후속 장비의 `process_from`에 앞선 장비 ID를 지정한다. 장비의 위치·방향·배율을 변경할 때는 같은 ID의 `office.navigation.obstacles` 경계와 정면 접근 노드 `fab-service-<장비 ID>`도 조정한다.
 
 `linked_instrument`에는 작업자가 방문하는 `cleanroom.instruments[].id`를 넣는다. 작업자가 해당 설비에서 일하는 동안 연결된 장비는 녹색으로 점등하고 공구가 움직인다. 대기 중에는 황색으로 점등하고 멈춘다. 모션 감소 설정에서는 신호만 바뀐다.
 

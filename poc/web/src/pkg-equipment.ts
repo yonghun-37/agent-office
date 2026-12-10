@@ -4,6 +4,8 @@ import type { MapLabel, MapLabels } from './labels';
 import { propPalette, propScale } from './props/catalog.ts';
 import type { PkgEquipmentSpec } from './types';
 
+export const pkgLabelFront = 2.95;
+
 export class PkgEquipment {
   readonly mount = new THREE.Group();
   private mixer: THREE.AnimationMixer;
@@ -49,7 +51,7 @@ export class PkgEquipment {
     this.mount.rotation.y = record.yaw ?? 0;
     this.mount.scale.set(...propScale(prop.params?.scale));
     this.mount.add(model);
-    this.label = labels.add(prop.params?.label ?? record.label, this.mount.localToWorld(new THREE.Vector3(0, .16, 1.55)));
+    this.label = labels.add(prop.params?.label ?? record.label, this.mount.localToWorld(new THREE.Vector3(0, .16, pkgLabelFront)));
     this.mixer = new THREE.AnimationMixer(model);
     this.mixer.clipAction(work).play();
     this.setBusy(false);
