@@ -4,6 +4,10 @@ import type { Bounds, Item, Office, Position } from './types.js';
 export interface OhtMetrics {
   length: number;
   crossings: number;
+  /** Directed distances in the fixed process-pair order used by this preview. */
+  transferDistances: number[];
+  totalTransfer: number;
+  averageTransfer: number;
   longestHop: number;
   unreachablePorts: string[];
 }
@@ -113,20 +117,42 @@ export function countRailCrossings(network: OhtNetwork) {
   return adjacency(network).filter((arms) => arms.length === 4).length;
 }
 
-export function ohtMetrics(network: OhtNetwork, unreachablePorts: string[]): OhtMetrics {
-  let longestHop = 0;
-  const transfers = network.tours
-    ? network.tours.flatMap((tour) => tour.map((from, i) => [from, tour[(i + 1) % tour.length]]))
-    : network.links;
-  for (const [from, to] of transfers) {
-    longestHop = Math.max(longestHop, hopLength(network, from, to));
-  }
+export function ohtMetrics(
+  network: OhtNetwork,
+  unreachablePorts: string[],
+  transfers: [string, string][],
+): OhtMetrics {
+  const transferDistances = transfers.map(([from, to]) => hopLength(network, from, to));
+  const totalTransfer = transferDistances.reduce((sum, length) => sum + length, 0);
   return {
     length: railLength(network),
     crossings: countRailCrossings(network),
-    longestHop,
+    transferDistances,
+    totalTransfer,
+    averageTransfer: transfers.length ? totalTransfer / transfers.length : 0,
+    longestHop: transferDistances.reduce((max, length) => Math.max(max, length), 0),
     unreachablePorts,
   };
+}
+
+const epsilon = 1e-7;
+
+// Costs in transfer metres: give the bottleneck four extra trips' weight.
+// Crossings and installed rail have smaller weights once service is protected.
+function cost(m: OhtMetrics) {
+  return m.totalTransfer + 4 * m.longestHop + m.crossings + 0.01 * m.length;
+}
+
+export function preservesService(candidate: OhtMetrics, baseline: OhtMetrics) {
+  return (
+    candidate.totalTransfer <= baseline.totalTransfer + epsilon &&
+    candidate.transferDistances.every((length, i) => length <= baseline.transferDistances[i] + epsilon) &&
+    candidate.unreachablePorts.every((id) => baseline.unreachablePorts.includes(id))
+  );
+}
+
+export function lowerCost(candidate: OhtMetrics, current: OhtMetrics) {
+  return cost(candidate) < cost(current) - epsilon;
 }
 
 // In a depth-first traversal, orient tree edges out and back edges in. An
@@ -257,10 +283,8 @@ export function scheduleProcessTours(
   network: OhtNetwork,
   items: Record<string, Item>,
   scope: Set<string>,
-  areas: Bounds[],
   transfers: [string, string][],
 ) {
-  network.directedEdges = motionArcs(network, areas);
   network.tours = [];
   for (const ports of portComponents(network)) {
     if (ports.length < 2) continue;
@@ -314,23 +338,32 @@ export function scheduleProcessTours(
   }
 }
 
-// An equal-length installation can still be much closer to the production
-// order. Compare actual dock-to-dock rail distances, including private spurs.
-export function preferProcessRails(
-  existing: OhtNetwork,
-  candidate: OhtNetwork,
+// All proposals carry the same production demand. Compare directed routes
+// against the original two-way installation, retaining stable order on ties.
+export function selectProcessRails(
+  baseline: OhtNetwork,
+  candidates: OhtNetwork[],
   transfers: [string, string][],
   areas: Bounds[],
+  ports: string[],
 ) {
-  const delta = railLength(candidate) - railLength(existing);
-  const crossings = countRailCrossings(candidate) - countRailCrossings(existing);
-  if (delta > 1e-7 || crossings > 0) return existing;
-  if (delta < -1e-7 || crossings < 0) return candidate;
-  const cost = (graph: OhtNetwork) => {
-    const directed = { ...graph, directedEdges: motionArcs(graph, areas) };
-    return transfers.reduce((sum, [a, b]) => sum + hopLength(directed, a, b), 0);
-  };
-  return cost(candidate) < cost(existing) - 1e-7 ? candidate : existing;
+  const measure = (network: OhtNetwork) => ohtMetrics(network, unreachableOhtPorts(network, ports), transfers);
+  const original = measure(baseline);
+  let best = baseline;
+  let bestMetrics = original;
+  for (const graph of candidates) {
+    const arcs = motionArcs(graph, areas);
+    const reverse = arcs.map(([a, b]): [number, number] => [b, a]);
+    for (const directedEdges of [arcs, reverse]) {
+      const candidate = { ...graph, directedEdges };
+      const metrics = measure(candidate);
+      if (preservesService(metrics, original) && lowerCost(metrics, bestMetrics)) {
+        best = candidate;
+        bestMetrics = metrics;
+      }
+    }
+  }
+  return best;
 }
 
 export function processTransfers(ids: string[], items: Record<string, Item>): [string, string][] {

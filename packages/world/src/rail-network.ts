@@ -1,5 +1,5 @@
 import type { Bounds, Position } from './types.js';
-import { preferProcessRails } from './oht-optimize.js';
+import { selectProcessRails } from './oht-optimize.js';
 import { shortenAisles } from './oht-optimize-grid.js';
 export const OHT_HEIGHT = 5.15;
 export const OHT_CLEARANCE = 0.8;
@@ -72,7 +72,6 @@ function nextLink(
   positions: Position[],
   steps: number[],
   open: Uint8Array,
-  reusable?: Set<number>,
 ) {
   const costs = new Float64Array(positions.length * 2).fill(Infinity);
   const turns = new Int32Array(costs.length);
@@ -158,7 +157,7 @@ function nextLink(
         const rail = Math.min(node, next) * 2 + axis;
         if (!open[rail]) continue;
         const distance = Math.abs(positions[next][axis * 2] - positions[node][axis * 2]);
-        const cost = costs[current] + distance * (reusable?.has(rail) ? 0.35 : 1);
+        const cost = costs[current] + distance;
         const bends = turns[current] + Number(axis !== current % 2);
         const state = next * 2 + axis;
         if (cost < costs[state] || (cost === costs[state] && bends < turns[state])) {
@@ -187,6 +186,7 @@ export function buildOhtNetwork(
   footprints: Obstacle[],
   optimizeIn?: Bounds[],
   processLinks: [string, string][] = [],
+  demand = processLinks,
 ): OhtNetwork {
   const c = OHT_CLEARANCE;
   const bounds: Bounds = [room[0] + c, room[1] + c, room[2] - c, room[3] - c];
@@ -321,14 +321,15 @@ export function buildOhtNetwork(
     }
     return graph;
   }
-  if (!optimizeIn?.length) return render(rails);
+  const baseline = render(rails);
+  if (!optimizeIn?.length) return baseline;
   shortenAisles(rails, open, steps, positions, fixed, optimizeIn);
-  const shortened = render(rails);
-  if (!processLinks.length) return shortened;
+  const candidates = [render(rails)];
+  const select = () => selectProcessRails(baseline, candidates, demand, optimizeIn, input.map((p) => p.id));
+  if (!processLinks.length) return select();
 
   // Keep the existing links outside the scope, including inter-bay trunks.
-  // Install productive transfers first inside the bay. A later transfer can
-  // share an existing aisle without paying its full installation cost again.
+  // Use true travel distance when routing each productive transfer inside the bay.
   const processRails = privateRails;
   const owner = new Map<Dock, Dock>();
   function root(dock: Dock) {
@@ -357,10 +358,12 @@ export function buildOhtNetwork(
     const from = dockById.get(a),
       to = dockById.get(b);
     if (!from || !to) continue;
-    const link = nextLink(new Set([from]), new Set([to]), positions, steps, scopedOpen, processRails);
+    const link = nextLink(new Set([from]), new Set([to]), positions, steps, scopedOpen);
     if (link) install(link);
   }
   for (const link of baselineLinks) if (root(link.from) !== root(link.to)) install(link);
+  candidates.push(render(processRails));
   shortenAisles(processRails, open, steps, positions, fixed, optimizeIn);
-  return preferProcessRails(shortened, render(processRails), processLinks, optimizeIn);
+  candidates.push(render(processRails));
+  return select();
 }

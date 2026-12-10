@@ -32,15 +32,22 @@ function line() {
   return office;
 }
 
+function improvableLine() {
+  const office = line();
+  office.world.items.b.pose[0] = 22;
+  return office;
+}
+
 test('preview routes consecutive process ports, preserves the source and regenerates the same rails on reload', () => {
   assert.equal(typeof oht.previewOhtOptimization, 'function');
-  const office = line(),
+  const office = improvableLine(),
     before = structuredClone(office);
   const preview = oht.previewOhtOptimization(office, 'line');
   assert.deepEqual(office, before);
   assert.deepEqual(preview.before.network, oht.deriveOht(office));
   assert.deepEqual(preview.after.metrics.unreachablePorts, []);
-  assert.ok(preview.after.metrics.length <= preview.before.metrics.length + 1e-7);
+  assert.equal(preview.applicable, true);
+  assert.ok(preview.after.metrics.totalTransfer < preview.before.metrics.totalTransfer);
   assert.ok(preview.after.metrics.crossings <= preview.before.metrics.crossings);
   assert.ok(preview.after.metrics.longestHop > 0);
   assert.deepEqual(preview.after.network.tours, [['a', 'b', 'c']]);
@@ -58,7 +65,11 @@ test('a solid fab wall or a dock above the rail clearance identifies the isolate
   const preview = oht.previewOhtOptimization(office);
   assert.deepEqual(preview.after.metrics.unreachablePorts, ['a']);
   assert.ok(preview.after.network.polylines.every(([p, q]) => (p[0] - 19) * (q[0] - 19) > 0));
-  assert.throws(() => assertOffice(preview.office), /disconnected OHT/);
+  assert.equal(preview.applicable, false);
+  assert.deepEqual(preview.office, office);
+  const invalid = structuredClone(office);
+  invalid.world.rooms.fab.ohtRouting = 'process';
+  assert.throws(() => assertOffice(invalid), /disconnected OHT/);
   office.world.walls.split.openings.push({ at: 20, width: 5, toRoom: 'fab' });
   assert.deepEqual(oht.previewOhtOptimization(office).after.metrics.unreachablePorts, []);
   office.world.items.c.pose[1] = oht.OHT_HEIGHT;
@@ -78,7 +89,7 @@ test('legacy rails retain their original geometry across a saved wall and do not
 });
 
 test('optimizing one bay preserves service order and bidirectional travel in a different fab', () => {
-  const office = line();
+  const office = improvableLine();
   const other = line().world;
   office.world.rooms.remote = { ...other.rooms.fab, bounds: [50, 0, 90, 40] };
   office.world.bays.remote = { ...other.bays.line, room: 'remote', bounds: [51, 1, 89, 39] };
@@ -120,9 +131,12 @@ test('process precedence breaks geometric ties between layouts of the same machi
 });
 
 test('reopening a saved optimization still compares against the original automatic network', () => {
-  const office = line(),
+  const office = improvableLine(),
     initial = oht.previewOhtOptimization(office);
   const reopened = oht.previewOhtOptimization(JSON.parse(JSON.stringify(initial.office)));
+  assert.equal(initial.applicable, true);
+  assert.equal(reopened.applicable, false);
+  assert.equal(reopened.reason, '현재 배치가 이미 최적입니다');
   assert.deepEqual(reopened.before, initial.before);
   assert.deepEqual(reopened.after, initial.after);
 });
@@ -134,6 +148,7 @@ test('a long return uses intermediate serviced docks and preserves every forward
   for (const [i, id] of [...'abcd'].entries()) {
     items[id] = { ...structuredClone(items.a), pose: [5 + 8 * i, 0, 10, 0], processFrom: 'abcd'[i - 1] };
   }
+  office.world.rooms.fab.ohtRouting = 'process';
   const preview = oht.previewOhtOptimization(office);
   assert.deepEqual(preview.after.network.tours[0].slice(0, 4), ['a', 'b', 'c', 'd']);
   assert.ok(preview.after.metrics.longestHop <= preview.before.metrics.longestHop + 1e-7);
@@ -180,4 +195,64 @@ test('a selected bay cannot relocate the shared trunk beyond its boundary to avo
   assert.deepEqual(preview.after.metrics.unreachablePorts, []);
   assert.equal(preview.applicable, false);
   assert.match(preview.reason, /구역 밖/);
+});
+
+function routeLength(network, a, b) {
+  const path = oht.ohtRoute(network, a, b);
+  assert.ok(path.length > 1);
+  return path.slice(1).reduce((sum, p, i) => sum + Math.hypot(p[0] - path[i][0], p[2] - path[i][2]), 0);
+}
+
+test('shortening rail cannot lengthen the slowest productive leg on a four-machine line', () => {
+  const office = line();
+  const template = office.world.items.a;
+  office.world.items = Object.fromEntries([[28, 14], [20, 16], [24, 22], [22, 28]].map(([x, z], i) => [
+    'abcd'[i], { ...structuredClone(template), processFrom: 'abcd'[i - 1], pose: [x, 0, z, 0] },
+  ]));
+  const { before, after } = oht.previewOhtOptimization(office);
+  const maxTransfer = ({ network }) =>
+    Math.max(...['ab', 'bc', 'cd'].map(([a, b]) => routeLength(network, a, b)));
+  assert.ok(maxTransfer(after) <= maxTransfer(before) + 1e-7);
+});
+
+test('default fab never trades a longer worst process transfer for shorter rail', () => {
+  const office = JSON.parse(readFileSync(new URL('../data/office.json', import.meta.url)));
+  const { applicable, before, after } = oht.previewOhtOptimization(office);
+  assert.ok(after.metrics.longestHop <= before.metrics.longestHop + 1e-7,
+    `max transfer regressed from ${before.metrics.longestHop} to ${after.metrics.longestHop}`);
+  // Measure the same productive transfers on both graphs, excluding repositioning legs.
+  const pairs = Object.entries(office.world.items).flatMap(([id, item]) => {
+    if (!oht.equipmentDock(id, item)) return [];
+    let parent = item.processFrom;
+    while (parent && !oht.equipmentDock(parent, office.world.items[parent])) parent = office.world.items[parent].processFrom;
+    return parent ? [[parent, id]] : [];
+  });
+  assert.equal(pairs.length, 19);
+  for (const { network, metrics } of [before, after]) {
+    const lengths = pairs.map(([a, b]) => routeLength(network, a, b));
+    const total = lengths.reduce((a, b) => a + b, 0);
+    assert.ok(Math.abs(metrics.totalTransfer - total) < 1e-7);
+    assert.ok(Math.abs(metrics.averageTransfer - total / lengths.length) < 1e-7);
+    assert.ok(Math.abs(metrics.longestHop - Math.max(...lengths)) < 1e-7);
+  }
+  assert.equal(applicable, true);
+  assert.ok(after.metrics.totalTransfer < before.metrics.totalTransfer);
+  assert.ok(after.metrics.longestHop < before.metrics.longestHop);
+  for (const [i, length] of after.metrics.transferDistances.entries()) {
+    assert.ok(length <= before.metrics.transferDistances[i] + 1e-7);
+  }
+  assert.deepEqual(after.metrics.unreachablePorts, []);
+  assert.deepEqual(oht.previewOhtOptimization(office).after, after);
+});
+
+test('an already straight two-port line keeps its baseline and disables apply', () => {
+  const office = line();
+  delete office.world.items.inspection;
+  delete office.world.items.b;
+  office.world.items.c.processFrom = 'a';
+  const result = oht.previewOhtOptimization(office);
+  assert.equal(result.applicable, false);
+  assert.equal(result.reason, '현재 배치가 이미 최적입니다');
+  assert.deepEqual(result.office, office);
+  assert.deepEqual(result.after, result.before);
 });

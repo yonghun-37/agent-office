@@ -42,12 +42,18 @@
     ? [-bounds[3] - .65, bounds[0] - .65, depth + 1.3, width + 1.3]
     : [bounds[0] - .65, bounds[1] - .65, width + 1.3, depth + 1.3]).join(' '))
   const format = (n: number) => n.toLocaleString('ko-KR', { maximumFractionDigits: 1 })
-  const metricRows: [string, keyof OhtMetrics, string][] = [
-    ['총 레일 길이', 'length', 'm'], ['교차점', 'crossings', '개'],
-    ['최장 이송 거리', 'longestHop', 'm'], ['도달 불가 포트', 'unreachablePorts', '개'],
+  const metres = new Intl.NumberFormat('ko-KR', { maximumFractionDigits: 2 })
+  const metricRows: [string, Exclude<keyof OhtMetrics, 'transferDistances'>, string][] = [
+    ['총 이송 거리', 'totalTransfer', 'm'], ['평균 이송 거리', 'averageTransfer', 'm'],
+    ['최장 이송 거리', 'longestHop', 'm'], ['교차점', 'crossings', '개'],
+    ['총 레일 길이', 'length', 'm'], ['도달 불가 포트', 'unreachablePorts', '개'],
   ]
   function metricValue(v: number | string[]) {
-    return format(typeof v === 'number' ? v : v.length)
+    return typeof v === 'number' ? v : v.length
+  }
+  function formatDelta(v: number) {
+    if (Number.isNaN(v) || Math.abs(v) < 1e-7) return '0'
+    return (v > 0 ? '+' : '−') + metres.format(Math.abs(v))
   }
   onMount(() => dialog.showModal())
   $effect(() => {
@@ -188,13 +194,17 @@
     </div>
     {#if report}
       <table aria-label="OHT 경로 지표">
-        <thead><tr><th scope="col">팹 전체 지표</th><th scope="col">기존</th><th scope="col">최적화</th></tr></thead>
+        <thead><tr><th scope="col">팹 전체 지표</th><th scope="col">기존</th><th scope="col">최적화</th><th scope="col">변화</th></tr></thead>
         <tbody>{#each metricRows as [name, key, unit]}
-          <tr><th scope="row">{name}</th><td>{metricValue(report.before.metrics[key])} {unit}</td>
-            <td>{metricValue(report.after.metrics[key])} {unit}</td></tr>
+          {@const before = metricValue(report.before.metrics[key])}
+          {@const after = metricValue(report.after.metrics[key])}
+          {@const delta = after - before}
+          <tr><th scope="row">{name}</th><td>{metres.format(before)} {unit}</td>
+            <td>{metres.format(after)} {unit}</td>
+            <td class:regression={delta > 1e-7}>{formatDelta(delta)} {unit}{delta > 1e-7 ? ' 증가' : ''}</td></tr>
         {/each}</tbody>
       </table>
-      <p class="distance-note">최장 이송 거리는 차량이 연속으로 방문하는 두 포트 사이의 가장 긴 주행 거리입니다.</p>
+      <p class="distance-note">이송 거리는 연속 공정의 포트 사이를 허용된 방향으로 주행하는 최단 거리입니다.</p>
       {#if report.after.metrics.unreachablePorts.length}
         <p class="notice" role="alert">연결할 수 없는 포트가 있습니다. {report.after.metrics.unreachablePorts.map(id => world.items[id]?.label ?? id).join(', ')}</p>
       {:else if report.reason}
@@ -271,6 +281,8 @@
   th, td { text-align: right; font-size: 13px; padding: 4px 8px; border-bottom: 1px solid var(--line); }
   th:first-child { text-align: left; }
   tbody th { font-weight: 400; }
+  .regression { color: #9a391b; font-weight: 700; }
+  :global([data-theme='dark']) .regression { color: #ffbc96; }
   .distance-note { color: var(--soft); font-size: 12px; margin: 6px 8px 0; }
   footer { justify-content: flex-end; margin-top: 15px; }
   .notice, .pending { padding: 10px; background: var(--sel); margin-top: 10px; }

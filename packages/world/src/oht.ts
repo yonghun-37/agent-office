@@ -6,6 +6,8 @@ import { wallPieces } from './access.js';
 import {
   legacyPortTour,
   outsideRailCoverage,
+  lowerCost,
+  preservesService,
   ohtMetrics,
   processTransfers,
   scheduleProcessTours,
@@ -62,7 +64,14 @@ export function dockApproach(
   );
   return [x + dx * distance, y, z + dz * distance];
 }
-function routing(office: Office) {
+function fabTransfers(office: Office) {
+  const ports = Object.entries(office.world.items)
+    .filter(([id, item]) => zoneOf(office, item.room) === 'cleanroom' && equipmentDock(id, item))
+    .map(([id]) => id);
+  return processTransfers(ports, office.world.items);
+}
+
+function routing(office: Office, demand?: [string, string][]) {
   const { rooms, walls, bays } = office.world;
   // Assign descendants to their nearest fab, including nested cleanroom rooms.
   const fab = (id: string) => {
@@ -98,21 +107,17 @@ function routing(office: Office) {
         for (const bounds of wallPieces(wall)) obstacles.push({ id: '', bounds });
       }
     }
-    const scope = ports
-      .map((p) => p.id)
-      .filter((id) => {
-        const bay = office.world.items[id].bay;
-        return r.ohtRouting || (bay && bays[bay]?.ohtRouting);
-      });
-    const transfers = processTransfers(scope, office.world.items);
-    const network = buildOhtNetwork(ports, r.bounds, obstacles, areas, transfers);
-    if (areas.length) scheduleProcessTours(network, office.world.items, new Set(scope), areas, transfers);
-    unreachable.push(
-      ...unreachableOhtPorts(
-        network,
-        ports.map((p) => p.id),
-      ),
-    );
+    const portIds = ports.map((p) => p.id);
+    const scope = new Set(portIds.filter((id) => {
+      const bay = office.world.items[id].bay;
+      return r.ohtRouting || (bay && bays[bay]?.ohtRouting);
+    }));
+    if (areas.length) demand ??= fabTransfers(office);
+    const roomDemand = demand?.filter(([a, b]) => portIds.includes(a) && portIds.includes(b)) ?? [];
+    const transfers = roomDemand.filter(([a, b]) => scope.has(a) && scope.has(b));
+    const network = buildOhtNetwork(ports, r.bounds, obstacles, areas, transfers, roomDemand);
+    if (areas.length) scheduleProcessTours(network, office.world.items, scope, transfers);
+    unreachable.push(...unreachableOhtPorts(network, portIds));
     networks.push(network);
   }
   const optimized = networks.some((n) => n.tours);
@@ -156,9 +161,10 @@ export function previewOhtOptimization(source: Office, bay?: string): OhtPreview
   } else {
     for (const r of Object.values(office.world.rooms)) if (r.kind === 'cleanroom') r.ohtRouting = 'process';
   }
+  const demand = fabTransfers(source);
   const state = (layout: Office) => {
-    const { network, unreachable } = routing(layout);
-    return { network, metrics: ohtMetrics(network, unreachable) };
+    const { network, unreachable } = routing(layout, demand);
+    return { network, metrics: ohtMetrics(network, unreachable, demand) };
   };
   const alreadyOptimized =
     Object.values(source.world.rooms).some((r) => r.ohtRouting) ||
@@ -188,12 +194,12 @@ export function previewOhtOptimization(source: Office, bay?: string): OhtPreview
       outsideRailCoverage(after.network, source.world.bays[bay].bounds)
   )
     reason = '선택한 구역 밖의 선로가 이동합니다. 공용 선로를 변경하려면 팹 전체를 선택하세요.';
-  else if (
-    [before, current].some(
-      (old) =>
-        after.metrics.length > old.metrics.length + 1e-7 || after.metrics.crossings > old.metrics.crossings,
-    )
-  )
-    reason = '벽과 장비 간격을 확보하면 기존 선로보다 길어지거나 교차가 늘어납니다.';
-  return { office, before, after, applicable: !reason, reason };
+  else if (!Number.isFinite(after.metrics.totalTransfer))
+    reason = '연결할 수 없는 공정 이송 경로가 있습니다.';
+  else if ([before, current].some(({ metrics }) =>
+    !preservesService(after.metrics, metrics) || !lowerCost(after.metrics, metrics)
+  )) {
+    return { office: source, before, after: current, applicable: false, reason: '현재 배치가 이미 최적입니다' };
+  }
+  return { office: reason ? source : office, before, after, applicable: !reason, reason };
 }
