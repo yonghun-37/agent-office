@@ -56,6 +56,10 @@ export async function openProject(
   const client =
     directory !== location.directory && !upstream ? new OpenCodeClient({ ...options, directory: location.directory }) : initial
   const capabilities = await client.detect()
+  if (project.managed) {
+    // Load this location's native registry before publishing it as an open office.
+    await Promise.all([client.agents(), client.config()])
+  }
   if (project.id !== 'default' && options.project && !nativeFiles)
     throw new HttpError(422, '로컬 경로는 같은 PC의 opencode 프로젝트와 일치해야 합니다.')
   if (subscriptions.has(project.url, location.directory))

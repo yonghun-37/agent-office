@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { mkdirSync, realpathSync } from 'node:fs'
-import { dirname } from 'node:path'
+import { basename, dirname } from 'node:path'
 import {
   ProjectFiles,
   canonicalPath,
@@ -36,6 +36,7 @@ export interface Project {
   project?: string
   username?: string
   password?: string
+  managed?: true
 }
 interface Entry extends Omit<Project, 'password'> {
   secret?: string
@@ -56,16 +57,20 @@ export function serverUrl(input: string) {
   return url.href.replace(/\/+$/, '')
 }
 
+export function projectName(input: unknown, fallback: string) {
+  // Native directory names can exceed the limit for a manually entered display name.
+  return !input || input === fallback ? fallback : string(input, 120).trim()
+}
+
 export function parseProject(input: unknown, id: string = randomUUID()): Project {
   const data = object(input)
-  const name = string(data.name, 120).trim()
   const url = serverUrl(string(data.url, 2048))
-  const project = data.project ? string(data.project, 4096).trim() : undefined
+  const project = data.project ? string(data.project, 4096) : undefined
   if (project && !isAbsoluteDirectory(project))
     throw new HttpError(422, '로컬 프로젝트의 절대 경로를 입력하세요.')
   return {
     id,
-    name,
+    name: projectName(data.name, (project && basename(project)) || new URL(url).host),
     url,
     ...(project && { project: canonicalPath(project) }),
     ...(!!data.username && { username: string(data.username, 256) }),
@@ -92,8 +97,12 @@ export class ProjectRegistry {
       )
         throw new Error('Invalid project registry entry')
       const { password: _, ...entry } = parseProject(rest, id)
-      return { ...entry, secret }
+      if (rest.managed === true && (!entry.project || !secret)) throw new Error('Invalid managed project')
+      return { ...entry, ...(rest.managed === true && { managed: true as const }), secret }
     })
+  }
+  has(id: string) {
+    return this.entries.some((entry) => entry.id === id)
   }
   list(): Project[] {
     return this.entries.map(({ secret, ...entry }) => {
