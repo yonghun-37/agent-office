@@ -20,6 +20,7 @@ import forms
 import people as first
 import people_v2 as second
 import wardrobe_an as prod
+from bold import bold_parts
 from patterns import ACCENT, WARDROBE, make_catalog
 from rig_v2 import body_z, skeleton
 
@@ -250,6 +251,7 @@ def export(name, piece):
         export_yup=True,export_materials="EXPORT",export_def_bones=False,export_vertex_color="MATERIAL",
         export_all_vertex_colors=False,export_cameras=False,export_lights=False)
 
+parts.update(bold_parts(Piece))
 for name in sorted(parts):
     assert parts[name].faces,name
     export(name,parts[name])

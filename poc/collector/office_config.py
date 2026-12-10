@@ -52,11 +52,19 @@ def avatar_parts():
 class AvatarColors(StrictModel):
     skin: HexColor
     hair: HexColor
+    hairAccent: HexColor
     top: HexColor
     topAccent: HexColor
     bottom: HexColor
     shoes: HexColor
     accessory: HexColor
+
+    @model_validator(mode="before")
+    @classmethod
+    def legacy_hair_accent(cls, colors):
+        if isinstance(colors, dict) and "hairAccent" not in colors and "hair" in colors:
+            return dict(colors, hairAccent=colors["hair"])
+        return colors
 
 
 class Avatar(StrictModel):
@@ -65,6 +73,7 @@ class Avatar(StrictModel):
     brows: Part
     mouth: Part
     hair: Part
+    facialHair: Part = "none"
     top: Part
     bottom: Part
     shoes: Part
@@ -74,7 +83,7 @@ class Avatar(StrictModel):
     @model_validator(mode="after")
     def known_parts(self):
         catalog = avatar_parts()
-        for slot in ("body", "eyes", "brows", "mouth", "hair", "top", "bottom", "shoes"):
+        for slot in ("body", "eyes", "brows", "mouth", "hair", "facialHair", "top", "bottom", "shoes"):
             if getattr(self, slot) not in catalog[slot]:
                 raise ValueError("카탈로그에 없는 파츠입니다.")
         ids = set(self.accessories)

@@ -128,11 +128,13 @@ npm --prefix poc/tools/assets run fetch-sources -- furniture
 
 ## 캐릭터 의상과 공용 동작
 
-`web/public/assets/characters/avatar-catalog.json`은 파츠 ID와 20개 역할의 기본 조합을 정의한다. `parts/`에는 세 가지 체형의 사무복·방진복 본체, 얼굴과 머리, 상·하의, 신발, 액세서리의 Meshopt GLB가 있다. 피부·머리·상의·포인트·하의·신발·액세서리는 인물별 재질 색으로 바뀐다. 방진복은 같은 체형과 눈·눈썹을 유지하고 후드 안의 머리를 가리며, 가슴 패치에 포인트 색을 쓴다.
+`web/public/assets/characters/avatar-catalog.json`은 파츠 ID와 20개 역할의 기본 조합을 정의한다. `parts/`에는 Meshopt GLB 124개가 있다. 선택기는 체형 3종, 눈 5종, 눈썹 5종, 입 3종, 머리 37종(민머리 포함), 수염 4종과 면도한 얼굴, 상의 20종, 하의 4종, 신발 3종, 액세서리 18종을 제공한다. 방진복은 체형별 본체와 상의별 패치, 눈·눈썹과 일반 안경을 유지하고 머리·수염을 가린다.
+
+머리와 수염은 같은 염색 색상을 쓴다. 맨 번과 턱수염은 독립적으로 선택할 수 있다. 투톤 포니테일은 `hair`와 `hairAccent`로 뿌리와 끝색을 정하며, GLB에 저장한 UV를 따라 색이 변한다. 염색 프리셋은 형광 초록·핑크·파랑·탈색 금발·은발과 투톤용 무지개 그라데이션을 제공한다. 방울 비니와 버킷햇은 정수리 부분을 모자 안으로 눌러 맞추고 챙 아래로 늘어진 머리는 유지한다.
 
 파츠는 기존 19개 조인트와 소품 부착점을 공유한다. 캐릭터별로 스켈레톤 한 개를 사용하며 공용 `animations.glb`의 46개 동작을 재생한다. `characters` 빌드는 기존 의상 40벌과 동작·소품을 Git의 `poc/assets/sources/characters/meshopt/`에서 복사한다. 이전 설정의 별도 방진복과 공통 멤버 색상 지정도 계속 지원한다. 배포 파일의 SHA-256은 `poc/tools/assets/sources.json`에 있다.
 
-저장소 루트에서 `node poc/tools/assets/avatar/pack.mjs --check`를 실행하면 배포 파츠의 해시, 본 순서·바인드 행렬, 색상 슬롯과 용량을 검사한다. 로컬 제작 키트와 Blender 4.5가 있을 때 `bash poc/tools/assets/avatar/build.sh`로 GLB·썸네일·비교 시트를 재생성한다. 기본 역할 한 명의 사무복은 캐시 없이 약 114~142 KB이며 공용 동작 파일은 별도로 한 번 받는다.
+저장소 루트에서 `node poc/tools/assets/avatar/pack.mjs --check`를 실행하면 배포 파츠의 해시, 본 순서·바인드 행렬, 색상 슬롯과 용량을 검사한다. 머리·수염·액세서리 GLB당 한도는 40,000바이트 미만이며 카탈로그와 썸네일을 포함한 라이브러리 한도는 2,500,000바이트 미만이다. 로컬 제작 키트와 Blender 4.5가 있을 때 `bash poc/tools/assets/avatar/build.sh atlas bj-hair bj-random`으로 GLB·선택기 썸네일과 비교 시트를 재생성한다. `bj-hair`에는 세 피부색과 50픽셀 전신 비교가, `bj-random`에는 고정 시드를 쓴 12명 조합이 담긴다. 기본 역할 한 명의 사무복은 캐시 없이 약 114~142 KB이며 공용 동작 파일은 별도로 한 번 받는다.
 
 `team.members[].character`와 `suit`는 `characters`에 등록한 사무복·방진복 ID다. 공통 설정은 `characters.default`에서 상속한다. 배역을 생략한 멤버는 기본 모델과 공통 방진복을 사용한다. 이전 설정의 `/assets/operator.glb`는 배포 manifest의 `characters`와 팀원별 의상 ID로 교체한다. 기본 배율은 1.35이며 `animationBank`는 공유 GLB 경로다. 팀원의 `color`는 양복의 목걸이줄·방진복 패치에 적용한다. `generic`과 `generic-suit`에는 `recolor`로 상의·하의·강조색을 개별 지정할 수 있다.
 

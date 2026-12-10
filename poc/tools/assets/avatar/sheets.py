@@ -3,12 +3,16 @@ import argparse
 import json
 import random
 import sys
-from math import ceil, radians
+from math import hypot, radians
 from pathlib import Path
 
 import bpy
 import bmesh
-from mathutils import Euler, Matrix, Vector
+from mathutils import Euler, Matrix
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from bold import HAIR, ACCESSORIES
 
 parser=argparse.ArgumentParser()
 parser.add_argument("decoded",type=Path)
@@ -41,6 +45,29 @@ def mat(color, emission=False):
     material_cache[key]=m
     return m
 
+def gradient_material(colors):
+    root, tip = colors["hair"], colors["hairAccent"]
+    stops = next((dye.get("stops", []) for dye in catalog["hairColorPresets"]
+                  if dye["hair"].lower() == root.lower() and dye["hairAccent"].lower() == tip.lower()), [])
+    palette = (root, *stops, tip)
+    if palette in material_cache:
+        return material_cache[palette]
+    material = mat(root).copy()
+    nodes = material.node_tree.nodes
+    links = material.node_tree.links
+    coordinates = nodes.new("ShaderNodeTexCoord")
+    uv = nodes.new("ShaderNodeSeparateXYZ")
+    ramp = nodes.new("ShaderNodeValToRGB")
+    ramp.color_ramp.elements.remove(ramp.color_ramp.elements[1])
+    for i, color in enumerate(palette):
+        element = ramp.color_ramp.elements.new(i/(len(palette)-1)) if i else ramp.color_ramp.elements[0]
+        element.color = rgba(color)
+    links.new(coordinates.outputs["UV"], uv.inputs["Vector"])
+    links.new(uv.outputs["X"], ramp.inputs["Fac"])
+    links.new(ramp.outputs["Color"], nodes["Principled BSDF"].inputs["Base Color"])
+    material_cache[palette] = material
+    return material
+
 def meshes(path):
     if path in mesh_cache:return mesh_cache[path]
     before=set(bpy.data.objects)
@@ -57,8 +84,22 @@ def meshes(path):
     mesh_cache[path]=result
     return result
 
-def place(path, transform, colors, head_only=False):
+def place(path, transform, colors, head_only=False, under_hat=False):
     loaded=meshes(path)
+    if under_hat:
+        cache_key = path+"#under-hat"
+        if cache_key not in mesh_cache:
+            fit = catalog["hairUnderHat"]
+            fitted = [mesh.copy() for mesh in loaded]
+            for mesh in fitted:
+                for vertex in mesh.vertices:
+                    x,y,z = vertex.co
+                    if z > fit["brim"]:
+                        width = 1/max(1,hypot(x/fit["width"],y/fit["depth"]))
+                        vertex.co = (x*width,y*width,fit["brim"]+min(z-fit["brim"],fit["rise"]))
+                mesh.update()
+            mesh_cache[cache_key] = fitted
+        loaded = mesh_cache[cache_key]
     if head_only:
         cache_key=path+"#head"
         if cache_key not in mesh_cache:
@@ -79,6 +120,9 @@ def place(path, transform, colors, head_only=False):
             if name in colors:
                 slot.link="OBJECT"
                 slot.material=mat(colors[name])
+            elif name == "hairGradient":
+                slot.link="OBJECT"
+                slot.material=gradient_material(colors)
     return ob
 
 def matrix(x,z,scale=1,width=1,yaw=.0,tilt=3,center=0):
@@ -93,12 +137,15 @@ def avatar(look,x,z,scale=1,yaw=15,center=0,only=None,suit=False):
         colors={**look["colors"], "shell":uniform["shell"]}
         look={**look,"colors":colors}
         place("parts/uniform/"+uniform["overlay"],tm,colors)
-    allowed=("body","eyes","brows") if suit else ("body","eyes","brows","mouth","hair","top","bottom","shoes")
+    allowed=("body","eyes","brows") if suit else ("body","eyes","brows","mouth","hair","facialHair","top","bottom","shoes")
     for key in only or allowed:
-        name=look[key]
-        if name!="bald":
+        name=look.get(key, "none")
+        if name not in ("bald", "none"):
             suffix="-suit" if suit and key=="body" else ""
-            place("parts/"+key+"/"+name+suffix,tm,look["colors"],head_only=(only is not None and key=="body"))
+            under_hat = key=="hair" and only is None and any(a in catalog["hairUnderHat"]["accessories"]
+                                                             for a in look["accessories"])
+            place("parts/"+key+"/"+name+suffix,tm,look["colors"],head_only=(only is not None and key=="body"),
+                  under_hat=under_hat)
     for acc in look["accessories"] if only is None else []:
         if not suit or acc in ("round-glasses","square-glasses"):
             place("parts/accessories/"+acc,tm,look["colors"])
@@ -158,6 +205,18 @@ def render(w,h,pp,filename):
     scene.render.filepath=str(filename.resolve())
     bpy.ops.render.render(write_still=True)
 
+def fitted_avatar(look, x, z, width, height, yaw, full=False):
+    head = ("body", "hair", "eyes", "brows", "mouth", "facialHair")
+    keys = head + ("top", "bottom", "shoes") if full else head
+    transform = matrix(0, 0, width={"slim":.94,"regular":1,"broad":1.08}[look["body"]], yaw=yaw)
+    points = [transform @ v.co for key in keys if look.get(key, "none") not in ("none", "bald")
+              for mesh in meshes("parts/"+key+"/"+look[key]) for v in mesh.vertices
+              if full or key != "body" or v.co.z >= 1.32]
+    xmin, xmax = min(p.x for p in points), max(p.x for p in points)
+    zmin, zmax = min(p.z for p in points), max(p.z for p in points)
+    scale = min(width/(xmax-xmin), height/(zmax-zmin))
+    avatar(look, x-scale*(xmin+xmax)/2, z-scale*(zmin+zmax)/2, scale, yaw, only=None if full else keys)
+
 def atlas():
     sheet=catalog["thumbnails"]
     cols,rows=sheet["columns"],sheet["rows"]
@@ -173,9 +232,13 @@ def atlas():
         if key=="body":
             look.update(body=name,accessories=[])
             avatar(look,x,z,.46,12,1)
-        elif key=="hair":
-            look.update(hair=name,accessories=[])
-            avatar(look,x,z,1.02,21,1.65,only=("body","eyes","brows","mouth","hair"))
+        elif key in ("hair", "facialHair"):
+            look.update(hair=name if key=="hair" else "bald", facialHair=name if key=="facialHair" else "none",accessories=[])
+            if name in catalog["twoToneHair"]:
+                dye = next(d for d in catalog["hairColorPresets"] if d.get("stops"))
+                look["colors"].update(hair=dye["hair"], hairAccent=dye["hairAccent"])
+            yaw = -33 if name in ("shaved-lines","two-tone-pony") else 27
+            fitted_avatar(look,x,z,.92,.92,yaw if key=="hair" else 7)
         elif key in ("eyes","brows","mouth"):
             # Show the marks alone at macro scale so users can distinguish the options.
             geometry=meshes("parts/"+part)[0]
@@ -229,10 +292,68 @@ def random_sheet():
         look={key:rng.choice(values) for key,values in catalog["parts"].items() if key!="accessories"}
         look["accessories"]=[rng.choice(catalog["parts"]["accessories"])]
         look["colors"]={key:rng.choice(looks)["colors"][key] for key in COLORS}
+        look["colors"]["hairAccent"]=look["colors"]["topAccent"]
         avatar(look,x+1.14,top-2.06,.96,(-22,20,7,29)[i%4])
         for n,key in enumerate(("top","bottom","topAccent")):
             tile(x+.18,top-.20-n*.12,.072,.072,look["colors"][key],.5)
     render(w,h,145,args.screenshots/"bd-random-lineup.png")
 
+def hair_lineup():
+    columns = 3
+    rows = (len(HAIR)+columns-1)//columns
+    cell_w, cell_h = 3.65, 1.58
+    w, h = columns*cell_w+.34, rows*cell_h+1.94
+    setup(w,h)
+    tile(w/2,h/2,w,h,"#CBD4CF",3)
+    label("Office hair collection",.18,h-.44,.49,bold=True)
+    label("Each style shown in three skin tones, front and three-quarter views",.20,h-.73,.22)
+    label("Office scale   /   50 px",.20,.72,.22,bold=True)
+    tile(w/2,.35,w-.40,.57,"#E5E5DD",2)
+    pp = 148
+    skin_tones = ("#F7DEC9","#B58060","#593A2C")
+    for i, style in enumerate(HAIR):
+        left, top = .17+cell_w*(i%columns), h-.87-cell_h*(i//columns)
+        tile(left+cell_w/2,top-cell_h/2,cell_w-.07,cell_h-.07,"#E5E5DD",2)
+        look = {**catalog["presets"]["generic"],"hair":style,
+                "facialHair":"beard" if style=="man-bun" else "none","accessories":[]}
+        colors = dict(look["colors"])
+        if style in catalog["twoToneHair"]:
+            dye = next(d for d in catalog["hairColorPresets"] if d.get("stops"))
+            colors.update(hair=dye["hair"],hairAccent=dye["hairAccent"])
+        for j,(skin,yaw) in enumerate(zip(skin_tones,(0,28,-56))):
+            fitted_avatar({**look,"colors":{**colors,"skin":skin}},left+cell_w*(j+.5)/3,top-.67,1.08,1.09,yaw)
+        caption = style.replace("-"," ").title() + (" + Beard" if style=="man-bun" else "")
+        label(caption,left+cell_w/2,top-1.46,.24,align="CENTER",bold=True)
+        strip_x = .20 + (w-.40)*(i+.5)/len(HAIR)
+        fitted_avatar({**look,"colors":colors},strip_x,.41,.58,50/pp,22,full=True)
+        label(style.replace("-"," "),strip_x,.13,.115,align="CENTER")
+    render(w,h,pp,args.screenshots/"bj-hair-lineup.png")
+
+def bold_random():
+    w,h=9.92,8.7
+    setup(w,h)
+    tile(w/2,h/2,w,h,"#CBD4CF",3)
+    label("Office wardrobe",.24,h-.46,.51,bold=True)
+    label("Twelve seeded combinations of hair, facial hair, dyes and accessories",.25,h-.77,.22)
+    rng = random.Random(2912)
+    styles = rng.sample(HAIR,12)
+    accessories = list(ACCESSORIES)
+    rng.shuffle(accessories)
+    presets = list(catalog["presets"].values())
+    for i,style in enumerate(styles):
+        left,top=.18+(i%4)*2.40,h-.94-(i//4)*2.53
+        tile(left+1.17,top-1.24,2.31,2.45,("#E5E5DD","#DDE3DD")[i%2],2)
+        look = {key:rng.choice(values) for key,values in catalog["parts"].items() if key!="accessories"}
+        look["hair"] = style
+        look["accessories"] = [accessories[i]] if i<len(accessories) else []
+        colors = {key:rng.choice(presets)["colors"][key] for key in COLORS}
+        dye = rng.choice(catalog["hairColorPresets"])
+        colors.update(hair=dye["hair"],hairAccent=dye["hairAccent"],skin=rng.choice(("#F7DEC9","#D29F7C","#966748","#593A2C")))
+        look["colors"] = colors
+        avatar(look,left+1.17,top-2.14,.86,(-20,25,7,32)[i%4])
+        label(style.replace("-"," ").title(),left+1.17,top-2.39,.22,align="CENTER",bold=True)
+    render(w,h,145,args.screenshots/"bj-random.png")
+
 for mode in args.modes:
-    {"atlas":atlas,"parity":parity,"random":random_sheet,"suit":lambda:parity(True)}[mode]()
+    {"atlas":atlas,"parity":parity,"random":random_sheet,"suit":lambda:parity(True),
+     "bj-hair":hair_lineup,"bj-random":bold_random}[mode]()
