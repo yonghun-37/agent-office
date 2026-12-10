@@ -4,7 +4,7 @@ import type { AssetSpec, CharacterSpec, TeamMember } from './types';
 
 import { getGltfTools, loadModel } from './gltf.ts';
 import { AvatarAssembly } from './avatar-model.ts';
-import { loadAvatarCatalog, presetAvatar, type AvatarLook, type AvatarCatalog } from './avatar.ts';
+import { avatarPartPaths, loadAvatarCatalog, presetAvatar, type AvatarLook, type AvatarCatalog } from './avatar.ts';
 
 export { loadModel };
 
@@ -58,6 +58,7 @@ export class Asset {
 interface Motion {
   clip: THREE.AnimationClip;
   loop: boolean;
+  suitSwapFrame?: number;
 }
 type Motions = Map<string, Motion>;
 const libraries = new WeakMap<GLTF, Motions>();
@@ -91,7 +92,7 @@ function animationLibrary(gltf: GLTF): Motions {
   const library: Motions = new Map();
   gltf.animations.forEach((clip, i) => {
     const metadata = gltf.parser.json.animations[i].extras;
-    library.set(clip.name, { clip, loop: metadata?.loop ?? true });
+    library.set(clip.name, { clip, loop: metadata?.loop ?? true, suitSwapFrame: metadata?.suitSwapFrame });
   });
   // Shared authored rigs separate lower-body channels cleanly at the hips.
   // Resample playback times to keep both halves on one seamless loop.
@@ -165,6 +166,7 @@ export class TeamCharacter {
   private outfits = new Map<boolean, Outfit>();
   private assembled?: AvatarAssembly;
   private desiredLook?: AvatarLook;
+  private preparation?: { suited: boolean; status: 'loading' | 'ready' | 'failed' };
   private lookRevision = 0;
   private officeSpec: CharacterSpec;
   private characterDirectory: string;
@@ -271,13 +273,19 @@ export class TeamCharacter {
 
   private async mountAvatar(look: AvatarLook) {
     this.desiredLook = look;
+    this.preparation = undefined;
     const suited = this.suited;
     this.assembled ??= new AvatarAssembly(this.characterDirectory + 'parts/');
     this.catalog ??= await loadAvatarCatalog(this.characterDirectory + 'avatar-catalog.json');
     if (this.disposed || suited !== this.suited || look !== this.desiredLook) return;
+    const fit = this.assembled.update(look, suited, this.catalog);
+    if (fit === true && this.current?.model === this.assembled.model) {
+      this.object.userData.suit = suited;
+      return;
+    }
     const [bank, fitted] = await Promise.all([
       loadModel(this.officeSpec.animationBank ?? this.characterDirectory + 'animations.glb'),
-      this.assembled.update(look, suited, this.catalog),
+      fit,
     ]);
     if (this.disposed || !fitted || suited !== this.suited || look !== this.desiredLook) return;
     const model = this.assembled.model;
@@ -350,6 +358,22 @@ export class TeamCharacter {
     this.mountProp();
   }
 
+  getMotion(name: string) {
+    return this.current?.clips.get(this.current.spec.anim?.[name] ?? name);
+  }
+
+  prepareSuit(suited: boolean) {
+    const look = this.desiredLook;
+    if (this.suited === suited || !look || !this.assembled || !this.catalog) return 'ready';
+    if (this.preparation?.suited === suited) return this.preparation.status;
+    const paths = avatarPartPaths(look, suited, this.catalog.suits[look.top].overlay);
+    const pending = this.assembled.prepare(paths);
+    const preparation: NonNullable<typeof this.preparation> = {suited, status: pending ? 'loading' : 'ready'};
+    this.preparation = preparation;
+    void pending?.then(() => { preparation.status = 'ready'; }, () => { preparation.status = 'failed'; });
+    return preparation.status;
+  }
+
   setState(name: string, rate = 1) {
     this.rate = rate;
     if (this.request === name) {
@@ -357,16 +381,13 @@ export class TeamCharacter {
       return;
     }
     this.request = name;
-    if (name === 'scan_badge' && !this.suited && this.desiredLook) {
-      // Fetch PPE during badge scanning, ahead of the air-shower costume change.
-      void loadModel(this.characterDirectory + 'parts/body/' + this.desiredLook.body + '-suit.glb').catch(() => {});
-    }
+    if (name === 'scan_badge') this.prepareSuit(!this.suited);
     this.play(name);
   }
 
   private play(name: string, time = 0) {
     if (!this.current || !this.mixer) return;
-    const motion = this.current.clips.get(this.current.spec.anim?.[name] ?? name);
+    const motion = this.getMotion(name);
     if (!motion) return;
     const previous = this.action;
     const action = this.mixer.clipAction(motion.clip);
@@ -466,15 +487,24 @@ export class TeamCharacter {
     if (this.prop === 'laptop') p.position.y -= .035;
   }
 
-  tick(dt: number) {
+  tick(dt: number, clipTime?: number) {
+    // The passage supplies its exact authored time, including a changed playback
+    // rate or an outfit that finished loading after the phase started.
+    const sampled = clipTime !== undefined && this.action?.getClip() === this.getMotion(this.request)?.clip
+      ? this.action : undefined;
+    if (sampled) {
+      sampled.time = clipTime!;
+      sampled.paused = true;
+    }
     this.mixer?.update(dt);
+    if (sampled) sampled.paused = false;
     for (const outgoing of this.fading) {
       if (!outgoing.enabled) {
         outgoing.stop();
         this.fading.delete(outgoing);
       }
     }
-    if (this.action?.clampWhenFinished && this.action.paused) {
+    if (clipTime === undefined && this.action?.clampWhenFinished && this.action.paused) {
       const name = this.action.getClip().name;
       const seated = name.startsWith('seated:') || name === 'sit_down' || name === 'mouse_click';
       this.play(seated ? 'sit_idle' : 'idle');

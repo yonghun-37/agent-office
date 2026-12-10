@@ -86,7 +86,8 @@ test('eight avatars reuse downloaded parts, retain their own rig and palette, an
   const look = structuredClone(catalog.presets.leader);
   delete look.facialHair;
   delete look.colors.hairAccent;
-  const {members, requests} = await loadCast(t, look, 8, 'https://avatar.invalid');
+  const origin = 'https://avatar.invalid';
+  const {members, requests} = await loadCast(t, look, 8, origin);
   assert.ok([...requests.keys()].every(path => !path.includes('-suit.glb')));
   assert.ok([...requests.keys()].every(path => path.includes('/parts/') || path.endsWith('animations.glb') || path.endsWith('avatar-catalog.json')));
   assert.ok([...requests.values()].every(count => count === 1));
@@ -118,7 +119,16 @@ test('eight avatars reuse downloaded parts, retain their own rig and palette, an
   };
   assert.equal(color(actor, 'top'), '#235694');
   assert.equal(color(members[1], 'top'), look.colors.top.toLowerCase());
-  await actor.setSuit(true);
+  actor.setState('scan_badge');
+  const {avatarPartPaths} = await import('../src/avatar.ts');
+  const {loadModel} = await import('../src/gltf.ts');
+  await Promise.all(avatarPartPaths(changed, true, catalog.suits[look.top].overlay)
+    .map(path => loadModel(origin + '/assets/characters/parts/' + path + '.glb')));
+  actor.setState('walk');
+  actor.tick(.27);
+  const change = actor.setSuit(true);
+  assert.equal(actor.object.userData.suit, true, 'a prepared suit is visible in the marker render');
+  await change;
   assert.equal(actor.object.getObjectByName('hair/braids'), undefined);
   assert.equal(color(actor, 'topAccent'), '#de765e');
   assert.equal(color(actor, 'shell'), catalog.suits[look.top].shell.toLowerCase());
@@ -127,7 +137,9 @@ test('eight avatars reuse downloaded parts, retain their own rig and palette, an
   assert.ok(pose.distanceTo(hand.getWorldPosition(new Vector3())) < .00001);
   assert.equal(actor.object.userData.clip, 'walk');
   assert.equal(actor.appearance.hair, 'braids');
-  await actor.setSuit(false);
+  const remove = actor.setSuit(false);
+  assert.equal(actor.object.userData.suit, false, 'the office clothes are visible in the exit marker render');
+  await remove;
   assert.ok(actor.object.getObjectByName('hair/braids'));
   const rainbow = catalog.hairColorPresets.find(preset => preset.id === 'rainbow');
   const dyed = {...changed, hair:'two-tone-pony', facialHair:'goatee',

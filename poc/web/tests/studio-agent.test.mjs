@@ -24,12 +24,14 @@ test('studio seats named agents only, applies outfits, and never stacks overflow
   const cap = manifest.team.members.length + manifest.spare_members.length;
   const agents = Array.from({length:cap+1}, (_,i)=>({name:'agent-'+i, role:i===0?'leader':'subagent'}));
   const config = {roster:{default_agent:'agent-0',agents},mapping:[],catalog:[],choices:{
-    'agent-1':{role:'intern', suit:'process-suit', name:'검토자', activities:[]}
+    'agent-1':{role:'intern', suit:'process-suit', gowning:'gown_hop', name:'검토자', activities:[]}
   }};
   const layout = mergeLayout(manifest, withTeamDesks(manifest, emptyOverlay(), config.roster));
   const team = memberRouter(layout, undefined, config);
   assert.equal(team.members.filter(team.isRegular).length,agents.length);
   assert.equal(team.members.find(m=>m.displayName==='검토자').suit,'process-suit');
+  assert.equal(team.members.find(m=>m.displayName==='검토자').gowning,'gown_hop');
+  assert.equal(team.leader.gowning, undefined);
   assert.equal(new Set(team.members.filter(team.isRegular).map(m => m.deskId)).size, agents.length);
   config.roster.agents = [agents[0]];
   const reduced = memberRouter(manifest,undefined,config);

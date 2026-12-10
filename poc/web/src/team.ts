@@ -190,6 +190,7 @@ export function memberRouter(manifest: TeamConfig, roster?: TeamRoster, config?:
     }
     if (choice.suit) member.suit = choice.suit;
     if (choice.avatar) member.avatar = choice.avatar;
+    if (choice.gowning) member.gowning = choice.gowning;
     if (choice.recolor) member.recolor = choice.recolor;
     if (choice.name) {
       member.displayName = choice.name;

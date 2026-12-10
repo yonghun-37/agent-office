@@ -18,10 +18,10 @@ function lab(stations, config = manifest, suffix = '') {
   const actors = new Map();
   const tasks = stations.map(id => {
     const station = config.stations.find(s => s.spot === 'fab-' + id);
-    const asset = { object: new Group(), setProp(prop) { this.prop = prop; }, setSuit(suit) { this.suit = suit; }, setState(clip) { this.clip = clip; }, tick() {} };
+    const asset = { object: new Group(), getMotion() {}, setProp(prop) { this.prop = prop; }, setSuit(suit) { this.suit = suit; }, setState(clip) { this.clip = clip; }, tick() {} };
     asset.object.scale.setScalar(1.35);
     asset.object.position.set(...manifest.office.navigation.nodes['airlock-entry']);
-    actors.set(station.member, { asset, walker: { at: () => true } });
+    actors.set(station.member, { asset, member: {id: station.member}, walker: { at: () => true } });
     return { id: id + suffix, station, member: { id: station.member }, event: {run_id: 'lot-a', tool_kind: 'sql'}, status: 'progress' };
   });
   let time = 0;
@@ -465,9 +465,9 @@ test('an already queued tagged tour visits the added placement after its previou
 test('an ambient tour uses the shower and one machine, leaves real job queues empty and admits only once', () => {
   const { tours, actors, tick } = lab([]);
   const stop = manifest.cleanroom.equipment[0];
-  const asset = { object: new Group(), setProp() {}, setSuit(s) { this.suit = s; }, setState() {}, tick() {} };
+  const asset = { object: new Group(), getMotion() {}, setProp() {}, setSuit(s) { this.suit = s; }, setState() {}, tick() {} };
   asset.object.position.set(...manifest.office.navigation.nodes['airlock-entry']);
-  actors.set('leader', { asset, walker: { at: () => true } });
+  actors.set('leader', { asset, member: {id: 'leader'}, walker: { at: () => true } });
   const request = { member: 'leader', spot: stop.spot, ticket: 'leader/2' };
   const phases = new Set();
   for (let i = 0; i < 3000; i++) {

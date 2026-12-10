@@ -118,17 +118,22 @@ def migrate_appearances(files, before, after, roles):
         return
     path = office_config.chosen_path("AGENT_OFFICE_OFFICE_CONFIG", "office-config.json")
     try:
-        choices = office_config.Choices.model_validate_json(path.read_bytes()).model_dump(exclude_none=True)["choices"]
+        choices = office_config.Choices.model_validate_json(path.read_bytes()).model_dump(exclude_none=True, exclude_unset=True)["choices"]
     except FileNotFoundError:
         return
     except (OSError, ValueError):
         raise HTTPException(503, "저장된 오피스 설정을 확인하세요.") from None
-    looks = {id_: choices[key].pop("avatar") for id_, key in moved.items() if "avatar" in choices.get(key, {})}
+    looks = {}
+    for id_, key in moved.items():
+        source = choices.get(key, {})
+        appearance = {k: source.pop(k) for k in ("avatar", "gowning") if k in source}
+        if appearance:
+            looks[id_] = appearance
     if not looks:
         return
-    for id_, avatar in looks.items():
+    for id_, appearance in looks.items():
         if id_ in after:
-            choices.setdefault(after[id_], {"role": roles[id_], "activities": []})["avatar"] = avatar
+            choices.setdefault(after[id_], {"role": roles[id_], "activities": []}).update(appearance)
     document = json_bytes({"choices": choices})
     if len(document) > office_config.MAX_BODY:
         raise HTTPException(413, "오피스 설정은 64 KiB 이하여야 합니다.")
@@ -197,7 +202,7 @@ def office_team(choices):
             key = choice_key(a["id"], team["default_agent"], permanent)
             projected[key] = {"role": a["character"], "suit": a["suit"],
                               "activities": a["activities"], "name": a["name"] or a["id"]}
-            for field in ("avatar", "recolor"):
+            for field in ("avatar", "recolor", "gowning"):
                 if field in choices.get(key, {}):
                     projected[key][field] = choices[key][field]
         roster = {"default_agent": team["default_agent"], "agents": [{

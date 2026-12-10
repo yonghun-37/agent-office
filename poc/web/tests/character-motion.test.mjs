@@ -1,15 +1,28 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { showerPose, workClip, workstationPose, meetingClip, gaitStep, reactionClip, Seat } from '../src/character-motion.ts';
+import { workClip, workstationPose, meetingClip, gaitStep, reactionClip, Seat } from '../src/character-motion.ts';
 
-test('badge scan, rinse and the middle of the gown turn are distinct, reversible states', () => {
-  for (const entering of [true, false]) {
-    const sample = (phase, progress) => showerPose(phase, progress, entering);
-    assert.deepEqual(sample('badge', 1), { clip: 'scan_badge', suit: !entering });
-    assert.deepEqual(sample('shower', .9), { clip: 'air_shower_spin', suit: !entering });
-    assert.deepEqual(sample('gown', .499), { clip: 'gown_up', suit: !entering });
-    assert.deepEqual(sample('gown', .5), { clip: 'gown_up', suit: entering });
+import { selectPassageClips } from '../src/fab-tours.ts';
+
+const fixedClips = selectPassageClips({id: 'query', gowning: 'gown_hop'}, 'run-a', 'call-a');
+
+test('replays keep the same choice and random visits vary across agents, runs and calls', () => {
+  const select = (id, run, call, gowning) => selectPassageClips({id, gowning}, run, call);
+  const original = select('query', 'run-a', 'call-a');
+  assert.deepEqual(original, select('query', 'run-a', 'call-a', 'random'));
+  for (const vary of [
+    i => select('agent' + i, 'run-a', 'call-a'),
+    i => select('query', 'run' + i, 'call-a'),
+    i => select('query', 'run-a', 'call' + i),
+  ]) {
+    const visits = Array.from({length: 80}, (_, i) => vary(i));
+    assert.equal(new Set(visits.map(v => v.gown)).size, 5);
+    assert.equal(new Set(visits.map(v => v.entryShower)).size, 3);
+    assert.equal(new Set(visits.map(v => v.exitShower)).size, 3);
+    for (const v of visits) assert.equal(v.ungown, 'de' + v.gown);
   }
+  assert.equal(fixedClips.gown, 'gown_hop');
+  assert.equal(fixedClips.ungown, 'degown_hop');
 });
 
 test('work clips use actual tool kind, with deliberate reading, pointing and long waits', () => {
@@ -59,17 +72,22 @@ test('sitting and standing finish before starting work or stepping away', () => 
   assert.equal(seat.pose(true, 3, true), undefined);
 });
 
-test('the live passage changes rigs at half clip time even when queue speed changes, then retraces the aisle', async () => {
+test('the live passage changes rigs at the authored marker even when queue speed changes, then retraces the aisle', async () => {
   const { Group } = await import('three');
   const { AnalystPassage } = await import('../src/analyst-passage.ts');
   const gate = { root: new Group(), update() {} };
   const actor = {
     object: new Group(), prop: null, clip: '', suited: false,
     setProp(prop) { this.prop = prop; }, setState(clip) { this.clip = clip; },
-    setSuit(value) { this.suited = value; }, tick() {},
+    setSuit(value) { this.suited = value; }, tick(_dt, sample) { this.sample = sample; },
+    prepareSuit() { return 'ready'; },
+    getMotion(clip) {
+      return {clip: {duration: clip === 'gown_hop' ? 3.25 : 3.5},
+        suitSwapFrame: {gown_hop: 26, degown_hop: 64}[clip]};
+    },
   };
   actor.object.position.x = -2;
-  const passage = new AnalystPassage(gate, [[1,0,0],[1,0,-2],[3,0,-2]]);
+  const passage = new AnalystPassage(gate, [[1,0,0],[1,0,-2],[3,0,-2]], fixedClips);
   passage.place(actor, false, 'queryTool');
   let now = 0, goal = true;
   const tick = (dt, fast = false) => passage.update(actor, goal, fast, now += dt*1000, dt, false, 'typing_fast');
@@ -78,11 +96,17 @@ test('the live passage changes rigs at half clip time even when queue speed chan
     assert.equal(passage.phase, phase);
   };
   reach('gown');
-  tick(.9);
-  tick(.2, true);
-  assert.equal(actor.suited, false, 'integrated clip time is 1.20s of 2.67s');
-  tick(.16);
+  tick(23 / 24);
+  tick(1 / 24, true);
+  assert.equal(actor.clip, 'gown_hop');
+  assert.equal(actor.suited, false);
+  tick(1 / 24, true);
   assert.equal(actor.suited, true);
+  assert.ok(Math.abs(actor.sample - 26 / 24) < 1e-8);
+  tick(2);
+  assert.equal(passage.phase, 'gown');
+  tick(.2);
+  assert.equal(passage.phase, 'inner-in');
   reach('pickup'); tick(.1);
   assert.equal(actor.prop, 'foup');
   reach('carry'); tick(.1);
@@ -94,17 +118,39 @@ test('the live passage changes rigs at half clip time even when queue speed chan
   assert.equal(actor.clip, 'typing_fast');
   goal = false;
   reach('exit-badge'); reach('exit-shower'); reach('ungown');
-  tick(1.2); assert.equal(actor.suited, true);
-  tick(.16); assert.equal(actor.suited, false);
+  for (let frame = 1; frame < 64; frame++) tick(1 / 24);
+  assert.equal(actor.suited, true);
+  assert.equal(actor.clip, 'degown_hop');
+  tick(1 / 24); assert.equal(actor.suited, false);
   reach('office');
   assert.deepEqual(actor.object.position.toArray(), [-2,0,0]);
+});
+
+test('enabling reduced motion during gowning immediately equips or removes the suit', async () => {
+  const { Group } = await import('three');
+  const { AnalystPassage } = await import('../src/analyst-passage.ts');
+  const actor = {object: new Group(), setState(value) {this.clip = value;}, setSuit(value) {this.suit = value;},
+    setProp() {}, getMotion() {}, tick() {}};
+  const passage = new AnalystPassage({root: new Group(), update() {}}, [[1,0,0]], fixedClips);
+  passage.place(actor, false, 'queryTool');
+  for (let i = 0; i < 300 && passage.phase !== 'gown'; i++) {
+    passage.update(actor, true, true, 50 * i, .05, false, 'typing_fast');
+  }
+  assert.equal(passage.phase, 'gown');
+  assert.equal(actor.suit, false);
+  passage.update(actor, true, false, 16000, 0, true, 'typing_fast');
+  assert.equal(passage.phase, 'data');
+  assert.equal(actor.suit, true);
+  passage.update(actor, false, false, 16000, 0, true, 'typing_fast');
+  assert.equal(passage.phase, 'office');
+  assert.equal(actor.suit, false);
 });
 
 test('a custom standing cleanroom monitor does not sit its operator in an invisible chair', async () => {
   const { Group } = await import('three');
   const { AnalystPassage } = await import('../src/analyst-passage.ts');
   const actor = { object: new Group(), setState(value) { this.clip = value; }, setSuit() {}, setProp() {}, tick() {} };
-  const passage = new AnalystPassage({ root: new Group(), update() {} }, [[1,0,0]]);
+  const passage = new AnalystPassage({ root: new Group(), update() {} }, [[1,0,0]], fixedClips);
   passage.place(actor, true, 'wallMonitor', [3,0,0]);
   passage.update(actor, true, false, 0, .016, true, 'typing_fast');
   assert.equal(actor.clip, 'think');
@@ -115,9 +161,9 @@ test('a suited operator leaves a seat, carries a sample along the next leg and r
   const { Group } = await import('three');
   const { AnalystPassage } = await import('../src/analyst-passage.ts');
   const gate = { root: new Group(), update() {} };
-  const actor = { object: new Group(), setState(c) { this.clip = c; }, setProp(p) { this.prop = p; }, setSuit() {}, tick() {} };
+  const actor = { object: new Group(), setState(c) { this.clip = c; }, setProp(p) { this.prop = p; }, setSuit() {}, getMotion() {}, tick() {} };
   actor.object.position.x = -2;
-  const passage = new AnalystPassage(gate, [[1,0,0],[3,0,0]]);
+  const passage = new AnalystPassage(gate, [[1,0,0],[3,0,0]], fixedClips);
   let time = 0;
   const tick = (inside = true) => passage.update(actor, inside, true, time += 50, .05, false, 'point');
   passage.place(actor, true, 'queryTool');

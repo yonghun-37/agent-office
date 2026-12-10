@@ -282,7 +282,7 @@ async function start() {
   const castingSignature = (config: OfficeConfig) => JSON.stringify([config.catalog, config.mapping, config.choices, config.roster, config.tool_descriptions]);
   // An appearance-only edit must preserve live routes, held props and animation time.
   const teamSignature = (config: OfficeConfig) => castingSignature({...config, choices:
-    Object.fromEntries(Object.entries(config.choices).map(([id, {avatar, ...choice}]) => [id, choice]))});
+    Object.fromEntries(Object.entries(config.choices).map(([id, {avatar, gowning, ...choice}]) => [id, choice]))});
   let teamKey = initialOffice ? teamSignature(initialOffice) : '';
   let signature = initialOffice ? castingSignature(initialOffice) : '';
   function applyConfig(config: OfficeConfig) {

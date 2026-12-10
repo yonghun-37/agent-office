@@ -73,12 +73,19 @@ class Avatar(StrictModel):
     brows: Part
     mouth: Part
     hair: Part
-    facialHair: Part = "none"
+    facialHair: Part
     top: Part
     bottom: Part
     shoes: Part
     accessories: list[Part] = Field(max_length=16)
     colors: AvatarColors
+
+    @model_validator(mode="before")
+    @classmethod
+    def legacy_facial_hair(cls, look):
+        if isinstance(look, dict) and "facialHair" not in look:
+            return dict(look, facialHair="none")
+        return look
 
     @model_validator(mode="after")
     def known_parts(self):
@@ -115,6 +122,9 @@ class AdminMap(StrictModel):
     rules: list[Rule]
 
 
+Gowning = Literal["random", "gown_classic", "gown_hop", "gown_check", "gown_boots", "gown_wave"]
+
+
 class Choice(StrictModel):
     role: Text = Field(validation_alias=AliasChoices("role", "character"))
     activities: list[Text]
@@ -122,6 +132,7 @@ class Choice(StrictModel):
     suit: Text | None = None
     recolor: Recolor | None = None
     avatar: Avatar | None = None
+    gowning: Gowning = "random"
 
     @field_validator("name")
     @classmethod
@@ -141,8 +152,15 @@ class Choices(StrictModel):
 
 class AvatarUpdate(StrictModel):
     agent: AgentKey
-    avatar: Avatar | None
+    avatar: Avatar | None = None
     role: Text | None = None
+    gowning: Gowning = "random"
+
+    @model_validator(mode="after")
+    def has_appearance_edit(self):
+        if not {"avatar", "gowning"} & self.model_fields_set:
+            raise ValueError("수정할 외형 설정을 선택하세요.")
+        return self
 
 
 update_schema = TypeAdapter(Choices | AvatarUpdate)
@@ -293,6 +311,8 @@ async def read_update(request: Request):
     try:
         return update_schema.validate_json(data)
     except ValidationError as exc:
+        if any(error["loc"][-1:] == ("gowning",) for error in exc.errors(include_input=False)):
+            raise HTTPException(422, "목록에서 방진복 착용 동작을 선택하세요.") from None
         if any(error["loc"][-1:] == ("name",) for error in exc.errors(include_input=False)):
             raise HTTPException(422, DISPLAY_NAME_ERROR) from None
         if any("avatar" in error["loc"] and error["type"] != "missing" for error in exc.errors(include_input=False)):
@@ -331,7 +351,7 @@ def _config(ring, update):
             saved = Choices.model_validate_json(path.read_bytes())
             if not studio_team:
                 validate_choices(saved, roles, ids)
-            choices = saved.model_dump(exclude_none=True)["choices"]
+            choices = saved.model_dump(exclude_none=True, exclude_unset=True)["choices"]
         except FileNotFoundError:
             if studio_team:
                 choices = {}
@@ -343,10 +363,13 @@ def _config(ring, update):
             raise HTTPException(422, "팀에 등록된 에이전트를 선택하세요.")
         role = projection.get(update.agent, {}).get("role", update.role or "generic")
         choice = dict(choices.get(update.agent) or {"role": role, "activities": []})
-        if update.avatar is None:
-            choice.pop("avatar", None)
-        else:
-            choice["avatar"] = update.avatar.model_dump()
+        if "avatar" in update.model_fields_set:
+            if update.avatar is None:
+                choice.pop("avatar", None)
+            else:
+                choice["avatar"] = update.avatar.model_dump()
+        if "gowning" in update.model_fields_set:
+            choice["gowning"] = update.gowning
         choices[update.agent] = choice
         update = Choices(choices=choices)
     if update is not None:
@@ -355,14 +378,14 @@ def _config(ring, update):
                 validate_choices(update, roles, ids)
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from None
-        document = (update.model_dump_json(indent=2, exclude_none=True) + "\n").encode("utf-8")
+        document = (update.model_dump_json(indent=2, exclude_none=True, exclude_unset=True) + "\n").encode("utf-8")
         if len(document) > MAX_BODY:
             raise HTTPException(413, "오피스 설정은 64 KiB 이하여야 합니다.")
         try:
             write_file(path, document)
         except OSError:
             raise HTTPException(503, "오피스 설정 저장 경로와 쓰기 권한을 확인하세요.") from None
-        choices = update.model_dump(exclude_none=True)["choices"]
+        choices = update.model_dump(exclude_none=True, exclude_unset=True)["choices"]
     choices, roster = office_team(choices)
     descriptions = studio_mapping.tool_descriptions() if any(r["match"].startswith("keyword:") for r in mapping) else {}
     return {"catalog": catalog, "mapping": mapping, "choices": choices, "editable": editable(),

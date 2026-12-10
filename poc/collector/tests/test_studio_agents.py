@@ -161,7 +161,7 @@ class StudioAgentTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.client.put("/studio/agents", json={"agents": agents})).status_code, 200)
         key = agents[1]["id"]
         preset = json.loads((ROOT / "poc/web/public/assets/characters/avatar-catalog.json").read_bytes())["presets"]["qa"]
-        res = await self.client.put("/office/config", json={"agent": key, "avatar": preset})
+        res = await self.client.put("/office/config", json={"agent": key, "avatar": preset, "gowning": "gown_check"})
         self.assertEqual(res.status_code, 200, res.text)
         self.assertEqual(res.json()["choices"][key]["activities"], ["terminal"])
         self.assertEqual(json.loads((self.root / "office-config.json").read_bytes())["choices"][key]["avatar"], preset)
@@ -177,6 +177,8 @@ class StudioAgentTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(swapped.status_code, 200, swapped.text)
         choices = (await self.client.get("/office/config")).json()["choices"]
         self.assertEqual(choices["leader"]["avatar"], preset)
+        self.assertEqual(choices["leader"]["gowning"], "gown_check")
+        self.assertNotIn("gowning", choices[agents[0]["id"]])
         self.assertNotIn("avatar", choices[agents[0]["id"]])
 
         # Legacy casting records are still on disk after the studio retires an activity.

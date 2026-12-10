@@ -4,20 +4,21 @@ import { readFile } from 'node:fs/promises';
 import * as THREE from 'three';
 import { teamCharacter, loadModel } from '../src/models.ts';
 
-async function officeAssets() {
+async function officeAssets(origin = 'https://office.invalid', beforeRead) {
   const requests = new Map();
   const { fetch } = globalThis;
   globalThis.ProgressEvent ??= class ProgressEvent {};
   globalThis.fetch = async request => {
     const path = new URL(request.url).pathname;
     requests.set(path, (requests.get(path) ?? 0) + 1);
+    await beforeRead?.(path);
     return new Response(await readFile(new URL('../public' + path, import.meta.url)));
   };
   const manifest = JSON.parse(await readFile(new URL('../public/manifest.json', import.meta.url)));
   const characters = structuredClone(manifest.characters);
   for (const spec of Object.values(characters)) {
-    spec.asset = 'https://office.invalid' + spec.asset;
-    if (spec.animationBank) spec.animationBank = 'https://office.invalid' + spec.animationBank;
+    spec.asset = origin + spec.asset;
+    if (spec.animationBank) spec.animationBank = origin + spec.animationBank;
   }
   return { manifest, characters, requests, restore() { globalThis.fetch = fetch; } };
 }
@@ -139,6 +140,81 @@ test('authored performers share a bank, preserve pose across suit swaps and carr
     assert.equal(a.object.getObjectByName('held-phone'), undefined);
     assert.ok(a.object.getObjectByName('held-printouts'));
   } finally { restore(); }
+});
+
+test('a slow first PPE download holds the gown clip until its marked swap can render', async t => {
+  let release;
+  const download = new Promise(resolve => { release = resolve; });
+  const {manifest, characters, restore} = await officeAssets('https://slow-office.invalid',
+    path => path.endsWith('-suit.glb') && path.includes('/parts/') ? download : undefined);
+  t.after(() => { release(); restore(); });
+  const actor = teamCharacter(characters, manifest.team.members[0]);
+  t.after(() => actor.dispose());
+  await actor.ready;
+  assert.ok(actor.appearance);
+  const {AnalystPassage} = await import('../src/analyst-passage.ts');
+  const passage = new AnalystPassage({root: new THREE.Group(), update() {}}, [[1,0,0]],
+    {gown: 'gown_boots', ungown: 'degown_boots', entryShower: 'air_shower_turn', exitShower: 'air_shower_jog'});
+  passage.place(actor, false);
+  let now = 0;
+  const tick = dt => passage.update(actor, true, false, now += dt * 1000, dt, false, 'idle');
+  for (let i = 0; i < 150; i++) tick(.1);
+  assert.equal(actor.object.userData.suit, false);
+  assert.equal(passage.phase, 'gown', 'airlock holds for the missing geometry');
+  assert.notEqual(actor.object.userData.clip, 'gown_boots');
+  release();
+  const {avatarPartPaths, loadAvatarCatalog} = await import('../src/avatar.ts');
+  const directory = new URL('.', characters.default.animationBank).href;
+  const catalog = await loadAvatarCatalog(directory + 'avatar-catalog.json');
+  const look = actor.appearance;
+  await Promise.all(avatarPartPaths(look, true, catalog.suits[look.top].overlay)
+    .map(path => loadModel(directory + 'parts/' + path + '.glb')));
+  await new Promise(resolve => setImmediate(resolve));
+  tick(0);
+  assert.equal(actor.object.userData.clip, 'gown_boots');
+  const frame = actor.getMotion('gown_boots').suitSwapFrame;
+  tick((frame - 1) / 24);
+  assert.equal(actor.object.userData.suit, false);
+  tick(1 / 24);
+  assert.equal(actor.object.userData.suit, true);
+  assert.ok(actor.object.getObjectByName('body/' + actor.appearance.body + '-suit'));
+});
+
+test('both rig types keep the authored gown and de-gown poses across their marked frames', async t => {
+  const { manifest, characters, restore } = await officeAssets();
+  t.after(restore);
+  const bank = await loadModel(characters.default.animationBank);
+  const modular = manifest.team.members[0];
+  const separate = { ...modular, character: 'generic', suit: 'generic-suit', recolor: {primary: '#446688'} };
+  const sockets = ['head_top', 'hand_R_prop', 'hand_L_prop'];
+  for (const member of [modular, separate]) {
+    const actor = teamCharacter(characters, member);
+    const reference = teamCharacter(characters, member);
+    t.after(() => { actor.dispose(); reference.dispose(); });
+    await Promise.all([actor.ready, reference.ready]);
+    const pose = who => sockets.map(key => who.object.getObjectByName(key).getWorldPosition(new THREE.Vector3()));
+    for (const name of ['gown_classic', 'gown_hop', 'gown_check', 'gown_boots', 'gown_wave']) {
+      for (const entering of [true, false]) {
+        const clip = entering ? name : 'de' + name;
+        const frame = bank.parser.json.animations.find(a => a.name === clip).extras.suitSwapFrame;
+        assert.ok(Number.isInteger(frame) && frame > 0);
+        assert.equal(actor.getMotion(clip).suitSwapFrame, frame);
+        actor.setState(clip);
+        reference.setState(clip);
+        actor.tick(.4, frame / 24);
+        reference.tick(frame / 24);
+        const expected = pose(reference);
+        const check = stage => pose(actor).forEach((p, i) => {
+          assert.ok(p.distanceTo(expected[i]) < .0001, clip + ' ' + stage + ' ' + sockets[i]);
+        });
+        check('before swap');
+        await actor.setSuit(entering);
+        check('after swap');
+        assert.equal(actor.object.userData.clip, clip);
+        assert.equal(actor.object.userData.suit, entering);
+      }
+    }
+  }
 });
 
 test('a suited operator reaches the visualization wall and both physical scope controls', async t => {
