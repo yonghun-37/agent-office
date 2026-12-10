@@ -49,4 +49,3 @@ export type Project = {
   username?: string
   hasPassword?: boolean
 }
-export type Marker = { equipment: string; server: string; tool: string; failureRate: number }

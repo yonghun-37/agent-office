@@ -142,22 +142,6 @@
 .ops-message {
   padding: 16px;
 }
-.equipment-warning {
-  position: absolute;
-  transform: translate(-50%, -100%);
-  background: #ffe1a0;
-  color: #5c3905;
-  border: 1px solid #916d35;
-  border-radius: 50%;
-  width: 21px;
-  height: 21px;
-  line-height: 19px;
-  font-size: 14px;
-  font-weight: 600;
-  text-decoration: none;
-  text-align: center;
-  z-index: 2;
-}
 @media (max-width: 700px) {
   .ops-counts {
     grid-template-columns: 1fr 1fr;

@@ -103,6 +103,10 @@ async function setup(t, remote = false, password = 'test-password') {
     })
   return { root, request, calls, push: (step) => bus.emit('step', step), subscribers: () => subscribers }
 }
+test('the stats endpoint returns only report rows', async (t) => {
+  const { request } = await setup(t)
+  assert.deepEqual(await (await request('/api/stats')).json(), { rows: [] })
+})
 test('ownership, public projection, conditional privacy toggle and native commands', async (t) => {
   const { request, calls } = await setup(t)
   const list = await (await request('/api/conversations')).json()

@@ -20,7 +20,7 @@ import type { Step } from '@agent-office/opencode-adapter'
 import { createInterpreter, type Office } from '@agent-office/world'
 import { aggregate, sessionOf } from '../reports/aggregate.js'
 import { markdownReport } from '../reports/markdown.js'
-import { statistics, toolCalls, warningMarkers, type Group } from '../reports/stats.js'
+import { statistics, toolCalls, type Group } from '../reports/stats.js'
 import type { HistoryStep } from './equipment.js'
 import { localDate, midnight, shift } from './dates.js'
 import { HttpError } from '../transport.js'
@@ -338,9 +338,6 @@ export class HistoryStore {
   stats(from = this.cutoff(), to = this.now() + 1, group: Group = 'detail', equipment?: string) {
     const calls = this.calls()
     return statistics(equipment ? calls.filter((c) => c.equipment === equipment) : calls, from, to, group)
-  }
-  markers(threshold: number) {
-    return warningMarkers(this.calls(), this.now(), threshold)
   }
   close() {
     if (!this.closed) {

@@ -106,21 +106,3 @@ export function statistics(calls: Call[], from: number, to: number, group: Group
     })
     .sort((a, b) => b.calls - a.calls)
 }
-
-export function warningMarkers(calls: Call[], now: number, threshold: number) {
-  const from = now - 86400000
-  const bins = new Map<string, { equipment: string; server: string; tool: string; failures: number; calls: number }>()
-  for (const call of calls) {
-    if (call.at < from || call.at > now || !call.equipment) continue
-    const { equipment, server, tool } = call
-    const key = JSON.stringify([equipment, server, tool])
-    const bin = bins.get(key) ?? { equipment, server, tool, failures: 0, calls: 0 }
-    bin.calls++
-    if (call.failed) bin.failures++
-    bins.set(key, bin)
-  }
-  return [...bins.values()].flatMap(({ equipment, server, tool, failures, calls }) => {
-    const failureRate = failures / calls
-    return failureRate > threshold ? [{ equipment, server, tool, failureRate }] : []
-  })
-}

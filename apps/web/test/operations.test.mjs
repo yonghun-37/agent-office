@@ -7,7 +7,7 @@ import { chromium } from 'playwright'
 import { startDemo } from './demo.mjs'
 
 test(
-  'two real projects isolate questions, replay, equipment warnings and webhook delivery',
+  'two real projects isolate questions, replay, tool statistics and webhook delivery',
   { timeout: 540000 },
   async (t) => {
     const admin = 'operations-test'
@@ -150,10 +150,13 @@ test(
     await page.getByRole('link', { name: '현장으로 돌아가기' }).click()
     await page.getByRole('button', { name: '새 대화', exact: true }).click()
     await question('R9-FAIL 없는 테이블을 조회해 주세요', false)
-    await page
-      .getByRole('link', { name: /도구 실패율 .*통계 보기/ })
-      .first()
-      .waitFor()
+    await t.waitFor(async () => {
+      const { rows } = await get('projects/default/stats')
+      return rows.some(row => row.tool.includes('clickhouse_query') && row.equipment && row.failures > 0)
+    })
+    const scene = page.getByRole('region', { name: '3D 현장' })
+    await scene.locator('canvas').waitFor()
+    assert.equal(await scene.getByText('!', { exact: true }).count(), 0)
     await t.waitFor(() => received.length > 0, { timeout: 10000 })
     const result = received.find(n => n.question === 'R9-FAIL 없는 테이블을 조회해 주세요')
     assert.equal(result?.title, '답변 완료')
@@ -188,7 +191,6 @@ test(
     }
     await seek(0)
     assert.equal(await page.locator('.record li').count(), 0)
-    const scene = page.getByRole('region', { name: '3D 현장' })
     await scene.locator('canvas').waitFor()
     await seek(max)
     await page.locator('.record').getByText('조회 결과를 확인했습니다.', { exact: true }).waitFor()
@@ -225,10 +227,9 @@ test(
     await page.getByRole('button', { name: '재생', exact: true }).click()
     await page.locator('[data-replay-step="' + max + '"]').waitFor()
     await page.getByRole('button', { name: '실시간으로 돌아가기' }).click()
-    await page
-      .getByRole('link', { name: /도구 실패율 .*통계 보기/ })
-      .first()
-      .click()
+    await scene.locator('canvas').waitFor()
+    assert.equal(await scene.getByText('!', { exact: true }).count(), 0)
+    await page.getByRole('link', { name: '도구 통계', exact: true }).click()
     await page.locator('tbody tr').filter({ hasText: 'clickhouse_query' }).first().waitFor()
     assert.ok((await get('projects/' + second.id + '/stats')).rows.every((row) => row.failures === 0))
     await page

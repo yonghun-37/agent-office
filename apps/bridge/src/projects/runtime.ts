@@ -203,7 +203,7 @@ export async function openProject(
       }
       if (await notify.route(req, res, url, admin)) return
       if (url.pathname === '/api/reports' && method === 'GET') await artifactsReady()
-      if (await historyRoute(req, res, url, history, requireAdmin, project.id, notify.threshold())) return
+      if (await historyRoute(req, res, url, history, requireAdmin, project.id)) return
       if (url.pathname === '/api/settings/access' && method === 'GET')
         return json(res, 200, {
           local: !!nativeFiles,

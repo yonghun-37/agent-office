@@ -75,9 +75,6 @@ export class ProjectNotifications {
     if (!report) throw new HttpError(404, '해당 날짜에 생성한 리포트가 없습니다.')
     return markdownReport(report, this.source.projectId)
   }
-  threshold() {
-    return 0.2 // Existing statistics-route default.
-  }
   configure(value: unknown, expected = this.etag) {
     const next = updateSettings(value, this.config)
     this.etag = this.files.write(configFile, expected, JSON.stringify(next)).etag
