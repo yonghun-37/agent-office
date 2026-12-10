@@ -78,17 +78,18 @@ test('configure a workspace, model and two MCP tools, then seat the new agent', 
     await click.click();
     assert.equal((await result).status(),200);
   }
-  await navigate('LLM 공급자·모델');
-  await field('공급자 선택').selectOption('');
+  await navigate('LLM 공급자');
+  await action('공급자 추가').click();
   await field('공급자 ID').fill('lab');
   await field('기본 URL').fill(webUrl + '/v1');
   await panel.locator('input[type=password]').fill(dummy);
   await action('연결 테스트').click();
-  await panel.getByText('연결됨 · 사용 가능한 모델 1개').waitFor();
+  await panel.getByText('연결했습니다. 사용 가능한 모델은 1개입니다.').waitFor();
   assert.ok(tested);
   await saved('providers/lab',action('공급자 저장'));
   await panel.getByText('설정됨',{exact:true}).waitFor();
   assert.equal(await panel.locator('input[type=password]').inputValue(), '');
+  await panel.getByRole('button', {name:/모델 별칭.*등록/}).click();
   await action('별칭 추가').click();
   const alias = panel.locator('.studio-model-row').last();
   await alias.getByLabel('별칭',{exact:true}).fill('fab');
@@ -96,9 +97,9 @@ test('configure a workspace, model and two MCP tools, then seat the new agent', 
   await alias.getByLabel('모델 검색 또는 입력').fill('lab/fab-small');
   await saved('models',action('모델 저장'));
   await navigate('워크스페이스');
-  await field('허용 경로 · 최근 폴더').selectOption(project);
+  await field('최근 폴더와 허용 경로').selectOption(project);
   await saved('workspace',action('이 폴더 사용'));
-  await panel.getByText('현재 작업 폴더 · ' + project,{exact:true}).waitFor();
+  await panel.locator('.studio-current-path').filter({hasText:project}).waitFor();
   assert.equal(await page.locator('#ask-composer select[data-workspace]').inputValue(), project);
   await navigate('활동·장소');
   await action('새 활동').click();
@@ -116,6 +117,10 @@ test('configure a workspace, model and two MCP tools, then seat the new agent', 
   await action('에이전트 추가').click();
   await field('ID').fill('fab-reader'); await field('표시 이름').fill('팹 분석 지민');
   await field('모델 별칭').selectOption('fab'); await field('팹 분석').check();
+  await panel.getByRole('tab',{name:'프롬프트',exact:true}).click();
+  await action('{{tools}}').click();
+  assert.match(await field('시스템 프롬프트').inputValue(),/\{\{tools\}\}/);
+  await panel.getByRole('tab',{name:'도구',exact:true}).click();
   for (const tool of ['plant_catalog_search','plant_clickhouse_clickhouse_query']) await field(tool).check();
   await saved('agents',action('팀 저장'));
   await action('설정 닫기').click();

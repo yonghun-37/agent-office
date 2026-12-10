@@ -84,7 +84,7 @@ export class SpaceControls {
       else (next.rooms ??= {})[id] = value;
       return apply(next, !!value && !!rooms[id] && rooms[id].bounds.some((v, i) => v !== value.bounds[i]));
     };
-    plan.append(svg('rect', { ...rect(currentBounds), fill: '#d7e1df' }));
+    plan.append(svg('rect', { ...rect(currentBounds), fill: 'var(--steel)' }));
     for (const [id, r] of Object.entries(rooms)) {
       const area = svg('rect', { ...rect(r.bounds), class: id === this.selected ? 'ed-room active' : 'ed-room' });
       area.onclick = () => {
@@ -197,7 +197,7 @@ export class SpaceControls {
         'p',
         this.drawing
           ? '평면도에서 대각선으로 드래그해 새 방을 그리세요.'
-          : '선택한 방의 녹색 벽을 드래그하세요. 벽은 0.5 m 단위로 이동합니다.',
+          : '선택한 방의 테두리를 드래그하세요. 벽은 0.5 m 단위로 이동합니다.',
         'ed-note',
       ),
     );

@@ -2,6 +2,11 @@ import {api, button, el, field, message, select, status} from './forms';
 import type {Runtime, Workspace} from './forms';
 
 export function showComposerWorkspace(workspace: Workspace) {
+  const header = document.getElementById('header-workspace');
+  if (header) {
+    header.textContent = workspace.current.split('/').filter(Boolean).at(-1) || workspace.current;
+    header.title = workspace.current;
+  }
   const composer = document.getElementById('ask-composer');
   if (!composer) return;
   let picker = composer.querySelector<HTMLSelectElement>('select[data-workspace]');
@@ -39,7 +44,7 @@ export async function workspacePage(host: HTMLElement) {
   });
   save.className = 'studio-primary';
   function update() {
-    current.textContent = '현재 작업 폴더 · ' + workspace.current;
+    current.textContent = workspace.current;
     save.disabled = !data.editable || directory === workspace.current;
   }
   let request = 0;
@@ -64,6 +69,12 @@ export async function workspacePage(host: HTMLElement) {
     } catch (e) {if (latest === request) {feedback.textContent = message(e); update();}}
   }
   picker.onchange = () => void browse(picker.value);
-  host.replaceChildren(current, field('허용 경로 · 최근 폴더', picker), list, save, feedback);
+  const card = el('section', '', 'studio-resource');
+  const folder = el('section', '', 'studio-resource');
+  card.append(el('h3','현재 작업 폴더'), current);
+  const group = el('div','','studio-folder-group');
+  group.append(el('h3','폴더 탐색'),list);
+  folder.append(field('최근 폴더와 허용 경로', picker), group, save, feedback);
+  host.replaceChildren(card, folder);
   await browse(directory);
 }

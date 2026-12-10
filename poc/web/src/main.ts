@@ -1,8 +1,8 @@
 import './style.css';
 import { connectLayoutEditor } from './editor';
 import { initialViewerLayout, loadLayout } from './editor/store';
+import { ShiftRoster } from './shift-roster';
 import { ChatHistory, conversation, lotLabel, speechPartId } from './chat';
-import type { ChatMessage } from './chat';
 import { ChatView, element, node, timeFormat } from './chat-view';
 import type { AskView } from './ask-view';
 import { PlaybackDirector } from './playback';
@@ -43,7 +43,11 @@ function connectCamera(room: Cleanroom, release: () => void) {
   });
 }
 
-for (const label of shortStages) route.append(node('li', label));
+for (const [i, label] of shortStages.entries()) {
+  const stage = node('li');
+  stage.append(node('span', String(i + 1), 'stage-index'), node('span', label));
+  route.append(stage);
+}
 
 function showRoute(state: OfficeState, lot: Lot | undefined, tasks: Assignment[]) {
   const openStages = new Set(tasks.filter(task => !isFinished(task)).map(task => stageOf(task.event, state.route(task.event))));
@@ -55,7 +59,7 @@ function showRoute(state: OfficeState, lot: Lot | undefined, tasks: Assignment[]
     row.dataset.stamp = active ? 'current' : stamp.visits ? 'done' : 'waiting';
     const status = active ? '진행 중' : stamp.visits ? '방문' : lot && !lot.active ? '미실행' : '대기';
     const name = stageLabels[stamp.stage - 1];
-    row.title = name + ' · ' + status + (stamp.visits > 1 ? ' · ' + stamp.visits + '회 방문' : '');
+    row.title = name + ', ' + status + (stamp.visits > 1 ? ', ' + stamp.visits + '회 방문' : '');
     row.setAttribute('aria-label', row.title);
     if (active) { current.push(name); row.setAttribute('aria-current', 'step'); }
     else row.removeAttribute('aria-current');
@@ -64,7 +68,7 @@ function showRoute(state: OfficeState, lot: Lot | undefined, tasks: Assignment[]
     (lot?.complete ? stageLabels.length : stamps.findLast(stamp => stamp.visits)?.stage ?? 0);
   element('route-progress').textContent = progress + ' / 7단계';
   element('route-current').textContent = !lot ? '질문 대기' : !lot.active ? lot.complete ? '보고 완료' : '조사 종료' :
-    current.length ? current.join(' · ') : '조사 중';
+    current.length ? current.join(', ') : '조사 중';
 }
 
 function showEvents(events: StepEvent[]) {
@@ -115,7 +119,8 @@ async function start() {
   const viewer = initialViewerLayout(base, layout);
   const manifest = viewer.manifest;
   const state = new OfficeState(manifest, roster, initialOffice);
-  const teamCard = new TeamCard(state.team.cards, state.team.members);
+  const shift = new ShiftRoster();
+  const teamCard = new TeamCard(state.team.cards, state.team.members, shift.stateFor);
   const history = new ChatHistory();
   const tables = manifest.cleanroom.stocker.slots.map(slot => slot.table);
   let model = conversation([], state.team, tables);
@@ -140,10 +145,11 @@ async function start() {
   }
   const chat = new ChatView(id => state.team.memberById(id), room ? msg => {
     selectedRun = msg.event.run_id;
-    showOffice(undefined, msg);
-    room?.focusMember(state.team.memberById(msg.memberId) ? msg.memberId : state.team.leader.id);
+    showOffice();
+    const speaker = state.team.memberById(msg.memberId);
+    room?.focusMember(speaker?.id ?? state.team.leader.id, speaker ? msg.text : undefined);
   } : undefined);
-  function showOffice(live?: StepEvent, selected?: ChatMessage, snapshot = false) {
+  function showOffice(live?: StepEvent, snapshot = false) {
     const turn = ask?.selected;
     const followedRun = turn ? model.messages.find(m => m.event.session_id === turn.session)?.event.run_id : selectedRun;
     const followedLot = followedRun ? state.lots().find(lot => lot.runId === followedRun) : undefined;
@@ -153,23 +159,28 @@ async function start() {
     if (snapshot || displayedRun !== run || (live && live.run_id === run)) {
       room?.update(lot, tasks, state.leaderStep(run), live, state.staleTables(run), state.verdict(run));
     }
-    const count = room?.memberCount ?? new Set([...regulars(), ...tasks.map(task => task.member.id)]).size;
-    memberCount.textContent = '분석팀 ' + count + '명';
+    const lots = state.lots();
+    const liveTasks = lots.filter(item => item.active).flatMap(item => state.assignments(item.runId));
+    const members = room?.presentMembers ?? state.team.members.filter(member =>
+      state.team.isRegular(member) || liveTasks.some(task => task.member.id === member.id));
+    shift.update(members, state.team.cards, lots, liveTasks, state.team.leader.id);
+    memberCount.textContent = '분석팀 ' + members.length + '명';
     displayedRun = run;
     const inRun = model.messages.filter(msg => msg.event.run_id === run);
     const freshPart = live?.run_id === run && live?.speech ? speechPartId(live.step_id) : undefined;
-    const speaking = (selected && state.team.memberById(selected.memberId) ? selected : undefined) ??
-      (freshPart && inRun.find(msg => msg.speechKind && speechPartId(msg.event.step_id) === freshPart)) ??
+    const speaking = (freshPart && inRun.find(msg => msg.speechKind && speechPartId(msg.event.step_id) === freshPart)) ??
       inRun.findLast(msg => state.team.memberById(msg.memberId));
     room?.setChatSpeech(speaking || (ask?.receiving ? { memberId: state.team.leader.id, text: '새 세션의 질문을 접수했어요.' } : undefined));
-    element('header-question').textContent = turn?.question ?? inRun.findLast(msg => msg.kind === 'question')?.text ??
-      (lot ? '질문 원문 미수신' : '질문 대기 중');
+    const question = element('header-question');
+    question.textContent = turn?.question ?? inRun.findLast(msg => msg.kind === 'question')?.text ?? '';
+    question.title = question.textContent;
+    question.parentElement!.hidden = !question.textContent;
     const source = element('lot-source');
     source.textContent = lot?.agentId === 'opencode' ? 'opencode' :
       lot?.agentId === 'agent_office_anomaly_analyst' ? 'Open WebUI' : '';
     source.hidden = !source.textContent;
-    element('lot-caption').textContent = !lot ? turn?.status ?? '질문을 기다리고 있습니다.' :
-      (lotLabel(lot.runId) + ' · ' + (lot.active ? '조사 중' : lot.complete ? '보고 완료' : '조사 종료'));
+    element('lot-caption').textContent = !lot ? turn?.status ?? '사무실과 데이터 팹' :
+      lotLabel(lot.runId);
     showRoute(state, lot, tasks);
   }
   function showChat(live = false) {
@@ -193,6 +204,7 @@ async function start() {
     element('chat-empty').querySelector('p')!.textContent = '아래에서 질문을 보내면 분석팀의 대화가 여기에 표시됩니다.';
     ask = new AskView(() => { selectedRun = undefined; showChat(); showOffice(); }, tokenRequired);
   }
+  showOffice();
   const replaySession = new URLSearchParams(location.search).get('replay');
   if (!replaySession) {
     void enableAsking();
@@ -201,7 +213,7 @@ async function start() {
   function render(live?: StepEvent, snapshot = false) {
     model = conversation(history.events(), state.team, tables);
     showChat(!!live);
-    showOffice(live, undefined, snapshot);
+    showOffice(live, snapshot);
     showEvents(state.recent);
   }
   const motion = matchMedia('(prefers-reduced-motion: reduce)');
@@ -217,7 +229,7 @@ async function start() {
   function showPending() {
     room?.setCatchingUp(playback.pending > 0);
     hint.hidden = !playback.pending;
-    hint.textContent = playback.pending ? ' · 재생 중 · ' + playback.pending + '건 남음' : '';
+    hint.textContent = playback.pending ? '재생할 기록 ' + playback.pending + '건' : '';
     if (playback.pending && !frame) frame = requestAnimationFrame(tick);
   }
   function tick(now: number) {
@@ -229,7 +241,7 @@ async function start() {
   }
   const panel = mountTeamPanel(
     config => new OfficePanel(config, memberRouter(manifest), roster, name => state.team.roleForAgent(name), applyConfig),
-    applyConfig, reportConfigError, () => history.events(), () => room?.currentManifest ?? manifest,
+    applyConfig, reportConfigError, () => history.events(), () => room?.currentManifest ?? manifest, shift.stateFor,
   );
   const castingSignature = (config: OfficeConfig) => JSON.stringify([config.catalog, config.mapping, config.choices, config.roster, config.tool_descriptions]);
   // An appearance-only edit must preserve live routes, held props and animation time.

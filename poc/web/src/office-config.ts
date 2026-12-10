@@ -64,7 +64,7 @@ export function agentOptionLabels(options: { label: string; id: string }[]) {
     if (seen.has(label)) duplicates.add(label);
     seen.add(label);
   }
-  return options.map(({ label, id }) => duplicates.has(label) ? label + ' · ' + id : label);
+  return options.map(({ label, id }) => duplicates.has(label) ? label + ' (' + id + ')' : label);
 }
 
 export async function loadOfficeConfig(): Promise<OfficeConfig | undefined> {

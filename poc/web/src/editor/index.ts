@@ -1,4 +1,5 @@
 import './style.css';
+import { stackLight } from '../stack-light';
 import type { Cleanroom } from '../scene';
 import type { Manifest } from '../types';
 import {
@@ -18,13 +19,29 @@ import { button, el, field, newId, numberInput, options, snap } from './dom';
 import { SpaceControls } from './space';
 import { fetchLayout, putLayout, type LayoutResponse, type initialViewerLayout } from './store';
 
-const groups = ['사무 가구', '라운지', '자료실', '팹 설비', '분석 장비'];
+const groups = ['사무 가구', '라운지', '자료실', '팹 설비', 'HBM 설비', '분석 장비'];
 function group(entry: CatalogEntry) {
-  if (entry.zone === 'cleanroom')
-    return entry.group === 'instrument' && entry.type !== 'stocker' ? groups[4] : groups[3];
-  if (/shelf|bookcase|filecabinet|library|catalog|serverrack/i.test(entry.type)) return groups[2];
-  if (/plant|palm|sofa|tea$|lounge|coffee|purifier|vending|lamp|umbrella/i.test(entry.type)) return groups[1];
+  if (entry.zone === 'cleanroom') {
+    if (entry.tag === 'tag:hbm') return 'HBM 설비';
+    return entry.group === 'instrument' && entry.type !== 'stocker' ? '분석 장비' : '팹 설비';
+  }
+  if (/shelf|bookcase|filecabinet|library|catalog|serverrack/i.test(entry.type)) return '자료실';
+  if (/plant|palm|sofa|tea$|lounge|coffee|purifier|vending|lamp|umbrella/i.test(entry.type)) return '라운지';
   return groups[0];
+}
+function editorToggle() {
+  const toggle = el('button', '꾸미기');
+  toggle.id = 'editor-toggle';
+  const ns = 'http://www.w3.org/2000/svg';
+  const icon = document.createElementNS(ns, 'svg');
+  icon.setAttribute('class', 'icon');
+  icon.setAttribute('aria-hidden', 'true');
+  const glyph = document.createElementNS(ns, 'use');
+  glyph.setAttribute('href', '#icon-edit');
+  icon.append(glyph);
+  toggle.prepend(icon);
+  document.getElementById('office-open')!.before(toggle);
+  return toggle;
 }
 type Cursor = { id: string; type: string; x: number; z: number; yaw: number; adding: boolean };
 
@@ -50,10 +67,13 @@ class LayoutEditor {
   private space = new SpaceControls();
   private panel = el('aside', undefined, 'ed-panel');
   private body = el('div', undefined, 'ed-body');
+  private inspector = el('section', undefined, 'ed-inspector');
+  private machineState = el('span', undefined, 'ed-machine-state');
+  private dirtyState = el('span', undefined, 'ed-dirty');
   private status = el('output', undefined, 'ed-status');
   private toolbar = el('div', undefined, 'ed-toolbar');
   private tabs = el('nav', undefined, 'ed-tabs');
-  private opener = el('button', '꾸미기');
+  private opener = editorToggle();
   private note = el('output', undefined, 'ed-floor-note');
   private relocate = button('넘치는 가구를 안쪽으로 옮기기', () => {});
   private recovery = button('최신 배치 불러오기', () => this.acceptRemote());
@@ -74,10 +94,9 @@ class LayoutEditor {
     this.merged = initial;
     this.entries = catalog(base);
     this.items = items;
-    this.opener.id = 'editor-toggle';
     this.opener.setAttribute('aria-controls', 'editor-drawer');
     this.opener.onclick = () => this.toggle(!this.open);
-    document.querySelector('.team-controls')!.prepend(this.opener);
+    this.opener.setAttribute('aria-pressed', 'false');
     this.panel.id = 'editor-drawer';
     this.panel.hidden = true;
     this.panel.setAttribute('aria-label', '현장 꾸미기');
@@ -105,12 +124,28 @@ class LayoutEditor {
     );
     const footer = el('footer');
     this.relocate.hidden = this.recovery.hidden = true;
-    footer.append(this.status, this.relocate, this.recovery, this.toolbar, more, this.importInput);
-    this.panel.append(header, this.tabs, this.body, footer);
+    const fileBar = el('div', undefined, 'ed-file-bar');
+    fileBar.append(this.dirtyState, more);
+    footer.append(this.status, this.relocate, this.recovery, fileBar, this.toolbar, this.importInput);
+    this.inspector.hidden = true;
+    this.inspector.setAttribute('aria-label', '선택 항목 편집');
+    this.panel.append(header, this.tabs, this.body, this.inspector, footer);
     document.querySelector('.dashboard')!.append(this.panel);
     this.note.hidden = true;
     this.viewport.after(this.note);
     this.bindPointer();
+    const position = () => this.positionInspector();
+    const inspectorBounds = new ResizeObserver(position);
+    inspectorBounds.observe(this.viewport);
+    inspectorBounds.observe(this.inspector);
+    this.viewport.addEventListener('camerachange', position);
+    window.addEventListener('scroll', position, {passive: true, capture: true});
+    let lastInstruments = '';
+    new MutationObserver(() => {
+      const instruments = this.viewport.dataset.instruments ?? '';
+      if (instruments !== lastInstruments) this.updateMachineState();
+      lastInstruments = instruments;
+    }).observe(this.viewport, {attributes: true, attributeFilter: ['data-instruments']});
     document.addEventListener('keydown', (e) => this.key(e));
     document.getElementById('sheet-toggle')?.addEventListener('click', (event) => {
       if (!this.open) return;
@@ -155,7 +190,7 @@ class LayoutEditor {
     this.dragging = undefined;
     this.room.previewItem(null);
     this.note.classList.remove('error');
-    this.note.textContent = '가구를 클릭해 선택하거나 드래그해 옮기세요.';
+    this.note.textContent = '항목을 눌러 선택하거나 끌어서 옮기세요.';
   }
   private draw() {
     if (!this.open) return;
@@ -175,7 +210,14 @@ class LayoutEditor {
       b.setAttribute('aria-pressed', String(this.tab === id));
       this.tabs.append(b);
     }
+    const optionsOpen = this.inspector.dataset.item === this.selected && !!this.inspector.querySelector('details[open]');
+    const focused = document.activeElement;
+    const focusLabel = this.panel.contains(focused) ? focused?.getAttribute('aria-label') : null;
+    this.inspector.hidden = true;
     this.body.replaceChildren();
+    this.inspector.replaceChildren();
+    this.panel.dataset.tab = this.tab;
+    this.note.hidden = this.tab === 'items' && !!this.item && !this.cursor;
     if (this.tab === 'space')
       this.body.append(
         this.space.render(this.base, this.merged, this.overlay, this.items, (next, offer) =>
@@ -185,8 +227,16 @@ class LayoutEditor {
     else if (this.tab === 'catalog') this.drawCatalog();
     else this.drawItems();
     this.drawToolbar();
+    this.inspector.dataset.item = this.selected;
+    const details = this.inspector.querySelector('details');
+    if (details && optionsOpen) details.open = true;
+    if (focusLabel && focused && !focused.isConnected) {
+      this.panel.querySelector<HTMLElement>('[aria-label="' + CSS.escape(focusLabel) + '"]')?.focus({preventScroll: true});
+    }
   }
   private drawToolbar() {
+    this.dirtyState.textContent = this.dirty ? '저장 전' : '저장됨';
+    this.dirtyState.dataset.dirty = String(this.dirty);
     this.toolbar.replaceChildren();
     const undo = button('실행 취소', () => this.history(false)),
       redo = button('다시 실행', () => this.history(true));
@@ -221,12 +271,12 @@ class LayoutEditor {
           this.cursor = { id: newId('item'), type: entry.type, x: 0, z: 0, yaw: 0, adding: true };
           this.draw();
           this.message(entry.label + '을 바닥에 놓으세요.');
-          this.note.textContent = entry.label + ' · 바닥 클릭으로 배치 · R 회전 · Esc 취소';
+          this.note.textContent = '바닥을 눌러 배치하세요. R로 회전하고 Esc로 취소합니다.';
         },
         'ed-tile',
       );
       b.dataset.type = entry.type;
-      b.setAttribute('aria-pressed', String(this.cursor?.type === entry.type));
+      b.setAttribute('aria-pressed', String((this.cursor?.type ?? (this.tab === 'items' ? this.item?.type : '')) === entry.type));
       const img = el('img');
       img.alt = '';
       img.width = 90;
@@ -247,17 +297,22 @@ class LayoutEditor {
       );
       grid.append(b);
     }
-    this.body.append(categories, grid);
+    this.body.append(categories, el('h3', this.category, 'ed-catalog-title'), grid);
     if (this.cursor?.adding) this.body.prepend(button('90° 회전', () => this.rotate(), 'ed-rotate'));
   }
   private select(id: string) {
     this.selected = id;
+    const selected = this.item;
+    if (selected) this.category = group(selected);
     this.tab = 'items';
     this.clearCursor();
     this.message('');
     this.draw();
     const item = this.item;
-    if (item) this.room.previewItem({ ...item, valid: true });
+    if (item) {
+      const {x, z, yaw, width, depth} = item;
+      this.room.previewItem({x, z, yaw, width, depth, valid: true});
+    }
   }
   private drawItems() {
     const item = this.item;
@@ -265,34 +320,36 @@ class LayoutEditor {
       field(
         '배치 항목 선택',
         options(
-          [['', '항목 선택'], ...this.items.map((i) => [i.id, i.label + ' · ' + i.id] as [string, string])],
+          [['', '항목 선택'], ...this.items.map((i) => [i.id, i.label + ' (' + i.id + ')'] as [string, string])],
           this.selected,
           (id) => this.select(id),
         ),
       ),
     );
+    this.drawCatalog();
     if (!item) return;
-    const title = el('h3', item.label);
-    const dims = el(
-      'p',
-      item.width.toFixed(2) + ' × ' + item.depth.toFixed(2) + ' m · ' + Math.round(item.yaw) + '°',
-      'ed-note',
-    );
-    this.body.append(title, dims);
-    const coords = el('div', undefined, 'ed-row'),
-      x = numberInput(item.x, 0.25),
-      z = numberInput(item.z, 0.25);
+    this.inspector.hidden = false;
+    const header = el('header', undefined, 'ed-inspector-head');
+    const title = el('div');
+    const meta = el('div', undefined, 'ed-item-meta');
+    meta.append(el('span', item.id, 'ed-item-id'), el('span', item.width.toFixed(2) + ' × ' + item.depth.toFixed(2) + ' m'));
+    title.append(el('h3', item.label), meta);
+    this.machineState.dataset.state = '';
+    header.append(title, this.machineState);
+    const form = el('div', undefined, 'ed-inspector-form');
+    const coords = el('div', undefined, 'ed-row ed-coordinates');
+    const x = numberInput(item.x, 0.25), z = numberInput(item.z, 0.25);
+    x.disabled = z.disabled = !item.movable;
+    const yaw = Math.round(item.yaw);
+    const angles = [...new Set([0, 90, 180, 270, yaw])];
+    const rotation = options(angles.map(value => [String(value), value + '°']), String(yaw), value =>
+      this.change(item.id, { yaw: Number(value) }));
+    rotation.disabled = !item.rotatable;
     const move = button('위치 적용', () =>
       this.change(item.id, { x: snap(x.valueAsNumber, 0.25), z: snap(z.valueAsNumber, 0.25) }),
     );
     move.disabled = !item.movable;
-    coords.append(field('X (m)', x), field('Z (m)', z), move);
-    const actions = el('div', undefined, 'ed-row');
-    const rotate = button('90° 회전', () => this.rotate()),
-      remove = button('삭제', () => this.remove());
-    rotate.disabled = !item.rotatable;
-    remove.disabled = !item.deletable;
-    actions.append(rotate, remove);
+    coords.append(field('X (m)', x), field('Z (m)', z), field('회전', rotation), move);
     const colors = el('div', undefined, 'ed-row');
     for (const [key, name] of [
       ['color', '본체 색'],
@@ -304,14 +361,51 @@ class LayoutEditor {
       input.onchange = () => this.change(item.id, { [key]: input.value });
       colors.append(field(name, input));
     }
-    this.body.append(coords, actions, colors);
-    if (item.zone === 'cleanroom') this.fabFields(item);
-    this.activityFields(item);
+    form.append(coords);
+    this.activityFields(item, form);
+    const details = el('details', undefined, 'ed-machine-options');
+    details.append(el('summary', '색상과 연결 설정'), colors);
+    if (item.zone === 'cleanroom') this.fabFields(item, details);
+    if (item.deletable) details.append(button('삭제', () => this.remove()));
+    form.append(details);
+    this.inspector.append(header, form);
+    this.updateMachineState();
+    this.positionInspector();
   }
-  private fabFields(item: PlacedItem) {
+  private positionInspector() {
+    const item = this.item;
+    if (!this.open || this.inspector.hidden || !item || matchMedia('(max-width: 760px)').matches) return;
+    const rect = this.viewport.getBoundingClientRect();
+    const point = this.room.screenPoint(item.x, item.z);
+    const width = this.inspector.offsetWidth, height = this.inspector.offsetHeight;
+    const [west, north, east, south] = item.bounds;
+    const corners = [[west,north], [west,south], [east,north], [east,south]]
+      .map(([x,z]) => this.room.screenPoint(x,z).x);
+    const inset = 8, gap = 14;
+    const after = Math.max(...corners) + gap;
+    const left = after + width <= rect.right - inset ? after : Math.min(...corners) - width - gap;
+    this.inspector.style.left = Math.max(rect.left + inset, Math.min(rect.right - width - inset, left)) + 'px';
+    this.inspector.style.top = Math.max(rect.top + inset, Math.min(rect.bottom - height - inset, point.y - height / 2)) + 'px';
+  }
+  private updateMachineState() {
+    const item = this.item;
+    if (!this.open || this.inspector.hidden || !item) return;
+    this.machineState.hidden = item.zone !== 'cleanroom';
+    if (this.machineState.hidden) return;
+    const id = item.instrumentId ?? item.id;
+    const active = (this.viewport.dataset.instruments || '').split(',').map(pair => pair.split(':')[1]);
+    const running = active.includes(id) || (item.group === 'instrument' &&
+      this.merged.cleanroom.equipment?.some(machine => active.includes(machine.id) && machine.linked_instrument === id));
+    const state = running ? 'run' : 'idle';
+    if (state === this.machineState.dataset.state) return;
+    const label = running ? '가동 중' : '대기';
+    this.machineState.replaceChildren(stackLight(state, label), el('span', label));
+    this.machineState.dataset.state = state;
+  }
+  private fabFields(item: PlacedItem, container: HTMLElement) {
     if (item.group === 'pkg') {
       const instruments = this.merged.cleanroom.instruments ?? [];
-      this.body.append(
+      container.append(
         field(
           '함께 켜지는 분석 장비',
           options(
@@ -323,7 +417,7 @@ class LayoutEditor {
       );
     }
     const stations = this.base.stations.filter((s) => s.requires_cleanroom);
-    this.body.append(
+    container.append(
       field(
         '연결 스테이션',
         options(
@@ -339,9 +433,9 @@ class LayoutEditor {
     box.onchange = () => this.change(item.id, { visitable: box.checked });
     const label = el('label', undefined, 'ed-check');
     label.append(box, '팹 투어 방문 가능');
-    this.body.append(label);
+    container.append(label);
   }
-  private activityFields(item: PlacedItem) {
+  private activityFields(item: PlacedItem, container: HTMLElement) {
     const section = el('fieldset', undefined, 'ed-bind');
     section.append(el('legend', '이 장비에서 하는 활동'));
     if (!this.activities) section.append(el('p', '활동 스튜디오 연결을 기다리는 중입니다.', 'ed-note'));
@@ -358,15 +452,15 @@ class LayoutEditor {
       input.disabled =
         inherited || unsavedNew || !this.activityEditable || this.activitySaving || !this.saved.editable;
       input.onchange = () => void this.bind(a.id, direct ?? item.id, input.checked);
-      label.append(input, a.label + (inherited ? ' · 그룹 연결' : ''));
+      label.append(input, a.label + (inherited ? ' (그룹 연결)' : ''));
       section.append(label);
     }
-    this.body.append(section);
+    container.append(section);
   }
   private async bind(activity: string, place: string, checked: boolean) {
     this.activitySaving = true;
     this.activityRevision++;
-    const fields = this.body.querySelector('fieldset.ed-bind');
+    const fields = this.inspector.querySelector('fieldset.ed-bind');
     if (fields instanceof HTMLFieldSetElement) fields.disabled = true;
     try {
       this.activities = await bindActivity(activity, place, checked);
@@ -487,7 +581,8 @@ class LayoutEditor {
     )!;
     const reason = validateLayout(this.base, this.proposal(c));
     this.room.previewItem({ ...c, width: entry.width, depth: entry.depth, valid: !reason });
-    this.note.textContent = reason || entry.label + ' · ' + c.x + ' / ' + c.z + ' m · ' + c.yaw + '°';
+    this.note.hidden = false;
+    this.note.textContent = reason || entry.label + ' (' + c.x + ', ' + c.z + ') ' + c.yaw + '°';
     this.note.classList.toggle('error', !!reason);
   }
   private pick(x: number, z: number) {
@@ -581,7 +676,7 @@ class LayoutEditor {
     view.addEventListener('pointercancel', () => this.clearCursor());
   }
   private key(e: KeyboardEvent) {
-    if (!this.open || (e.target as Element)?.closest('input,textarea,select,[contenteditable]')) return;
+    if (!this.open || (e.target as Element)?.closest('dialog[open],input,textarea,select,[contenteditable]')) return;
     if (e.key === 'Escape') {
       if (this.cursor) {
         this.clearCursor();
@@ -681,11 +776,9 @@ export function connectLayoutEditor(
   if (viewer.editorAvailable) {
     new LayoutEditor(base, room, layout, viewer.manifest, viewer.items);
   } else {
-    const toggle = el('button', '꾸미기');
-    toggle.id = 'editor-toggle';
+    const toggle = editorToggle();
     toggle.disabled = true;
     toggle.title = viewer.issue;
     toggle.setAttribute('aria-label', '꾸미기를 열 수 없습니다. ' + viewer.issue);
-    document.querySelector('.team-controls')!.prepend(toggle);
   }
 }

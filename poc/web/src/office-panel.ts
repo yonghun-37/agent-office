@@ -137,7 +137,7 @@ export class OfficePanel {
       return roles.has(role) ? role : 'generic';
     }, new Set(members.filter(member => !member.home).map(member => member.id)));
     this.role.replaceChildren(...Array.from(roles.values(), member =>
-      new Option(member.label === member.badge ? member.label : member.label + ' · ' + member.badge, member.id)));
+      new Option(member.label === member.badge ? member.label : member.label + ' (' + member.badge + ')', member.id)));
     const open = element<HTMLButtonElement>('office-open');
     open.hidden = false;
     open.addEventListener('click', () => this.dialog.showModal());
@@ -209,9 +209,9 @@ export class OfficePanel {
   private agentLabel(name: string) {
     const displayName = this.choices.get(name).name;
     if (displayName) return displayName;
-    if (name === 'leader' && this.roster?.default_agent) return '리더 · ' + this.roster.default_agent;
+    if (name === 'leader' && this.roster?.default_agent) return '리더 (' + this.roster.default_agent + ')';
     const label = this.members.get(name)?.label;
-    return label ? label + ' · ' + name : name.replace(/^agent:/, '');
+    return label ? label + ' (' + name + ')' : name.replace(/^agent:/, '');
   }
 
   private renderAgents() {
@@ -246,12 +246,12 @@ export class OfficePanel {
     const labels = new Map(this.config.catalog.map(activity => [activity.id, activity.label]));
     const mapping = this.config.mapping.map(rule => {
       const activity = labels.get(rule.activity) ?? rule.activity;
-      const row = referenceRow(rule.match, rule.label && rule.label !== activity ? activity + ' · ' + rule.label : activity);
+      const row = referenceRow(rule.match, rule.label && rule.label !== activity ? activity + ' (' + rule.label + ')' : activity);
       const motionLabels: Record<string, string> = { working: '작업', success: '성공', error: '오류' };
       const motions = Object.entries(rule.motions ?? {}).map(([key, clip]) => motionLabels[key] + ' ' + clip);
       if (motions.length) {
         const extra = document.createElement('small');
-        extra.textContent = motions.join(' · ');
+        extra.textContent = motions.join(', ');
         row.append(extra);
       }
       return row;
@@ -350,7 +350,7 @@ export class OfficePanel {
 /** Mount a single settings dialog, retaining the casting editor on older collectors. */
 export function mountTeamPanel(createLegacy: (config: OfficeConfig) => OfficePanel,
   onSaved: (config: OfficeConfig) => void, onError: (error: unknown) => void,
-  observed: () => Iterable<StepEvent>, world: () => Manifest) {
+  observed: () => Iterable<StepEvent>, world: () => Manifest, liveState?: (name: string) => 'run' | 'idle' | 'down') {
   let current: OfficeConfig | undefined;
   let legacy: OfficePanel | undefined;
   let useLegacy = false;
@@ -368,7 +368,7 @@ export function mountTeamPanel(createLegacy: (config: OfficeConfig) => OfficePan
       const saved = await loadOfficeConfig();
       if (saved) onSaved(saved);
     } catch (error) { onError(error); }
-  }, world, () => current)).catch(() => false).then(installed => {
+  }, world, () => current, liveState)).catch(() => false).then(installed => {
     useLegacy = !installed;
     if (useLegacy && current) refresh(current);
   });

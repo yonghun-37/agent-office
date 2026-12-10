@@ -66,6 +66,8 @@ test('saved hair and fabric appear on the office actor after reloading', { timeo
   });
   await page.goto(origin, {waitUntil: 'domcontentloaded'});
   await page.getByRole('button', {name: '설정', exact: true}).click();
+  await page.getByRole('tab', {name: '외형', exact: true}).click();
+  await page.getByRole('tab', {name:'외형',exact:true}).click();
   const openEditor = page.getByRole('button', {name: '외형 꾸미기', exact: true});
   await openEditor.click();
   const editor = page.locator('#avatar-editor');
@@ -77,14 +79,21 @@ test('saved hair and fabric appear on the office actor after reloading', { timeo
   await editor.getByRole('button', {name: '사무실', exact: true}).click();
   await editor.getByRole('combobox', {name: '미리보기 동작'}).selectOption('idle');
   await editor.locator('[data-category="hair"]').click();
-  await editor.locator('[data-part="braids"]').click();
+  const braids = editor.locator('[data-part="braids"]');
+  await braids.focus();
+  await braids.press('ArrowLeft');
+  assert.notEqual(await page.evaluate(() => document.activeElement.dataset.part), 'braids');
+  await page.keyboard.press('ArrowRight');
+  assert.equal(await page.evaluate(() => document.activeElement.dataset.part), 'braids');
+  await page.keyboard.press('Space');
+  assert.equal(await braids.getAttribute('aria-pressed'), 'true');
   await editor.locator('[data-category="top"]').click();
   const fabric = editor.locator('input[data-color="top"]');
   await fabric.fill('#685188');
   await fabric.press('Tab');
   await mkdir(screenshots, {recursive: true});
   await stage.waitFor();
-  await page.screenshot({path: join(screenshots, 'bd-editor.png'), timeout: 60_000});
+  await page.screenshot({path: join(screenshots, 'be-test-avatar-editor.png'), timeout: 60_000});
   const saved = page.waitForResponse(r => new URL(r.url()).pathname === '/office/config' && r.request().method() === 'PUT');
   await editor.locator('#avatar-apply').click();
   const response = await saved;
@@ -101,13 +110,13 @@ test('saved hair and fabric appear on the office actor after reloading', { timeo
   const view = page.locator('#viewport');
   await view.press('Home');
   for (const key of ['+','+','+', ...Array(8).fill('ArrowLeft'), ...Array(4).fill('ArrowUp')]) await view.press(key);
-  await page.screenshot({path: join(screenshots, 'bd-office.png'), timeout: 60_000});
+  await page.screenshot({path: join(screenshots, 'be-test-avatar-office.png'), timeout: 60_000});
 
   // A collector serving the original team panel still uses the full choices payload.
   await rm(join(data, 'team.json'));
   await page.route('**/studio/runtime', route => route.fulfill({status: 404}));
   await page.reload({waitUntil: 'domcontentloaded'});
-  await page.getByRole('button', {name: '팀 구성', exact: true}).click();
+  await page.getByRole('button', {name: '설정', exact: true}).click();
   await page.locator('#office-agent').selectOption('leader');
   await openEditor.click();
   await stage.waitFor();

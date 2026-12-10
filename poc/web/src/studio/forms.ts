@@ -66,3 +66,45 @@ export interface Runtime {
   editable: boolean; apply_enabled: boolean; providers: Provider[]; mcp: Mcp[];
   models: Record<string,string>; fallback_model: string|null; workspace: Workspace;
 }
+
+// The same two surfaces sit side by side on the console and alternate on a phone.
+export function masterDetail(host: HTMLElement) {
+  const split = el('div', '', 'studio-split');
+  const master = el('div', '', 'studio-master');
+  const detail = el('div', '', 'studio-detail');
+  const body = el('div', '', 'studio-detail-body');
+  body.tabIndex = -1;
+  const back = button('목록으로', () => {
+    split.dataset.view = 'list';
+    (master.querySelector<HTMLButtonElement>('[aria-current=true]') ?? master.querySelector('button'))?.focus();
+  });
+  back.className = 'studio-back';
+  detail.append(back, body);
+  split.append(master, detail);
+  split.dataset.view = 'list';
+  host.replaceChildren(split);
+  function openDetail() {
+    split.dataset.view = 'detail';
+    const focus = matchMedia('(max-width: 760px)').matches ? back : body;
+    focus.focus({preventScroll:true});
+    detail.scrollTop = 0;
+  }
+  return {master, body, openDetail};
+}
+
+export function listHeading(label: string, count: number, action?: HTMLButtonElement) {
+  const heading = el('div', '', 'studio-list-heading');
+  heading.append(el('h3', label), el('span', String(count), 'studio-count'));
+  if (action) heading.append(action);
+  return heading;
+}
+
+export function recordRow(name: string, selected: boolean, select: () => void) {
+  const row = button('', select);
+  row.className = 'studio-record';
+  row.setAttribute('aria-current', String(selected));
+  const info = el('span', '', 'studio-record-info');
+  info.append(el('strong', name));
+  row.append(info);
+  return {row, info};
+}

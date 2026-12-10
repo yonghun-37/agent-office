@@ -51,7 +51,7 @@ test('each specialty updates its assignment-linked work row from a sparse comple
     assert.equal(rows[1].memberId, 'leader');
     assert.equal(rows[2].memberId, member);
     assert.equal(rows[2].replyTo, rows[1].id);
-    assert.match(rows[2].text, /1건을 마쳤어요 · 결과 0행/);
+    assert.match(rows[2].text, /1건을 마쳤어요\. 결과 0행/);
     assert.deepEqual(rows, messages([start, open, done, done]));
   }
 });

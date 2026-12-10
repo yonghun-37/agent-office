@@ -1,3 +1,4 @@
+import { stackLight } from './stack-light';
 import { element, node } from './chat-view';
 import { agentOptionLabels, teamCardNames } from './office-config';
 import type { RosterAgent, TeamMember, TeamRoster } from './types';
@@ -18,7 +19,8 @@ export class TeamCard {
   private origin?: HTMLElement;
   private names = new Map<string, string>();
 
-  constructor(private cards: Map<string, RosterAgent>, members: TeamMember[]) {
+  constructor(private cards: Map<string, RosterAgent>, members: TeamMember[], private stateFor: (id: string) => 'run' | 'idle' | 'down') {
+    window.addEventListener('agent-office-state', () => { if (!this.card.hidden) this.show(this.select.value); });
     this.update(cards, members);
     this.select.addEventListener('change', () => {
       this.origin = this.select;
@@ -41,7 +43,7 @@ export class TeamCard {
     const options = members.flatMap(member => {
       const agent = cards.get(member.id);
       if (!agent) return [];
-      const label = member.displayName ?? (member.label === agent.name ? agent.name : member.label + ' · ' + agent.name);
+      const label = member.displayName ?? (member.label === agent.name ? agent.name : member.label + ' (' + agent.name + ')');
       return [{ label, id: agent.name, memberId: member.id }];
     });
     const labels = agentOptionLabels(options);
@@ -71,6 +73,8 @@ export class TeamCard {
     this.select.value = id;
     this.card.hidden = !agent;
     if (!agent) return;
+    const state = this.stateFor(agent.name);
+    element('agent-lamp').replaceChildren(stackLight(state, state === 'run' ? '조사 중' : state === 'down' ? '실패' : '대기'));
     element('agent-name').textContent = this.names.get(agent.name) ?? agent.name;
     element('agent-role').textContent = agent.role === 'leader' ? '리더' : '서브에이전트';
     element('agent-alias').textContent = agent.model_alias;

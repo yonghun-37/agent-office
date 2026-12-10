@@ -152,6 +152,23 @@ export async function editAvatar(options: EditorOptions) {
     categories.setAttribute('aria-label','꾸미기 항목');
     const tiles = el('div','','avatar-parts');
     tiles.setAttribute('role','group');
+    tiles.addEventListener('keydown', event => {
+      if (!(event.target instanceof HTMLButtonElement)) return;
+      const parts = Array.from(tiles.querySelectorAll('button'));
+      const current = parts.indexOf(event.target);
+      const columns = getComputedStyle(tiles).gridTemplateColumns.split(' ').length;
+      const next: Record<string, number> = {
+        ArrowLeft: current - 1, ArrowRight: current + 1,
+        ArrowUp: current - columns, ArrowDown: current + columns,
+        Home: 0, End: parts.length - 1,
+      };
+      if (!Object.hasOwn(next, event.key)) return;
+      event.preventDefault();
+      parts[Math.max(0, Math.min(parts.length - 1, next[event.key]))].focus();
+    });
+    tiles.addEventListener('focusin', event => {
+      for (const part of tiles.querySelectorAll('button')) part.tabIndex = part === event.target ? 0 : -1;
+    });
     const dyes = el('div','','avatar-dyes');
     panel.append(presets, categories, tiles, dyes);
     content.append(scene, panel);
@@ -201,6 +218,8 @@ export async function editAvatar(options: EditorOptions) {
         return tile;
       }));
       markSelection();
+      const start = tiles.querySelector('button[aria-pressed="true"]') ?? tiles.firstElementChild;
+      for (const tile of tiles.querySelectorAll('button')) tile.tabIndex = tile === start ? 0 : -1;
     }
     function markSelection() {
       for (const tile of tiles.querySelectorAll('button')) {

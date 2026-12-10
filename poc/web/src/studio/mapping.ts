@@ -1,6 +1,6 @@
 import type { ActivityRule, OfficeConfig } from '../office-config';
 import type { Manifest } from '../types';
-import { api, button, el, field, input, message, select, status } from './forms';
+import { api, button, el, field, input, listHeading, masterDetail, message, recordRow, select, status } from './forms';
 import { activityPlaces } from './places';
 import { assignRule, suggestActivity, testRules, type Tool } from './rules.ts';
 
@@ -43,13 +43,26 @@ export async function mountMapping(host: HTMLElement, onSaved: () => void, world
     const owner = choice?.name ?? activity.owner ?? (id && (members.get(id) ?? id));
     const bound = places.filter(p => p.clean === (activity.zone === 'cleanroom') &&
       activity.places.some(s => p.selectors.has(s))).map(p => p.station.label);
-    return (owner ?? '담당 미지정') + ' · ' + (bound.length ? [...new Set(bound)].join(', ') : activity.places.join(', ') || '기본 위치');
+    return (owner ? owner + ' 담당' : '담당 미지정') + ', ' + (bound.length ? [...new Set(bound)].join(', ') : activity.places.join(', ') || '기본 위치');
   };
   let rules = mapping.rules.slice();
   let inventory = found;
   let dirty = false, saving = false;
+  const {master, body, openDetail} = masterDetail(host);
+  let selected: string | null | undefined;
+  function renderServers() {
+    const groups = [...inventory.servers, null];
+    master.replaceChildren(listHeading('도구 목록', inventory.tools.length));
+    for (const server of [undefined, ...groups]) {
+      const count = server === undefined ? inventory.tools.length : inventory.tools.filter(t => t.server === server).length;
+      const {row, info} = recordRow(server === undefined ? '모든 도구' : server ?? 'opencode 기본 도구', selected === server, () => {
+        selected = server; search.value = ''; renderServers(); renderTools(); openDetail();
+      });
+      info.append(el('small', '도구 ' + count + '개')); master.append(row);
+    }
+  }
   const notice = status(), discovery = el('p'), toolbar = el('div', '', 'studio-actions');
-  const search = input('', 'search'), list = el('div'), editor = el('div'), tester = input(), result = el('output');
+  const search = input('', 'search'), list = el('div','','studio-matrix'), editor = el('div'), tester = input(), result = el('output');
   const save = button('매핑 저장', async () => {
     if (saving) return;
     saving = save.disabled = true;
@@ -67,7 +80,7 @@ export async function mountMapping(host: HTMLElement, onSaved: () => void, world
   save.disabled = true;
   const refresh = button('도구 불러오기', async () => {
     refresh.disabled = true;
-    try { inventory = await api<Inventory>('tools'); renderTools(); showResult(); }
+    try { inventory = await api<Inventory>('tools'); if (selected && !inventory.servers.includes(selected)) selected = undefined; renderServers(); renderTools(); showResult(); }
     catch (e) { notice.textContent = message(e); }
     finally { refresh.disabled = false; }
   });
@@ -86,10 +99,11 @@ export async function mountMapping(host: HTMLElement, onSaved: () => void, world
     discovery.textContent = inventory.source === 'fallback' ? fallback : 'opencode에서 현재 사용할 수 있는 도구입니다.';
     list.replaceChildren();
     const term = search.value.toLowerCase().trim();
-    for (const server of [null, ...inventory.servers]) {
+    for (const server of [...inventory.servers, null]) {
+      if (selected !== undefined && selected !== server) continue;
       const rows = inventory.tools.filter(t => t.server === server &&
         (keyFor(t) + ' ' + t.description).toLowerCase().includes(term));
-      if (!rows.length && term) continue;
+      if (!rows.length && (term || server === null && selected === undefined)) continue;
       const group = el('section', '', 'studio-tool-group');
       const heading = el('h3', server ?? 'opencode 내장 도구');
       group.append(heading);
@@ -106,27 +120,29 @@ export async function mountMapping(host: HTMLElement, onSaved: () => void, world
           } else if (select.value) rules.push({match:key, activity:select.value});
           changed();
         };
-        group.append(field('서버 전체 규칙', select));
+        const defaultRow = el('div', '', 'studio-default-rule');
+        defaultRow.append(el('strong', '서버 전체 규칙'), select);
+        group.append(defaultRow);
       }
       if (!rows.length) group.append(el('p', '발견된 도구가 없습니다.'));
       else {
         const table = el('table');
         const header = table.createTHead().insertRow();
-        for (const title of ['도구', '활동', '담당 · 장소']) header.append(el('th', title));
+        for (const title of ['도구', '활동']) header.append(el('th', title));
         const body = table.createTBody();
         for (const t of rows) {
           const key = keyFor(t);
           const matched = rules[testRules(rules, key, t.description)];
           const a = activities.find(a => a.id === matched?.activity);
           const row = body.insertRow(), name = row.insertCell();
-          name.append(el('code', t.tool));
+          name.append(el('strong', t.tool));
           if (t.description) name.append(el('small', t.description));
           if (!matched) {
             row.className = 'studio-unmapped';
-            name.append(el('small', '미매핑', 'studio-map-missing'));
+            name.append(el('small', '매핑 안 됨', 'studio-map-missing'));
           }
           const cell = row.insertCell();
-          const selector = activitySelect(activities, a?.id ?? '', key + ' 활동', '미매핑 · 책상 작업');
+          const selector = activitySelect(activities, a?.id ?? '', key + ' 활동', '매핑 안 됨');
           selector.disabled = !mapping.editable;
           selector.onchange = () => pick(t, selector.value);
           // Removing an exact rule can reveal a server rule. Edit broad rules in their own rows.
@@ -137,7 +153,7 @@ export async function mountMapping(host: HTMLElement, onSaved: () => void, world
             const target = activities.find(a => a.id === suggested);
             if (target) cell.append(button(target.label + ' 추천 적용', () => pick(t, target.id)));
           }
-          row.insertCell().textContent = activityDetails(a ?? activities.find(a => a.id === 'other'));
+          if (a) cell.append(el('small', activityDetails(a)));
         }
         group.append(table);
       }
@@ -148,6 +164,7 @@ export async function mountMapping(host: HTMLElement, onSaved: () => void, world
   function renderRules() {
     editor.replaceChildren();
     const sequence = el('ol', '', 'studio-map-order');
+    let dragging: number | undefined;
     for (const [i, rule] of rules.entries()) {
       const item = el('li'), pattern = input(rule.match);
       pattern.setAttribute('aria-label', (i + 1) + '번 규칙 패턴');
@@ -159,7 +176,23 @@ export async function mountMapping(host: HTMLElement, onSaved: () => void, world
         rules.splice(i + distance, 0, ...rules.splice(i, 1)); changed();
         (editor.querySelectorAll('li')[i + distance]?.querySelector('input'))?.focus();
       };
-      item.append(pattern, choice,
+      const number = el('span', String(i + 1), 'studio-rule-number');
+      number.title = '끌어서 규칙 순서 변경';
+      number.draggable = mapping.editable;
+      number.addEventListener('dragstart', event => {
+        dragging = i;
+        event.dataTransfer?.setData('text/plain', String(i));
+        if (event.dataTransfer) event.dataTransfer.effectAllowed = 'move';
+      });
+      number.addEventListener('dragend', () => { dragging = undefined; });
+      item.addEventListener('dragover', event => { if (dragging !== undefined) event.preventDefault(); });
+      item.addEventListener('drop', event => {
+        if (dragging === undefined || !mapping.editable) return;
+        event.preventDefault();
+        rules.splice(i, 0, ...rules.splice(dragging, 1));
+        changed();
+      });
+      item.append(number, pattern, choice,
         control('↑', (i+1)+'번 위로', !mapping.editable || !i, () => move(-1)),
         control('↓', (i+1)+'번 아래로', !mapping.editable || i === rules.length - 1, () => move(1)),
         control('삭제', (i+1)+'번 삭제', !mapping.editable, () => {rules.splice(i, 1); changed();}));
@@ -180,30 +213,46 @@ export async function mountMapping(host: HTMLElement, onSaved: () => void, world
     if (!match && bare.length > 1) { result.textContent = '서버 이름을 포함해 입력하세요. ' + bare.map(keyFor).join(', '); return; }
     const key = match ? keyFor(match) : typed;
     const i = testRules(rules, key, match?.description);
-    result.textContent = !typed ? '' : i < 0 ? '일치하는 규칙 없음 · 책상 작업' :
-      (i+1) + '번 ' + rules[i].match + ' → ' + (activities.find(a => a.id === rules[i].activity)?.label ?? rules[i].activity);
+    result.textContent = !typed ? '' : i < 0 ? '일치하는 규칙이 없어 책상에서 작업합니다.' :
+      (i+1) + '번 규칙 (' + rules[i].match + '): ' + (activities.find(a => a.id === rules[i].activity)?.label ?? rules[i].activity);
   }
   result.setAttribute('aria-live', 'polite');
   tester.oninput = showResult;
   search.oninput = renderTools;
   const details = el('details'), summary = el('summary', '규칙 순서 편집');
   details.append(summary, el('p', '위에서 처음 일치한 규칙을 적용합니다. keyword:단어는 도구 이름과 설명에서 찾습니다.'), editor);
-  host.replaceChildren(toolbar, notice, discovery, field('도구 검색', search), field('규칙 테스트', tester), result, details, list);
-  renderTools(); renderRules(); showResult();
+  const testLine = el('div', '', 'studio-rule-test');
+  tester.placeholder = '서버:도구 이름';
+  testLine.append(field('규칙 테스트',tester),result);
+  const tools = el('div','','studio-matrix-tools');
+  tools.append(field('도구 검색',search), toolbar);
+  discovery.className = 'studio-discovery';
+  body.replaceChildren(tools, notice, discovery, testLine, details, list);
+  renderServers(); renderTools(); renderRules(); showResult();
 }
 
 export async function mountActivities(host: HTMLElement, onSaved: () => void, world: Manifest) {
   const doc = await api<Definitions>('activities');
   let records = doc.activities.slice();
   const allPlaces = activityPlaces(world);
-  const feedback = status(), editor = el('div'), choices = el('div', '', 'studio-actions');
-  host.replaceChildren(choices, editor, feedback);
+  const {master,body,openDetail} = masterDetail(host);
+  const feedback = status(), editor = el('div');
+  body.replaceChildren(feedback, editor);
   function render(current: string) {
     const selected = records.find(a => a.id === current);
-    const nav = activitySelect(records, current, '활동 선택', '새 활동');
-    nav.onchange = () => { feedback.textContent = ''; render(nav.value); };
-    const add = button('새 활동', () => render('')); add.disabled = !doc.editable;
-    choices.replaceChildren(field('활동 선택', nav), add);
+    const add = button('새 활동', () => {render(''); openDetail();});
+    add.disabled = !doc.editable;
+    master.replaceChildren(listHeading('활동 목록',records.length,add));
+    for (const activity of records) {
+      const {row,info} = recordRow(activity.label, activity === selected, () => {
+        feedback.textContent = ''; render(activity.id); openDetail();
+      });
+      const chips = el('span','','studio-place-chips');
+      const positions = activity.places.length ? activity.places : ['기본 위치'];
+      for (const place of positions) chips.append(el('span',place));
+      info.append(chips, el('small',activity.owner ? activity.owner + ' 담당' : '담당 미지정'));
+      master.append(row);
+    }
     const form = el('form', '', 'studio-form'), fs = el('fieldset');
     fs.disabled = !doc.editable;
     const id = input(current), label = input(selected?.label), verb = input(selected?.chat_verb);
@@ -237,8 +286,12 @@ export async function mountActivities(host: HTMLElement, onSaved: () => void, wo
     };
     updatePlaces();
     const save = button('활동 저장'); save.type = 'submit'; save.className = 'studio-primary';
-    fs.append(field('활동 ID', id), field('활동 이름', label), field('대화 표현', verb), field('구역',zone),
-      field('장소', places), known, field('동작',motion), clips, field('담당자',owner), save);
+    const fields = el('div','','studio-grid');
+    fields.append(field('활동 이름',label),field('활동 ID',id),field('대화 표현',verb),field('담당자',owner),
+      field('구역',zone),field('동작',motion));
+    const location = el('div','','studio-grid');
+    location.append(field('장소', places), field('장소 또는 그룹 추가',known));
+    fs.append(el('legend', selected?.label ?? '새 활동'), fields, location, clips, save);
     if (selected && !['other','glossary','library','catalog','structure','terminal','histogram','anomaly','validation'].includes(current)) {
       fs.append(button('활동 삭제', async () => {
         if (confirm(label.value + ' 활동을 삭제할까요?')) await publish(records.filter(a => a !== selected), 'other');

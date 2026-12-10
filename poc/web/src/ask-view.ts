@@ -12,7 +12,7 @@ interface AskTurn {
 
 const tokenKey = 'agent-office.ask.token';
 const outcomes: Record<string, string> = {
-  completed: '세션 종료 · 답변을 전달했습니다.', cancelled: '요청을 취소했습니다.',
+  completed: '세션 종료 후 답변을 전달했습니다.', cancelled: '요청을 취소했습니다.',
   timeout: '응답 대기 시간이 초과되었습니다.', error: '분석 중 오류가 발생했습니다.',
 };
 
@@ -102,7 +102,7 @@ export class AskView {
     element('chat-scroll').classList.toggle('private-thread', !!turn);
     element('ask-private-question').textContent = turn?.question ?? '';
     const session = element('ask-session');
-    session.textContent = turn?.session ? '새 세션 · 리더가 질문을 접수했습니다.' : '';
+    session.textContent = turn?.session ? '리더가 새 세션에서 질문을 접수했습니다.' : '';
     session.hidden = !session.textContent;
     element('ask-response').hidden = !turn?.answer;
     if (turn?.answer !== this.shownAnswer) {

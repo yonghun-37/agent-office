@@ -69,7 +69,7 @@ export class ScenePreview {
     }
     this.root.visible = !!preview;
     if (!preview) return;
-    const color = preview.valid ? '#00ad89' : '#e04032';
+    const color = getComputedStyle(document.documentElement).getPropertyValue(preview.valid ? '--lamp' : '--down').trim();
     this.fill.material.color.set(color);
     this.edge.material.color.set(color);
     this.ghostMaterial.color.set(color);

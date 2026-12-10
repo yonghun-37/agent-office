@@ -21,7 +21,7 @@ test('team card labels resolve names by roster ID and allow duplicate display na
   const names = teamCardNames(cards, members);
   assert.deepEqual([...names], [['office-analyst', '지민'], ['office-researcher', '지민'], ['general', 'general']]);
   assert.deepEqual(agentOptionLabels([...names].map(([id, label]) => ({ id, label }))),
-    ['지민 · office-analyst', '지민 · office-researcher', 'general']);
+    ['지민 (office-analyst)', '지민 (office-researcher)', 'general']);
   assert.equal(members.find(member => member.id === 'senior').label, '선임 분석가');
 });
 const event = (seq, step_id, tool_kind, status = 'started', fields = {}) => ({

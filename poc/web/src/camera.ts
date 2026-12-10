@@ -15,7 +15,6 @@ export class FloorCamera {
   private pointers = new Map<number, Vector2>();
   private follow = false;
   editing = false;
-  private defaultFraming = true;
   private motion = matchMedia('(prefers-reduced-motion: reduce)');
 
   constructor(private camera: OrthographicCamera, private element: HTMLElement) {
@@ -83,13 +82,6 @@ export class FloorCamera {
     this.origin.copy(right).multiplyScalar(horizontal.center).addScaledVector(up, vertical.center)
       .addScaledVector(sight, depth.center);
     this.frame = fitCamera(width / height, horizontal.half, vertical.half);
-    if (this.defaultFraming) {
-      // Keep people readable at the desks and instrument banks when chat occupies a column.
-      const zoom = width < 720 ? 1 : Math.min(1.28, Math.max(1, 16.8 * this.frame.width / width));
-      this.apply({ zoom, x: this.frame.width * (1 - 1 / zoom) * .12, y: 0 });
-      this.notify();
-      return;
-    }
     this.apply(this.pose);
   }
 
@@ -98,20 +90,17 @@ export class FloorCamera {
   }
 
   reset() {
-    this.defaultFraming = false;
     this.follow = false;
     this.apply(initial);
     this.notify();
   }
 
   setFollow(enabled: boolean) {
-    this.defaultFraming = false;
     this.follow = enabled;
     this.notify();
   }
 
   zoomBy(factor: number, anchor?: Vector2) {
-    this.defaultFraming = false;
     this.follow = false;
     const { zoom, x, y } = this.pose;
     const next = clampCamera({ zoom: zoom * factor, x, y }, this.frame).zoom;
@@ -173,7 +162,6 @@ export class FloorCamera {
   }
 
   private pan(dx: number, dy: number) {
-    this.defaultFraming = false;
     const { zoom, x, y } = this.pose;
     this.follow = false;
     this.apply({ zoom, x: x - dx * this.frame.width / (zoom * this.element.clientWidth),

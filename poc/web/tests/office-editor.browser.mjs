@@ -148,7 +148,7 @@ test('decorate, navigate, save and synchronize an office layout', { timeout: 240
   assert.match(shelfId, /^item-/);
   assert.equal(Number(await field('X (m)').inputValue()), -35);
   assert.equal(Number(await field('Z (m)').inputValue()), 5);
-  assert.match(await drawer.locator('p.ed-note').first().textContent(), /90°/);
+  assert.equal(await field('회전').inputValue(), '90');
 
   const machine = await project(30.8,15);
   const destination = await project(32,15);
@@ -193,7 +193,7 @@ test('decorate, navigate, save and synchronize an office layout', { timeout: 240
   await button('배치 항목').click();
   await field('배치 항목 선택').selectOption(shelfId);
   assert.equal(Number(await field('X (m)').inputValue()),-35);
-  assert.match(await drawer.locator('p.ed-note').first().textContent(), /90°/);
+  assert.equal(await field('회전').inputValue(), '90');
   await field('배치 항목 선택').selectOption('pkg-wire-bonder');
   assert.equal(Number(await field('X (m)').inputValue()),32);
   assert.ok(await drawer.getByRole('checkbox',{name:initialActivity.label}).isChecked());

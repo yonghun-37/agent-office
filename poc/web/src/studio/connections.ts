@@ -1,4 +1,4 @@
-import {api, button, el, field, input, message, restartMessage, select, status} from './forms';
+import {api, button, el, field, input, listHeading, masterDetail, message, recordRow, restartMessage, select, status} from './forms';
 import type {Mcp, Provider, Runtime} from './forms';
 
 function form(title: string, editable: boolean) {
@@ -47,21 +47,56 @@ function deletion(id: string, remove: () => Promise<void>, feedback: HTMLElement
   return btn;
 }
 
-function selector(label: string, records: string[], current: string, change: (id:string)=>void) {
-  const picker = select(records, current);
-  picker.add(new Option('새로 추가', ''), 0);
-  picker.value = current;
-  picker.onchange = () => change(picker.value);
-  return field(label, picker);
-}
-
 export async function connections(host: HTMLElement, mode: 'providers'|'mcp') {
   const data = await api<Runtime>('runtime');
+  const {master,body,openDetail} = masterDetail(host);
   const notice = status();
   const editor = el('section');
   const aliases = el('section');
   const modelsByProvider = new Map<string, string[]>();
-  host.replaceChildren(notice, editor, aliases);
+  body.append(notice, editor, aliases);
+  let aliasMode = false;
+  const tested = new Map<string, boolean>();
+  function renderList(selected: string) {
+    const provider = mode === 'providers';
+    const records = provider ? data.providers : data.mcp;
+    const add = button('추가', () => {
+      aliasMode = false;
+      if (provider) editProvider(''); else editMcp('');
+      openDetail();
+    });
+    add.setAttribute('aria-label', provider ? '공급자 추가' : '서버 추가');
+    add.disabled = !data.editable;
+    master.replaceChildren(listHeading(provider ? '공급자' : '서버', records.length, add));
+    if (!records.length) master.append(el('p', provider ? '등록한 공급자가 없습니다.' : '등록한 서버가 없습니다.', 'studio-list-empty'));
+    for (const item of records) {
+      const {row, info} = recordRow(item.id, !aliasMode && selected === item.id, () => {
+        aliasMode = false;
+        if (provider) editProvider(item.id); else editMcp(item.id);
+        openDetail();
+      });
+      const line = el('span','','studio-inline-state');
+      if ('key_set' in item) {
+        const actual = tested.get(item.id);
+        line.dataset.state = actual === false ? 'down' : actual ? 'run' : item.key_set ? 'ready' : 'idle';
+        line.textContent = actual === false ? '연결 실패' : actual ? '연결됨' : item.key_set ? '키 등록됨' : '키 없음';
+      } else {
+        line.dataset.state = item.enabled ? 'run' : 'idle';
+        line.textContent = item.enabled ? '사용 중' : '사용 중지';
+      }
+      info.append(line); master.append(row);
+    }
+    if (provider) {
+      const {row, info} = recordRow('모델 별칭', aliasMode, () => {
+        aliasMode = true; renderList(selected); editModels(); openDetail();
+      });
+      info.append(el('small', Object.keys(data.models).length + '개 등록'));
+      row.classList.add('studio-alias-row');
+      master.append(row);
+    }
+    editor.hidden = aliasMode;
+    aliases.hidden = !aliasMode;
+  }
 
   async function reload(text: string) {
     Object.assign(data, await api<Runtime>('runtime'));
@@ -80,6 +115,9 @@ export async function connections(host: HTMLElement, mode: 'providers'|'mcp') {
     const keyField = field('API 키', key); keyField.append(keyState);
     const path = () => 'providers/' + encodeURIComponent(name.value.trim());
     const body = () => ({base_url: url.value.trim(), ...(forgetKey.checked || key.value ? {api_key: key.value} : {})});
+    wrap.addEventListener('input', () => {
+      if (tested.delete(name.value.trim())) renderList(id);
+    });
     const test = button('연결 테스트', async () => {
       if (!wrap.reportValidity()) return;
       fields.disabled = true;
@@ -87,9 +125,10 @@ export async function connections(host: HTMLElement, mode: 'providers'|'mcp') {
       try {
         const response = await api<{models:string[]}>(path() + '/test', 'POST', body());
         modelsByProvider.set(name.value.trim(), response.models);
-        feedback.textContent = '연결됨 · 사용 가능한 모델 ' + response.models.length + '개';
+        tested.set(name.value.trim(), true); renderList(id);
+        feedback.textContent = '연결했습니다. 사용 가능한 모델은 ' + response.models.length + '개입니다.';
         updateSuggestions();
-      } catch (e) { feedback.textContent = message(e); }
+      } catch (e) { tested.set(name.value.trim(), false); renderList(id); feedback.textContent = message(e); }
       finally { fields.disabled = false; }
     });
     const save = async () => {
@@ -101,19 +140,23 @@ export async function connections(host: HTMLElement, mode: 'providers'|'mcp') {
     };
     const buttons = actions(test, submit('공급자 저장'));
     if (current) buttons.append(deletion(id, async () => {
-      await api(path(), 'DELETE'); modelsByProvider.delete(id); await reload(restartMessage); editProvider(''); editModels();
+      await api(path(), 'DELETE'); tested.delete(id); modelsByProvider.delete(id); await reload(restartMessage); editProvider(''); editModels();
     }, feedback));
-    fields.append(field('공급자 ID', name), field('기본 URL', url), keyField);
+    const address = el('div','','studio-address');
+    address.append(field('공급자 ID',name),field('기본 URL',url));
+    fields.append(address,keyField);
     if (current?.key_set) fields.append(field('이 공급자에서 키 해제', forgetKey));
     fields.append(buttons);
     saving(wrap, fields, feedback, save);
-    editor.replaceChildren(selector('공급자 선택', data.providers.map(p => p.id), id, editProvider), wrap);
+    renderList(id);
+    editor.replaceChildren(wrap);
   }
 
   function updateSuggestions() {
     const list = aliases.querySelector('datalist');
-    list?.replaceChildren(...Array.from(modelsByProvider).flatMap(([id, models]) =>
-      models.map(model => new Option(id + '/' + model, id + '/' + model))));
+    const known = new Set([...Object.values(data.models), ...Array.from(modelsByProvider).flatMap(([id,models]) =>
+      models.map(model => id + '/' + model))]);
+    list?.replaceChildren(...[...known].map(model => new Option(model,model)));
   }
 
   function editModels() {
@@ -148,7 +191,7 @@ export async function connections(host: HTMLElement, mode: 'providers'|'mcp') {
       }
       await api('models', 'PUT', {models, fallback_model: fallback.value || null});
       await reload(restartMessage);
-      editModels();
+      renderList(''); editModels();
     });
     aliases.replaceChildren(wrap);
     updateSuggestions();
@@ -169,7 +212,7 @@ export async function connections(host: HTMLElement, mode: 'providers'|'mcp') {
       for (const field of [header, env, secret, bearer]) field.disabled = clearAuth.checked;
       if (clearAuth.checked) {env.value = ''; secret.value = '';}
     };
-    const auth = el('details'); auth.append(el('summary', '인증 설정 · ' + (current?.auth_set ? '설정됨' : '미설정')),
+    const auth = el('details'); auth.append(el('summary', '인증 설정: ' + (current?.auth_set ? '설정됨' : '미설정')),
       field('헤더 이름', header), field('인증 환경 변수', env), field('새 인증값', secret), field('Bearer 접두사', bearer));
     if (current?.auth_set) auth.append(field('이 서버에서 인증 해제', clearAuth));
     const path = () => 'mcp/' + encodeURIComponent(name.value.trim());
@@ -177,7 +220,9 @@ export async function connections(host: HTMLElement, mode: 'providers'|'mcp') {
     if (current) btns.append(deletion(id, async () => {
       await api(path(), 'DELETE'); await reload(restartMessage); editMcp('');
     }, feedback));
-    fields.append(field('서버 ID', name), field('MCP URL', url), field('서버 활성화', enabled), auth, btns);
+    const address = el('div','','studio-address');
+    address.append(field('서버 ID',name),field('MCP URL',url));
+    fields.append(address,field('서버 활성화',enabled),auth,btns);
     saving(wrap, fields, feedback, async () => {
       await api(path(), 'PUT', {url:url.value.trim(), enabled:enabled.checked,
         ...(clearAuth.checked ? {auth_header:''} : env.value || secret.value ? {auth_header: header.value, auth_env: env.value || undefined,
@@ -190,11 +235,13 @@ export async function connections(host: HTMLElement, mode: 'providers'|'mcp') {
       discover.disabled = true;
       try {
         const res = await api<{source:string;tools:unknown[]}>('tools');
-        notice.textContent = (res.source === 'opencode' ? 'opencode 연결됨' : '대체 목록 · 팀 설정과 최근 이벤트') + ' · 도구 ' + res.tools.length + '개';
+        notice.textContent = (res.source === 'opencode' ? 'opencode에서' : '팀 설정과 최근 이벤트에서') + ' 도구 ' + res.tools.length + '개를 불러왔습니다.';
       } catch (e) {notice.textContent = message(e);}
       finally {discover.disabled = false;}
     });
-    editor.replaceChildren(selector('서버 선택', data.mcp.map(m => m.id), id, editMcp), wrap, discover);
+    renderList(id);
+    btns.prepend(discover);
+    editor.replaceChildren(wrap);
   }
   if (mode === 'providers') {editProvider(data.providers[0]?.id ?? ''); editModels();}
   else editMcp(data.mcp[0]?.id ?? '');

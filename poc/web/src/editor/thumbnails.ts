@@ -90,9 +90,16 @@ async function render(type: string, base: Manifest) {
   const bounds = new THREE.Box3().setFromObject(model);
   if (bounds.isEmpty()) throw Error('미리보기 모델이 비어 있습니다.');
   const center = bounds.getCenter(new THREE.Vector3());
-  const span = bounds.getSize(new THREE.Vector3()).length() * 0.49;
-  const camera = new THREE.OrthographicCamera(-span * 1.42, span * 1.42, span, -span, 0.01, 150);
-  camera.position.copy(center).add(new THREE.Vector3(4, 3.2, 6).normalize().multiplyScalar(span * 4));
+  const half = bounds.getSize(new THREE.Vector3()).multiplyScalar(.5);
+  const direction = new THREE.Vector3(4, 3.2, 6).normalize();
+  const right = new THREE.Vector3(0, 1, 0).cross(direction).normalize();
+  const up = direction.clone().cross(right);
+  const projected = (axis: THREE.Vector3) =>
+    Math.abs(axis.x) * half.x + Math.abs(axis.y) * half.y + Math.abs(axis.z) * half.z;
+  const aspect = 180 / 126;
+  const span = Math.max(projected(up), projected(right) / aspect) * 1.02;
+  const camera = new THREE.OrthographicCamera(-span * aspect, span * aspect, span, -span, .01, 150);
+  camera.position.copy(center).addScaledVector(direction, half.length() * 4);
   camera.lookAt(center);
   renderer ??= new THREE.WebGLRenderer({ antialias: true, alpha: true });
   renderer.setSize(180, 126, false);

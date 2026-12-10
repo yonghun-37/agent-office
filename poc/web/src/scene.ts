@@ -124,6 +124,7 @@ export class Cleanroom {
   private selected?: Actor;
   private speech?: { memberId: string; text: string };
   private speechUntil = 0;
+  private selectedSpeech?: { memberId: string; text: string; until: number };
   private airlockCard!: HTMLElement;
   private sqlCard!: HTMLElement;
 
@@ -439,7 +440,6 @@ export class Cleanroom {
     const button = this.teamCard.memberButton(member);
     if (button) this.labels.attachButton(label, button);
     label.feet = asset.object.position;
-    label.shortText = member.displayName ?? member.badge;
     label.color = member.color;
     const feedback = article('member-feedback');
     feedback.style.setProperty('--member', member.color);
@@ -529,22 +529,22 @@ export class Cleanroom {
     this.tours.sync(tasks, changed || !live, settled && lot?.status === 'cancelled', settled || meeting);
   }
 
-  get memberCount() { return this.actors.size; }
+  get presentMembers() { return Array.from(this.actors.values(), actor => actor.member); }
 
   setCatchingUp(active: boolean) {
     this.catchingUp = active;
   }
 
-  focusMember(memberId: string) {
+  focusMember(memberId: string, text?: string) {
     const actor = this.actors.get(memberId);
     if (!actor) return;
     this.selected = actor;
-    this.speechUntil = performance.now() + 7000;
+    this.selectedSpeech = text ? { memberId, text, until: performance.now() + 7000 } : undefined;
     this.view.setFollow(true);
   }
 
   setChatSpeech(latest?: { memberId: string; text: string }) {
-    if (latest?.memberId !== this.speech?.memberId || latest?.text !== this.speech?.text || this.selected) {
+    if (latest?.memberId !== this.speech?.memberId || latest?.text !== this.speech?.text) {
       this.speechUntil = performance.now() + 6000;
     }
     this.speech = latest;
@@ -683,6 +683,10 @@ export class Cleanroom {
     this.previous = time;
     this.tuneResolution(time);
     const reduced = motion.matches;
+    // Incoming replay events keep advancing while the viewer reads a selected speaker.
+    const selectedSpeech = this.selected && this.selectedSpeech;
+    const speech = selectedSpeech && time < selectedSpeech.until ? selectedSpeech :
+      time < this.speechUntil ? this.speech : undefined;
     this.furnitureModels.update(dt, reduced);
     for (const actor of this.actors.values()) {
       if (actor.reaction && time > actor.reaction.until) actor.reaction = undefined;
@@ -802,8 +806,10 @@ export class Cleanroom {
       if (relax && arrived) loungers.push(id);
       if (atFab ? visit.passage.phase === 'data' : atOfficeStation && arrived) workingMembers++;
       actor.ring.visible = this.selected === actor || !!frame && !reviewing;
-      const speaking = this.speech?.memberId === id && time < this.speechUntil;
+      const speaking = speech?.memberId === id;
       const taskStatus = (atFab ? visit.job.task : frame?.task)?.status;
+      // A followed speaker must be identifiable even at the whole-floor zoom.
+      actor.label.shortText = this.selected === actor ? undefined : actor.member.displayName ?? actor.member.badge;
       actor.label.status = taskStatus === 'failed' || actor.reaction ? 'error' :
         taskStatus === 'waiting' ? 'waiting' : taskStatus === 'progress' ? 'working' : undefined;
       actor.label.visible = !speaking && (this.selected === actor || !reviewing && this.view.zoom > 1.25 ||
@@ -812,7 +818,7 @@ export class Cleanroom {
       if (speaking) {
         actor.overlay.offsetX = reviewing && !this.compact ? 145 : 0;
         actor.overlay.anchor.copy(actor.label.anchor);
-        card(actor.overlay.element, actor.member.label, brief(this.speech!.text, this.compact ? 29 : 46));
+        card(actor.overlay.element, actor.member.label, brief(speech.text, this.compact ? 29 : 46));
       }
     }
     this.viewport.dataset.working = String(workingMembers);

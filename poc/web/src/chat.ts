@@ -193,7 +193,7 @@ function toolLabel(event: StepEvent, team: Team) {
   }
   const station = team.stationFor(event);
   const kind = team.stationFor(event, false)?.chat_kind;
-  if (station && !kind) return [station.label, name].filter(Boolean).join(' · ');
+  if (station && !kind) return name ? station.label + '에서 ' + name : station.label;
   return workLabels[kind ?? specialty(event)];
 }
 
@@ -236,10 +236,10 @@ function summarizeWork(calls: BurstCall[], ended: boolean) {
   if (labels.size > 3) counts.push('외 ' + (labels.size - 3) + '종');
   const detail = counts.join(', ');
   let summary = detail + '을 마쳤어요';
-  if (pending && !ended) summary = '자료 조사 중 · ' + detail;
-  else if (pending || cancelled || failed) summary = '작업 기록 · ' + detail;
+  if (pending && !ended) summary = '조사 중인 작업은 ' + detail + '이에요';
+  else if (pending || cancelled || failed) summary = detail + '을 기록했어요';
   return [summary, failed && failed + '건 실패', cancelled && cancelled + '건 취소',
-    rows != null ? '결과 ' + numbers.format(rows) + '행' : metric].filter(Boolean).join(' · ');
+    rows != null ? '결과 ' + numbers.format(rows) + '행' : metric].filter(Boolean).join('. ');
 }
 
 function readTarget(event: StepEvent) {

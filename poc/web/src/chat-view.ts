@@ -1,3 +1,4 @@
+import { stackLight } from './stack-light';
 import { artifactLabel, artifactMetrics, lotLabel } from './chat';
 import { answerMarkup } from './ask-stream';
 import type { ChatMessage, Typing } from './chat';
@@ -30,7 +31,11 @@ function artifactDetail(event: StepEvent) {
     box.append(list);
   }
   const metrics = artifactMetrics(artifact);
-  if (metrics.length) box.append(node('p', metrics.join(' · '), 'artifact-metrics'));
+  if (metrics.length) {
+    const list = node('ul', undefined, 'artifact-metrics');
+    list.append(...metrics.map(metric => node('li', metric)));
+    box.append(list);
+  }
   if (artifact.sql) box.append(node('code', artifact.sql));
   return box;
 }
@@ -95,6 +100,7 @@ export class ChatView {
     const apply = (open: boolean) => {
       if (!open && this.panel.contains(document.activeElement)) toggle.focus({ preventScroll: true });
       this.panel.hidden = !open;
+      element('team-shift').hidden = open;
       toggle.setAttribute('aria-expanded', String(open));
       toggle.title = open ? '팀 대화 접기' : '팀 대화 펼치기';
       if (open) this.panelUnread.hidden = true;
@@ -149,8 +155,11 @@ export class ChatView {
     row.dataset.run = msg.event.run_id;
     row.dataset.event = msg.event.event_id;
     const member = this.memberById(msg.memberId);
-    row.style.setProperty('--member', msg.color ?? member?.color ?? '#596a80');
     const meta = node('header', undefined, 'message-meta');
+    if (member) {
+      const state = msg.kind === 'error' ? 'down' : msg.kind === 'waiting' || msg.kind === 'cancelled' ? 'idle' : 'run';
+      meta.append(stackLight(state, actionNames[msg.kind]));
+    }
     const select = () => {
       this.selected?.classList.remove('selected');
       row.classList.add('selected');
@@ -172,7 +181,7 @@ export class ChatView {
       meta.append(run);
     } else if (question) {
       const thread = node('button', lotLabel(msg.event.run_id), 'thread-link');
-      thread.title = question.text + ' · ' + lotLabel(msg.event.run_id);
+      thread.title = question.text + ' (' + lotLabel(msg.event.run_id) + ')';
       thread.setAttribute('aria-label', '질문으로 이동. ' + thread.title);
       thread.addEventListener('click', () => this.jump(question.id));
       meta.append(thread);
@@ -204,7 +213,7 @@ export class ChatView {
     wrap.append(meta);
     if (reference && (msg.speechKind || msg.kind === 'reply' || msg.kind === 'error' || msg.kind === 'acknowledgment')) {
       const isReport = reference.kind === 'reply';
-      const link = node('button', isReport ? '↳ 보고' : '↳ 요청', 'reply-link');
+      const link = node('button', isReport ? '보고 보기' : '요청 보기', 'reply-link');
       link.title = reference.text;
       link.type = 'button';
       link.setAttribute('aria-label', (isReport ? '보고로 이동. ' : '업무 요청으로 이동. ') + reference.text);
@@ -236,11 +245,6 @@ export class ChatView {
     } else if (msg.event.artifact && ['reply', 'error', 'report', 'reasoning'].includes(msg.kind) &&
       (msg.event.artifact.sql || msg.event.artifact.items?.length || msg.event.artifact.metrics || msg.event.artifact.error)) {
       wrap.append(evidenceRow(msg.event, false));
-    }
-    if (member) {
-      const badge = node('span', Array.from(member.label)[0], 'member-badge');
-      badge.setAttribute('aria-hidden', 'true');
-      row.append(badge);
     }
     row.append(wrap);
     return row;
@@ -299,7 +303,7 @@ export class ChatView {
     if (keepBottom) this.toBottom();
     else if (live && added) {
       this.unread += added;
-      this.newButton.textContent = '새 메시지 ' + this.unread + '개 ↓';
+      this.newButton.textContent = '새 메시지 ' + this.unread + '개 보기';
       this.newButton.hidden = false;
     }
   }

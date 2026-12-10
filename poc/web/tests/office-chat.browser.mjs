@@ -48,10 +48,11 @@ test('a complete bond_lift run fits the chat, seven stages, and verdict card', {
   const toggle = page.locator('#sheet-toggle');
   const panel = page.locator('#messenger');
   const scene = page.locator('#viewport');
-  const openWidth = (await scene.boundingBox()).width;
+  const openBounds = await scene.boundingBox();
   await toggle.press('Space');
   assert.ok(await panel.isHidden());
-  assert.ok((await scene.boundingBox()).width > openWidth + 300);
+  assert.deepEqual(await scene.boundingBox(), openBounds, 'chat must preserve the map bounds');
+  await page.locator('#team-shift .stack-light').first().waitFor();
   await page.reload();
   await page.locator('#connection[data-state=live]').waitFor();
   assert.ok(await panel.isHidden());
@@ -71,9 +72,9 @@ test('a complete bond_lift run fits the chat, seven stages, and verdict card', {
     await page.setViewportSize(viewport);
     if (viewport.width < 761) {
       await panel.waitFor({ state: 'hidden' });
-      const fullHeight = (await scene.boundingBox()).height;
+      const closedBounds = await scene.boundingBox();
       await toggle.click();
-      assert.ok((await scene.boundingBox()).height < fullHeight - 200);
+      assert.deepEqual(await scene.boundingBox(), closedBounds, 'mobile chat must preserve the map bounds');
     }
     await verdict.scrollIntoViewIfNeeded();
     const layout = await page.evaluate(() => {
@@ -93,6 +94,8 @@ test('a complete bond_lift run fits the chat, seven stages, and verdict card', {
         chatWidth: scroll.clientWidth, chatScrollWidth: scroll.scrollWidth,
         panelWidth: panel.clientWidth, panelScrollWidth: panel.scrollWidth,
         stageCount: stages.length, stagesFit: stages.every(stage => fits(stage, panel)),
+        leftTrack: stages.every((stage, i) => stage.getBoundingClientRect().right <= scroll.getBoundingClientRect().left &&
+          (i === 0 || stage.offsetTop > stages[i-1].offsetTop)),
         cardFits: [bubble, reason, drawer].every(part => fits(part, scroll) && fits(part, panel)),
         cardVisible: bubble.getBoundingClientRect().top >= scroll.getBoundingClientRect().top - 1 &&
           drawer.getBoundingClientRect().bottom <= scroll.getBoundingClientRect().bottom + 1,
@@ -103,7 +106,7 @@ test('a complete bond_lift run fits the chat, seven stages, and verdict card', {
     assert.ok(layout.chatScrollWidth <= layout.chatWidth, JSON.stringify(layout));
     assert.ok(layout.panelScrollWidth <= layout.panelWidth, JSON.stringify(layout));
     assert.equal(layout.stageCount, 7);
-    assert.ok(layout.stagesFit && layout.cardFits && layout.cardVisible, JSON.stringify(layout));
+    assert.ok(layout.stagesFit && layout.leftTrack && layout.cardFits && layout.cardVisible, JSON.stringify(layout));
     assert.ok(layout.reasonWraps && layout.reasonLines >= 2 && layout.reasonLines <= 3.05, JSON.stringify(layout));
   }
 
