@@ -322,7 +322,7 @@ export function resizeRoom(office: Office, id: string, bounds: Bounds): Office {
   const nextWalls = { ...walls },
     nextItems = { ...items }
   for (const [key, w] of Object.entries(walls)) {
-    if (w.auto || office.world.omittedWindowSlots?.includes(key) || rooms[w.room] === nextRooms[w.room]) continue
+    if (w.auto || w.generatedEnclosure || office.world.omittedWindowSlots?.includes(key) || rooms[w.room] === nextRooms[w.room]) continue
     const before = rooms[w.room].bounds,
       after = nextRooms[w.room].bounds
     const point = (p: Point): Point =>

@@ -106,6 +106,7 @@ export interface Office {
         to: Point;
         kind: string;
         auto?: true;
+        generatedEnclosure?: true;
         thickness?: number;
         openings: { at: number; width: number; toRoom: string }[];
       }

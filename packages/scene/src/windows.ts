@@ -1,137 +1,158 @@
 import * as T from 'three'
-import { zoneOf, type Bounds, type Office } from '@agent-office/world/scene'
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
+import { officeExteriorSegments, siteAccess, subtractIntervals, zoneOf, type Interval, type Bounds, type Office } from '@agent-office/world/scene'
 import { cityUniforms } from './lighting.js'
+import { cityPanorama } from './city-panorama.js'
 
-// The panorama is clipped by the actual wall openings. World-scale horizontal
-// coordinates keep buildings and window lights the same size after a resize.
-function skyline(uniforms: ReturnType<typeof cityUniforms>, interior: boolean) {
-  return new T.ShaderMaterial({
-    uniforms,
-    side: T.DoubleSide,
-    vertexShader: `
-      varying vec2 pane;
-      void main() {
-        pane = uv;
-        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.);
-      }`,
-    fragmentShader: `
-      uniform vec3 zenith, horizon;
-      uniform float night, dusk, dawn;
-      varying vec2 pane;
-      float hash(float x) { return fract(sin(x*12.9898+78.23)*43758.5453); }
-      void main() {
-        float x = pane.x, y = pane.y;
-        vec3 sky = mix(horizon,zenith,smoothstep(0.08,1.,y));
-        float sunX = mix(9.6, 23., dusk);
-        vec2 disk = vec2((x-sunX)/3.3, y-(.60+.20*night));
-        float radius = length(disk);
-        sky += vec3(.5,.31,.11)*(1.-smoothstep(0.,.54,radius))*(1.-night);
-        sky = mix(sky,mix(vec3(1.,.9,.61),vec3(.73,.85,1.),night),
-          1.-smoothstep(.095,.105,radius));
-        vec2 stars = vec2(x*2.8, y*9.);
-        vec2 cell = floor(stars);
-        float seed = hash(cell.x + cell.y*67.);
-        float star = step(.86,seed)*(1.-smoothstep(.015,.064,length(fract(stars)-vec2(seed,.6))));
-        sky += vec3(star*night*.67);
-        float farId = floor(x*1.25);
-        float farRoof = .16 + hash(farId+31.)*.19;
-        if (y < farRoof) sky = mix(horizon,zenith,.63)*(.62-.23*night);
-        float id = floor(x/.96), roof = .09+.21*hash(id+73.);
-        float facadeX = fract(x/.96);
-        if (y < roof && facadeX < .91) {
-          sky = mix(zenith,horizon,.32)*(.39-.22*night);
-          vec2 windows = vec2(facadeX*5., y*24.);
-          float lit = step(.44,hash(id*51.+floor(windows.x)+floor(windows.y)*13.));
-          vec2 local = fract(windows);
-          float opening = step(.24,local.x)*step(local.x,.70)*step(.20,local.y)*step(local.y,.58);
-          sky += vec3(1.,.62,.27)*opening*lit*(night+.24*dusk+.12*dawn);
-        }
-        // Interior light reflected along the sill, with the skyline visible through the pane.
-        ${interior ? `
-          float wash = .23 + .77 * pow(.5 + .5 * cos(x * .96), 3.);
-          float glassGlow = (.3 + .7 * (1. - smoothstep(0., .86, y))) * wash;
-          sky += vec3(.21, .102, .036) * glassGlow * (night + .48*dusk + .4*dawn);
-        ` : ''}
-        gl_FragColor = vec4(sky, 1.);
-        #include <tonemapping_fragment>
-        #include <colorspace_fragment>
-      }`,
-  })
+type Wall = Office['world']['walls'][string]
+const sill = 0.56, head = 2.97, wallHeight = 3.38
+const masonry = '#ded9ca', coping = '#e9e4d6', base = '#8b958e', metal = '#496165'
+
+function openings(wall: Wall): Interval[] {
+  return wall.openings.map(({ at, width }) => [at - width / 2, at + width / 2])
 }
 
-export function buildWalls(scene: T.Scene, office: Office, barriers: Bounds[]) {
-  const windows = cityUniforms(),
-    panorama = skyline(windows, true),
-    fabPanorama = skyline(windows, false)
-  const cube = new T.BoxGeometry()
-  const solid = new T.MeshStandardMaterial({ roughness: 0.68, metalness: 0.1 })
-  const glass = new T.MeshStandardMaterial({
-    color: '#a4cbd3',
-    side: T.DoubleSide,
-    forceSinglePass: true,
-    transparent: true,
-    opacity: 0.32,
-    depthWrite: false,
-  })
-  const pieces: { matrix: T.Matrix4; color: T.Color }[] = []
-  const frame = new T.Object3D(),
-    piece = new T.Object3D()
-  function block(x: number, y: number, z: number, w: number, h: number, d: number, color: string) {
-    piece.position.set(x, y, z)
-    piece.scale.set(w, h, d)
-    piece.updateMatrix()
-    pieces.push({ matrix: frame.matrix.clone().multiply(piece.matrix), color: new T.Color(color) })
-  }
+export function buildWalls(
+  scene: T.Scene, office: Office, barriers: Bounds[], entrance?: ReturnType<typeof siteAccess>['entrance'],
+) {
+  const windows = cityUniforms()
+  const glazing: T.BufferGeometry[] = [], apertures: T.BufferGeometry[] = [], daylight: T.BufferGeometry[] = []
+  const solids: { matrix: T.Matrix4; color: T.Color }[] = []
+  const frame = new T.Object3D(), piece = new T.Object3D()
   function mount(x: number, z: number, angle: number) {
     frame.position.set(x, 0, z)
     frame.rotation.y = angle
     frame.updateMatrix()
   }
-  const floors = Object.values(office.world.rooms).filter(room => !room.parent)
-  const originX = Math.min(...floors.map(room => room.bounds[0]))
-  const originZ = Math.min(...floors.map(room => room.bounds[1]))
-  for (const wall of Object.values(office.world.walls)) {
-    const [x, z] = wall.from,
-      dx = wall.to[0] - x,
-      dz = wall.to[1] - z,
-      length = Math.hypot(dx, dz)
-    let start = 0
-    const segment = (end: number) => {
-      const w = end - start
-      if (w <= 0) return
-      const mid = (start + end) / 2
-      mount(x + (dx * mid) / length, z + (dz * mid) / length, -Math.atan2(dz, dx))
-      const exterior = wall.kind === 'window'
-      block(0, 0.24, 0, w, 0.48, wall.thickness ?? 0.16, '#849999')
-      if (wall.kind === 'low') return
-      const h = exterior ? 3.26 : 1.3
-      const geo = new T.PlaneGeometry(w, h)
-      if (exterior) {
-        const uv = geo.attributes.uv
-        const direction = Math.sign(Math.abs(dx) >= Math.abs(dz) ? dx : dz)
-        const offset = ((x - originX) * dx + (z - originZ) * dz) / length
-        for (let i = 0; i < uv.count; i++)
-          uv.setX(i, direction * (offset + start + uv.getX(i) * w))
-      }
-      const windowMaterial = zoneOf(office, wall.room) === 'cleanroom' ? fabPanorama : panorama
-      const pane = new T.Mesh(geo, exterior ? windowMaterial : glass)
-      pane.position.y = 0.48 + h / 2
-      pane.updateMatrix()
-      pane.applyMatrix4(frame.matrix)
-      scene.add(pane)
-      block(0, 0.51 + h, 0, w, 0.085, 0.2, '#577178')
-      if (exterior) {
-        block(0, 0.5, 0, w, 0.095, 0.42, '#d0d6d0')
-        block(0, 0.49 + h * 0.77, 0, w, 0.04, 0.11, '#698489')
-      }
-      const count = Math.ceil(w / (exterior ? 3.4 : 2.6))
-      for (let j = 0; j <= count; j++) block(w * (j / count - 0.5), 0.48 + h / 2, 0, 0.07, h, 0.14, '#577178')
+  function block(x: number, y: number, z: number, w: number, h: number, d: number, color: string) {
+    piece.position.set(x, y, z)
+    piece.scale.set(w, h, d)
+    piece.updateMatrix()
+    solids.push({ matrix: frame.matrix.clone().multiply(piece.matrix), color: new T.Color(color) })
+  }
+  function plane(batch: T.BufferGeometry[], w: number, bottom: number, top: number, depth = 0) {
+    const face = new T.PlaneGeometry(w, top - bottom).translate(0, (bottom + top) / 2, depth).applyMatrix4(frame.matrix)
+    batch.push(face)
+    return face
+  }
+  function frameGlass(w: number, bottom: number, top: number, exterior: boolean) {
+    const depth = exterior ? 0.18 : 0.095
+    const count = Math.max(1, Math.ceil(w / (exterior ? 2.45 : 2.85)))
+    const face = plane(glazing, w, bottom, top, .015)
+    const tint = new T.Color('#91c6ce').toArray()
+    const colors = [0, 0, 1, 1].flatMap(lower => [...tint, exterior ? .095 : .18 + lower * .10])
+    face.setAttribute('color', new T.Float32BufferAttribute(colors, 4))
+    if (!exterior) {
+      const band = plane(glazing, w, 1.03, 1.09, .018)
+      band.setAttribute('color', new T.Float32BufferAttribute(Array.from({ length: 4 }, () => [.78, .87, .86, .52]).flat(), 4))
     }
-    for (const o of [...wall.openings].sort((a, b) => a.at - b.at)) {
-      segment(o.at - o.width / 2)
-      start = o.at + o.width / 2
+    for (const y of [bottom, top]) block(0, y, 0, w, 0.072, depth, metal)
+    for (let i = 0; i <= count; i++)
+      block(w * (i / count - 0.5), (top + bottom) / 2, 0, 0.055, top - bottom, depth, metal)
+    if (exterior) {
+      block(0, bottom - .035, 0.03, w, .085, .51, '#cbbfa5')
+      block(0, top - .44, 0, w, .04, .085, metal)
     }
-    segment(length)
+  }
+  const walls = Object.values(office.world.walls)
+  const exterior = officeExteriorSegments(office)
+  // Portions of saved walls consumed by the shell. A legacy wall can span
+  // several edges or extend past an exposed segment into an interior partition.
+  const mounted = new Map<Wall, Interval[]>()
+  const outline = new T.Box2()
+  for (const edge of exterior) {
+    const horizontal = edge.side === 'north' || edge.side === 'south'
+    const along = horizontal ? 0 : 1, across = horizontal ? 1 : 0
+    const lo = edge.from[along], hi = edge.to[along], line = edge.from[across]
+    const span: Interval = [lo, hi]
+    const angle = { north: 0, south: Math.PI, west: Math.PI / 2, east: -Math.PI / 2 }[edge.side]
+    function at(a: number, b: number) {
+      const mid = (a + b) / 2
+      mount(horizontal ? mid : line, horizontal ? line : mid, angle)
+    }
+    outline.expandByPoint(new T.Vector2(...edge.from))
+    outline.expandByPoint(new T.Vector2(...edge.to))
+    const doors: Interval[] = [], lights: Interval[] = []
+    if (entrance && edge.entranceSide) {
+      const location = horizontal ? entrance.x : entrance.z
+      // Do not fill the central aisle or the speedgate's reader cabinets.
+      if (Math.abs(line - (horizontal ? entrance.z : entrance.x)) < .02)
+        doors.push([location - 1.62, location + 1.62])
+    }
+    for (const wall of walls) {
+      // The original catalog's sill and ribbons are inset up to 0.32m.
+      if (wall.from[across] !== wall.to[across] || Math.abs(wall.from[across] - line) > .34 ||
+          zoneOf(office, wall.room) === 'cleanroom') continue
+      const origin = wall.from[along], end = wall.to[along], sign = Math.sign(end - origin)
+      const a = Math.max(lo, Math.min(origin, end)), b = Math.min(hi, Math.max(origin, end))
+      if (b <= a) continue
+      const covered: Interval = sign > 0 ? [a - origin, b - origin] : [origin - b, origin - a]
+      const projected = (u: number, v: number): Interval =>
+        sign > 0 ? [origin + u, origin + v] : [origin - v, origin - u]
+      for (const [left, right] of openings(wall)) {
+        const u = Math.max(covered[0], left), v = Math.min(covered[1], right)
+        if (v > u) doors.push(projected(u, v))
+      }
+      if (wall.kind !== 'window' && wall.kind !== 'low') continue
+      const used = mounted.get(wall) ?? []
+      used.push(covered)
+      mounted.set(wall, used)
+      if (wall.kind === 'window') {
+        // Long authored ribbons keep their endpoints while sharing the same
+        // structure as shorter bays, including an opaque pier between groups.
+        const count = Math.ceil((b - a) / 5.4)
+        const pitch = (b - a) / count
+        for (let i = 0; i < count; i++)
+          lights.push([a + i * pitch + (i ? .27 : 0), a + (i + 1) * pitch - (i + 1 < count ? .27 : 0)])
+      }
+    }
+
+    for (const [a, b] of subtractIntervals(span, doors)) {
+      const w = b - a
+      at(a, b)
+      const panes: Interval[] = lights.map(([l, r]): Interval => [Math.max(a, l), Math.min(b, r)]).filter(([l, r]) => r > l)
+      // A waist-high cutaway on the entrance side keeps the speedgate and lobby visible.
+      const height = edge.entranceSide && !panes.length ? 1.08 : wallHeight
+      block(0, sill / 2, 0, w, sill, .36, masonry)
+      block(0, .095, .005, w, .19, .40, base)
+      if (height > head) block(0, (height + head) / 2, 0, w, height - head, .36, masonry)
+      block(0, height - .047, 0, w, .094, .43, coping)
+      for (const [l, r] of subtractIntervals([a, b], panes)) {
+        at(l, r)
+        const top = Math.min(height, head)
+        block(0, (top + sill) / 2, 0, r - l, top - sill, .36, masonry)
+      }
+      for (const [l, r] of panes) {
+        at(l, r)
+        frameGlass(r - l, sill, head, true)
+        if (edge.fabSide || edge.entranceSide) continue
+        // The portal faces inside. An observer looking IN through the opposite
+        // wall sees the transparent glass and room, never a reversed sky.
+        plane(apertures, r - l, sill, head, -.095)
+        const bounds = office.world.rooms[edge.room].bounds
+        const reach = Math.min(2.85, bounds[across + 2] - bounds[across])
+        const patch = new T.PlaneGeometry(r - l, reach).rotateX(-Math.PI / 2)
+          .translate(0, .052, reach / 2).applyMatrix4(frame.matrix)
+        const normal = [Math.sin(angle), Math.cos(angle)]
+        patch.setAttribute('inward', new T.Float32BufferAttribute(Array.from({ length: 4 }, () => normal).flat(), 2))
+        daylight.push(patch)
+      }
+    }
+  }
+  for (const wall of walls) {
+    const [x, z] = wall.from, dx = wall.to[0] - x, dz = wall.to[1] - z
+    const length = Math.hypot(dx, dz)
+    for (const [a, b] of subtractIntervals([0, length], [...openings(wall), ...(mounted.get(wall) ?? [])])) {
+      const mid = (a + b) / (2 * length), w = b - a
+      mount(x + dx * mid, z + dz * mid, -Math.atan2(dz, dx))
+      if (wall.kind === 'low') {
+        block(0, .24, 0, w, .48, wall.thickness ?? .16, base)
+        continue
+      }
+      const bottom = .12, top = 2.36
+      block(0, bottom / 2, 0, w, bottom, wall.thickness ?? .13, base)
+      frameGlass(w, bottom, top, false)
+    }
   }
   for (const [x, z, r, b] of barriers) {
     const horizontal = r - x >= b - z,
@@ -146,12 +167,50 @@ export function buildWalls(scene: T.Scene, office: Office, barriers: Bounds[]) {
     for (let j = 0; j <= count; j++)
       block(w * (j / count - 0.5), 1.26, 0, 0.036, 2.52, depth + 0.02, '#9eafb1')
   }
-  const walls = new T.InstancedMesh(cube, solid, pieces.length)
-  for (const [i, p] of pieces.entries()) {
-    walls.setMatrixAt(i, p.matrix)
-    walls.setColorAt(i, p.color)
+  const structure = new T.InstancedMesh(new T.BoxGeometry(), new T.MeshStandardMaterial({ roughness: .76 }), solids.length)
+  structure.name = 'wall-structure'
+  for (const [i, p] of solids.entries()) {
+    structure.setMatrixAt(i, p.matrix)
+    structure.setColorAt(i, p.color)
   }
-  walls.castShadow = walls.receiveShadow = true
-  scene.add(walls)
+  structure.castShadow = structure.receiveShadow = true
+  scene.add(structure)
+  function batch(name: string, pieces: T.BufferGeometry[], material: T.Material) {
+    const mesh = new T.Mesh(mergeGeometries(pieces), material)
+    mesh.name = name
+    scene.add(mesh)
+  }
+  if (glazing.length) batch('wall-glazing', glazing, new T.MeshStandardMaterial({
+    vertexColors: true, side: T.DoubleSide, forceSinglePass: true,
+    transparent: true, depthWrite: false, roughness: .23, metalness: .08,
+  }))
+  if (apertures.length) {
+    const radius = outline.getSize(new T.Vector2()).length() / 2 + 8
+    batch('office-city-panorama', apertures, cityPanorama(windows, outline.getCenter(new T.Vector2()), radius))
+    batch('window-daylight', daylight, new T.ShaderMaterial({
+      uniforms: windows, transparent: true, depthWrite: false, blending: T.AdditiveBlending,
+      vertexShader: `
+        attribute vec2 inward;
+        uniform vec2 lightBearing;
+        varying vec2 patchUV;
+        varying float exposure;
+        void main() {
+          patchUV = uv;
+          exposure = .35 + .65 * max(0., -dot(inward, lightBearing));
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.);
+        }`,
+      fragmentShader: `
+        varying vec2 patchUV;
+        varying float exposure;
+        uniform float daylight, dusk, dawn;
+        void main() {
+          float edge = min(patchUV.x, 1.-patchUV.x);
+          float fade = smoothstep(0., .16, edge) * smoothstep(0., .94, patchUV.y);
+          vec3 tint = mix(vec3(.81,.91,1.),vec3(1.,.60,.31),dusk+.55*dawn);
+          gl_FragColor = vec4(tint, .17 * exposure * daylight * fade);
+          #include <colorspace_fragment>
+        }`,
+    }))
+  }
   return windows
 }

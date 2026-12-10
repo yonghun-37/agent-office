@@ -5,7 +5,7 @@ export type { Assignment, SceneSnapshot } from './projection.js'
 export { deriveNavigation } from './paths.js'
 export { deriveOht, equipmentDock, dockApproach, previewOhtOptimization, type OhtPreview, type OhtMetrics } from './oht.js'
 export { legacyPortTour, ohtRoute } from './oht-optimize.js'
-export { transform, local, zoneOf, itemBounds } from './geometry.js'
+export { transform, local, zoneOf, itemBounds, subtractIntervals, type Interval } from './geometry.js'
 export { OHT_HEIGHT, buildOhtNetwork, type OhtNetwork } from './rail-network.js'
 export { isInstrumentType, equipmentTag } from './equipment.js'
 
@@ -33,5 +33,6 @@ export function previewTool(office: Office, tool: Tool, agent?: string) {
   return { matched, activity, actor, place, places }
 }
 
+export { officeExteriorSegments } from './office-windows.js'
 export { siteAccess } from './access.js'
 export { createInterpreter, sceneHash, defaultActorId, eventActorId, motionCardAvailable, motionCardPlaces, motionPreviewActor } from './projection.js'

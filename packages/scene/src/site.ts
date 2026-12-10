@@ -82,7 +82,7 @@ export function buildSite(scene: T.Scene, office: Office, shadowChanged: () => v
   const mark = office.brand && companyMark(office.brand, shadowChanged)
   const lineBoards = new Map<string, T.Group>()
   const { barriers, entrance } = siteAccess(office)
-  const windows = buildWalls(scene, office, barriers)
+  const windows = buildWalls(scene, office, barriers, entrance)
   const gateMount = entrance && at(scene, [entrance.x, 0, entrance.z])
   if (gateMount && entrance) {
     gateMount.rotation.y = entrance.yaw

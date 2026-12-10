@@ -173,7 +173,6 @@ function buildOfficeRooms(office: Office, recipe: LayoutRecipe) {
       item.deskOwner = owner
       item.label = (office.avatars[owner]?.displayName ?? owner.split('/').slice(1).join('/')) + ' 책상'
     }
-    place(officeTemplate.partition, 'part-partition-' + index, part.areaId, x + width / 2, z + depth - 0.35)
   }
   if (recipe.analysis) {
     const id = 'office-analysis'

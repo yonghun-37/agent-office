@@ -287,7 +287,7 @@ export function duplicateSpace(source: Office, id: string) {
       registerBayLine(o, copiedId)
     }
   for (const [key, w] of Object.entries(walls))
-    if (!w.auto && descendants.has(w.room)) {
+    if (!w.auto && !w.generatedEnclosure && descendants.has(w.room)) {
       o.world.walls[newKey(key)] = {
         ...w,
         room: remap.get(w.room)!,

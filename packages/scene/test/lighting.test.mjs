@@ -98,48 +98,61 @@ test('interior fixtures follow the time of day with a fixed lighting budget and 
   lights.dispose()
 })
 
-test('window units share the R5 skyline across gaps and in every compass direction', async () => {
+test('the continuous office shell frames the shared city and preserves doorways and interior glazing', async () => {
   const T = await import('three')
   const { buildWalls } = await import('../dist/windows.js')
+  const { siteAccess } = await import('@agent-office/world/scene')
   const office = {
     display: { lighting: { sunrise: 7, sunset: 19 } },
-    world: { rooms: { office: { bounds: [-14, -12, 14, 12], kind: 'office' } }, walls: {} },
+    world: { rooms: { office: { bounds: [-14, -12, 14, 12], kind: 'office' } }, items: {}, walls: {} },
   }
-  const segments = [
-    [[-13, -12], [-10, -12]], [[-8, -12], [-5, -12]],
-    [[14, -10], [14, -7]], [[10, 12], [7, 12]], [[-14, 9], [-14, 6]],
-  ]
-  for (const [id, [from, to]] of segments.entries())
-    office.world.walls[id] = { from, to, kind: 'window', room: 'office', openings: [] }
-
+  const wall = (id, kind, from, to, openings = []) => {
+    office.world.walls[id] = { from, to, kind, room: 'office', openings }
+  }
+  wall('north-a', 'window', [-12, -12], [-9, -12])
+  wall('north-b', 'window', [-1, -12], [-5, -12])
+  wall('legacy-ribbon', 'window', [-13.7, -8], [-13.7, 4])
+  wall('service-door', 'low', [4, -12], [10, -12], [{ at: 3, width: 2, toRoom: 'outside' }])
+  wall('partition', 'glass', [0, -4], [0, 5], [{ at: 3, width: 2, toRoom: 'office' }])
   const scene = new T.Scene()
-  const windows = buildWalls(scene, office, [])
-  const panes = scene.children.filter(mesh => mesh.material.isShaderMaterial)
-  assert.equal(panes.length, segments.length)
-  const [first, next] = panes.map(pane => pane.geometry.attributes.uv)
-  assert.equal(next.getX(0) - first.getX(0), 5)
-  for (const [i, pane] of panes.entries()) {
-    const [start, end] = segments[i]
-    const point = new T.Vector3()
-    const vertex = pane.geometry.attributes.position
-    for (const [index, expected] of [[0, start], [1, end]]) {
-      pane.localToWorld(point.fromBufferAttribute(vertex, index))
-      assert.ok(Math.hypot(point.x - expected[0], point.z - expected[1]) < 1e-6)
-    }
-    assert.equal(pane.material.side, T.DoubleSide)
+  const access = siteAccess(office)
+  const windows = buildWalls(scene, office, access.barriers, access.entrance)
+  scene.updateMatrixWorld(true)
+  const skyline = scene.getObjectByName('office-city-panorama')
+  const shell = scene.getObjectByName('wall-structure')
+  const glazing = scene.getObjectByName('wall-glazing')
+  const spill = scene.getObjectByName('window-daylight')
+  assert.ok(skyline && shell && glazing && spill)
+  assert.equal(glazing.material.transparent, true)
+  const hit = (mesh, x, y, z, dx, dz) => new T.Raycaster(
+    new T.Vector3(x, y, z), new T.Vector3(dx, 0, dz), 0, 1,
+  ).intersectObject(mesh).length > 0
+  for (const x of [-10.8, -3.3]) {
+    assert.ok(hit(skyline, x, 1.7, -11.5, 0, -1))
+    assert.ok(hit(glazing, x, 1.7, -11.5, 0, -1))
+    assert.ok(hit(shell, x, .2, -11.5, 0, -1))
+    assert.ok(hit(shell, x, 3.2, -11.5, 0, -1))
+    assert.equal(hit(shell, x, 1.7, -11.5, 0, -1), false)
+    assert.equal(hit(skyline, x, 1.7, -12.5, 0, 1), false)
   }
+  assert.ok(hit(skyline, -13.5, 1.7, -6.3, -1, 0))
+  // Legacy ribbons are slightly inset and span several structural bays.
+  assert.ok(hit(shell, -13.5, 1.7, -4, -1, 0))
+  assert.equal(hit(skyline, -13.5, 1.7, -4, -1, 0), false)
+  for (const x of [-13.6, -7, 3, 12]) assert.ok(hit(shell, x, 1.7, -11.5, 0, -1))
+  assert.equal(hit(shell, 7, .2, -11.5, 0, -1), false)
+  assert.equal(hit(shell, access.entrance.x, .4, 11.5, 0, 1), false)
+  assert.ok(hit(glazing, -.5, 1.7, 3, 1, 0))
+  assert.equal(hit(glazing, -.5, 1.7, -1, 1, 0), false)
+  assert.equal(hit(skyline, -.5, 1.7, 3, 1, 0), false)
   const update = sceneLighting(scene, office, new T.HemisphereLight(), new T.DirectionalLight(),
     40, { windows, setLampPower() {} }, () => {})
-  const sky = new Set()
+  const colors = new Set()
   for (const phase of ['day', 'dawn', 'sunset', 'night']) {
     update(phase, 0, 1, true)
-    for (const pane of panes) {
-      assert.equal(pane.material.uniforms.horizon.value, windows.horizon.value)
-      assert.equal(pane.material.uniforms.night.value, Number(phase === 'night'))
-      assert.equal(pane.material.uniforms.dusk.value, Number(phase === 'sunset'))
-      assert.equal(pane.material.uniforms.dawn.value, Number(phase === 'dawn'))
-    }
-    sky.add(windows.horizon.value.getHex())
+    assert.equal(skyline.material.uniforms.night.value, Number(phase === 'night'))
+    assert.equal(spill.material.uniforms.daylight.value > 0, phase !== 'night')
+    colors.add(windows.horizon.value.getHex())
   }
-  assert.equal(sky.size, 4)
+  assert.equal(colors.size, 4)
 })

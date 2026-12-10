@@ -216,54 +216,6 @@
       }
     },
     "items": {
-      "part-partition-0": {
-        "type": "glassPartition",
-        "label": "유리 상단 파티션",
-        "room": "part-cpkg",
-        "pose": [
-          -26,
-          0,
-          -3.35,
-          0
-        ],
-        "tags": [
-          "partition"
-        ],
-        "capabilities": [],
-        "workSpots": [],
-        "visitable": false,
-        "oht": false,
-        "footprint": [
-          -1.145,
-          -0.22,
-          1.145,
-          0.22
-        ]
-      },
-      "part-partition-1": {
-        "type": "glassPartition",
-        "label": "유리 상단 파티션",
-        "room": "part-spkg",
-        "pose": [
-          -8,
-          0,
-          -3.35,
-          0
-        ],
-        "tags": [
-          "partition"
-        ],
-        "capabilities": [],
-        "workSpots": [],
-        "visitable": false,
-        "oht": false,
-        "footprint": [
-          -1.145,
-          -0.22,
-          1.145,
-          0.22
-        ]
-      },
       "resource-catalog": {
         "type": "catalogShelf",
         "label": "데이터 카탈로그",

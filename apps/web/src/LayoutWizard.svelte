@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount, onDestroy, untrack } from 'svelte'
-  import { itemBounds, zoneOf, type Office, type OfficePart, type Zone } from '@agent-office/world/scene'
+  import { itemBounds, siteAccess, zoneOf, type Office, type OfficePart, type Zone } from '@agent-office/world/scene'
   import {
     defaultLayoutRecipe,
     lineTemplateNames,
@@ -131,6 +131,22 @@
         )
       : [],
   )
+  let entrance = $derived(preview && previewZone === 'office' ? siteAccess(preview).entrance : undefined)
+  // SVG dash lengths use the same metres along the wall as the stored door openings.
+  function glassDashes(wall: Office['world']['walls'][string]) {
+    if (!wall.openings.length) return undefined
+    const length = Math.hypot(wall.to[0] - wall.from[0], wall.to[1] - wall.from[1])
+    const dashes: number[] = []
+    let end = 0
+    for (const { at, width } of [...wall.openings].sort((a, b) => a.at - b.at)) {
+      const next = Math.min(length, at + width / 2)
+      if (next <= end) continue
+      const start = Math.max(end, at - width / 2)
+      dashes.push(start - end, next - start)
+      end = next
+    }
+    return [...dashes, length - end, 0].join(' ')
+  }
   let viewBox = $derived.by(() => {
     if (!boxes.length) return '0 0 100 50'
     const x = Math.min(...boxes.map((b) => b[0])) - 1,
@@ -171,7 +187,7 @@
           width={b[2] - b[0]}
           height={b[3] - b[1]}
           fill={part?.color ?? (r.kind === 'cleanroom' ? '#cbdadf' : '#e9e6df')}
-          stroke="#667780"
+          stroke={r.parent ? 'none' : '#667780'}
           fill-opacity={part ? 0.32 : 0.9}
           stroke-width=".15"
         />
@@ -200,6 +216,17 @@
           stroke-width=".1"
         />
       {/each}
+      {#each Object.values(preview.world.walls).filter(wall =>
+        wall.kind === 'glass' && zoneOf(preview!, wall.room) === previewZone) as wall}
+        <line data-glass-room={wall.room} x1={wall.from[0]} y1={wall.from[1]} x2={wall.to[0]} y2={wall.to[1]}
+          stroke="#618f98" stroke-width=".22" stroke-dasharray={glassDashes(wall)} />
+      {/each}
+      {#if entrance}
+        <g transform={'translate(' + entrance.x + ' ' + entrance.z + ') rotate(' + (-entrance.yaw * 180 / Math.PI) + ')'}>
+          <title>사원 출입구</title>
+          <path d="M-1.2 .55 V-.65 M1.2 .55 V-.65" fill="none" stroke="#345168" stroke-width=".38" />
+        </g>
+      {/if}
       {#each Object.entries(preview.world.walls).filter(([, wall]) =>
         wall.kind === 'window' && zoneOf(preview!, wall.room) === previewZone) as [id, wall]}
         <line data-window={id} x1={wall.from[0]} y1={wall.from[1]} x2={wall.to[0]} y2={wall.to[1]}

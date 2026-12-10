@@ -45,7 +45,7 @@ test('v2 migration retains edited geometry and groups the roster and existing ba
   const layout = structuredClone(migrated.world)
   for (const item of Object.values(layout.items)) delete item.deskOwner
   const expected = structuredClone(world.repairShowerGates(source).office.world)
-  for (const [id, w] of Object.entries(layout.walls)) if (w.auto) delete layout.walls[id]
+  for (const [id, w] of Object.entries(layout.walls)) if (w.auto || w.generatedEnclosure) delete layout.walls[id]
   assert.deepEqual(layout, expected)
   assert.deepEqual(migrated.display, source.display)
   assert.deepEqual(world.migrateOffice(JSON.parse(JSON.stringify(migrated))), migrated)

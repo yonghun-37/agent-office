@@ -25,6 +25,15 @@ function interval(a: Position, b: Position, box: Bounds): [number, number] | und
   return [enter, exit];
 }
 export function deriveNavigation(office: Office) {
+  const { nodes, edges, route } = navigationGraph(office, ['office', 'cleanroom'], []);
+  return { nodes, edges, route };
+}
+
+export function officeWalkingComponents(office: Office, approaches: Node[]) {
+  return navigationGraph(office, ['office'], approaches).components();
+}
+
+function navigationGraph(office: Office, zones: Zone[], approaches: Node[]) {
   const nodes: Record<string, Position> = Object.create(null),
     edges: [string, string][] = [];
   const membership = { office: new Set<string>(), cleanroom: new Set<string>() };
@@ -41,7 +50,7 @@ export function deriveNavigation(office: Office) {
   const airlocks = Object.entries(office.world.items).filter(([, i]) => i.capabilities.includes('gown'));
   const gates = new Map(Object.values(office.world.items).filter(i => i.gateFor && i.gateSide)
     .map(i => [i.gateFor + '/' + i.gateSide, i]))
-  for (const zone of ['office', 'cleanroom'] as Zone[]) {
+  for (const zone of zones) {
     const floors = Object.entries(office.world.rooms)
       .filter(([id]) => zoneOf(office, id) === zone)
       .map(([, r]) => r.bounds);
@@ -60,6 +69,7 @@ export function deriveNavigation(office: Office) {
     }
     barriers.forEach((box, i) => obstacle('separator/' + zone + '/' + i, box));
     if (entrance && zone === 'office') point('entrance/inside', entrance.inside);
+    for (const approach of approaches) point(approach.id, approach.position);
     for (const [id, w] of Object.entries(office.world.walls))
       if (zoneOf(office, w.room) === zone) wallPieces(w).forEach((box, i) => obstacle(id + '/' + i, box));
     for (const [id, i] of Object.entries(office.world.items)) {
@@ -190,29 +200,31 @@ export function deriveNavigation(office: Office) {
     }
     return [];
   }
-  return { nodes, edges, route };
+  function components() {
+    const group = new Map<string, string>();
+    for (const id of links.keys()) {
+      if (group.has(id)) continue;
+      const queue = [id];
+      group.set(id, id);
+      for (const node of queue) {
+        for (const next of links.get(node)!) {
+          if (group.has(next.id)) continue;
+          group.set(next.id, id);
+          queue.push(next.id);
+        }
+      }
+    }
+    return group;
+  }
+  return { nodes, edges, route, components };
 }
 
 export function unreachableWorkSpot(office: Office) {
-  const nav = deriveNavigation(office);
   const required = Object.entries(office.world.items).flatMap(([id, item]) =>
     item.visitable === false ? [] : item.workSpots.map((spot) => id + '/' + spot.id),
   );
-  if (required.length) {
-    const adjacent = new Map<string, string[]>();
-    for (const id of Object.keys(nav.nodes)) adjacent.set(id, []);
-    for (const [a, b] of nav.edges) {
-      adjacent.get(a)!.push(b);
-      adjacent.get(b)!.push(a);
-    }
-    const queue = [required[0]],
-      reached = new Set(queue);
-    for (let i = 0; i < queue.length; i++)
-      for (const next of adjacent.get(queue[i]) ?? [])
-        if (!reached.has(next)) {
-          reached.add(next);
-          queue.push(next);
-        }
-    for (const id of required) if (!nav.nodes[id] || !reached.has(id)) return id;
-  }
+  if (!required.length) return;
+  const components = navigationGraph(office, ['office', 'cleanroom'], []).components();
+  const start = components.get(required[0]);
+  return required.find(id => !components.has(id) || components.get(id) !== start);
 }
