@@ -55,8 +55,38 @@ export interface Avatar {
   recolor?: Record<string, string>;
 }
 export type HousingCutaway = 'working' | 'always' | 'off';
+export interface OfficePart {
+  id: string;
+  name: string;
+  color: string;
+  description: string;
+  memberIds: string[];
+  leadAgent?: string;
+  lineIds: string[];
+  areaId: string;
+}
+export interface ProductionLine {
+  id: string;
+  name: string;
+  bayIds: string[];
+}
+export interface RoutingRule {
+  id: string;
+  kind: 'keyword' | 'regex' | 'line';
+  pattern: string;
+  partId: string;
+}
+export interface ProjectBrand {
+  companyName: string;
+  accent: string;
+  logo?: string;
+}
 export interface Office {
-  schemaVersion: 2;
+  schemaVersion: 3;
+  parts: OfficePart[];
+  lines: ProductionLine[];
+  routing: { rules: RoutingRule[]; defaultPartId: string; llmFallback: boolean };
+  brand: ProjectBrand;
   assetSet: string;
   world: {
     rooms: Record<string, Room>;

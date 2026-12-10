@@ -1,4 +1,5 @@
 import { contains, itemBounds, transform, zoneOf } from './geometry.js'
+import { registerBayLine } from './lines.js'
 import { equipmentDock } from './oht.js'
 import { OHT_CLEARANCE } from './rail-network.js'
 import { resizeRoom } from './decor.js'
@@ -201,6 +202,18 @@ function addShower(o: Office, selected: string, defaults: Office) {
   }
   throw Error('사무실과 팹 사이에 에어샤워를 놓을 빈 경계가 없습니다.')
 }
+function registerWorkPart(office: Office, areaId: string, originalAreaId?: string) {
+  const original = office.parts.find(p => p.areaId === originalAreaId)
+  let n = 1
+  while (office.parts.some(p => p.id === 'part-' + n)) n++
+  const id = 'part-' + n
+  office.parts.push({
+    id, areaId, name: office.world.rooms[areaId].label,
+    description: original?.description ?? '', color: original?.color ?? office.brand.accent,
+    memberIds: [], lineIds: [...(original?.lineIds ?? [])],
+  })
+  if (!office.routing.defaultPartId) office.routing.defaultPartId = id
+}
 export function addSpace(source: Office, kind: SpaceKind, selected: string, defaults = source) {
   let o = structuredClone(source)
   if (kind === 'gowning') return addShower(o, selected, defaults)
@@ -216,8 +229,10 @@ export function addSpace(source: Office, kind: SpaceKind, selected: string, defa
   const bounds = available(o, parent, building ? 14 : 9, building ? 14 : 9, parentFor(o, selected, zone))
   if (parent) o = grow(o, parent, bounds)
   const label = spaceKinds[kind] + ' ' + id.split('-').at(-1)
-  if (kind === 'bay') o.world.bays[id] = { room: parent!, bounds, label, tags: ['bay'] }
-  else {
+  if (kind === 'bay') {
+    o.world.bays[id] = { room: parent!, bounds, label, tags: ['bay'] }
+    registerBayLine(o, id)
+  } else {
     o.world.rooms[id] = {
       kind,
       label,
@@ -227,6 +242,7 @@ export function addSpace(source: Office, kind: SpaceKind, selected: string, defa
       tags: [kind],
     }
     starter(o, id, kind, defaults)
+    if (kind === 'work') registerWorkPart(o, id)
   }
   return { office: o, id }
 }
@@ -284,7 +300,9 @@ export function duplicateSpace(source: Office, id: string) {
     r.bounds = translate(r.bounds, dx, dz)
     if (r.parent) r.parent = remap.get(r.parent) ?? r.parent
     if (key === id) r.label += ' 복사본'
-    o.world.rooms[newKey(key)] = r
+    const copiedId = newKey(key)
+    o.world.rooms[copiedId] = r
+    if (r.kind === 'work') registerWorkPart(o, copiedId, key)
   }
   for (const [key, b] of Object.entries(bays))
     if (key === id || descendants.has(b.room)) {
@@ -296,7 +314,9 @@ export function duplicateSpace(source: Office, id: string) {
         copy.signPose[2] += dz
       }
       if (key === id) copy.label += ' 복사본'
-      o.world.bays[newKey(key)] = copy
+      const copiedId = newKey(key)
+      o.world.bays[copiedId] = copy
+      registerBayLine(o, copiedId)
     }
   for (const [key, w] of Object.entries(walls))
     if (descendants.has(w.room)) {
@@ -329,6 +349,14 @@ export function renameSpace(source: Office, id: string, label: string) {
   const target = o.world.rooms[id] ?? o.world.bays[id] ?? o.world.items[id]
   if (!label.trim() || !target) throw Error('공간 이름을 입력하세요.')
   target.label = label.trim()
+  const part = o.parts.find(p => p.areaId === id)
+  if (part) part.name = target.label
+  const line = o.lines.find(line => line.bayIds[0] === id)
+  if (line) {
+    for (const rule of o.routing.rules)
+      if (rule.kind === 'line' && rule.pattern === line.name) rule.pattern = line.id
+    line.name = target.label
+  }
   return o
 }
 export function removeSpace(source: Office, id: string) {
@@ -368,6 +396,14 @@ export function removeSpace(source: Office, id: string) {
         .filter((i) => !deleted.has(i.at))
         .map((i) => ({ ...i, targets: i.targets.filter((t) => !deleted.has(t)) }))
   }
+  o.lines = o.lines.map(line => ({ ...line, bayIds: line.bayIds.filter(key => Object.hasOwn(bays, key)) }))
+    .filter(line => line.bayIds.length)
+  const lineIds = new Set(o.lines.map(line => line.id))
+  o.parts = o.parts.filter(part => !removed.has(part.areaId))
+  for (const part of o.parts) part.lineIds = part.lineIds.filter(key => lineIds.has(key))
+  const partIds = new Set(o.parts.map(part => part.id))
+  o.routing.rules = o.routing.rules.filter(rule => partIds.has(rule.partId))
+  if (!partIds.has(o.routing.defaultPartId)) o.routing.defaultPartId = o.parts[0]?.id ?? ''
   return o
 }
 export function resizeSpace(o: Office, id: string, bounds: Bounds): Office {

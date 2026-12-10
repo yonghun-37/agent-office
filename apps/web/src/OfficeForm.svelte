@@ -1,6 +1,9 @@
 <script lang="ts">
   import { untrack } from 'svelte'
+  import { renameSpace } from '@agent-office/world/decor'
   import type { Office } from '@agent-office/world/scene'
+  import RoutingForm from './RoutingForm.svelte'
+  import { companyLogo } from './company-logo'
   import ActivityForm from './ActivityForm.svelte'
   import { restoreDisplay, ruleError, selectorError, titleFields } from './office-settings'
   import { api } from './api'
@@ -51,7 +54,30 @@
     }
     busy = true
     try {
-      await saveOffice($state.snapshot(draft))
+      let value = $state.snapshot(draft)
+      if (
+        page === 'routing' &&
+        draft.parts.some((p, i) => JSON.stringify(p.memberIds) !== JSON.stringify(office.parts[i]?.memberIds))
+      ) {
+        const { assignPartDesks } = await import('@agent-office/world/layout')
+        value = assignPartDesks(value)
+      }
+      if (page === 'routing') {
+        for (const part of value.parts) {
+          if (office.parts.find((p) => p.id === part.id)?.name !== part.name)
+            value.world.rooms[part.areaId].label = part.name
+        }
+      }
+      if (page === 'display') {
+        const signs = [...value.parts.map((p) => p.areaId), ...value.lines.map((line) => line.bayIds[0])]
+        for (const id of signs) {
+          const room = value.world.rooms[id] ?? value.world.bays[id]
+          const original = office.world.rooms[id] ?? office.world.bays[id]
+          if (room && original && room.label !== original.label) value = renameSpace(value, id, room.label)
+        }
+      }
+      await saveOffice(value)
+      draft = structuredClone(value)
       notice = '저장했습니다.'
     } catch (e) {
       fault = (e as Error).message
@@ -98,7 +124,8 @@
   {#if fault}<p role="alert" class="field-error">{fault}</p>{:else if notice}<p role="status">
       {notice}
     </p>{/if}
-  {#if page === 'activities'}<ActivityForm {draft} {writable} />
+  {#if page === 'routing'}<RoutingForm {draft} {writable} />
+  {:else if page === 'activities'}<ActivityForm {draft} {writable} />
   {:else if page === 'privacy'}
     <section class="form-card">
       <label class="switch-line"
@@ -120,6 +147,46 @@
       </p>
     </section>
   {:else}
+    <section class="form-card">
+      <h2>회사 표지</h2>
+      <div class="field-grid">
+        <label
+          >회사 이름<input
+            disabled={!writable}
+            required
+            maxlength="64"
+            bind:value={draft.brand.companyName}
+          /></label
+        >
+        <label>표지 강조색<input type="color" disabled={!writable} bind:value={draft.brand.accent} /></label>
+      </div>
+      <label
+        >로고 이미지<input
+          type="file"
+          accept="image/png,image/svg+xml"
+          disabled={!writable || busy}
+          onchange={async (e) => {
+            const file = e.currentTarget.files?.[0]
+            if (!file) return
+            busy = true
+            fault = ''
+            try {
+              draft.brand.logo = await companyLogo(file)
+            } catch (err) {
+              fault = (err as Error).message
+            } finally {
+              busy = false
+            }
+          }}
+        /></label
+      >
+      <p>PNG 또는 SVG, 최대 256 KB. 로고를 비우면 회사 이름을 표시합니다.</p>
+      {#if draft.brand.logo}<div class="inline-actions">
+          <img src={draft.brand.logo} alt="회사 로고 미리보기" height="40" />
+          <button type="button" disabled={!writable} onclick={() => delete draft.brand.logo}>로고 제거</button
+          >
+        </div>{/if}
+    </section>
     <section class="form-card">
       <h2>제목</h2>
       <div class="field-grid">

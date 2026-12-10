@@ -44,7 +44,10 @@ test('real OpenCode viewer', { timeout: 360000 }, async (t) => {
   await page.goto(demo.url)
   const thread = page.getByRole('list', { name: '대화 내역' })
   await thread.waitFor()
-  await page.getByText('사무실 5명', { exact: true }).waitFor()
+  const floor = await (await fetch(demo.url + '/api/office')).json()
+  const desks = Object.values(floor.world.items).filter(item => item.deskOwner)
+  assert.ok(desks.some(item => item.deskOwner === 'agent/analyst'))
+  await page.getByText('사무실 ' + desks.length + '명', { exact: true }).waitFor()
   await t.test('staff tap their badge and cross the speed gate before it closes', async () => {
     await locate(page, 'entrance')
     const phase = page.locator('.callout small')

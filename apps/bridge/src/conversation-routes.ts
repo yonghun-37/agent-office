@@ -1,5 +1,6 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { OpenCodeClient, Session, Message, Location } from '@agent-office/opencode-adapter'
+import { ConversationRouting, newConversationMetadata, routingHistory } from './conversation-routing.js'
 import { body, HttpError, isObject, json, string } from './transport.js'
 
 const scope = (session: Session, location: Location) =>
@@ -8,12 +9,17 @@ const scope = (session: Session, location: Location) =>
   !session.parentID &&
   !session.fork &&
   session.metadata?.['agent-office'] === true
-const summarize = (s: Session) => ({
-  id: s.id,
-  title: s.title,
-  agent: s.agent,
-  time: { created: s.time.created, updated: s.time.updated },
-})
+function summarize(s: Session) {
+  const history = routingHistory(s)
+  return {
+    id: s.id,
+    title: s.title,
+    agent: s.agent,
+    routing: history.at(-1),
+    routingHistory: history,
+    time: { created: s.time.created, updated: s.time.updated },
+  }
+}
 function project(m: Message) {
   if (m.type === 'user') return { id: m.id, type: m.type, text: m.text, created: m.time?.created }
   if (m.type === 'assistant')
@@ -44,6 +50,7 @@ export async function conversationRoute(
   location: Location,
   admin: boolean,
   visible: () => boolean,
+  routing: ConversationRouting,
 ) {
   const canRead = () => {
     if (!admin && !visible()) throw new HttpError(403, 'Conversations are private')
@@ -68,7 +75,7 @@ export async function conversationRoute(
     const created = await client.create({
       title: input.title === undefined ? undefined : string(input.title, 256),
       agent: input.agent === undefined ? undefined : string(input.agent, 128),
-      metadata: { 'agent-office': true },
+      metadata: newConversationMetadata,
     })
     if (!scope(created, location)) throw new HttpError(502, 'Unexpected session scope')
     return json(res, 201, summarize(created))
@@ -98,12 +105,20 @@ export async function conversationRoute(
   }
   if (!op && req.method === 'PATCH') {
     const input = await body(req)
+    if (input.partId !== undefined) {
+      const decision = await routing.override(id, string(input.partId, 128))
+      return json(res, 200, { routing: decision })
+    }
     await client.rename(id, string(input.title, 256))
   } else if (!op && req.method === 'DELETE') await client.delete(id)
   else if (req.method === 'POST' && op === 'prompt') {
     const input = await body(req)
-    const result = await client.prompt(id, string(input.text, 100000))
-    return json(res, 202, { id: result.id })
+    const result = await routing.prompt(
+      id,
+      string(input.text, 100000),
+      input.partId === undefined ? undefined : string(input.partId, 128),
+    )
+    return json(res, 202, { id: result.id, routing: 'routing' in result ? result.routing : undefined })
   } else if (req.method === 'POST' && op === 'abort') {
     const result = await client.abort(id)
     return json(res, 200, { interrupted: result.interrupted })

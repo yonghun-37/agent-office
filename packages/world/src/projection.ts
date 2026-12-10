@@ -19,6 +19,7 @@ interface InputStep {
   created: number;
   agent?: string;
   childAgent?: string;
+  partId?: string;
   tool?: string;
   server?: string;
   messageID?: string;
@@ -38,6 +39,7 @@ export interface Assignment {
   session: string;
   actor: string;
   caller: string;
+  partId?: string;
   activity: string;
   label?: string;
   place: string | null;
@@ -65,13 +67,14 @@ export function sceneHash(text: string) {
   return value >>> 0;
 }
 const actorKey = (name: string | undefined) => (!name ? 'cast/leader' : 'agent/' + name);
-function selected(office: Office, definition: Activity, selectors: string[]) {
+function selected(office: Office, definition: Activity, selectors: string[], bays?: Set<string>) {
   const out = new Set<string>();
   for (const s of selectors) {
     const byRoom = s.startsWith('room-type:') || s.startsWith('room-tag:');
     const value = s.slice(s.indexOf(':') + 1);
     const representatives = new Map<string, { id: string; rank: number }>();
     for (const [id, item] of Object.entries(office.world.items)) {
+      if (bays && (!item.bay || !bays.has(item.bay))) continue;
       if (item.visitable === false || zoneOf(office, item.room) !== definition.zone) continue;
       if (!byRoom) {
         if (matches(id, item, s)) out.add(id);
@@ -98,11 +101,44 @@ function selected(office: Office, definition: Activity, selectors: string[]) {
   }
   return [...out];
 }
-export function tourPool(office: Office, activity: string) {
+export function tourPool(office: Office, activity: string, bays?: Set<string>) {
   const a = office.activities[activity];
   return a
-    ? selected(office, a, a.tour === 'ordered' ? a.places : [...(a.main ? [a.main] : []), ...a.places])
+    ? selected(office, a, a.tour === 'ordered' ? a.places : [...(a.main ? [a.main] : []), ...a.places], bays)
     : [];
+}
+/** Rotate equivalent visits across available lines and alternate additional analysis stops. */
+function mappedVisit(
+  office: Office,
+  lines: Office['lines'],
+  next: number,
+  pool: string[],
+  main: string[],
+  nearest: (ids: string[]) => string[],
+  full: (id: string) => number,
+  occupied: Map<string, number>,
+) {
+  const offset = next % lines.length;
+  const ordered = [...lines.slice(offset), ...lines.slice(0, offset)];
+  const load = (id: string) => occupied.get(id) ?? 0;
+  const groups = ordered
+    .flatMap((line) => {
+      const accepts = (id: string) => line.bayIds.includes(office.world.items[id].bay ?? '');
+      const stops = nearest(pool.filter(accepts));
+      const primary = nearest(main.filter(accepts));
+      const best = [primary[0], stops[0]]
+        .filter((id): id is string => !!id)
+        .sort((a, b) => full(a) - full(b) || load(a) - load(b))[0];
+      return best ? [{ line, best, stops }] : [];
+    })
+    .sort((a, b) => full(a.best) - full(b.best) || load(a.best) - load(b.best));
+  if (!groups.length) return { place: null, stops: [], next };
+  const first = groups[0];
+  const alternating = [...groups.slice(1), first];
+  const stops: string[] = [];
+  for (let i = 0; i < Math.max(...alternating.map((group) => group.stops.length)); i++)
+    for (const group of alternating) if (group.stops[i]) stops.push(group.stops[i]);
+  return { place: first.best, stops, next: lines.indexOf(first.line) + 1 };
 }
 const finished = (v: string) => ['succeeded', 'failed', 'cancelled'].includes(v);
 interface Work {
@@ -113,6 +149,7 @@ interface Work {
   started: number;
   metrics?: Metrics;
   burst: ChatLine;
+  bays?: Set<string>;
   status: string;
 }
 function summarize(work: Work[]) {
@@ -151,6 +188,8 @@ export function createInterpreter(office: Office, seed: string | number = 0) {
   const chat: ChatLine[] = [],
     lastBurst = new Map<string, ChatLine>();
   const rules = office.rules.map((rule) => ({ rule, test: compileRule(rule.match) }));
+  const nextLine = new Map<string, number>();
+  const actorJobs = new Map<string, number>();
   let order = 0;
   function reserve(assignment: Assignment) {
     if (!assignment.place) return;
@@ -198,7 +237,11 @@ export function createInterpreter(office: Office, seed: string | number = 0) {
       for (const i of office.activities[a.activity].indicators ?? [])
         if (matches(a.place, office.world.items[a.place], i.at))
           for (const [id, item] of Object.entries(office.world.items))
-            if (i.targets.some((s) => matches(id, item, s))) group.add(id);
+            if (
+              (!w.bays || (item.bay && w.bays.has(item.bay))) &&
+              i.targets.some((s) => matches(id, item, s))
+            )
+              group.add(id);
       for (const id of group) {
         const ar = affected.get(id) ?? [];
         ar.push(w);
@@ -226,6 +269,7 @@ export function createInterpreter(office: Office, seed: string | number = 0) {
     // Separate events for concurrent sessions can use the same message/call IDs.
     const scope = s.lot ?? s.sessionID;
     const id = s.stepId ?? JSON.stringify([s.sessionID, s.messageID ?? '', s.callID ?? s.id]);
+    const routed = office.parts.find((part) => part.id === s.partId);
     const speaker = s.agent === 'user' ? 'user' : actorKey(s.agent);
     const add = (kind: string, who: string, text: string) => {
       const row = { id: s.id + '/' + kind, kind, speaker: who, text, session: s.sessionID };
@@ -249,7 +293,24 @@ export function createInterpreter(office: Office, seed: string | number = 0) {
         const rule = matched;
         const activity = rule?.activity ?? 'other',
           a = office.activities[activity];
-        const actor = a.owner ?? speaker;
+        const members = routed?.memberIds ?? [];
+        const workers = members.filter((member) => member !== routed?.leadAgent);
+        const candidates = workers.length ? workers : members;
+        const actor = candidates.includes(a.owner ?? '')
+          ? a.owner!
+          : candidates.includes(speaker)
+            ? speaker
+            : ([...candidates].sort((a, b) => (actorJobs.get(a) ?? 0) - (actorJobs.get(b) ?? 0))[0] ??
+              routed?.leadAgent ??
+              a.owner ??
+              speaker);
+        actorJobs.set(actor, (actorJobs.get(actor) ?? 0) + 1);
+        const part = routed ?? office.parts.find((part) => part.memberIds.includes(actor));
+        const lines =
+          a.zone === 'cleanroom' && part?.lineIds.length
+            ? part.lineIds.flatMap((id) => office.lines.filter((line) => line.id === id))
+            : [];
+        const bays = lines.length ? new Set(lines.flatMap((line) => line.bayIds)) : undefined;
         let desk =
           Object.entries(office.world.items).find(([, i]) => i.deskOwner === actor)?.[0] ?? desks.get(actor);
         if (!desk && !rule) {
@@ -259,8 +320,11 @@ export function createInterpreter(office: Office, seed: string | number = 0) {
           )?.[0];
           if (desk) desks.set(actor, desk);
         }
-        const pool = tourPool(office, activity);
-        const main = a.main ? selected(office, a, [a.main]) : [];
+        let pool = tourPool(office, activity, bays);
+        // A site-wide activity can name an analysis instrument outside the part's lines.
+        // In that case conduct the inspection at a machine on a permitted line.
+        if (bays && !pool.length) pool = selected(office, a, ['cap:inspect'], bays);
+        const main = a.main ? selected(office, a, [a.main], bays) : [];
         const previous = [...work.values()]
           .reverse()
           .find((w) => w.assignment.actor === actor && w.assignment.place);
@@ -269,7 +333,8 @@ export function createInterpreter(office: Office, seed: string | number = 0) {
         const occupied = new Map<string, number>();
         for (const w of work.values()) {
           const { place, spot } = w.assignment;
-          if (place && spot && !finished(w.status)) occupied.set(place, (occupied.get(place) ?? 0) + 1);
+          if (place && (spot || bays) && !finished(w.status))
+            occupied.set(place, (occupied.get(place) ?? 0) + 1);
         }
         const full = (id: string) =>
           Number((occupied.get(id) ?? 0) >= Math.max(1, office.world.items[id].workSpots.length));
@@ -280,7 +345,10 @@ export function createInterpreter(office: Office, seed: string | number = 0) {
         const nearestFree = (ids: string[]) =>
           [...ids].sort(
             (a, b) =>
-              full(a) - full(b) || distance(a) - distance(b) || (usage.get(a) ?? 0) - (usage.get(b) ?? 0),
+              full(a) - full(b) ||
+              (bays ? (occupied.get(a) ?? 0) - (occupied.get(b) ?? 0) : 0) ||
+              distance(a) - distance(b) ||
+              (usage.get(a) ?? 0) - (usage.get(b) ?? 0),
           );
         const choices = pool
           .slice()
@@ -290,11 +358,27 @@ export function createInterpreter(office: Office, seed: string | number = 0) {
               sceneHash(seed + '/' + scope + '/' + id + '/' + l) -
                 sceneHash(seed + '/' + scope + '/' + id + '/' + r),
           );
-        const place = !rule
+        let place = !rule
           ? (desk ?? null)
           : (nearestFree(main)[0] ?? (a.tour ? choices[0] : nearestFree(pool)[0]) ?? null);
+        let tourChoices = choices;
+        if (lines.length && part) {
+          const mapped = mappedVisit(
+            office,
+            lines,
+            nextLine.get(part.id) ?? 0,
+            pool,
+            main,
+            nearestFree,
+            full,
+            occupied,
+          );
+          place = mapped.place;
+          tourChoices = mapped.stops;
+          nextLine.set(part.id, mapped.next);
+        }
         const draw = sceneHash(seed + '/' + scope + '/' + id) % 16;
-        const extra = choices.filter((v) => v !== place).slice(0, draw === 0 ? 1 : draw < 3 ? 2 : 3);
+        const extra = tourChoices.filter((v) => v !== place).slice(0, draw === 0 ? 1 : draw < 3 ? 2 : 3);
         const tour =
           a.tour === 'ordered' ? pool : place ? (a.zone === 'cleanroom' ? [...extra, place] : [place]) : [];
         for (const stop of tour) usage.set(stop, (usage.get(stop) ?? 0) + 1);
@@ -332,6 +416,7 @@ export function createInterpreter(office: Office, seed: string | number = 0) {
           id,
           actor,
           caller: speaker,
+          ...(part && { partId: part.id }),
           session: s.sessionID,
           activity,
           label,
@@ -357,7 +442,16 @@ export function createInterpreter(office: Office, seed: string | number = 0) {
             exitShower: showers[sceneHash(ticket + '/exit') % showers.length],
           };
         }
-        w = { assignment, status: 'running', label, motions, order: ++order, started: order, burst: row };
+        w = {
+          assignment,
+          status: 'running',
+          label,
+          motions,
+          order: ++order,
+          started: order,
+          burst: row,
+          bays,
+        };
         reserve(assignment);
         if (!assignment.spot) {
           assignment.status = 'waiting';
@@ -419,6 +513,8 @@ export function createInterpreter(office: Office, seed: string | number = 0) {
             : '');
       if (text) {
         add(s.timelineKind === 'prompt' ? 'question' : s.kind, speaker, text);
+        if (s.timelineKind === 'prompt' && routed?.leadAgent)
+          add('receipt', routed.leadAgent, routed.name + '에서 확인하겠습니다.');
         closeBursts(speaker);
       }
     }

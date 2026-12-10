@@ -1,0 +1,341 @@
+import authored from '../data/office.json' with { type: 'json' }
+import templates from './layout-templates.json' with { type: 'json' }
+import { placeItems } from './decor.js'
+import { optionalEquipmentTemplates } from './equipment.js'
+import { contains, itemBounds, transform } from './geometry.js'
+import { previewOhtOptimization } from './oht.js'
+import { bayPresets, measureGrid } from './presets/index.js'
+import type { Bounds, Item, Office, OfficePart } from './types.js'
+import { assertOffice } from './validate.js'
+
+const catalog = authored.world.items as unknown as Record<string, Item>
+const officeTemplate = templates.office
+export type LineTemplateId = keyof typeof templates.lines
+export const lineTemplateNames = Object.fromEntries(
+  Object.entries(templates.lines).map(([id, t]) => [id, t.name]),
+) as Record<LineTemplateId, string>
+export interface LayoutRecipe {
+  parts: OfficePart[]
+  meetingRooms: number
+  lounges: number
+  analysis: boolean
+  lines: { id: string; name: string; template: LineTemplateId; metrology: boolean }[]
+}
+
+export function defaultLayoutRecipe(memberIds?: string[]): LayoutRecipe {
+  const parts = structuredClone(authored.parts)
+  if (memberIds) parts[0].memberIds = [...new Set(memberIds)]
+  return {
+    parts,
+    meetingRooms: 2,
+    lounges: 1,
+    analysis: true,
+    lines: [{ id: 'pkg', name: lineTemplateNames.pkg, template: 'pkg', metrology: false }],
+  }
+}
+
+export class DeskCapacityError extends Error {}
+
+export function assignPartDesks(source: Office): Office {
+  let office = structuredClone(source)
+  const areas = new Set(office.parts.map((p) => p.areaId))
+  const needed = new Map(office.parts.flatMap((p) => p.memberIds.map((id) => [id, p.areaId] as const)))
+  for (const item of Object.values(office.world.items))
+    if (
+      item.deskOwner &&
+      (areas.has(item.room) || needed.has(item.deskOwner)) &&
+      needed.get(item.deskOwner) !== item.room
+    )
+      delete item.deskOwner
+  for (const p of office.parts) {
+    const area = office.world.rooms[p.areaId]
+    if (!area) throw Error(p.name + '의 사무 공간을 선택하세요.')
+    area.label = p.name
+    for (const id of p.memberIds) {
+      const seats = Object.values(office.world.items).filter(
+        (i) => i.room === p.areaId && i.type === 'workstation',
+      )
+      if (seats.some((i) => i.deskOwner === id)) continue
+      let seat = seats.find((i) => !i.deskOwner)
+      if (!seat) {
+        const [l, n, r, s] = area.bounds
+        search: for (let z = n + 1.5; z <= s - 1.5; z += 2.5)
+          for (let x = l + 2; x <= r - 2; x += 3.5) {
+            try {
+              const next = placeItems(office, { ...catalog[officeTemplate.desk], room: p.areaId }, x, z, true)
+              const candidate = next.office.world.items[next.ids[0]]
+              if (candidate.room !== p.areaId) continue
+              const spot = transform(candidate.workSpots[0].offset, candidate.pose)
+              if (Object.values(office.world.items).some((i) => contains(itemBounds(i), spot[0], spot[2])))
+                continue
+              office = next.office
+              seat = candidate
+              break search
+            } catch {
+              /* Try the next unoccupied grid position in this room. */
+            }
+          }
+      }
+      if (!seat)
+        throw new DeskCapacityError(
+          p.name + '에 책상 공간이 부족합니다. 사무 공간을 확장하거나 레이아웃을 생성하세요.',
+        )
+      seat.deskOwner = id
+    }
+  }
+  assertOffice(office)
+  return office
+}
+
+function buildOfficeRooms(office: Office, recipe: LayoutRecipe) {
+  const { rooms, items, walls } = office.world
+  const { partWidth: width, aisle, roomDepth, deskPitch, deskColumns } = officeTemplate
+  const right = -1,
+    left = right - 2 * width - aisle
+  rooms.office = {
+    label: '사무실',
+    kind: 'office',
+    bounds: [left - 1, -4, 0, 3],
+    finish: 'tile',
+    tags: ['office'],
+  }
+  const ends = [-3, -3]
+  const addRoom = (id: string, label: string, kind: string, depth: number) => {
+    if (
+      !id ||
+      ['__proto__', 'prototype', 'constructor', 'cleanroom', 'analysis'].includes(id) ||
+      Object.hasOwn(rooms, id)
+    )
+      throw Error('중복되거나 사용할 수 없는 공간 ID입니다.')
+    const side = ends[0] >= ends[1] ? 0 : 1
+    const x = left + side * (width + aisle)
+    const z = ends[side] - depth
+    ends[side] = z - 1
+    rooms[id] = {
+      label,
+      kind,
+      bounds: [x, z, x + width, z + depth],
+      parent: 'office',
+      finish: kind === 'lounge' ? 'wood' : 'carpet',
+      tags: [kind],
+    }
+    rooms.office.bounds[1] = Math.min(...ends)
+    return { x, z, side }
+  }
+  const place = (template: string, key: string, room: string, x: number, z: number, yaw = 0) => {
+    const item = structuredClone(catalog[template])
+    item.room = room
+    item.pose = [x, 0, z, yaw]
+    delete item.deskOwner
+    items[key] = item
+    return item
+  }
+  for (const [index, part] of office.parts.entries()) {
+    const rows = Math.max(1, Math.ceil(part.memberIds.length / deskColumns))
+    const depth = Math.max(roomDepth, rows * deskPitch[1] + 3)
+    const { x, z } = addRoom(part.areaId, part.name, 'work', depth)
+    for (const [j, owner] of part.memberIds.entries()) {
+      const item = place(
+        officeTemplate.desk,
+        'part-desk-' + index + '-' + j,
+        part.areaId,
+        x + 3 + (j % deskColumns) * deskPitch[0],
+        z + 3 + Math.floor(j / deskColumns) * deskPitch[1],
+      )
+      item.deskOwner = owner
+      item.label = (office.avatars[owner]?.displayName ?? owner.split('/').slice(1).join('/')) + ' 책상'
+    }
+    place(officeTemplate.partition, 'part-partition-' + index, part.areaId, x + width / 2, z + depth - 0.35)
+  }
+  if (recipe.analysis) {
+    const id = 'office-analysis'
+    const { x, z } = addRoom(id, '분석 구역', 'analysis', officeTemplate.analysis.depth)
+    for (const fixture of officeTemplate.analysis.fixtures) {
+      const isDesk = fixture.item === officeTemplate.desk
+      const item = place(
+        fixture.item,
+        isDesk ? 'analysis-desk' : fixture.item,
+        id,
+        x + fixture.x,
+        z + fixture.z,
+      )
+      if (isDesk) item.label = '공용 분석 책상'
+    }
+  }
+  for (const [kind, count] of [
+    ['meeting', recipe.meetingRooms],
+    ['lounge', recipe.lounges],
+  ] as const) {
+    for (let j = 0; j < count; j++) {
+      const id = j ? kind + '-' + (j + 1) : kind
+      const label = (kind === 'meeting' ? '회의실' : '라운지') + ' ' + (j + 1)
+      const { x, z, side } = addRoom(id, label, kind, roomDepth)
+      for (const spec of officeTemplate[kind])
+        place(spec.item, j ? spec.item + '-' + (j + 1) : spec.item, id, x + spec.x, z + spec.z)
+      if (kind === 'meeting') {
+        const edge = side === 0 ? x + width : x
+        walls[id + '-entry'] = {
+          room: id,
+          kind: 'glass',
+          from: [edge, z],
+          to: [edge, z + roomDepth],
+          openings: [{ at: roomDepth / 2, width: 2.5, toRoom: 'office' }],
+        }
+      }
+    }
+  }
+}
+
+function buildFab(office: Office, recipe: LayoutRecipe) {
+  const { rooms, items, bays } = office.world
+  if (!recipe.lines.length) return
+  let floorId = 'cleanroom',
+    left = 0
+  let fab = (rooms[floorId] = {
+    kind: 'cleanroom',
+    label: '팹',
+    finish: 'tile',
+    bounds: [0, -5, 12, 5] as Bounds,
+  })
+  items.airlock = { ...structuredClone(catalog.airlock), room: 'office', pose: [0, 0, 0, 0] }
+  let north = 5
+  const equipment = new Map(
+    [...Object.values(catalog), ...optionalEquipmentTemplates('cleanroom')].map((i) => [i.type, i]),
+  )
+  function addBay(key: string, label: string, presetId: string, groupIndexes: number[], tag: string) {
+    const preset = bayPresets.find((p) => p.id === presetId)!
+    const types = groupIndexes.flatMap((g) => preset.groups[g].types)
+    const machines = types.map((type) => {
+      const item = structuredClone(equipment.get(type)!)
+      item.room = floorId
+      item.pose = [0, 0, 0, 0]
+      item.bay = key
+      delete item.processFrom
+      return item
+    })
+    const { cells, margin, columnPitch, rowPitch } = measureGrid(machines, preset.columns)
+    const bounds: Bounds = [
+      left + 3,
+      north,
+      left + 3 + margin * 2 + (preset.columns - 1) * columnPitch,
+      north + margin * 2 + (Math.ceil(types.length / preset.columns) - 1) * rowPitch,
+    ]
+    bays[key] = { label, room: floorId, bounds, tags: [tag] }
+    const ids = new Map<string, string>()
+    for (const [i, item] of machines.entries()) {
+      const id = key + '-' + item.type
+      const { row, column } = cells[i]
+      item.pose = [bounds[0] + margin + column * columnPitch, 0, north + margin + row * rowPitch, 0]
+      if (preset.ordered && i) item.processFrom = ids.get(preset.predecessors?.[item.type] ?? types[i - 1])
+      items[id] = item
+      ids.set(item.type, id)
+    }
+    north = bounds[3] + 2
+    fab.bounds[2] = Math.max(fab.bounds[2], bounds[2] + 2)
+    fab.bounds[3] = north
+  }
+  if (recipe.analysis) {
+    // Use the authored analysis instruments and their independent indicator references.
+    const entries = Object.entries(catalog).filter(([id]) => id.startsWith('instrument-'))
+    const [l, n, r, s] = templates.analysis.bounds
+    const bounds: Bounds = [l, north, r, north + s - n]
+    rooms.analysis = {
+      parent: 'cleanroom',
+      kind: 'analysis',
+      label: '분석 장비',
+      finish: 'tile',
+      bounds,
+      tags: ['analysis'],
+    }
+    for (const [id, item] of entries)
+      items[id] = {
+        ...structuredClone(item),
+        room: 'analysis',
+        pose: [item.pose[0], item.pose[1], north + item.pose[2] - n, item.pose[3]],
+      }
+    fab.bounds[2] = Math.max(fab.bounds[2], bounds[2] + 2)
+    north = bounds[3] + 2
+    fab.bounds[3] = north
+  }
+  for (const [index, line] of recipe.lines.entries()) {
+    if (!Object.hasOwn(templates.lines, line.template)) throw Error('생산 라인 종류를 확인하세요.')
+    if (index) {
+      left = fab.bounds[2]
+      floorId = 'cleanroom-' + (index + 1)
+      north = 5
+      fab = rooms[floorId] = {
+        kind: 'cleanroom',
+        label: line.name,
+        finish: 'tile',
+        bounds: [left, -5, left + 12, north],
+      }
+    } else fab.label = line.name
+    const t = templates.lines[line.template]
+    const id = 'bay-line-' + (index + 1)
+    addBay(id, line.name, t.preset, t.groups, line.template)
+    const bayIds = [id]
+    if (line.metrology) {
+      const met = bayPresets.find((p) => p.id === 'metrology')!
+      addBay(
+        id + '-metrology',
+        line.name + ' 계측',
+        met.id,
+        met.groups.map((_, i) => i),
+        met.id,
+      )
+      bayIds.push(id + '-metrology')
+    }
+    office.lines.push({ id: line.id, name: line.name, bayIds })
+  }
+  // R8 optimizes each independent production network with that line's own demand/cost.
+  for (const line of office.lines) {
+    const floor = bays[line.bayIds[0]].room
+    const roomEntries = Object.entries(rooms).filter(([id, room]) => id === floor || room.parent === floor)
+    const lineRooms = Object.fromEntries(roomEntries)
+    const section: Office = {
+      ...office,
+      world: {
+        rooms: lineRooms,
+        walls: {},
+        bays: Object.fromEntries(line.bayIds.map((id) => [id, bays[id]])),
+        items: Object.fromEntries(
+          Object.entries(items).filter(([, item]) => Object.hasOwn(lineRooms, item.room)),
+        ),
+      },
+    }
+    const result = previewOhtOptimization(section)
+    if (result.applicable) rooms[floor].ohtRouting = 'process'
+  }
+}
+
+export function generateOfficeLayout(source: Office, recipe: LayoutRecipe): Office {
+  if (
+    !recipe.parts.length ||
+    ![recipe.meetingRooms, recipe.lounges].every((n) => Number.isSafeInteger(n) && n >= 0)
+  )
+    throw Error('파트와 공간 수를 확인하세요.')
+  const office = structuredClone(source)
+  office.world = { rooms: {}, walls: {}, bays: {}, items: {} }
+  office.parts = structuredClone(recipe.parts)
+  office.lines = []
+  const partIds = new Set(office.parts.map((p) => p.id))
+  if (!partIds.has(office.routing.defaultPartId)) office.routing.defaultPartId = office.parts[0].id
+  office.routing.rules = office.routing.rules.filter((r) => partIds.has(r.partId))
+  buildOfficeRooms(office, recipe)
+  buildFab(office, recipe)
+  // Authored activities may name an exact cabinet on the previous floor.
+  const selector = (s: string) =>
+    !Object.hasOwn(office.world.items, s) && Object.hasOwn(source.world.items, s)
+      ? 'type:' + source.world.items[s].type
+      : s
+  for (const a of Object.values(office.activities)) {
+    if (a.main) a.main = selector(a.main)
+    a.places = a.places.map(selector)
+    for (const indicator of a.indicators ?? []) {
+      indicator.at = selector(indicator.at)
+      indicator.targets = indicator.targets.map(selector)
+    }
+  }
+  assertOffice(office)
+  return office
+}

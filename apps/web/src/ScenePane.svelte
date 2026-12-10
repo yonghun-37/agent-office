@@ -24,6 +24,8 @@
     warnings?: Parameters<SiteView['setWarnings']>[0]
     at?: number
   } = $props()
+  let partId = $state('')
+  let part = $derived(office.parts?.find((p) => p.id === partId))
   let lightOverride = $state<LightMode | ''>('')
   const lightLabels = { auto: '자동', day: '낮', sunset: '노을', night: '밤', dawn: '새벽' }
   let host: HTMLDivElement
@@ -66,6 +68,8 @@
   $effect(() => view?.select(selected))
   $effect(() => view?.setDark(dark))
   $effect(() => view?.setLighting(lightOverride || undefined))
+  $effect(() => view?.filterPart(part?.id ?? ''))
+  export function focusFab() { view?.focusFab() }
   export function focus(id: string) {
     view?.focus(id)
   }
@@ -101,13 +105,36 @@
       <option value="">현장 기본 · {lightLabels[office.display.lighting.mode]}</option>
       {#each Object.entries(lightLabels) as [key, name]}<option value={key}>{name}{key === 'auto' ? ' · 현지 시각' : ''}</option>{/each}
     </select>
+    {#if office.parts?.length}
+      <div class="part-controls">
+        <select aria-label="파트 필터" bind:value={partId}>
+          <option value="">전체 파트</option>
+          {#each office.parts as option (option.id)}
+            <option value={option.id}>{option.name}</option>
+          {/each}
+        </select>
+        <details class="part-legend">
+          <summary>파트 범례</summary>
+          <ul aria-label="파트별 담당 라인">
+            {#each office.parts as entry (entry.id)}
+              <li>
+                <b><i style:background={entry.color}></i>{entry.name}</b>
+                <span>{entry.lineIds.length
+                  ? office.lines.filter((line) => entry.lineIds.includes(line.id)).map((line) => line.name).join(' · ')
+                  : office.lines.length ? '전체 라인' : '생산 라인 없음'}</span>
+              </li>
+            {/each}
+          </ul>
+        </details>
+      </div>
+    {/if}
     <div class="scene-controls">
       <button aria-label="확대" onclick={() => view?.zoom(1.3)}>+</button><button
         aria-label="축소"
         onclick={() => view?.zoom(1 / 1.3)}>−</button
       >
     </div>
-    {#if selected}<div class="callout">
+    {#if selected && (!part || !office.avatars[selected] || part.memberIds.includes(selected))}<div class="callout">
         <b>{label}</b>{#if phase}<small
             >{phase.includes('에어샤워') ? '' : (office.world.items[status.place ?? '']?.label ?? '')}
             {phase}</small
@@ -120,6 +147,59 @@
 </section>
 
 <style>
+  .part-controls {
+    position: absolute;
+    z-index: 1;
+    top: 16px;
+    left: 16px;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    max-width: calc(100% - 222px);
+    font-size: 13px;
+    align-items: start;
+  }
+  .part-controls select,
+  .part-legend summary {
+    box-sizing: border-box;
+    min-height: 36px;
+    max-width: 100%;
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    padding: 7px 9px;
+    background: var(--paper);
+    color: var(--ink);
+    font: inherit;
+    cursor: pointer;
+  }
+  .part-legend ul {
+    position: absolute;
+    left: 0;
+    top: 100%;
+    margin: 5px 0;
+    padding: 2px 12px;
+    list-style: none;
+    width: max-content;
+    max-width: min(260px, 78vw);
+    max-height: 32vh;
+    overflow: auto;
+    background: var(--paper);
+    color: var(--ink);
+    border: 1px solid var(--line);
+    border-radius: 6px;
+  }
+  .part-legend li {
+    padding: 7px 0;
+    display: grid;
+    gap: 2px;
+  }
+  .part-legend li + li { border-top: 1px solid var(--line); }
+  .part-legend b { display: flex; gap: 6px; align-items: center; }
+  .part-legend i { width: 10px; height: 10px; flex: none; border-radius: 2px; }
+  .part-legend span { margin-left: 16px; font-size: 12px; }
+  @media (max-width: 480px) {
+    .part-controls { top: 8px; left: 8px; max-width: calc(100% - 209px); }
+  }
   .time-of-day {
     position: absolute;
     top: 16px;

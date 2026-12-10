@@ -141,7 +141,7 @@ export function createEditorView(host: HTMLElement, changed: () => void, onFailu
   let thumbRenderer: T.WebGLRenderer | undefined
   return {
     setWorld(next: Office) {
-      if (world?.world === next.world) return
+      if (world?.world === next.world && world.parts === next.parts && world.lines === next.lines && world.brand === next.brand && world.avatars === next.avatars) return
       world = next
       site?.dispose()
       if (content) release(content)

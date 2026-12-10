@@ -50,6 +50,7 @@ function project(s: HistoryStep, shared: boolean): HistoryStep {
     agent: s.agent,
     childAgent: s.childAgent,
     parentSessionID: s.parentSessionID,
+    partId: s.partId,
     messageID: s.messageID,
     callID: s.callID,
     parentCallID: s.parentCallID,

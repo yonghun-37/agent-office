@@ -896,3 +896,14 @@ dialog select {
 @media (prefers-reduced-motion: reduce) {
   .work-bubble { transition: none; }
 }
+
+.company-brand {padding:3px 9px;border-inline-start:3px solid;font-size:15px;white-space:nowrap}
+.company-brand img {display:block;max-width:110px;max-height:30px;object-fit:contain}
+.conversation-pane {width:clamp(300px,28vw,460px);display:flex;flex-direction:column;min-height:0}
+.conversation-pane .record {width:100%;flex:1;min-height:0}
+.route-chip {display:flex;align-items:center;gap:.5rem;padding:4px 14px 9px;border-left:1px solid var(--line);
+  background:var(--paper);font-size:12px;color:var(--soft)}
+.route-chip label {border:1px solid var(--line);padding:2px 4px 2px 7px;border-radius:5px;color:var(--ink)}
+.route-chip select {background:transparent;border:0;color:inherit;font:inherit;max-width:13em;min-height:25px}
+@media(max-width:767px){.workspace[data-tab='scene'] .conversation-pane{display:none}
+  .conversation-pane{width:100%}.company-brand{font-size:12px}.fresh-layout{font-size:12px}}

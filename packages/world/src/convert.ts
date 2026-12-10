@@ -3,7 +3,6 @@ import type {
   ActorKey,
   Avatar,
   Item,
-  OfficeDocument,
   Pose,
   Position,
   Rule,
@@ -12,6 +11,7 @@ import type {
 import type { Choice, LegacyInput, Placed } from './legacy-types.js';
 import { contains, corners, degrees, envelope, local } from './geometry.js';
 import { equipmentTag, isInstrumentType } from './equipment.js';
+import { upgradeOfficeShape, type PreviousOffice } from './migrate.js';
 import { hasDock } from './oht.js';
 
 const verbs: Record<string, string> = {
@@ -38,7 +38,7 @@ export function convertLegacyOffice({
   const warnings: string[] = [],
     signs = layout?.signs ?? {},
     display = config?.display;
-  const office: OfficeDocument = {
+  const office: PreviousOffice = {
     schemaVersion: 2,
     assetSet: 'office-assets-v1',
     world: { rooms: dictionary(), items: dictionary(), walls: dictionary(), bays: dictionary() },
@@ -398,5 +398,6 @@ export function convertLegacyOffice({
       });
   for (const [match, activity] of Object.entries(m.legacy_tool_routing ?? {})) addRule({ match, activity });
   office.rules = rules;
-  return { office, warnings: [...new Set(warnings)] };
+  const members = Object.keys(team?.agents ?? {}).map(id => 'agent/' + id);
+  return { office: upgradeOfficeShape(office, members), warnings: [...new Set(warnings)] };
 }

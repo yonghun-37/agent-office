@@ -8,6 +8,7 @@ import {
   zoneOf,
   transform,
   type Office,
+  type OfficePart,
   type Position,
 } from '@agent-office/world/scene'
 import { box, loadModel } from './models.js'
@@ -34,6 +35,8 @@ import { OhtFleet } from './oht-fleet.js'
 import { queryDelivery, QueryShuttle } from './query-shuttle.js'
 import { ProcessHoist } from './process-hoist.js'
 import { equipmentHousing } from './housing.js'
+import { deskPlate, lineLabels, signInk } from './part-labels.js'
+import { companyMark, fabLineBoard, lobbySigns, partArea } from './wayfinding.js'
 
 type Machine = {
   lamps: T.MeshBasicMaterial[]
@@ -67,12 +70,22 @@ export function buildSite(scene: T.Scene, office: Office, shadowChanged: () => v
     if (room.kind === 'cleanroom') floor.material.color.set('#e1f1fd')
     cleanroom.set(floor, zoneOf(office, roomId) === 'cleanroom')
   }
+  const partAreas = new Map<string, T.Group>()
+  const memberParts = new Map<string, OfficePart>()
+  for (const part of office.parts ?? []) {
+    const room = office.world.rooms[part.areaId]
+    if (room) partAreas.set(part.id, partArea(scene, room.bounds, part))
+    for (const id of part.memberIds) memberParts.set(id, part)
+  }
+  const mark = office.brand && companyMark(office.brand, shadowChanged)
+  const lineBoards = new Map<string, T.Group>()
   const { barriers, entrance } = siteAccess(office)
   const windows = buildWalls(scene, office, barriers)
   const gateMount = entrance && at(scene, [entrance.x, 0, entrance.z])
   if (gateMount && entrance) {
     gateMount.rotation.y = entrance.yaw
     box(gateMount, '#adbab8', [3.2, 0.16, 2.35], [0, -0.09, 1.12])
+    if (mark) lobbySigns(gateMount, office.brand, mark)
     gateMount.userData.entity = 'entrance'
     entities.set('entrance', gateMount)
   }
@@ -88,6 +101,8 @@ export function buildSite(scene: T.Scene, office: Office, shadowChanged: () => v
       box(mount, color, [r - x, 0.012, 0.08], [0, 0, (side * (b - z)) / 2])
       box(mount, color, [0.08, 0.012, b - z], [(side * (r - x)) / 2, 0, 0])
     }
+    const lines = lineLabels(office, id)
+    if (mark && lines.length) lineBoards.set(id, fabLineBoard(mount, office, lines, mark.material, r - x, b - z))
     sign(mount, 5, 0.72, 0, 0.08, (b - z) / 2 - 0.4, color, '#ffffff', bay.label, -Math.PI / 2)
   }
   const commonPods = new Map<string, T.Group>()
@@ -197,7 +212,12 @@ export function buildSite(scene: T.Scene, office: Office, shadowChanged: () => v
         lamps.screen,
         lamps.diffuser,
       )
-    if (fab || item.deskOwner)
+    const part = item.deskOwner ? memberParts.get(item.deskOwner) : undefined
+    if (part) {
+      const plate = at(mount, [0, 0.98, 0.59])
+      plate.rotation.y = -mount.rotation.y
+      sign(plate, 1.9, 0.39, 0, 0, 0, part.color, signInk(part.color), deskPlate(office, item, part), -0.55)
+    } else if (fab || item.deskOwner)
       sign(
         mount,
         fab ? 3.8 : 1.9,
@@ -264,6 +284,12 @@ export function buildSite(scene: T.Scene, office: Office, shadowChanged: () => v
   })
   return {
     entities,
+    badgeMaterial: mark?.material,
+    filterPart(part?: OfficePart) {
+      for (const [id, area] of partAreas) area.visible = !part || part.id === id
+      const bays = new Set(office.lines?.filter((line) => part?.lineIds.includes(line.id)).flatMap((line) => line.bayIds))
+      for (const [id, board] of lineBoards) board.visible = !part?.lineIds.length || bays.has(id)
+    },
     gate,
     windows,
     cleanroom,
@@ -279,6 +305,7 @@ export function buildSite(scene: T.Scene, office: Office, shadowChanged: () => v
     },
     dispose() {
       disposed = true
+      mark?.dispose()
       lamps.dispose()
       for (const shell of housings.values()) shell.dispose()
     },

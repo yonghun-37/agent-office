@@ -1,4 +1,5 @@
-import schema from './office-v2.schema.json' with { type: 'json' };
+import schema from './office-v3.schema.json' with { type: 'json' };
+import { validBrandLogo } from './brand-logo.js';
 import { Ajv } from 'ajv';
 import { deriveNavigation } from './paths.js';
 import { hasDock, verifyOht } from './oht.js';
@@ -61,6 +62,33 @@ export function assertOfficeShape(value: unknown): asserts value is Office {
 export function assertOffice(value: unknown): asserts value is Office {
   assertOfficeShape(value);
   const { rooms, walls, bays, items } = value.world;
+  const partIds = new Set(value.parts.map(p => p.id));
+  const lineIds = new Set(value.lines.map(l => l.id));
+  if (partIds.size !== value.parts.length || lineIds.size !== value.lines.length) fail('duplicate part or line id');
+  const members = new Set<string>(), areas = new Set<string>(), assignedBays = new Set<string>();
+  for (const p of value.parts) {
+    if (!Object.hasOwn(rooms, p.areaId) || areas.has(p.areaId)) fail('part area ' + p.areaId);
+    areas.add(p.areaId);
+    if (p.leadAgent && !p.memberIds.includes(p.leadAgent)) fail('part lead ' + p.leadAgent);
+    for (const id of p.lineIds) if (!lineIds.has(id)) fail('part line ' + id);
+    for (const id of p.memberIds) {
+      if (members.has(id) || !/^(agent|cast)\/.+/.test(id)) fail('part member ' + id);
+      members.add(id);
+    }
+  }
+  for (const line of value.lines) for (const id of line.bayIds) {
+    if (!Object.hasOwn(bays, id) || assignedBays.has(id)) fail('line bay ' + id);
+    assignedBays.add(id);
+  }
+  if (partIds.size ? !partIds.has(value.routing.defaultPartId) : value.routing.defaultPartId !== '') fail('default part');
+  if (new Set(value.routing.rules.map(r => r.id)).size !== value.routing.rules.length) fail('duplicate routing rule');
+  for (const r of value.routing.rules) {
+    if (!partIds.has(r.partId)) fail('routing part ' + r.partId);
+    if (r.kind === 'regex') {
+      try { new RegExp(r.pattern, 'iu'); } catch { fail('routing regex ' + r.pattern); }
+    }
+  }
+  if (value.brand.logo && !validBrandLogo(value.brand.logo)) fail('brand logo');
   const room = (id: string) => Object.hasOwn(rooms, id) || fail('unknown room ' + id);
   checkParents(rooms, (id) => rooms[id].parent);
   checkParents(items, (id) => items[id].processFrom);

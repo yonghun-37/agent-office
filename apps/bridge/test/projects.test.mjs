@@ -162,7 +162,7 @@ test('same server serves two scoped feeds over one subscription and preserves re
     const migrated = await api(path)
     assert.equal(migrated.statusCode, 200)
     assert.equal(migrated.headers.etag, etag)
-    assert.equal(migrated.data.schemaVersion, 2)
+    assert.equal(migrated.data.schemaVersion, 3)
     assert.equal(migrated.data.world.rooms.work.kind, 'work')
     assert.deepEqual(migrated.data.world.bays, expected.world.bays)
     assert.deepEqual(migrated.data.world.items, expected.world.items)
@@ -171,7 +171,7 @@ test('same server serves two scoped feeds over one subscription and preserves re
     assert.equal((await api(path, 'PUT', migrated.data, true, etag)).statusCode, 412)
     const saved = readFileSync(file, 'utf8')
     assert.match(saved, /\/\/ Custom layout/)
-    assert.match(saved, /"schemaVersion": 2/)
+    assert.match(saved, /"schemaVersion": 3/)
     assert.deepEqual((await api(path)).data.world, migrated.data.world)
     assert.equal(readFileSync(file, 'utf8'), saved)
 

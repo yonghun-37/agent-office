@@ -17,7 +17,7 @@
   },
   {
     "id": "hbm",
-    "label": "HBM",
+    "label": "S.PKG (HBM)",
     "columns": 6,
     "ordered": true,
     "predecessors": { "hbm-hybrid-bonder": "hbm-kgd-prober", "hbm-mr-muf": "hbm-tc-bonder" },

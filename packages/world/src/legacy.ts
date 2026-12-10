@@ -4,6 +4,8 @@ import { convertLegacyOffice } from './convert.js';
 import type { LegacyInput, Manifest, Layout } from './legacy-types.js';
 import type { Office } from './types.js';
 import { migratePlaceSelectors } from './migrate.js';
+import { assignPartDesks, DeskCapacityError } from './layout.js';
+import { resizeRoom } from './decor.js';
 import { assertOffice } from './validate.js';
 
 const read = (p: string): unknown => JSON.parse(readFileSync(new URL(p, import.meta.url), 'utf8'));
@@ -66,11 +68,24 @@ export function officeFromLegacy(input: Stores): Office {
   return office;
 }
 let baseline: Office | undefined;
-export function createDefaultOffice(): Office {
+export function createDefaultOffice(memberIds: string[] = []): Office {
   if (!baseline) {
     const data = read('../data/office.json');
     assertOffice(data);
     baseline = data;
   }
-  return structuredClone(baseline);
+  const office = structuredClone(baseline);
+  const added = memberIds.filter(id => !office.parts.some(p => p.memberIds.includes(id)));
+  if (!added.length) return office;
+  office.parts[0].memberIds.push(...new Set(added));
+  try {
+    return assignPartDesks(office);
+  } catch (error) {
+    if (!(error instanceof DeskCapacityError)) throw error;
+    // Only the unsaved starter may grow automatically. Preserve its authored fixtures.
+    const id = office.parts[0].areaId;
+    const [l, n, r, s] = office.world.rooms[id].bounds;
+    const extraRows = Math.ceil(added.length / Math.max(1, Math.floor((r - l - 1) / 3.5)));
+    return assignPartDesks(resizeRoom(office, id, [l, n, r, s + 4 + extraRows * 3.5]));
+  }
 }

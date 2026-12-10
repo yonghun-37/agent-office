@@ -1,4 +1,5 @@
 import { apiUrl } from './operations/routes'
+import type { RoutingDecision } from '@agent-office/world/routing'
 import type { SceneSnapshot } from '@agent-office/world/scene'
 export interface Tokens {
   input: number
@@ -50,6 +51,7 @@ export interface Message {
   tools?: { id: string; name: string; status?: string }[]
 }
 export interface Details extends Session {
+  routing?: RoutingDecision
   messages: Message[]
   contextLimit?: number
   cursor: { next?: string }
@@ -97,11 +99,11 @@ export async function request(path: string, method = 'GET', data?: unknown, pass
     body: data === undefined ? undefined : JSON.stringify(data),
   })
   if (!r.ok) {
-    if (r.status === 422 || (r.status === 403 && path.startsWith('native/'))) {
+    if (r.status === 422 || (r.status === 409 && path.startsWith('conversations/')) || (r.status === 403 && path.startsWith('native/'))) {
       const body = await r.json().catch(() => ({}))
       throw new ApiError(
         r.status,
-        typeof body.error === 'string' ? body.error : undefined,
+        typeof body.error === 'string' && (r.status !== 409 || /[가-힣]/.test(body.error)) ? body.error : undefined,
         typeof body.field === 'string' ? body.field : undefined,
       )
     }

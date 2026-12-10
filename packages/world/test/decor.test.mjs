@@ -108,7 +108,7 @@ test('v1 migration preserves authored settings and resolves duplicate eligible i
   old.activities.terminal.main = 'instrument-terminal'
   old.display.titles.teamName = '맞춤 사무실'
   const office = migrateOffice(old)
-  assert.equal(office.schemaVersion, 2)
+  assert.equal(office.schemaVersion, 3)
   assert.equal(office.display.titles.teamName, '맞춤 사무실')
   assert.equal(old.schemaVersion, 1)
   const i = office.world.items['instrument-terminal']
@@ -165,9 +165,9 @@ test('room-tag dispatch finds both the default C.PKG bay and its copy', async ()
 })
 
 test('room-tag dispatch uses the closest free meeting place from the actor desk', async () => {
-  const { addSpace } = await import('../dist/decor.js')
+  const { addSpace, removeSpace } = await import('../dist/decor.js')
   const { createInterpreter } = await import('../dist/index.js')
-  const extra = addSpace(createDefaultOffice(), 'meeting', 'office')
+  const extra = addSpace(removeSpace(createDefaultOffice(), 'meeting-2'), 'meeting', 'office')
   const o = extra.office
   const [second, table] = Object.entries(o.world.items).find(([, i]) => i.room === extra.id)
   const first = o.world.items['meeting-table']

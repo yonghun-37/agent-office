@@ -7,6 +7,7 @@ import {
   type Session,
   type Step,
 } from '@agent-office/opencode-adapter'
+import { routingHistory } from '../conversation-routing.js'
 import { isObject } from '../transport.js'
 import { setImmediate as yieldToIO } from 'node:timers/promises'
 import { reconstructPlaces } from './equipment.js'
@@ -44,14 +45,24 @@ function fallback(
     existing.filter((s) => s.kind === 'tool.end').map((s) => JSON.stringify([s.messageID, s.callID])),
   )
   let lot: string | undefined
+  let partId: string | undefined
+  if (session.parentID)
+    partId = routingHistory(session).at(-1)?.partId ?? history.session(root)
+      .filter(s => s.timelineKind === 'prompt' && s.created <= session.time.created).at(-1)?.partId
   for (const m of messages.sort((a, b) => a.time.created - b.time.created)) {
     const created = m.time?.created
     if (!Number.isFinite(created)) continue
+    if (m.type === 'user' && session.id === root) {
+      const metadata = isObject(m.metadata) ? m.metadata : undefined
+      const part = metadata?.['agent-office-part']
+      partId = typeof part === 'string' ? part : undefined
+    }
     const base: Step = {
       id: 'message/' + session.id + '/' + m.id,
       kind: 'session.status',
       sessionID: session.id,
       rootSessionID: root,
+      partId,
       parentSessionID: session.parentID,
       agent: m.agent ?? session.agent,
       created,
@@ -161,7 +172,7 @@ export async function backfillHistory(
     // child is associated with the parent LOT at the same point as in the live stream.
     normalizer.seedSession(root, byID.get(root)?.agent)
     for (const s of sessions) {
-      normalizer.seedSession(s.id, s.agent, s.parentID)
+      normalizer.seedSession(s.id, s.agent, s.parentID, s.metadata)
       let received = false
       if (caps.sessionLog) {
         try {

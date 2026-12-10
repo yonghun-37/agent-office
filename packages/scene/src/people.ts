@@ -1,4 +1,4 @@
-import { Group, Vector3, MathUtils } from 'three'
+import { Group, Vector3, MathUtils, type Material } from 'three'
 import {
   deriveNavigation,
   residentActorIds,
@@ -46,7 +46,8 @@ export class People {
   readonly workingPlaces = new Set<string>()
   private lockHolders = new Map<string, string>()
 
-  constructor(office: Office) {
+  private members?: Set<string>
+  constructor(office: Office, private badgeMaterial?: Material) {
     this.office = office
     this.nav = deriveNavigation(office)
     for (const id of residentActorIds(office)) this.actors.set(id, this.spawn(id))
@@ -63,6 +64,7 @@ export class People {
         [suit]: { asset: asset(suit) },
       },
       { id, character: role, suit, color: avatar.recolor?.accent ?? '#447985', recolor: avatar.recolor },
+      this.badgeMaterial,
     )
     if (avatar.parts || avatar.colors)
       void loadAvatarCatalog()
@@ -70,7 +72,8 @@ export class People {
         .catch(console.warn)
     const desks = Object.entries(this.office.world.items)
     const homeOf = ([key, item]: (typeof desks)[number]) => key + '/' + (item.workSpots[0]?.id ?? 'work')
-    const occupied = new Set(Array.from(this.group.children, (child) => child.userData.home as string))
+    const occupied = new Set<string>()
+    for (const actor of this.actors.values()) occupied.add(actor.home)
     const available = desks.filter(
       (entry) =>
         !entry[1].deskOwner &&
@@ -87,7 +90,7 @@ export class People {
     const yaw = desk ? MathUtils.degToRad(desk[1].pose[3] + (desk[1].workSpots[0]?.yawDeg ?? 0)) : 0
     model.object.rotation.y = yaw
     model.object.userData.entity = id
-    this.group.add(model.object)
+    if (!this.members || this.members.has(id)) this.group.add(model.object)
     const outside = this.nav.nodes['entrance/outside']
     const arrivals = outside && home ? this.walkEntrance('entrance/outside', home) : []
     if (arrivals.length) model.object.position.set(...outside)
@@ -106,6 +109,14 @@ export class People {
       elapsed: 0,
       current: '',
       idle: id.length * 3,
+    }
+  }
+  filterMembers(ids?: string[]) {
+    this.members = ids && new Set(ids)
+    for (const [id, { model }] of this.actors) {
+      if (!this.members || this.members.has(id)) {
+        if (!model.object.parent) this.group.add(model.object)
+      } else model.object.removeFromParent()
     }
   }
   private walkEntrance(from: string, to: string): Action[] {

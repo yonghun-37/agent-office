@@ -1,5 +1,6 @@
 import { local, siteAccess, type Bounds, type Item, type Office, type Point } from '@agent-office/world/scene'
 import type { EditorView } from './editor.js'
+import { deskPlate, lineLabels, signInk } from './part-labels.js'
 
 function footprint(item: Item): Bounds {
   return item.footprint ?? [-0.5, -0.5, 0.5, 0.5]
@@ -121,6 +122,19 @@ export function createPlanEditor(host: HTMLElement, changed: () => void): Editor
                 : '#e4e5db'
       rect(room.bounds, color, dark ? '#899898' : '#a7b6b2')
     }
+    const parts = world.parts ?? []
+    const areaParts = new Map(parts.map((part) => [part.areaId, part]))
+    const memberParts = new Map(parts.flatMap((part) => part.memberIds.map((id) => [id, part] as const)))
+    for (const part of parts) {
+      const area = world.world.rooms[part.areaId]
+      if (!area) continue
+      ctx.globalAlpha = 0.22
+      rect(area.bounds, part.color)
+      ctx.globalAlpha = 1
+      ctx.lineWidth = 2 / m
+      rect(area.bounds, '', part.color)
+    }
+    ctx.lineWidth = 1 / m
     for (const bay of Object.values(world.world.bays)) {
       ctx.setLineDash([0.5, 0.2])
       rect(bay.bounds, '', dark ? '#88a9b4' : '#628591')
@@ -166,11 +180,32 @@ export function createPlanEditor(host: HTMLElement, changed: () => void): Editor
       symbol(ctx, i, selection.includes(id), Math.max(0.03, (selection.includes(id) ? 2.3 : 1) / m))
       ctx.restore()
     }
-    for (const r of [...Object.values(world.world.rooms), ...Object.values(world.world.bays)]) {
+    for (const [id, r] of [...Object.entries(world.world.rooms), ...Object.entries(world.world.bays)]) {
       if ((r.bounds[2] - r.bounds[0]) * m < 55) continue
       ctx.font = 11 / m + 'px sans-serif'
-      ctx.fillStyle = dark ? '#e3e9e6' : '#354a49'
-      ctx.fillText(r.label, r.bounds[0] + 4 / m, r.bounds[1] + 14 / m)
+      const part = areaParts.get(id)
+      const lines = world.world.bays[id] ? lineLabels(world, id) : []
+      const label = part?.name ?? [r.label, ...lines.filter((line) => line !== r.label)].join(' · ')
+      const [x, z, right] = r.bounds
+      const max = right - x - 6 / m
+      ctx.fillStyle = part?.color ?? (dark ? '#486169' : '#e8efed')
+      ctx.fillRect(x + 1 / m, z + 1 / m, Math.min(max, ctx.measureText(label).width + 7 / m), 17 / m)
+      ctx.fillStyle = part ? signInk(part.color) : dark ? '#ffffff' : '#354a49'
+      ctx.fillText(label, x + 4 / m, z + 14 / m, max - 4 / m)
+    }
+    for (const i of Object.values(world.world.items)) {
+      const part = i.deskOwner && memberParts.get(i.deskOwner)
+      if (!part || m < 16) continue
+      const label = deskPlate(world, i, part)
+      ctx.font = 10 / m + 'px sans-serif'
+      const width = Math.min(ctx.measureText(label).width + 6 / m, 4.2)
+      const [x,,z] = i.pose
+      ctx.fillStyle = part.color
+      ctx.fillRect(x - width / 2, z + 0.52, width, 14 / m)
+      ctx.textAlign = 'center'
+      ctx.fillStyle = signInk(part.color)
+      ctx.fillText(label, x, z + 0.52 + 11 / m, width - 3 / m)
+      ctx.textAlign = 'start'
     }
     ctx.lineWidth = 2 / m
     for (const b of preview) rect(b, '', invalid ? '#d15242' : '#16805f')

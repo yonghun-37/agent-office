@@ -31,6 +31,9 @@ function line() {
   };
   office.activities = { other: { zone: 'cleanroom', label: 'Other', verb: 'work', places: [] } };
   office.rules = [];
+  office.parts = [];
+  office.routing.defaultPartId = '';
+  office.lines = [{ id: 'line', name: 'Line', bayIds: ['line'] }];
   return office;
 }
 
