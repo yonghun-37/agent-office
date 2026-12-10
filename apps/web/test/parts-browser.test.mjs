@@ -147,7 +147,7 @@ test(
       await button('에이전트 삭제').click()
       await page.getByText('에이전트를 삭제했습니다.', { exact: true }).waitFor()
       const restored = await json('office')
-      assert.equal(restored.world.items[desk].deskOwner, undefined)
+      assert.deepEqual(Object.values(restored.world.items).filter(item => item.room === spkg.areaId && item.type === 'workstation').map(item => item.deskOwner).sort(), [...spkg.memberIds].sort())
       assert.ok(!restored.parts.some(p => p.memberIds.includes(worker)))
 
       await link('라우팅').click()

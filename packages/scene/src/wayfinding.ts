@@ -1,10 +1,10 @@
 import * as T from 'three'
-import type { Bounds, Office, OfficePart, ProjectBrand } from '@agent-office/world/scene'
+import type { Bounds, Item, Office, OfficePart, ProjectBrand } from '@agent-office/world/scene'
 import { box } from './models.js'
 import { sign } from './office-props.js'
 import { signInk } from './part-labels.js'
 
-export function partArea(scene: T.Scene, bounds: Bounds, part: OfficePart) {
+export function partArea(scene: T.Scene, bounds: Bounds, part: OfficePart, divider?: Item) {
   const [l, n, r, s] = bounds,
     w = r - l,
     d = s - n
@@ -36,18 +36,23 @@ export function partArea(scene: T.Scene, bounds: Bounds, part: OfficePart) {
   )
   mount.add(outline)
   const width = Math.min(w * 0.8, 4.9)
-  const z = -d / 2 + Math.min(0.75, d * 0.12)
-  const rail = new T.LineSegments(
-    new T.BufferGeometry().setFromPoints(
-      [-1, 1].flatMap((side) => [
-        new T.Vector3(side * width * 0.39, 2.78, z),
-        new T.Vector3(side * width * 0.39, 3.4, z),
-      ]),
-    ),
-    new T.LineBasicMaterial({ color: '#687979' }),
-  )
-  mount.add(rail)
-  sign(mount, width, 0.64, 0, 2.52, z, part.color, signInk(part.color), part.name, -0.13)
+  const plaque = new T.Group()
+  mount.add(plaque)
+  if (divider) {
+    const [x, y, z, yaw] = divider.pose
+    plaque.position.set(x - mount.position.x, y, z - mount.position.z)
+    plaque.rotation.y = T.MathUtils.degToRad(yaw)
+    const [sx, sy, sz] = divider.scale ?? [1, 1, 1]
+    sign(plaque, Math.min(2.4, 1.75 * sx), 0.36 * sy, 0, 0.88 * sy, 0.065 * sz,
+      part.color, signInk(part.color), part.name, 0)
+  } else {
+    // Small and custom rooms can have no leader divider. Stand the plaque
+    // beside the entrance, inside the part's footprint.
+    const size = Math.min(2, w * 0.44)
+    plaque.position.set(-w / 2 + size / 2 + 0.15, 0, d / 2 - 0.55)
+    box(plaque, '#687979', [0.07, 0.83, 0.07], [0, 0.42, 0])
+    sign(plaque, size, 0.4, 0, 0.88, 0.04, part.color, signInk(part.color), part.name, 0)
+  }
   sign(mount, width, 0.66, 0, 0.07, d / 2 - 0.47, part.color, signInk(part.color), part.name, -Math.PI / 2)
   return mount
 }

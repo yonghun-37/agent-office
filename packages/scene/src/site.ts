@@ -76,7 +76,11 @@ export function buildSite(scene: T.Scene, office: Office, shadowChanged: () => v
   const memberParts = new Map<string, OfficePart>()
   for (const part of office.parts ?? []) {
     const room = office.world.rooms[part.areaId]
-    if (room) partAreas.set(part.id, partArea(scene, room.bounds, part))
+    if (room) {
+      const divider = Object.values(office.world.items).find(item =>
+        item.room === part.areaId && item.tags.includes('pod-front'))
+      partAreas.set(part.id, partArea(scene, room.bounds, part, divider))
+    }
     for (const id of part.memberIds) memberParts.set(id, part)
   }
   const mark = office.brand && companyMark(office.brand, shadowChanged)
@@ -223,7 +227,11 @@ export function buildSite(scene: T.Scene, office: Office, shadowChanged: () => v
         lamps.diffuser,
       )
     const part = item.deskOwner ? memberParts.get(item.deskOwner) : undefined
-    if (part) {
+    if (part && item.type === 'workstation' && office.world.rooms[item.room].podSeats !== undefined) {
+      // A small card on the corner of the desktop rotates with its owner.
+      sign(mount, 0.98, 0.21, -0.70, 0.89, 0.42, part.color, signInk(part.color),
+        deskPlate(office, item, part), -Math.PI / 2)
+    } else if (part) {
       const plate = at(mount, [0, 0.98, 0.59])
       plate.rotation.y = -mount.rotation.y
       sign(plate, 1.9, 0.39, 0, 0, 0, part.color, signInk(part.color), deskPlate(office, item, part), -0.55)

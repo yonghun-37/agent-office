@@ -4,9 +4,11 @@ import { contains, gateApproach, itemBounds, showerFootprint, subtractIntervals,
 import type { Bounds, Office, Point } from './types.js'
 
 type Wall = Office['world']['walls'][string]
-const paneWidth = 2.8
-const pitch = 4.5
-const cornerGap = 1
+const panelPitch = 1.5
+const postWidth = 0.12
+const partitionInset = 1
+const legacyPaneWidth = 2.8
+const legacyPitch = 4.5
 const wallGap = 0.45
 const maxSlots = 4096
 const sides = [
@@ -43,7 +45,7 @@ function intersects(wall: Wall, bounds: Bounds) {
 }
 
 function wallBlocksPane(wall: Wall, from: Point, to: Point) {
-  const box = lineBounds(from, to, wallGap + (wall.thickness ?? 0.12) / 2)
+  const box = lineBounds(from, to, (wall.kind === 'window' ? 0 : wallGap) + (wall.thickness ?? 0.12) / 2)
   if (!intersects(wall, box)) return false
   const along = from[0] === to[0] ? 1 : 0
   const across = along === 1 ? 0 : 1
@@ -108,7 +110,7 @@ function exteriorFloors(office: Office) {
   for (const { bounds, zone } of floors) {
     if (zone === 'cleanroom') continue
     if (bounds.some(n => !Number.isSafeInteger(Math.round(n * 1e5))) ||
-        bounds[2] - bounds[0] > pitch * maxSlots || bounds[3] - bounds[1] > pitch * maxSlots)
+        bounds[2] - bounds[0] > panelPitch * maxSlots || bounds[3] - bounds[1] > panelPitch * maxSlots)
       throw Error(sizeError)
   }
   return floors
@@ -159,7 +161,7 @@ export function officeExteriorSegments(office: Office) {
 function wallIntervals(wall: Wall, along: Axis, across: Axis, edge: number): Interval[] {
   const delta = wall.to[across] - wall.from[across]
   const half = (wall.thickness ?? 0.12) / 2
-  const band = (delta ? cornerGap : wallGap) + half
+  const band = (delta ? partitionInset : wallGap) + half
   if (!delta) {
     if (Math.abs(wall.from[across] - edge) > band) return []
     if (wall.kind === 'low') {
@@ -209,25 +211,40 @@ function windowSlots(office: Office, floors: ReturnType<typeof exteriorFloors>, 
     for (const id of omitted) {
       if (!id.startsWith(prefix)) continue
       const suffix = id.slice(prefix.length)
-      // R21 used grid indices. New slots record their actual world coordinate
-      // so a centered row can move on resize without refilling a deleted pane.
-      const start = suffix.startsWith('at-') ? Number(suffix.slice(3)) :
-        /^-?\d+$/.test(suffix) ? 0.6 + Number(suffix) * pitch : NaN
-      if (Number.isFinite(start)) holes.push([precision(start), precision(start + paneWidth)])
+      // Persist both ends of an editable panel so its exact footprint stays
+      // reserved even after a resize. R21/R25 panes always measured 2.8m.
+      if (suffix.startsWith('panel-')) {
+        const [a, b] = suffix.slice(6).split('_').map(Number)
+        if (Number.isFinite(a) && Number.isFinite(b) && b > a) holes.push([a, b])
+      } else {
+        const start = suffix.startsWith('at-') ? Number(suffix.slice(3)) :
+          /^-?\d+$/.test(suffix) ? 0.6 + Number(suffix) * legacyPitch : NaN
+        if (Number.isFinite(start)) holes.push([precision(start), precision(start + legacyPaneWidth)])
+      }
+    }
+    for (const wall of movedWindows) {
+      // An edited parallel panel can sit just inside the room. Only a panel
+      // that still touches the facade occupies glass on the exterior.
+      if (wall.from[across] === wall.to[across] &&
+          Math.abs(wall.from[across] - edge) > (wall.thickness ?? .12) / 2) continue
+      holes.push(...wallIntervals(wall, along, across, edge))
     }
     for (const [left, right] of subtractIntervals([segment.from[along], segment.to[along]], blocked)) {
-      const count = 1 + Math.floor(precision(right - left - 2 * cornerGap - paneWidth) / pitch)
-      if (count <= 0) continue
+      const start = precision(left + postWidth), end = precision(right - postWidth)
+      if (end - start < .25) continue
+      const count = Math.max(1, Math.round((end - start) / panelPitch))
       if (count > budget) throw Error(sizeError)
       budget -= count
-      const first = (left + right - (count - 1) * pitch - paneWidth) / 2
+      const width = (end - start) / count
       for (let i = 0; i < count; i++) {
-        const a = precision(first + i * pitch), b = precision(a + paneWidth)
-        if (holes.some(([start, end]) => start < b && a < end)) continue
-        const from: Point = along === 0 ? [a, edge] : [edge, a]
-        const to: Point = along === 0 ? [b, edge] : [edge, b]
-        if (movedWindows.some(wall => wallBlocksPane(wall, from, to))) continue
-        slots.set(prefix + 'at-' + a, { kind: 'window', room: segment.room, from, to, openings: [], auto: true })
+        const panel: Interval = [precision(start + i * width), precision(start + (i + 1) * width)]
+        for (const [a, b] of subtractIntervals(panel, holes)) {
+          if (b - a < postWidth) continue
+          const from: Point = along === 0 ? [a, edge] : [edge, a]
+          const to: Point = along === 0 ? [b, edge] : [edge, b]
+          slots.set(prefix + 'panel-' + a + '_' + b,
+            { kind: 'window', room: segment.room, from, to, openings: [], auto: true })
+        }
       }
     }
   }

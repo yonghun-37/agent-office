@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import test from 'node:test'
 import { migrateProject } from '../dist/migration.js'
 import { parseConfig } from '@agent-office/opencode-adapter/files'
-import { assertOffice } from '@agent-office/world'
+import { assertOffice, createDefaultOffice } from '@agent-office/world'
 import { agentMarkdown } from '../dist/agent-markdown.js'
 
 const source = (path) => readFile(new URL('../../../' + path, import.meta.url), 'utf8')
@@ -347,6 +347,28 @@ test('v3 CLI migration backs up cast residents, preserves the real agent and is 
   assert.deepEqual((await migrateProject(root, { apply: true })).diff, [])
 })
 
+test('v4 CLI reconciles stale seats and appearances to the project files and backs up once', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'v4-project-agents-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const office = createDefaultOffice(['agent/gone', 'agent/stays'])
+  office.avatars = { 'agent/gone': {}, 'agent/stays': { displayName: 'Senior' } }
+  const text = '// original floor\n' + JSON.stringify(office)
+  const path = join(root, '.agent-office/office.json')
+  await mkdir(join(root, '.agent-office'))
+  await writeFile(path, text)
+  await writeFile(join(root, 'opencode.json'), '{"agents":{"stays":{}}}')
+  const preview = await migrateProject(root)
+  assert.equal(preview.diff.length, 1)
+  assert.equal(await readFile(path, 'utf8'), text)
+  const result = await migrateProject(root, { apply: true, expectedDiff: preview.diff })
+  assert.equal(await readFile(join(root, result.backup, '.agent-office/office.json'), 'utf8'), text)
+  const after = parseConfig(await readFile(path, 'utf8'))
+  assert.deepEqual(after.parts.flatMap(p => p.memberIds), ['agent/stays'])
+  assert.deepEqual(Object.values(after.world.items).flatMap(i => i.deskOwner ?? []), ['agent/stays'])
+  assert.deepEqual(after.avatars, { 'agent/stays': { displayName: 'Senior' } })
+  assert.deepEqual((await migrateProject(root)).diff, [])
+})
+
 test('v4 gate repair can be previewed and keeps the exact pre-repair document in its backup', async (t) => {
   const { root, state } = await project(t)
   const office = JSON.parse(await source('packages/world/data/office.json'))
@@ -367,16 +389,22 @@ test('v4 gate repair can be previewed and keeps the exact pre-repair document in
   assert.deepEqual((await migrateProject(root)).diff, [])
 })
 
-test('R21 layout migration removes entrance and fab windows, encloses rooms and backs up exact bytes once', async (t) => {
+test('R21 and R25 window migration keeps authored panes and omissions, backs up exact bytes once and installs curtain glazing', async (t) => {
   const { root, state } = await project(t)
   const office = JSON.parse(await source('packages/world/data/office.json'))
   for (const [id, wall] of Object.entries(office.world.walls)) if (wall.auto) delete office.world.walls[id]
   const authoredWalls = structuredClone(office.world.walls)
-  const [, , east, south] = office.world.rooms.office.bounds
+  const [, north, east, south] = office.world.rooms.office.bounds
   const legacyPane = { kind: 'window', room: 'office', openings: [], auto: true }
   office.world.walls['window-office-south--5'] = { ...legacyPane, from: [-21.9, south], to: [-19.1, south] }
   office.world.walls['window-office-east--4'] = { ...legacyPane, from: [east, -17.4], to: [east, -14.6] }
-  office.world.omittedWindowSlots = ['window-office-north--3']
+  const oldId = 'window-office-north-at--25'
+  const movedId = 'window-office-north-at--17'
+  const oldHole = 'window-office-north-at--8'
+  office.world.walls[oldId] = { ...legacyPane, from: [-25, north], to: [-22.2, north] }
+  const moved = {kind:'window', room:'office', openings:[], from:[-17,north + 2], to:[-14.2,north + 2]}
+  office.world.walls[movedId] = moved
+  office.world.omittedWindowSlots = ['window-office-north--3', movedId, oldHole]
   const original = '\uFEFF// 기존 창문 배치\r\n' + JSON.stringify(office, null, 2).replaceAll('\n', '\r\n')
   const path = join(state, 'office.json')
   await writeFile(path, original)
@@ -387,7 +415,14 @@ test('R21 layout migration removes entrance and fab windows, encloses rooms and 
   assert.equal(await readFile(join(root, result.backup, '.agent-office/office.json'), 'utf8'), original)
   const saved = await readFile(path, 'utf8')
   const walls = parseConfig(saved).world.walls
-  assert.ok(Object.values(walls).some(wall => wall.kind === 'window' && wall.auto))
+  const northPanels = Object.values(walls).filter(wall => wall.auto && wall.from[1] === north && wall.to[1] === north)
+  assert.ok(northPanels.some(wall => wall.to[0] > -25 && wall.from[0] < -22.2))
+  for (const w of northPanels) {
+    assert.ok(w.to[0] <= -17 || w.from[0] >= -14.2)
+    assert.ok(w.to[0] <= -8 || w.from[0] >= -5.2)
+  }
+  assert.deepEqual(walls[movedId], moved)
+  assert.equal(walls[oldId], undefined)
   for (const id of ['window-office-south--5', 'window-office-east--4', 'window-office-north--3']) {
     assert.equal(walls[id], undefined, id)
   }

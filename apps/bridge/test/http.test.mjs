@@ -7,9 +7,10 @@ import { EventEmitter, on, once } from 'node:events'
 import { createServer } from 'node:http'
 import { openBridge } from '../dist/http.js'
 import { addSpace } from '@agent-office/world/decor'
+import { createDefaultOffice } from '@agent-office/world'
 
 const port = 9066
-async function setup(t, remote = false, password = 'test-password') {
+async function setup(t, remote = false, password = 'test-password', prepare = () => {}) {
   const root = mkdtempSync(join(tmpdir(), 'bridge-r1-'))
   t.after(() => rmSync(root, { recursive: true, force: true }))
   const location = { directory: root, project: { id: 'work' } }
@@ -76,6 +77,11 @@ async function setup(t, remote = false, password = 'test-password') {
       calls.push(args)
     },
   }
+  if (!remote) {
+    mkdirSync(join(root, '.opencode/agents'), { recursive: true })
+    writeFileSync(join(root, '.opencode/agents/worker.md'), 'Review.')
+  }
+  prepare(root)
   mkdirSync(join(root, 'static'))
   writeFileSync(join(root, 'static/index.html'), 'future web')
   const bridge = await openBridge(
@@ -280,6 +286,39 @@ test('agent sources include nested Markdown and agents declared across project c
   assert.deepEqual(source.configured.sort(), ['helper', 'qa', 'title'])
 })
 
+test('opening a saved local office clears stale residents and watches native file changes without a request', async t => {
+  const { root, request } = await setup(t, false, 'test-password', root => {
+    const office = createDefaultOffice(['agent/worker', 'agent/new-owner'])
+    office.avatars['agent/worker'] = { displayName: 'Former worker' }
+    mkdirSync(join(root, '.agent-office'), { recursive: true })
+    writeFileSync(join(root, '.agent-office/office.json'), JSON.stringify(office))
+    // The upstream registry still advertises worker even on the first local load.
+    rmSync(join(root, '.opencode/agents/worker.md'))
+    writeFileSync(join(root, '.opencode/agents/new-owner.md'), 'Current resident.')
+  })
+  const saved = () => JSON.parse(readFileSync(join(root, '.agent-office/office.json'), 'utf8'))
+  const members = office => office.parts.flatMap(p => p.memberIds).sort()
+  const desks = office => Object.values(office.world.items).flatMap(item => item.deskOwner ?? []).sort()
+  assert.deepEqual(members(saved()), ['agent/new-owner'])
+  assert.deepEqual(desks(saved()), ['agent/new-owner'])
+  assert.equal(saved().avatars['agent/worker'], undefined)
+  assert.deepEqual((await (await request('/api/native/agents')).json()).ids, ['new-owner'])
+  const originalLook = saved()
+  writeFileSync(join(root, '.opencode/agents/new-owner.md'), '---\nmode: [\n---\n')
+  await request('/api/office')
+  assert.deepEqual(saved(), originalLook, 'an incomplete save must not permanently remove its resident')
+  const expected = ['agent/nested/assistant']
+  mkdirSync(join(root, '.opencode/agents/nested'))
+  writeFileSync(join(root, '.opencode/agents/nested/assistant.md'), 'Replacement resident.')
+  rmSync(join(root, '.opencode/agents/new-owner.md'))
+  const deadline = Date.now() + 8000
+  while (members(saved()).join() !== expected.join() && Date.now() < deadline)
+    await new Promise(resolve => setTimeout(resolve, 80))
+  assert.deepEqual(members(saved()), expected)
+  assert.deepEqual(desks(saved()), expected)
+  assert.deepEqual(members(await (await request('/api/office')).json()), expected)
+})
+
 test('agent file, appearance, and desk change together in the chosen part', async (t) => {
   const { root, request } = await setup(t)
   const office = await request('/api/office')
@@ -307,10 +346,27 @@ test('agent file, appearance, and desk change together in the chosen part', asyn
   assert.deepEqual(current.parts.find(p => p.id === part.id).memberIds, [key])
   assert.deepEqual(current.avatars[key], draft.avatar)
   assert.equal(readFileSync(file, 'utf8'), draft.text)
-  const removed = await request(agent, { method: 'DELETE', admin: true, headers: { 'if-match': created.headers.get('etag') } })
+  const destination = current.parts[0]
+  const head = Object.keys(current.world.items).find(id => current.world.items[id].deskOwner === destination.leadAgent)
+  const moved = await request(agent, {
+    method: 'PUT', admin: true, headers: { 'if-match': created.headers.get('etag') },
+    value: { partId: destination.id, edits: [] },
+  })
+  assert.equal(moved.status, 200)
+  const movedOffice = await request('/api/office')
+  const promoted = await movedOffice.json()
+  assert.equal(promoted.world.items[deskId], undefined)
+  const team = promoted.parts.find(p => p.id === destination.id)
+  assert.ok(team.memberIds.includes(key))
+  team.leadAgent = key
+  const promotion = await request('/api/office', { method: 'PUT', value: promoted, admin: true,
+    headers: { 'if-match': movedOffice.headers.get('etag') } })
+  assert.equal(promotion.status, 200)
+  assert.equal((await promotion.json()).world.items[head].deskOwner, key)
+  const removed = await request(agent, { method: 'DELETE', admin: true, headers: { 'if-match': moved.headers.get('etag') } })
   assert.equal(removed.status, 200)
   const after = await (await request('/api/office')).json()
-  assert.equal(after.world.items[deskId].deskOwner, undefined)
+  assert.deepEqual(Object.values(after.world.items).flatMap(item => item.deskOwner ?? []), ['agent/worker'])
   assert.equal(after.avatars[key], undefined)
   assert.deepEqual(after.parts.find(p => p.id === part.id).memberIds, [])
 })

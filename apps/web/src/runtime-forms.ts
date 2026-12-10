@@ -283,6 +283,8 @@ export function officeAssignment(office: Office, key: string, d: Appearance): Of
   const target = next.world.items[d.desk]
   if (d.desk && (!target || (target.deskOwner && target.deskOwner !== key)))
     throw new FieldError('desk', '선택한 자리를 다른 구성원이 사용 중입니다.')
+  if (target && target.deskOwner !== key && next.world.rooms[target.room].kind === 'work')
+    next.world.rooms[target.room].podSeats = 'custom'
   for (const item of Object.values(next.world.items)) if (item.deskOwner === key) delete item.deskOwner
   if (target) target.deskOwner = key
   const a = next.avatars[key] ?? {}
