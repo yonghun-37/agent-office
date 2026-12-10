@@ -1,10 +1,10 @@
 import * as T from 'three'
-import type { Bounds, Office } from '@agent-office/world/scene'
+import { zoneOf, type Bounds, type Office } from '@agent-office/world/scene'
 import { cityUniforms } from './lighting.js'
 
 // The panorama is clipped by the actual wall openings. World-scale horizontal
 // coordinates keep buildings and window lights the same size after a resize.
-function skyline(uniforms: ReturnType<typeof cityUniforms>) {
+function skyline(uniforms: ReturnType<typeof cityUniforms>, interior: boolean) {
   return new T.ShaderMaterial({
     uniforms,
     side: T.DoubleSide,
@@ -46,6 +46,12 @@ function skyline(uniforms: ReturnType<typeof cityUniforms>) {
           float opening = step(.24,local.x)*step(local.x,.70)*step(.20,local.y)*step(local.y,.58);
           sky += vec3(1.,.62,.27)*opening*lit*(night+.24*dusk+.12*dawn);
         }
+        // Interior light reflected along the sill, with the skyline visible through the pane.
+        ${interior ? `
+          float wash = .23 + .77 * pow(.5 + .5 * cos(x * .96), 3.);
+          float glassGlow = (.3 + .7 * (1. - smoothstep(0., .86, y))) * wash;
+          sky += vec3(.21, .102, .036) * glassGlow * (night + .48*dusk + .4*dawn);
+        ` : ''}
         gl_FragColor = vec4(sky, 1.);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
@@ -55,7 +61,8 @@ function skyline(uniforms: ReturnType<typeof cityUniforms>) {
 
 export function buildWalls(scene: T.Scene, office: Office, barriers: Bounds[]) {
   const windows = cityUniforms(),
-    panorama = skyline(windows)
+    panorama = skyline(windows, true),
+    fabPanorama = skyline(windows, false)
   const cube = new T.BoxGeometry()
   const solid = new T.MeshStandardMaterial({ roughness: 0.68, metalness: 0.1 })
   const glass = new T.MeshStandardMaterial({
@@ -100,7 +107,8 @@ export function buildWalls(scene: T.Scene, office: Office, barriers: Bounds[]) {
         const uv = geo.attributes.uv
         for (let i = 0; i < uv.count; i++) uv.setX(i, start + uv.getX(i) * w)
       }
-      const pane = new T.Mesh(geo, exterior ? panorama : glass)
+      const windowMaterial = zoneOf(office, wall.room) === 'cleanroom' ? fabPanorama : panorama
+      const pane = new T.Mesh(geo, exterior ? windowMaterial : glass)
       pane.position.y = 0.48 + h / 2
       pane.updateMatrix()
       pane.applyMatrix4(frame.matrix)

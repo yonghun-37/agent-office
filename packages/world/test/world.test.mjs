@@ -20,14 +20,39 @@ test('default project derives real desks, routes, production docks and independe
     nav.route('desk-query/operator', 'instrument-terminal/operator').some((n) => n.includes('airlock')),
   );
   const oht = deriveOht(office);
-  assert.ok(oht.links.length > 2);
+  assert.deepEqual(Object.keys(office.world.bays), ['pkg']);
+  assert.equal(office.world.bays.pkg.label, 'C.PKG');
+  assert.equal(Object.values(office.world.items).filter((item) => item.bay === 'pkg').length, 12);
+  assert.ok(!Object.values(office.world.items).some((item) => /^(hbm|rt|met)-/.test(item.type)));
+  const docks = oht.nodes.flatMap((n) => n.port ?? []);
+  assert.equal(docks.length, 12);
+  assert.ok(docks.every((id) => id === 'instrument-stocker' || office.world.items[id].bay === 'pkg'));
+  assert.equal(oht.links.length, docks.length - 1);
   assert.ok(
     !oht.nodes.some((n) => ['terminal', 'histogram', 'pkg-xray-aoi', 'hbm-xray-sat'].includes(n.port)),
   );
 });
 
-test('native metrology rules visit matching instruments and never request an OHT dock', () => {
+test('measurement rules send fresh offices to an available inspection station', () => {
   const office = createDefaultOffice();
+  for (const tool of ['measure', 'measure_warpage', 'measure_thickness', 'sam', 'xray', 'shear', 'pull']) {
+    const [work] = createInterpreter(office).apply({
+      id: 'one', sessionID: 'fresh', kind: 'tool.start', created: 0, tool,
+    }).assignments;
+    assert.equal(work.place, tool === 'xray' ? 'pkg-xray-aoi' : 'instrument-validation', tool);
+    assert.equal(work.spot, work.place + '/operator');
+  }
+});
+
+test('catalog metrology equipment receives specific measurement calls when placed', async () => {
+  const { optionalEquipmentTemplates, placeItems } = await import('../dist/decor.js');
+  let office = createDefaultOffice();
+  const templates = optionalEquipmentTemplates('cleanroom').filter((i) => i.tags.includes('metrology'));
+  for (const [index, item] of templates.entries()) {
+    const x = 5 + (index % 6) * 7;
+    const z = 39 + Math.floor(index / 6) * 7;
+    office = placeItems(office, item, x, z, false).office;
+  }
   const nav = deriveNavigation(office);
   const instruments = Object.entries(office.world.items).filter(([, i]) => i.tags.includes('metrology'));
   const ports = new Set(deriveOht(office).nodes.map((n) => n.port));
@@ -59,7 +84,7 @@ test('native metrology rules visit matching instruments and never request an OHT
     });
     const [work] = scene.assignments;
     assert.ok(office.world.items[work.place]?.tags.includes('metrology'), tool);
-    if (expected) assert.equal(work.place, expected, tool);
+    if (expected) assert.equal(work.place, expected + '-1', tool);
     assert.equal(work.spot, work.place + '/operator');
     assert.equal(scene.lights[work.place], 'run');
   }

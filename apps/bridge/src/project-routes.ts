@@ -8,7 +8,7 @@ import { needsFullConfirmation } from '@agent-office/opencode-adapter/permission
 import type { PermissionTool } from '@agent-office/opencode-adapter/permissions'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { HttpError, isObject, object, body, json, matchesPassword } from './transport.js'
-import { agentSettings, masked, settingsConfig } from './config-view.js'
+import { agentSettings, configuredAgentIds, masked, settingsConfig } from './config-view.js'
 import type { PermissionConfirmations } from './permission-confirmation.js'
 
 const configPath = /^(?:\.opencode\/)?opencode\.jsonc?$/
@@ -106,7 +106,10 @@ export async function projectRoute(
   permissionTools: () => Promise<PermissionTool[]>,
 ) {
   const route = decodeURIComponent(url.pathname)
-  if (route === '/api/native/agents' && req.method === 'GET') return json(res, 200, { files: files.agents() })
+  if (route === '/api/native/agents' && req.method === 'GET') {
+    const configs = files.configs().map((path) => parseConfig(files.read(path).text ?? '{}'))
+    return json(res, 200, { files: files.agents(), configured: configuredAgentIds(configs) })
+  }
   if (route === '/api/native/configs' && req.method === 'GET')
     return json(res, 200, { files: files.configs() })
   const config = route === '/api/native/config'

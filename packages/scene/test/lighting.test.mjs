@@ -66,3 +66,34 @@ test('late GLB and outfit attachments inherit the fab fill and recover their ori
   assert.equal(coat.material, shared)
   assert.notEqual(fab.children[0].material, shared)
 })
+
+test('interior fixtures follow the time of day with a fixed lighting budget and stay out of the fab', async () => {
+  const T = await import('three')
+  const { practicalLights } = await import('../dist/practical-lights.js')
+  const { createDefaultOffice } = await import('@agent-office/world')
+  const office = createDefaultOffice()
+  const scene = new T.Scene()
+  const lights = practicalLights(scene, office)
+  const fixtures = scene.children.filter(node => node.isInstancedMesh)
+  const pools = scene.children.find(node => node.material?.transparent)
+  const fills = scene.children.filter(node => node.isPointLight)
+  assert.ok(fixtures.some(batch => batch.count > 1))
+  assert.ok(pools && fills.length > 0 && fills.length <= 2)
+  assert.ok(fills.every(fill => !fill.castShadow))
+  // The default office lies west of the cleanroom boundary at x=0.
+  const vertices = pools.geometry.attributes.position
+  for (let i = 0; i < vertices.count; i++) assert.ok(vertices.getX(i) <= 0)
+  const update = sceneLighting(scene, office, new T.HemisphereLight(), new T.DirectionalLight(), 40,
+    { windows: cityUniforms(), setLampPower: lights.setLampPower }, () => {})
+  const power = mode => {
+    update(mode, 1000, 1, true)
+    return [pools.material.uniforms.power.value, fills[0].intensity]
+  }
+  const day = power('day'), night = power('night')
+  assert.deepEqual(day, [0, 0])
+  for (const phase of ['dawn', 'sunset'])
+    power(phase).forEach((value, i) => assert.ok(value > day[i] && value < night[i]))
+  update('night', 1016, 0.016, false)
+  assert.ok(fills[0].intensity < night[1])
+  lights.dispose()
+})

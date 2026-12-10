@@ -11,6 +11,7 @@
   import type { Appearance } from './runtime-forms'
   import type { avatarPreview } from '@agent-office/scene/avatar-preview'
   import { gowns } from './office-settings'
+  import { randomLook } from './avatar-random'
   let {
     av = $bindable(),
     actor,
@@ -85,6 +86,12 @@
   function color(key: string, value: string) {
     av.colors = { ...av.colors, [key]: value }
   }
+  function shuffle() {
+    if (!catalog) return
+    const next = randomLook(catalog)
+    av.parts = { ...av.parts, ...next.parts }
+    av.colors = { ...av.colors, ...next.colors }
+  }
 </script>
 
 <div class="avatar-grid">
@@ -106,7 +113,8 @@
               ? av.gowning
               : Object.keys(gowns)[1 + Math.floor(Math.random() * 5)],
           )}>착용 미리보기</button
-      ><button type="button" disabled={!preview} onclick={() => preview?.reset()}>평상복</button>
+      ><button type="button" disabled={!preview} onclick={() => preview?.reset()}>평상복</button
+      ><button type="button" disabled={!writable || !catalog} onclick={shuffle}>무작위</button>
     </div>
     {#if error}<p role="status">{error}</p>{/if}
   </section>

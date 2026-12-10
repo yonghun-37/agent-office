@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { StepNormalizer } from '@agent-office/opencode-adapter';
-import { createDefaultOffice, createInterpreter, deriveOht } from '../dist/index.js';
+import { createDefaultOffice, createInterpreter, deriveOht, officeFromLegacy } from '../dist/index.js';
 
 const read = (path) => readFileSync(new URL(path, import.meta.url), 'utf8');
 const frames = (path) => read(path).trim().split('\n').map(JSON.parse);
@@ -57,7 +57,7 @@ test('a hook-only capture has no observable parent session', () => {
 });
 
 test('bond lift investigation preserves ten assignments, forty machine lamps and grouped reports', () => {
-  const world = createInterpreter(office, 11);
+  const world = createInterpreter(officeFromLegacy({}), 11);
   const assignments = [];
   for (const step of frames('./fixtures/bond-lift.jsonl')) {
     const scene = world.apply(step);
@@ -80,7 +80,7 @@ test('bond lift investigation preserves ten assignments, forty machine lamps and
 });
 
 test('all neighbouring production docks retain the recorded stocker/PKG/HBM/test rail network', () => {
-  const links = deriveOht(office)
+  const links = deriveOht(officeFromLegacy({}))
     .links.map((pair) => pair.slice().sort().join('/'))
     .sort();
   assert.deepEqual(links, reference.rails);

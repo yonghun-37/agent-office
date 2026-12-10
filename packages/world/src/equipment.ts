@@ -1,4 +1,4 @@
-import type { Position } from './types.js';
+import type { Item, Position } from './types.js';
 export const instrumentTypes = [
   'histogram',
   'correlation',
@@ -79,14 +79,40 @@ export function isHbmEquipment(type: string): type is HbmEquipmentType {
   return Object.hasOwn(hbmEquipment, type);
 }
 
-const metrologyTypes = new Set([
-  'met-bump-aoi', 'met-shadow-moire', 'met-acoustic-scan', 'met-white-light-interferometer',
-  'met-coordinate-probe', 'met-film-ellipsometer', 'met-die-shear', 'met-wire-pull',
-  'met-sem-edx', 'met-section-polisher', 'met-xray-laminography', 'met-tsv-ir',
-]);
+const metrologyEquipment = {
+  'met-bump-aoi': ['3D 범프 광학 검사기', 'bump'],
+  'met-shadow-moire': ['섀도 모아레 휨 측정기', 'warpage'],
+  'met-acoustic-scan': ['C-SAM 초음파 탐상기', 'sam'],
+  'met-white-light-interferometer': ['백색광 간섭 표면 형상계', 'interferometry'],
+  'met-coordinate-probe': ['3차원 접촉식 좌표 측정기', 'cmm'],
+  'met-film-ellipsometer': ['박막 두께 타원편광계', 'thickness'],
+  'met-die-shear': ['다이 전단 강도 시험기', 'shear'],
+  'met-wire-pull': ['본드 와이어 인장 시험기', 'pull'],
+  'met-sem-edx': ['SEM·EDX 미세구조 분석기', 'sem'],
+  'met-section-polisher': ['단면 시료 연마기', 'polish'],
+  'met-xray-laminography': ['경사 X선 라미노그래피 검사기', 'xray'],
+  'met-tsv-ir': ['TSV 적외선 투과 계측기', 'tsv'],
+} as const;
 
 export function isMetrologyEquipment(type: string) {
-  return metrologyTypes.has(type);
+  return Object.hasOwn(metrologyEquipment, type);
+}
+
+// These cabinets remain available for placement even in an empty cleanroom.
+export function optionalEquipmentTemplates(room: string): Item[] {
+  const process: Item[] = Object.entries({ ...hbmEquipment, ...reltestEquipment }).map(([type, spec]) => ({
+    type, label: spec.label, room, pose: [0, 0, 0, 0], oht: spec.oht,
+    tags: [spec.tag.slice(4), 'fab'], capabilities: ['inspect'],
+    footprint: [-2.16, -1.81, 2.16, isHbmEquipment(type) ? 2.16 : 2.17],
+    workSpots: [{ id: 'operator', offset: [0, 0, 3], yawDeg: 180, use: 'work' }],
+  }));
+  const metrology: Item[] = Object.entries(metrologyEquipment).map(([type, [label, tag]]) => ({
+    type, label, room, pose: [0, 0, 0, 0], oht: false,
+    tags: ['metrology', type, tag], capabilities: ['inspect'],
+    footprint: [-2.16, -1.82, 2.16, 2.17],
+    workSpots: [{ id: 'operator', offset: [1.22, 0, 2.83], yawDeg: 180, use: 'work' }],
+  }));
+  return [...process, ...metrology];
 }
 
 export function equipmentTag(type: string) {

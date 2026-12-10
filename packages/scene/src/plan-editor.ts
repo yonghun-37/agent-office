@@ -29,6 +29,20 @@ function symbol(ctx: CanvasRenderingContext2D, item: Item, selected: boolean, st
   }
 }
 
+export function planThumbnail(item: Item) {
+  const thumb = document.createElement('canvas')
+  thumb.width = 104
+  thumb.height = 80
+  const c = thumb.getContext('2d')!,
+    [l, n, r, s] = footprint(item),
+    k = Math.min(76 / (r - l), 49 / (s - n))
+  c.translate(52, 40)
+  c.scale(k, k)
+  c.translate(-(l + r) / 2, -(n + s) / 2)
+  symbol(c, item, false, 1.3 / k)
+  return thumb.toDataURL()
+}
+
 export function createPlanEditor(host: HTMLElement, changed: () => void): EditorView {
   const canvas = document.createElement('canvas')
   canvas.setAttribute('aria-label', '현장 평면 배치 편집')
@@ -251,17 +265,7 @@ export function createPlanEditor(host: HTMLElement, changed: () => void): Editor
     thumbnail(type) {
       const i = Object.values(world.world.items).find((i) => i.type === type)
       if (!i) return
-      const thumb = document.createElement('canvas')
-      thumb.width = 104
-      thumb.height = 80
-      const c = thumb.getContext('2d')!,
-        [l, n, r, s] = footprint(i),
-        k = Math.min(76 / (r - l), 49 / (s - n))
-      c.translate(52, 40)
-      c.scale(k, k)
-      c.translate(-(l + r) / 2, -(n + s) / 2)
-      symbol(c, i, false, 1.3 / k)
-      return thumb.toDataURL()
+      return planThumbnail(i)
     },
     invalidate,
     dispose() {

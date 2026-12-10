@@ -167,8 +167,6 @@ test('real OpenCode viewer', { timeout: 360000 }, async (t) => {
     await shot(page, 'office')
     for (const [id, name] of [
       ['pkg', 'pkg'],
-      ['hbm', 'hbm'],
-      ['reltest', 'reliability'],
       ['oht-1', 'oht'],
       ['cast/leader', 'avatar'],
     ]) {
@@ -221,10 +219,12 @@ test('real OpenCode viewer', { timeout: 360000 }, async (t) => {
     await page.getByRole('heading', { name: '에이전트', level: 1, exact: true }).waitFor()
     assert.equal(await page.getByRole('link', { name: '외형', exact: true }).count(), 0)
     await page.goto(demo.url + '/settings/avatars')
+    await page.getByRole('dialog').getByRole('button', { name: '취소' }).click()
     await page.getByLabel('머리', { exact: true }).waitFor()
     assert.ok(page.url().endsWith('/settings/agents#appearance'))
     assert.equal(await page.getByLabel('머리', { exact: true }).inputValue(), 'mohawk')
     await page.reload()
+    await page.getByRole('dialog').getByRole('button', { name: '취소' }).click()
     await page.getByLabel('수염', { exact: true }).waitFor()
     assert.equal(await page.getByLabel('수염', { exact: true }).inputValue(), 'goatee')
     assert.equal(await page.getByLabel('수염', { exact: true }).isDisabled(), true)

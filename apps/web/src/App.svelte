@@ -266,6 +266,8 @@
     const pop = () => (path = currentPath())
     const closeNotifications = openViewerNotifications(apiUrl('notifications/stream'))
     void loadProjects().catch(fail)
+    if (currentPath().startsWith('/settings'))
+      void needsLogin().then((ask) => ask && guard(() => {}))
     function localLink(event: MouseEvent) {
       if (
         event.defaultPrevented ||
@@ -364,6 +366,20 @@
     field = ''
     error = ''
     afterLogin = undefined
+  }
+  // Entering the admin settings asks for the password first when one is configured.
+  async function needsLogin() {
+    if (password) return false
+    try {
+      const access = await api<{ passwordConfigured: boolean }>('settings/access', 'GET')
+      return access.passwordConfigured
+    } catch {
+      return false
+    }
+  }
+  async function openSettings(target = '/settings/agents') {
+    if (await needsLogin()) guard(() => navigate(target))
+    else navigate(target)
   }
   function guard(fn: () => void) {
     if (password) {
@@ -541,7 +557,7 @@
             void choose(id)
           }
         }}
-        settings={() => navigate('/settings/agents')}
+        settings={() => void openSettings()}
         {toggle}
         rename={(s) => edit(s, 'rename')}
         remove={(s) => edit(s, 'delete')}

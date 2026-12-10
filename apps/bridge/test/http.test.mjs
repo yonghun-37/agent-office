@@ -30,7 +30,10 @@ async function setup(t, remote = false, password = 'test-password') {
   const calls = []
   let subscribers = 0
   const stub = {
-    config: async () => [{ type: 'document', info: { model: 'remote/test' } }],
+    config: async () => [
+      { type: 'document', path: '/outside/opencode.json', info: { agents: { global: {} } } },
+      { type: 'document', path: join(root, 'opencode.json'), info: { model: 'remote/test', agents: { qa: {} } } },
+    ],
     agents: async () => [{ id: 'worker', mode: 'subagent' }],
     models: async () => [{ providerID: 'p', id: 'model' }],
     mcp: async () => [{ name: 'catalog', status: { status: 'connected' } }],
@@ -230,10 +233,22 @@ test('external settings show the remote view and reject all writes', async (t) =
   const { request } = await setup(t, true)
   const config = await request('/api/native/config')
   assert.equal((await config.json()).config.model, 'remote/test')
+  assert.deepEqual(await (await request('/api/native/agents')).json(), { files: [], configured: ['qa'] })
   assert.equal((await (await request('/api/settings/access', { admin: true })).json()).writable, false)
   for (const path of ['/api/native/config', '/api/office']) {
     assert.equal((await request(path, { method: 'PUT', admin: true, value: {} })).status, 403)
   }
+})
+
+test('agent sources include nested Markdown and agents declared across project config files', async (t) => {
+  const { root, request } = await setup(t)
+  mkdirSync(join(root, '.opencode/agent/team'), { recursive: true })
+  writeFileSync(join(root, '.opencode/agent/team/reviewer.md'), 'Review.')
+  writeFileSync(join(root, 'opencode.jsonc'), '{"agents":{"qa":{},"title":{"model":"p/m"}}}')
+  writeFileSync(join(root, '.opencode/opencode.json'), '{"agents":{"qa":{},"helper":{}}}')
+  const source = await (await request('/api/native/agents')).json()
+  assert.deepEqual(source.files, ['.opencode/agent/team/reviewer.md'])
+  assert.deepEqual(source.configured.sort(), ['helper', 'qa', 'title'])
 })
 
 test('unset administrator password permits public settings with an explicit read-only capability', async (t) => {

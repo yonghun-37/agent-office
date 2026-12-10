@@ -11,6 +11,7 @@
   } from '@agent-office/world/scene'
   import {
     LayoutHistory,
+    optionalEquipmentTemplates,
     nearbyPlacement,
     duplicateItems,
     moveItems,
@@ -28,7 +29,7 @@
     rotateItems,
     snap,
   } from '@agent-office/world/decor'
-  import { createPlanEditor } from '@agent-office/scene/plan-editor'
+  import { createPlanEditor, planThumbnail } from '@agent-office/scene/plan-editor'
   import type { EditorView } from '@agent-office/scene/editor'
 
   let {
@@ -123,6 +124,12 @@
         if (roomId) entries.set(i.type, { ...i, room: roomId, label: names[i.type] ?? i.label })
       }
     }
+    const cleanroom = Object.keys(draft.world.rooms).find((id) => draft.world.rooms[id].kind === 'cleanroom')
+    if (cleanroom) {
+      for (const item of optionalEquipmentTemplates(cleanroom)) {
+        if (!entries.has(item.type)) entries.set(item.type, item)
+      }
+    }
     return entries
   })
   let visible = $derived(
@@ -193,8 +200,7 @@
       if (cancelled || index >= rows.length) return
       const i = rows[index++]
       if (!untrack(() => thumbnails[i.type])) {
-        const image = v!.thumbnail(i.type)
-        if (image) thumbnails[i.type] = image
+        thumbnails[i.type] = v!.thumbnail(i.type) ?? planThumbnail(i)
       }
       timer = setTimeout(tick, 40)
     }

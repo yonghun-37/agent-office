@@ -361,3 +361,5 @@ export function nearbyPlacement<T>(place: (dx: number, dz: number) => T): T {
   }
   throw Error('가까운 빈 공간을 찾지 못했습니다. 다른 위치를 선택하세요.')
 }
+
+export { optionalEquipmentTemplates } from './equipment.js'

@@ -52,7 +52,7 @@ export function buildSite(scene: T.Scene, office: Office, shadowChanged: () => v
   const housingBounds = new Map<T.Object3D, T.Box3>()
   let disposed = false
   const cleanroom = new CleanroomLight()
-  const lamps = practicalLights()
+  const lamps = practicalLights(scene, office)
   const furniture = new OfficeFurnitureModels(shadowChanged, lamps.shade)
   for (const [roomId, room] of Object.entries(office.world.rooms)) {
     const [x, z, r, b] = room.bounds
@@ -110,7 +110,6 @@ export function buildSite(scene: T.Scene, office: Office, shadowChanged: () => v
     mount.scale.set(...(item.scale ?? [1, 1, 1]))
     mount.userData.entity = id
     entities.set(id, mount)
-    if (item.type === 'floorLamp') lamps.lamp(scene, mount, office.world.rooms[item.room].bounds)
     if (lock) {
       locks.set(id, lock)
       cleanroom.set(mount, zoneOf(office, item.room) === 'cleanroom')
@@ -196,6 +195,7 @@ export function buildSite(scene: T.Scene, office: Office, shadowChanged: () => v
         item.deskOwner ?? item.label,
         furniture,
         lamps.screen,
+        lamps.diffuser,
       )
     if (fab || item.deskOwner)
       sign(
@@ -279,6 +279,7 @@ export function buildSite(scene: T.Scene, office: Office, shadowChanged: () => v
     },
     dispose() {
       disposed = true
+      lamps.dispose()
       for (const shell of housings.values()) shell.dispose()
     },
     update(dt: number, reduced: boolean, lights: Record<string, string>, attending: (id: string) => boolean) {

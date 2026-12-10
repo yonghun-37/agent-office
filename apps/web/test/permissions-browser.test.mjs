@@ -64,7 +64,6 @@ test(
       const registry = await (await fetch('/api/settings/runtime')).json()
       return registry.tools.some((t) => t.server === 'catalog' && t.tool === 'catalog_search')
     })
-    await button('관리자 로그인').click()
     const login = page.getByRole('dialog')
     await login.getByLabel('관리자 비밀번호').fill(demo.adminPassword)
     await login.getByRole('button', { name: '로그인', exact: true }).click()

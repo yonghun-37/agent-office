@@ -4,6 +4,8 @@ import { createHash } from 'node:crypto'
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { officeFromLegacy } from '@agent-office/world'
+import { optionalEquipmentTemplates, placeItems } from '@agent-office/world/decor'
 import { ProjectRegistry, parseProject } from '../dist/projects/registry.js'
 
 test('registry stores stable project ids, separates credentials and removes them on unregister', (t) => {
@@ -139,12 +141,20 @@ test('same server serves two scoped feeds over one subscription and preserves re
   const id = created.data.id
   await t.test('scoped offices retain independent display settings through a v1 migration', async () => {
     const path = 'projects/' + id + '/office'
-    const legacy = (await api('office/defaults')).data
+    assert.deepEqual(Object.keys((await api('office/defaults')).data.world.bays), ['pkg'])
+    const layout = officeFromLegacy({})
+    layout.world.bays.metrology = {
+      room: 'cleanroom', label: '맞춤 계측실', bounds: [26.7, -20.1, 48.6, 3.2], tags: ['metrology'],
+    }
+    const probe = optionalEquipmentTemplates('cleanroom').find((item) => item.type === 'met-shadow-moire')
+    const { office: legacy } = placeItems(layout, probe, 39, -18, false)
     legacy.schemaVersion = 1
     legacy.world.rooms.work.kind = 'office'
     legacy.display.bubbles = 'compact'
     legacy.display.housingCutaway = 'always'
-    const original = '// Custom layout\n' + JSON.stringify(legacy, null, 2)
+    const json = JSON.stringify(legacy, null, 2)
+    const expected = JSON.parse(json)
+    const original = '// Custom layout\n' + json
     const etag = '"' + createHash('sha256').update(original).digest('hex') + '"'
     const file = join(b, '.agent-office/office.json')
     writeFileSync(file, original)
@@ -154,12 +164,16 @@ test('same server serves two scoped feeds over one subscription and preserves re
     assert.equal(migrated.headers.etag, etag)
     assert.equal(migrated.data.schemaVersion, 2)
     assert.equal(migrated.data.world.rooms.work.kind, 'work')
+    assert.deepEqual(migrated.data.world.bays, expected.world.bays)
+    assert.deepEqual(migrated.data.world.items, expected.world.items)
     assert.equal(readFileSync(file, 'utf8'), original)
     assert.equal((await api(path, 'PUT', migrated.data, true, etag)).statusCode, 200)
     assert.equal((await api(path, 'PUT', migrated.data, true, etag)).statusCode, 412)
     const saved = readFileSync(file, 'utf8')
     assert.match(saved, /\/\/ Custom layout/)
     assert.match(saved, /"schemaVersion": 2/)
+    assert.deepEqual((await api(path)).data.world, migrated.data.world)
+    assert.equal(readFileSync(file, 'utf8'), saved)
 
     const primary = await api('office')
     primary.data.display.bubbles = 'off'

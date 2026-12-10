@@ -12,6 +12,10 @@ import { compileRule, toolKey, type Tool } from './rules.js'
 import type { Office } from './types.js'
 export { compileRule, globMatcher, toolKey, type Tool } from './rules.js'
 
+export function residentActorIds(office: Office) {
+  return new Set(Object.values(office.world.items).flatMap(item => item.deskOwner ? [item.deskOwner] : []))
+}
+
 /** Simulate the first call in a fresh session, using the same dispatch and place selection as live work. */
 export function previewTool(office: Office, tool: Tool, agent?: string) {
   const key = toolKey(tool.server, tool.tool)

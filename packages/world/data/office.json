@@ -2375,1080 +2375,6 @@
         "processFrom": "pkg-xray-aoi",
         "bay": "pkg"
       },
-      "hbm-tsv-etcher": {
-        "type": "hbm-tsv-etcher",
-        "label": "TSV 식각기",
-        "room": "cleanroom",
-        "pose": [
-          5,
-          0,
-          39,
-          0
-        ],
-        "tags": [
-          "hbm",
-          "fab"
-        ],
-        "capabilities": [
-          "inspect"
-        ],
-        "workSpots": [
-          {
-            "id": "operator",
-            "offset": [
-              0,
-              0,
-              3
-            ],
-            "yawDeg": 180.00001984784282,
-            "use": "work"
-          }
-        ],
-        "oht": true,
-        "footprint": [
-          -2.16,
-          -1.8100000000000023,
-          2.16,
-          2.1599999999999966
-        ],
-        "bay": "hbm"
-      },
-      "hbm-tsv-ecp": {
-        "type": "hbm-tsv-ecp",
-        "label": "TSV 도금기",
-        "room": "cleanroom",
-        "pose": [
-          13,
-          0,
-          39,
-          0
-        ],
-        "tags": [
-          "hbm",
-          "fab"
-        ],
-        "capabilities": [
-          "inspect"
-        ],
-        "workSpots": [
-          {
-            "id": "operator",
-            "offset": [
-              0,
-              0,
-              3
-            ],
-            "yawDeg": 180.00001984784282,
-            "use": "work"
-          }
-        ],
-        "oht": true,
-        "footprint": [
-          -2.16,
-          -1.8100000000000023,
-          2.16,
-          2.1599999999999966
-        ],
-        "processFrom": "hbm-tsv-etcher",
-        "bay": "hbm"
-      },
-      "hbm-cmp": {
-        "type": "hbm-cmp",
-        "label": "CMP",
-        "room": "cleanroom",
-        "pose": [
-          21,
-          0,
-          39,
-          0
-        ],
-        "tags": [
-          "hbm",
-          "fab"
-        ],
-        "capabilities": [
-          "inspect"
-        ],
-        "workSpots": [
-          {
-            "id": "operator",
-            "offset": [
-              0,
-              0,
-              3
-            ],
-            "yawDeg": 180.00001984784282,
-            "use": "work"
-          }
-        ],
-        "oht": true,
-        "footprint": [
-          -2.16,
-          -1.8100000000000023,
-          2.16,
-          2.1599999999999966
-        ],
-        "processFrom": "hbm-tsv-ecp",
-        "bay": "hbm"
-      },
-      "hbm-temporary-bonder": {
-        "type": "hbm-temporary-bonder",
-        "label": "임시 접합기",
-        "room": "cleanroom",
-        "pose": [
-          29,
-          0,
-          39,
-          0
-        ],
-        "tags": [
-          "hbm",
-          "fab"
-        ],
-        "capabilities": [
-          "inspect"
-        ],
-        "workSpots": [
-          {
-            "id": "operator",
-            "offset": [
-              0,
-              0,
-              3
-            ],
-            "yawDeg": 180.00001984784282,
-            "use": "work"
-          }
-        ],
-        "oht": true,
-        "footprint": [
-          -2.16,
-          -1.8100000000000023,
-          2.16,
-          2.1599999999999966
-        ],
-        "processFrom": "hbm-cmp",
-        "bay": "hbm"
-      },
-      "hbm-backside-reveal": {
-        "type": "hbm-backside-reveal",
-        "label": "박막화 · TSV 노출기",
-        "room": "cleanroom",
-        "pose": [
-          37,
-          0,
-          39,
-          0
-        ],
-        "tags": [
-          "hbm",
-          "fab"
-        ],
-        "capabilities": [
-          "inspect"
-        ],
-        "workSpots": [
-          {
-            "id": "operator",
-            "offset": [
-              0,
-              0,
-              3
-            ],
-            "yawDeg": 180.00001984784282,
-            "use": "work"
-          }
-        ],
-        "oht": true,
-        "footprint": [
-          -2.1599999999999966,
-          -1.8100000000000023,
-          2.1599999999999966,
-          2.1599999999999966
-        ],
-        "processFrom": "hbm-temporary-bonder",
-        "bay": "hbm"
-      },
-      "hbm-micro-bump": {
-        "type": "hbm-micro-bump",
-        "label": "마이크로범프 리플로우",
-        "room": "cleanroom",
-        "pose": [
-          45,
-          0,
-          39,
-          0
-        ],
-        "tags": [
-          "hbm",
-          "fab"
-        ],
-        "capabilities": [
-          "inspect"
-        ],
-        "workSpots": [
-          {
-            "id": "operator",
-            "offset": [
-              0,
-              0,
-              3
-            ],
-            "yawDeg": 180.00001984784282,
-            "use": "work"
-          }
-        ],
-        "oht": true,
-        "footprint": [
-          -2.1599999999999966,
-          -1.8100000000000023,
-          2.1599999999999966,
-          2.1599999999999966
-        ],
-        "processFrom": "hbm-backside-reveal",
-        "bay": "hbm"
-      },
-      "hbm-tc-bonder": {
-        "type": "hbm-tc-bonder",
-        "label": "TC 본더",
-        "room": "cleanroom",
-        "pose": [
-          45,
-          0,
-          49.5,
-          0
-        ],
-        "tags": [
-          "hbm",
-          "fab"
-        ],
-        "capabilities": [
-          "inspect"
-        ],
-        "workSpots": [
-          {
-            "id": "operator",
-            "offset": [
-              0,
-              0,
-              3
-            ],
-            "yawDeg": 180.00001984784282,
-            "use": "work"
-          }
-        ],
-        "oht": true,
-        "footprint": [
-          -2.1599999999999966,
-          -1.8100000000000023,
-          2.1599999999999966,
-          2.1599999999999966
-        ],
-        "processFrom": "hbm-micro-bump",
-        "bay": "hbm"
-      },
-      "hbm-hybrid-bonder": {
-        "type": "hbm-hybrid-bonder",
-        "label": "하이브리드 본더",
-        "room": "cleanroom",
-        "pose": [
-          37,
-          0,
-          54,
-          0
-        ],
-        "tags": [
-          "hbm",
-          "fab"
-        ],
-        "capabilities": [
-          "inspect"
-        ],
-        "workSpots": [
-          {
-            "id": "operator",
-            "offset": [
-              0,
-              0,
-              3
-            ],
-            "yawDeg": 180.00001984784282,
-            "use": "work"
-          }
-        ],
-        "oht": true,
-        "footprint": [
-          -2.1599999999999966,
-          -1.8100000000000023,
-          2.1599999999999966,
-          2.1599999999999966
-        ],
-        "processFrom": "hbm-backside-reveal",
-        "bay": "hbm"
-      },
-      "hbm-mr-muf": {
-        "type": "hbm-mr-muf",
-        "label": "MR-MUF 디스펜서",
-        "room": "cleanroom",
-        "pose": [
-          29,
-          0,
-          49.5,
-          0
-        ],
-        "tags": [
-          "hbm",
-          "fab"
-        ],
-        "capabilities": [
-          "inspect"
-        ],
-        "workSpots": [
-          {
-            "id": "operator",
-            "offset": [
-              0,
-              0,
-              3
-            ],
-            "yawDeg": 180.00001984784282,
-            "use": "work"
-          }
-        ],
-        "oht": true,
-        "footprint": [
-          -2.16,
-          -1.8100000000000023,
-          2.16,
-          2.1599999999999966
-        ],
-        "processFrom": "hbm-tc-bonder",
-        "bay": "hbm"
-      },
-      "hbm-kgd-prober": {
-        "type": "hbm-kgd-prober",
-        "label": "KGD 테스트",
-        "room": "cleanroom",
-        "pose": [
-          21,
-          0,
-          49.5,
-          0
-        ],
-        "tags": [
-          "hbm",
-          "fab"
-        ],
-        "capabilities": [
-          "inspect"
-        ],
-        "workSpots": [
-          {
-            "id": "operator",
-            "offset": [
-              0,
-              0,
-              3
-            ],
-            "yawDeg": 180.00001984784282,
-            "use": "work"
-          }
-        ],
-        "oht": true,
-        "footprint": [
-          -2.16,
-          -1.8100000000000023,
-          2.16,
-          2.1599999999999966
-        ],
-        "processFrom": "hbm-mr-muf",
-        "bay": "hbm"
-      },
-      "hbm-xray-sat": {
-        "type": "hbm-xray-sat",
-        "label": "3D X-ray 검사",
-        "room": "cleanroom",
-        "pose": [
-          13,
-          0,
-          49.5,
-          0
-        ],
-        "tags": [
-          "hbm",
-          "fab"
-        ],
-        "capabilities": [
-          "inspect"
-        ],
-        "workSpots": [
-          {
-            "id": "operator",
-            "offset": [
-              0,
-              0,
-              3
-            ],
-            "yawDeg": 180.00001984784282,
-            "use": "work"
-          }
-        ],
-        "oht": false,
-        "footprint": [
-          -2.16,
-          -1.8100000000000023,
-          2.16,
-          2.1599999999999966
-        ],
-        "processFrom": "hbm-kgd-prober",
-        "bay": "hbm"
-      },
-      "rt-memory-ate": {
-        "type": "rt-memory-ate",
-        "label": "메모리 테스터",
-        "room": "cleanroom",
-        "pose": [
-          5,
-          0,
-          -24,
-          0
-        ],
-        "tags": [
-          "test",
-          "fab"
-        ],
-        "capabilities": [
-          "inspect"
-        ],
-        "workSpots": [
-          {
-            "id": "operator",
-            "offset": [
-              0,
-              0,
-              3
-            ],
-            "yawDeg": 180.00001984784282,
-            "use": "work"
-          }
-        ],
-        "oht": false,
-        "footprint": [
-          -2.16,
-          -1.8099999999999987,
-          2.16,
-          2.1700000000000017
-        ],
-        "bay": "reltest"
-      },
-      "rt-tray-handler": {
-        "type": "rt-tray-handler",
-        "label": "테스트 핸들러",
-        "room": "cleanroom",
-        "pose": [
-          13,
-          0,
-          -24,
-          0
-        ],
-        "tags": [
-          "test",
-          "fab"
-        ],
-        "capabilities": [
-          "inspect"
-        ],
-        "workSpots": [
-          {
-            "id": "operator",
-            "offset": [
-              0,
-              0,
-              3
-            ],
-            "yawDeg": 180.00001984784282,
-            "use": "work"
-          }
-        ],
-        "oht": true,
-        "footprint": [
-          -2.16,
-          -1.8099999999999987,
-          2.16,
-          2.1700000000000017
-        ],
-        "bay": "reltest"
-      },
-      "rt-turret-handler": {
-        "type": "rt-turret-handler",
-        "label": "터릿 핸들러",
-        "room": "cleanroom",
-        "pose": [
-          21,
-          0,
-          -24,
-          0
-        ],
-        "tags": [
-          "test",
-          "fab"
-        ],
-        "capabilities": [
-          "inspect"
-        ],
-        "workSpots": [
-          {
-            "id": "operator",
-            "offset": [
-              0,
-              0,
-              3
-            ],
-            "yawDeg": 180.00001984784282,
-            "use": "work"
-          }
-        ],
-        "oht": true,
-        "footprint": [
-          -2.16,
-          -1.8099999999999987,
-          2.16,
-          2.1700000000000017
-        ],
-        "bay": "reltest"
-      },
-      "rt-slt-rack": {
-        "type": "rt-slt-rack",
-        "label": "SLT 랙",
-        "room": "cleanroom",
-        "pose": [
-          29,
-          0,
-          -24,
-          0
-        ],
-        "tags": [
-          "test",
-          "fab"
-        ],
-        "capabilities": [
-          "inspect"
-        ],
-        "workSpots": [
-          {
-            "id": "operator",
-            "offset": [
-              0,
-              0,
-              3
-            ],
-            "yawDeg": 180.00001984784282,
-            "use": "work"
-          }
-        ],
-        "oht": true,
-        "footprint": [
-          -2.16,
-          -1.8099999999999987,
-          2.16,
-          2.1700000000000017
-        ],
-        "bay": "reltest"
-      },
-      "rt-bib-loader": {
-        "type": "rt-bib-loader",
-        "label": "번인 보드 로더",
-        "room": "cleanroom",
-        "pose": [
-          37,
-          0,
-          -24,
-          0
-        ],
-        "tags": [
-          "test",
-          "fab"
-        ],
-        "capabilities": [
-          "inspect"
-        ],
-        "workSpots": [
-          {
-            "id": "operator",
-            "offset": [
-              0,
-              0,
-              3
-            ],
-            "yawDeg": 180.00001984784282,
-            "use": "work"
-          }
-        ],
-        "oht": true,
-        "footprint": [
-          -2.1599999999999966,
-          -1.8099999999999987,
-          2.1599999999999966,
-          2.1700000000000017
-        ],
-        "bay": "reltest"
-      },
-      "rt-wafer-prober": {
-        "type": "rt-wafer-prober",
-        "label": "300 mm 웨이퍼 프로버",
-        "room": "cleanroom",
-        "pose": [
-          45,
-          0,
-          -24,
-          0
-        ],
-        "tags": [
-          "test",
-          "fab"
-        ],
-        "capabilities": [
-          "inspect"
-        ],
-        "workSpots": [
-          {
-            "id": "operator",
-            "offset": [
-              0,
-              0,
-              3
-            ],
-            "yawDeg": 180.00001984784282,
-            "use": "work"
-          }
-        ],
-        "oht": true,
-        "footprint": [
-          -2.1599999999999966,
-          -1.8099999999999987,
-          2.1599999999999966,
-          2.1700000000000017
-        ],
-        "bay": "reltest"
-      },
-      "rt-laser-repair": {
-        "type": "rt-laser-repair",
-        "label": "레이저 퓨즈 트리머",
-        "room": "cleanroom",
-        "pose": [
-          45,
-          0,
-          -33,
-          0
-        ],
-        "tags": [
-          "test",
-          "fab"
-        ],
-        "capabilities": [
-          "inspect"
-        ],
-        "workSpots": [
-          {
-            "id": "operator",
-            "offset": [
-              0,
-              0,
-              3
-            ],
-            "yawDeg": 180.00001984784282,
-            "use": "work"
-          }
-        ],
-        "oht": true,
-        "footprint": [
-          -2.1599999999999966,
-          -1.8100000000000023,
-          2.1599999999999966,
-          2.1700000000000017
-        ],
-        "bay": "reltest"
-      },
-      "rt-tape-reel": {
-        "type": "rt-tape-reel",
-        "label": "외관 검사·테이프 릴",
-        "room": "cleanroom",
-        "pose": [
-          37,
-          0,
-          -33,
-          0
-        ],
-        "tags": [
-          "test",
-          "fab"
-        ],
-        "capabilities": [
-          "inspect"
-        ],
-        "workSpots": [
-          {
-            "id": "operator",
-            "offset": [
-              0,
-              0,
-              3
-            ],
-            "yawDeg": 180.00001984784282,
-            "use": "work"
-          }
-        ],
-        "oht": true,
-        "footprint": [
-          -2.1599999999999966,
-          -1.8100000000000023,
-          2.1599999999999966,
-          2.1700000000000017
-        ],
-        "bay": "reltest"
-      },
-      "rt-burn-in-oven": {
-        "type": "rt-burn-in-oven",
-        "label": "번인 오븐",
-        "room": "cleanroom",
-        "pose": [
-          29,
-          0,
-          -33,
-          0
-        ],
-        "tags": [
-          "reliability",
-          "fab"
-        ],
-        "capabilities": [
-          "inspect"
-        ],
-        "workSpots": [
-          {
-            "id": "operator",
-            "offset": [
-              0,
-              0,
-              3
-            ],
-            "yawDeg": 180.00001984784282,
-            "use": "work"
-          }
-        ],
-        "oht": true,
-        "footprint": [
-          -2.16,
-          -1.8100000000000023,
-          2.16,
-          2.1700000000000017
-        ],
-        "bay": "reltest"
-      },
-      "rt-htol-rack": {
-        "type": "rt-htol-rack",
-        "label": "HTOL 랙",
-        "room": "cleanroom",
-        "pose": [
-          21,
-          0,
-          -33,
-          0
-        ],
-        "tags": [
-          "reliability",
-          "fab"
-        ],
-        "capabilities": [
-          "inspect"
-        ],
-        "workSpots": [
-          {
-            "id": "operator",
-            "offset": [
-              0,
-              0,
-              3
-            ],
-            "yawDeg": 180.00001984784282,
-            "use": "work"
-          }
-        ],
-        "oht": true,
-        "footprint": [
-          -2.16,
-          -1.8100000000000023,
-          2.16,
-          2.1700000000000017
-        ],
-        "bay": "reltest"
-      },
-      "rt-thermal-shock": {
-        "type": "rt-thermal-shock",
-        "label": "온도 사이클 챔버",
-        "room": "cleanroom",
-        "pose": [
-          13,
-          0,
-          -33,
-          0
-        ],
-        "tags": [
-          "reliability",
-          "fab"
-        ],
-        "capabilities": [
-          "inspect"
-        ],
-        "workSpots": [
-          {
-            "id": "operator",
-            "offset": [
-              0,
-              0,
-              3
-            ],
-            "yawDeg": 180.00001984784282,
-            "use": "work"
-          }
-        ],
-        "oht": true,
-        "footprint": [
-          -2.16,
-          -1.8100000000000023,
-          2.16,
-          2.1700000000000017
-        ],
-        "bay": "reltest"
-      },
-      "rt-hast-vessel": {
-        "type": "rt-hast-vessel",
-        "label": "HAST 챔버",
-        "room": "cleanroom",
-        "pose": [
-          5,
-          0,
-          -33,
-          0
-        ],
-        "tags": [
-          "reliability",
-          "fab"
-        ],
-        "capabilities": [
-          "inspect"
-        ],
-        "workSpots": [
-          {
-            "id": "operator",
-            "offset": [
-              0,
-              0,
-              3
-            ],
-            "yawDeg": 180.00001984784282,
-            "use": "work"
-          }
-        ],
-        "oht": true,
-        "footprint": [
-          -2.16,
-          -1.8100000000000023,
-          2.16,
-          2.1700000000000017
-        ],
-        "bay": "reltest"
-      },
-      "rt-thb-chamber": {
-        "type": "rt-thb-chamber",
-        "label": "THB 챔버",
-        "room": "cleanroom",
-        "pose": [
-          5,
-          0,
-          -42,
-          0
-        ],
-        "tags": [
-          "reliability",
-          "fab"
-        ],
-        "capabilities": [
-          "inspect"
-        ],
-        "workSpots": [
-          {
-            "id": "operator",
-            "offset": [
-              0,
-              0,
-              3
-            ],
-            "yawDeg": 180.00001984784282,
-            "use": "work"
-          }
-        ],
-        "oht": true,
-        "footprint": [
-          -2.16,
-          -1.8100000000000023,
-          2.16,
-          2.1700000000000017
-        ],
-        "bay": "reltest"
-      },
-      "rt-esd-tester": {
-        "type": "rt-esd-tester",
-        "label": "ESD 시험기",
-        "room": "cleanroom",
-        "pose": [
-          13,
-          0,
-          -42,
-          0
-        ],
-        "tags": [
-          "reliability",
-          "fab"
-        ],
-        "capabilities": [
-          "inspect"
-        ],
-        "workSpots": [
-          {
-            "id": "operator",
-            "offset": [
-              0,
-              0,
-              3
-            ],
-            "yawDeg": 180.00001984784282,
-            "use": "work"
-          }
-        ],
-        "oht": false,
-        "footprint": [
-          -2.16,
-          -1.8100000000000023,
-          2.16,
-          2.1700000000000017
-        ],
-        "bay": "reltest"
-      },
-      "rt-vibration-shaker": {
-        "type": "rt-vibration-shaker",
-        "label": "진동 시험기",
-        "room": "cleanroom",
-        "pose": [
-          21,
-          0,
-          -42,
-          0
-        ],
-        "tags": [
-          "reliability",
-          "fab"
-        ],
-        "capabilities": [
-          "inspect"
-        ],
-        "workSpots": [
-          {
-            "id": "operator",
-            "offset": [
-              0,
-              0,
-              3
-            ],
-            "yawDeg": 180.00001984784282,
-            "use": "work"
-          }
-        ],
-        "oht": false,
-        "footprint": [
-          -2.16,
-          -1.8100000000000023,
-          2.16,
-          2.1700000000000017
-        ],
-        "bay": "reltest"
-      },
-      "rt-fa-bench": {
-        "type": "rt-fa-bench",
-        "label": "불량 분석 벤치",
-        "room": "cleanroom",
-        "pose": [
-          29,
-          0,
-          -42,
-          0
-        ],
-        "tags": [
-          "reliability",
-          "fab"
-        ],
-        "capabilities": [
-          "inspect"
-        ],
-        "workSpots": [
-          {
-            "id": "operator",
-            "offset": [
-              0,
-              0,
-              3
-            ],
-            "yawDeg": 180.00001984784282,
-            "use": "work"
-          }
-        ],
-        "oht": false,
-        "footprint": [
-          -2.16,
-          -1.8100000000000023,
-          2.16,
-          2.1700000000000017
-        ],
-        "bay": "reltest"
-      },
-      "rt-curve-tracer": {
-        "type": "rt-curve-tracer",
-        "label": "커브 트레이서",
-        "room": "cleanroom",
-        "pose": [
-          37,
-          0,
-          -42,
-          0
-        ],
-        "tags": [
-          "reliability",
-          "fab"
-        ],
-        "capabilities": [
-          "inspect"
-        ],
-        "workSpots": [
-          {
-            "id": "operator",
-            "offset": [
-              0,
-              0,
-              3
-            ],
-            "yawDeg": 180.00001984784282,
-            "use": "work"
-          }
-        ],
-        "oht": false,
-        "footprint": [
-          -2.1599999999999966,
-          -1.8100000000000023,
-          2.1599999999999966,
-          2.1700000000000017
-        ],
-        "bay": "reltest"
-      },
       "airlock": {
         "type": "airlock",
         "label": "에어샤워",
@@ -3487,474 +2413,6 @@
         ],
         "oht": false,
         "asset": "/assets/airlock.glb"
-      },
-      "met-bump-aoi": {
-        "type": "met-bump-aoi",
-        "label": "3D 범프 광학 검사기",
-        "room": "cleanroom",
-        "pose": [
-          32,
-          0,
-          -18,
-          0
-        ],
-        "tags": [
-          "metrology",
-          "met-bump-aoi",
-          "bump"
-        ],
-        "capabilities": [
-          "inspect"
-        ],
-        "workSpots": [
-          {
-            "id": "operator",
-            "offset": [
-              1.22,
-              0,
-              2.83
-            ],
-            "yawDeg": 180,
-            "use": "work"
-          }
-        ],
-        "oht": false,
-        "footprint": [
-          -2.16,
-          -1.82,
-          2.16,
-          2.17
-        ],
-        "bay": "metrology"
-      },
-      "met-shadow-moire": {
-        "type": "met-shadow-moire",
-        "label": "섀도 모아레 휨 측정기",
-        "room": "cleanroom",
-        "pose": [
-          39,
-          0,
-          -18,
-          0
-        ],
-        "tags": [
-          "metrology",
-          "met-shadow-moire",
-          "warpage"
-        ],
-        "capabilities": [
-          "inspect"
-        ],
-        "workSpots": [
-          {
-            "id": "operator",
-            "offset": [
-              1.22,
-              0,
-              2.83
-            ],
-            "yawDeg": 180,
-            "use": "work"
-          }
-        ],
-        "oht": false,
-        "footprint": [
-          -2.16,
-          -1.82,
-          2.16,
-          2.17
-        ],
-        "bay": "metrology"
-      },
-      "met-acoustic-scan": {
-        "type": "met-acoustic-scan",
-        "label": "C-SAM 초음파 탐상기",
-        "room": "cleanroom",
-        "pose": [
-          46,
-          0,
-          -18,
-          0
-        ],
-        "tags": [
-          "metrology",
-          "met-acoustic-scan",
-          "sam"
-        ],
-        "capabilities": [
-          "inspect"
-        ],
-        "workSpots": [
-          {
-            "id": "operator",
-            "offset": [
-              1.22,
-              0,
-              2.83
-            ],
-            "yawDeg": 180,
-            "use": "work"
-          }
-        ],
-        "oht": false,
-        "footprint": [
-          -2.16,
-          -1.82,
-          2.16,
-          2.17
-        ],
-        "bay": "metrology"
-      },
-      "met-white-light-interferometer": {
-        "type": "met-white-light-interferometer",
-        "label": "백색광 간섭 표면 형상계",
-        "room": "cleanroom",
-        "pose": [
-          32,
-          0,
-          -12,
-          0
-        ],
-        "tags": [
-          "metrology",
-          "met-white-light-interferometer",
-          "interferometry"
-        ],
-        "capabilities": [
-          "inspect"
-        ],
-        "workSpots": [
-          {
-            "id": "operator",
-            "offset": [
-              1.22,
-              0,
-              2.83
-            ],
-            "yawDeg": 180,
-            "use": "work"
-          }
-        ],
-        "oht": false,
-        "footprint": [
-          -2.16,
-          -1.82,
-          2.16,
-          2.17
-        ],
-        "bay": "metrology"
-      },
-      "met-coordinate-probe": {
-        "type": "met-coordinate-probe",
-        "label": "3차원 접촉식 좌표 측정기",
-        "room": "cleanroom",
-        "pose": [
-          39,
-          0,
-          -12,
-          0
-        ],
-        "tags": [
-          "metrology",
-          "met-coordinate-probe",
-          "cmm"
-        ],
-        "capabilities": [
-          "inspect"
-        ],
-        "workSpots": [
-          {
-            "id": "operator",
-            "offset": [
-              1.22,
-              0,
-              2.83
-            ],
-            "yawDeg": 180,
-            "use": "work"
-          }
-        ],
-        "oht": false,
-        "footprint": [
-          -2.16,
-          -1.82,
-          2.16,
-          2.17
-        ],
-        "bay": "metrology"
-      },
-      "met-film-ellipsometer": {
-        "type": "met-film-ellipsometer",
-        "label": "박막 두께 타원편광계",
-        "room": "cleanroom",
-        "pose": [
-          46,
-          0,
-          -12,
-          0
-        ],
-        "tags": [
-          "metrology",
-          "met-film-ellipsometer",
-          "thickness"
-        ],
-        "capabilities": [
-          "inspect"
-        ],
-        "workSpots": [
-          {
-            "id": "operator",
-            "offset": [
-              1.22,
-              0,
-              2.83
-            ],
-            "yawDeg": 180,
-            "use": "work"
-          }
-        ],
-        "oht": false,
-        "footprint": [
-          -2.16,
-          -1.82,
-          2.16,
-          2.17
-        ],
-        "bay": "metrology"
-      },
-      "met-die-shear": {
-        "type": "met-die-shear",
-        "label": "다이 전단 강도 시험기",
-        "room": "cleanroom",
-        "pose": [
-          29.1,
-          0,
-          -6,
-          0
-        ],
-        "tags": [
-          "metrology",
-          "met-die-shear",
-          "shear"
-        ],
-        "capabilities": [
-          "inspect"
-        ],
-        "workSpots": [
-          {
-            "id": "operator",
-            "offset": [
-              1.22,
-              0,
-              2.83
-            ],
-            "yawDeg": 180,
-            "use": "work"
-          }
-        ],
-        "oht": false,
-        "footprint": [
-          -2.16,
-          -1.82,
-          2.16,
-          2.17
-        ],
-        "bay": "metrology"
-      },
-      "met-wire-pull": {
-        "type": "met-wire-pull",
-        "label": "본드 와이어 인장 시험기",
-        "room": "cleanroom",
-        "pose": [
-          34.3,
-          0,
-          -6,
-          0
-        ],
-        "tags": [
-          "metrology",
-          "met-wire-pull",
-          "pull"
-        ],
-        "capabilities": [
-          "inspect"
-        ],
-        "workSpots": [
-          {
-            "id": "operator",
-            "offset": [
-              1.22,
-              0,
-              2.83
-            ],
-            "yawDeg": 180,
-            "use": "work"
-          }
-        ],
-        "oht": false,
-        "footprint": [
-          -2.16,
-          -1.82,
-          2.16,
-          2.17
-        ],
-        "bay": "metrology"
-      },
-      "met-sem-edx": {
-        "type": "met-sem-edx",
-        "label": "SEM·EDX 미세구조 분석기",
-        "room": "cleanroom",
-        "pose": [
-          39.5,
-          0,
-          -6,
-          0
-        ],
-        "tags": [
-          "metrology",
-          "met-sem-edx",
-          "sem"
-        ],
-        "capabilities": [
-          "inspect"
-        ],
-        "workSpots": [
-          {
-            "id": "operator",
-            "offset": [
-              1.22,
-              0,
-              2.83
-            ],
-            "yawDeg": 180,
-            "use": "work"
-          }
-        ],
-        "oht": false,
-        "footprint": [
-          -2.16,
-          -1.82,
-          2.16,
-          2.17
-        ],
-        "bay": "metrology"
-      },
-      "met-section-polisher": {
-        "type": "met-section-polisher",
-        "label": "단면 시료 연마기",
-        "room": "cleanroom",
-        "pose": [
-          29.1,
-          0,
-          0,
-          0
-        ],
-        "tags": [
-          "metrology",
-          "met-section-polisher",
-          "polish"
-        ],
-        "capabilities": [
-          "inspect"
-        ],
-        "workSpots": [
-          {
-            "id": "operator",
-            "offset": [
-              1.22,
-              0,
-              2.83
-            ],
-            "yawDeg": 180,
-            "use": "work"
-          }
-        ],
-        "oht": false,
-        "footprint": [
-          -2.16,
-          -1.82,
-          2.16,
-          2.17
-        ],
-        "bay": "metrology"
-      },
-      "met-xray-laminography": {
-        "type": "met-xray-laminography",
-        "label": "경사 X선 라미노그래피 검사기",
-        "room": "cleanroom",
-        "pose": [
-          34.3,
-          0,
-          0,
-          0
-        ],
-        "tags": [
-          "metrology",
-          "met-xray-laminography",
-          "xray"
-        ],
-        "capabilities": [
-          "inspect"
-        ],
-        "workSpots": [
-          {
-            "id": "operator",
-            "offset": [
-              1.22,
-              0,
-              2.83
-            ],
-            "yawDeg": 180,
-            "use": "work"
-          }
-        ],
-        "oht": false,
-        "footprint": [
-          -2.16,
-          -1.82,
-          2.16,
-          2.17
-        ],
-        "bay": "metrology"
-      },
-      "met-tsv-ir": {
-        "type": "met-tsv-ir",
-        "label": "TSV 적외선 투과 계측기",
-        "room": "cleanroom",
-        "pose": [
-          39.5,
-          0,
-          0,
-          0
-        ],
-        "tags": [
-          "metrology",
-          "met-tsv-ir",
-          "tsv"
-        ],
-        "capabilities": [
-          "inspect"
-        ],
-        "workSpots": [
-          {
-            "id": "operator",
-            "offset": [
-              1.22,
-              0,
-              2.83
-            ],
-            "yawDeg": 180,
-            "use": "work"
-          }
-        ],
-        "oht": false,
-        "footprint": [
-          -2.16,
-          -1.82,
-          2.16,
-          2.17
-        ],
-        "bay": "metrology"
       },
       "work-desk-screen": {
         "type": "deskScreen",
@@ -4170,7 +2628,7 @@
     "bays": {
       "pkg": {
         "room": "cleanroom",
-        "label": "PKG",
+        "label": "C.PKG",
         "bounds": [
           4.8,
           5.7,
@@ -4179,63 +2637,6 @@
         ],
         "tags": [
           "pkg"
-        ]
-      },
-      "hbm": {
-        "room": "cleanroom",
-        "label": "HBM 라인",
-        "bounds": [
-          4,
-          38,
-          46,
-          55
-        ],
-        "signPose": [
-          6.4,
-          0.09,
-          51.6,
-          0
-        ],
-        "tags": [
-          "hbm"
-        ]
-      },
-      "reltest": {
-        "room": "cleanroom",
-        "label": "신뢰성·테스트",
-        "bounds": [
-          4,
-          -43,
-          46,
-          -23
-        ],
-        "signPose": [
-          45,
-          0.09,
-          -41,
-          0
-        ],
-        "tags": [
-          "reltest"
-        ]
-      },
-      "metrology": {
-        "room": "cleanroom",
-        "label": "계측",
-        "bounds": [
-          26.7,
-          -20.1,
-          48.6,
-          3.2
-        ],
-        "signPose": [
-          30.7,
-          0.09,
-          2.7,
-          0
-        ],
-        "tags": [
-          "metrology"
         ]
       }
     }
@@ -4295,86 +2696,58 @@
         {
           "at": "instrument-terminal",
           "targets": [
-            "pkg-back-grinder",
-            "hbm-temporary-bonder",
-            "hbm-tc-bonder",
-            "rt-memory-ate"
+            "pkg-back-grinder"
           ]
         },
         {
           "at": "instrument-stocker",
           "targets": [
-            "pkg-wafer-mounter",
-            "rt-bib-loader"
+            "pkg-wafer-mounter"
           ]
         },
         {
           "at": "instrument-histogram",
           "targets": [
             "pkg-dicing-saw",
-            "pkg-die-bonder",
-            "rt-vibration-shaker"
+            "pkg-die-bonder"
           ]
         },
         {
           "at": "instrument-anomaly",
           "targets": [
             "pkg-wire-bonder",
-            "pkg-laser-marker",
-            "hbm-tsv-etcher",
-            "hbm-backside-reveal",
-            "rt-laser-repair",
-            "rt-hast-vessel",
-            "rt-fa-bench"
+            "pkg-laser-marker"
           ]
         },
         {
           "at": "instrument-visualization",
           "targets": [
-            "pkg-mold-press",
-            "hbm-xray-sat",
-            "rt-tape-reel"
+            "pkg-mold-press"
           ]
         },
         {
           "at": "instrument-correlation",
           "targets": [
-            "pkg-trim-form",
-            "hbm-tsv-ecp",
-            "rt-wafer-prober",
-            "rt-curve-tracer"
+            "pkg-trim-form"
           ]
         },
         {
           "at": "instrument-timeseries",
           "targets": [
             "pkg-ball-attach",
-            "pkg-reflow-oven",
-            "hbm-cmp",
-            "hbm-micro-bump",
-            "rt-burn-in-oven",
-            "rt-htol-rack",
-            "rt-thermal-shock",
-            "rt-thb-chamber"
+            "pkg-reflow-oven"
           ]
         },
         {
           "at": "instrument-validation",
           "targets": [
-            "pkg-xray-aoi",
-            "hbm-hybrid-bonder",
-            "hbm-kgd-prober",
-            "rt-slt-rack",
-            "rt-esd-tester"
+            "pkg-xray-aoi"
           ]
         },
         {
           "at": "instrument-sampler",
           "targets": [
-            "pkg-final-test-handler",
-            "hbm-mr-muf",
-            "rt-tray-handler",
-            "rt-turret-handler"
+            "pkg-final-test-handler"
           ]
         }
       ]
@@ -4393,86 +2766,58 @@
         {
           "at": "instrument-terminal",
           "targets": [
-            "pkg-back-grinder",
-            "hbm-temporary-bonder",
-            "hbm-tc-bonder",
-            "rt-memory-ate"
+            "pkg-back-grinder"
           ]
         },
         {
           "at": "instrument-stocker",
           "targets": [
-            "pkg-wafer-mounter",
-            "rt-bib-loader"
+            "pkg-wafer-mounter"
           ]
         },
         {
           "at": "instrument-histogram",
           "targets": [
             "pkg-dicing-saw",
-            "pkg-die-bonder",
-            "rt-vibration-shaker"
+            "pkg-die-bonder"
           ]
         },
         {
           "at": "instrument-anomaly",
           "targets": [
             "pkg-wire-bonder",
-            "pkg-laser-marker",
-            "hbm-tsv-etcher",
-            "hbm-backside-reveal",
-            "rt-laser-repair",
-            "rt-hast-vessel",
-            "rt-fa-bench"
+            "pkg-laser-marker"
           ]
         },
         {
           "at": "instrument-visualization",
           "targets": [
-            "pkg-mold-press",
-            "hbm-xray-sat",
-            "rt-tape-reel"
+            "pkg-mold-press"
           ]
         },
         {
           "at": "instrument-correlation",
           "targets": [
-            "pkg-trim-form",
-            "hbm-tsv-ecp",
-            "rt-wafer-prober",
-            "rt-curve-tracer"
+            "pkg-trim-form"
           ]
         },
         {
           "at": "instrument-timeseries",
           "targets": [
             "pkg-ball-attach",
-            "pkg-reflow-oven",
-            "hbm-cmp",
-            "hbm-micro-bump",
-            "rt-burn-in-oven",
-            "rt-htol-rack",
-            "rt-thermal-shock",
-            "rt-thb-chamber"
+            "pkg-reflow-oven"
           ]
         },
         {
           "at": "instrument-validation",
           "targets": [
-            "pkg-xray-aoi",
-            "hbm-hybrid-bonder",
-            "hbm-kgd-prober",
-            "rt-slt-rack",
-            "rt-esd-tester"
+            "pkg-xray-aoi"
           ]
         },
         {
           "at": "instrument-sampler",
           "targets": [
-            "pkg-final-test-handler",
-            "hbm-mr-muf",
-            "rt-tray-handler",
-            "rt-turret-handler"
+            "pkg-final-test-handler"
           ]
         }
       ]
@@ -4491,86 +2836,58 @@
         {
           "at": "instrument-terminal",
           "targets": [
-            "pkg-back-grinder",
-            "hbm-temporary-bonder",
-            "hbm-tc-bonder",
-            "rt-memory-ate"
+            "pkg-back-grinder"
           ]
         },
         {
           "at": "instrument-stocker",
           "targets": [
-            "pkg-wafer-mounter",
-            "rt-bib-loader"
+            "pkg-wafer-mounter"
           ]
         },
         {
           "at": "instrument-histogram",
           "targets": [
             "pkg-dicing-saw",
-            "pkg-die-bonder",
-            "rt-vibration-shaker"
+            "pkg-die-bonder"
           ]
         },
         {
           "at": "instrument-anomaly",
           "targets": [
             "pkg-wire-bonder",
-            "pkg-laser-marker",
-            "hbm-tsv-etcher",
-            "hbm-backside-reveal",
-            "rt-laser-repair",
-            "rt-hast-vessel",
-            "rt-fa-bench"
+            "pkg-laser-marker"
           ]
         },
         {
           "at": "instrument-visualization",
           "targets": [
-            "pkg-mold-press",
-            "hbm-xray-sat",
-            "rt-tape-reel"
+            "pkg-mold-press"
           ]
         },
         {
           "at": "instrument-correlation",
           "targets": [
-            "pkg-trim-form",
-            "hbm-tsv-ecp",
-            "rt-wafer-prober",
-            "rt-curve-tracer"
+            "pkg-trim-form"
           ]
         },
         {
           "at": "instrument-timeseries",
           "targets": [
             "pkg-ball-attach",
-            "pkg-reflow-oven",
-            "hbm-cmp",
-            "hbm-micro-bump",
-            "rt-burn-in-oven",
-            "rt-htol-rack",
-            "rt-thermal-shock",
-            "rt-thb-chamber"
+            "pkg-reflow-oven"
           ]
         },
         {
           "at": "instrument-validation",
           "targets": [
-            "pkg-xray-aoi",
-            "hbm-hybrid-bonder",
-            "hbm-kgd-prober",
-            "rt-slt-rack",
-            "rt-esd-tester"
+            "pkg-xray-aoi"
           ]
         },
         {
           "at": "instrument-sampler",
           "targets": [
-            "pkg-final-test-handler",
-            "hbm-mr-muf",
-            "rt-tray-handler",
-            "rt-turret-handler"
+            "pkg-final-test-handler"
           ]
         }
       ]
@@ -4589,86 +2906,58 @@
         {
           "at": "instrument-terminal",
           "targets": [
-            "pkg-back-grinder",
-            "hbm-temporary-bonder",
-            "hbm-tc-bonder",
-            "rt-memory-ate"
+            "pkg-back-grinder"
           ]
         },
         {
           "at": "instrument-stocker",
           "targets": [
-            "pkg-wafer-mounter",
-            "rt-bib-loader"
+            "pkg-wafer-mounter"
           ]
         },
         {
           "at": "instrument-histogram",
           "targets": [
             "pkg-dicing-saw",
-            "pkg-die-bonder",
-            "rt-vibration-shaker"
+            "pkg-die-bonder"
           ]
         },
         {
           "at": "instrument-anomaly",
           "targets": [
             "pkg-wire-bonder",
-            "pkg-laser-marker",
-            "hbm-tsv-etcher",
-            "hbm-backside-reveal",
-            "rt-laser-repair",
-            "rt-hast-vessel",
-            "rt-fa-bench"
+            "pkg-laser-marker"
           ]
         },
         {
           "at": "instrument-visualization",
           "targets": [
-            "pkg-mold-press",
-            "hbm-xray-sat",
-            "rt-tape-reel"
+            "pkg-mold-press"
           ]
         },
         {
           "at": "instrument-correlation",
           "targets": [
-            "pkg-trim-form",
-            "hbm-tsv-ecp",
-            "rt-wafer-prober",
-            "rt-curve-tracer"
+            "pkg-trim-form"
           ]
         },
         {
           "at": "instrument-timeseries",
           "targets": [
             "pkg-ball-attach",
-            "pkg-reflow-oven",
-            "hbm-cmp",
-            "hbm-micro-bump",
-            "rt-burn-in-oven",
-            "rt-htol-rack",
-            "rt-thermal-shock",
-            "rt-thb-chamber"
+            "pkg-reflow-oven"
           ]
         },
         {
           "at": "instrument-validation",
           "targets": [
-            "pkg-xray-aoi",
-            "hbm-hybrid-bonder",
-            "hbm-kgd-prober",
-            "rt-slt-rack",
-            "rt-esd-tester"
+            "pkg-xray-aoi"
           ]
         },
         {
           "at": "instrument-sampler",
           "targets": [
-            "pkg-final-test-handler",
-            "hbm-mr-muf",
-            "rt-tray-handler",
-            "rt-turret-handler"
+            "pkg-final-test-handler"
           ]
         }
       ]
@@ -4686,91 +2975,98 @@
       "verb": "패키지 휨 계측",
       "zone": "cleanroom",
       "places": [
-        "tag:warpage"
+        "type:validation"
       ],
       "motions": {
         "working": "operate_panel",
         "success": "nod_yes",
         "error": "shake_no"
-      }
+      },
+      "main": "tag:warpage"
     },
     "metrology-thickness": {
       "label": "박막 두께 계측",
       "verb": "박막 두께 계측",
       "zone": "cleanroom",
       "places": [
-        "tag:thickness"
+        "type:validation"
       ],
       "motions": {
         "working": "operate_panel",
         "success": "nod_yes",
         "error": "shake_no"
-      }
+      },
+      "main": "tag:thickness"
     },
     "metrology-sam": {
       "label": "초음파 탐상",
       "verb": "초음파 탐상",
       "zone": "cleanroom",
       "places": [
-        "tag:sam"
+        "type:validation"
       ],
       "motions": {
         "working": "operate_panel",
         "success": "nod_yes",
         "error": "shake_no"
-      }
+      },
+      "main": "tag:sam"
     },
     "metrology-xray": {
       "label": "X선 단층 계측",
       "verb": "X선 단층 계측",
       "zone": "cleanroom",
       "places": [
-        "tag:xray"
+        "type:pkg-xray-aoi"
       ],
       "motions": {
         "working": "operate_panel",
         "success": "nod_yes",
         "error": "shake_no"
-      }
+      },
+      "main": "tag:xray"
     },
     "metrology-shear": {
       "label": "다이 전단 시험",
       "verb": "다이 전단 시험",
       "zone": "cleanroom",
       "places": [
-        "tag:shear"
+        "type:validation"
       ],
       "motions": {
         "working": "operate_panel",
         "success": "nod_yes",
         "error": "shake_no"
-      }
+      },
+      "main": "tag:shear"
     },
     "metrology-pull": {
       "label": "와이어 인장 시험",
       "verb": "와이어 인장 시험",
       "zone": "cleanroom",
       "places": [
-        "tag:pull"
+        "type:validation"
       ],
       "motions": {
         "working": "operate_panel",
         "success": "nod_yes",
         "error": "shake_no"
-      }
+      },
+      "main": "tag:pull"
     },
     "metrology-measure": {
       "label": "후공정 계측",
       "verb": "후공정 계측",
       "zone": "cleanroom",
       "places": [
-        "tag:metrology"
+        "type:validation"
       ],
       "motions": {
         "working": "operate_panel",
         "success": "nod_yes",
         "error": "shake_no"
-      }
+      },
+      "main": "tag:metrology"
     }
   },
   "avatars": {

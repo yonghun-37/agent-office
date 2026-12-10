@@ -15,6 +15,15 @@ export async function runDecorFlow(page, viewer) {
   const before = await native()
   const canvas = page.getByRole('group', { name: '배치 지도' })
   const cat = page.getByLabel('카탈로그 분류')
+  for (const [group, type] of [
+    ['HBM', 'hbm-tc-bonder'],
+    ['테스트·신뢰성', 'rt-memory-ate'],
+    ['계측', 'met-shadow-moire'],
+  ]) {
+    assert.ok(!Object.values(before.world.items).some((item) => item.type === type))
+    await cat.selectOption(group)
+    await page.locator('[data-type="' + type + '"] img').waitFor()
+  }
   await cat.selectOption('PKG')
   await page.getByRole('button', { name: '평면', exact: true }).click()
   await page.getByRole('button', { name: '벽·모서리', exact: true }).click()
@@ -75,7 +84,9 @@ export async function runDecorFlow(page, viewer) {
   const reloaded = await page.context().browser().newPage({ viewport: page.viewportSize() })
   try {
     await reloaded.goto(page.url())
+    await reloaded.getByRole('dialog').waitFor()
     await reloaded.reload()
+    await reloaded.getByRole('dialog').getByRole('button', { name: '취소' }).click()
     await reloaded.getByRole('combobox', { name: '배치 항목 선택' }).selectOption(id)
     assert.equal(await reloaded.locator('.nametag').textContent(), 'R3 와이어 본더')
   } finally {

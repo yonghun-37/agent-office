@@ -1,6 +1,7 @@
 import { Group, Vector3, MathUtils } from 'three'
 import {
   deriveNavigation,
+  residentActorIds,
   zoneOf,
   type Assignment,
   type Office,
@@ -48,10 +49,7 @@ export class People {
   constructor(office: Office) {
     this.office = office
     this.nav = deriveNavigation(office)
-    for (const item of Object.values(office.world.items)) {
-      if (item.deskOwner && !this.actors.has(item.deskOwner))
-        this.actors.set(item.deskOwner, this.spawn(item.deskOwner))
-    }
+    for (const id of residentActorIds(office)) this.actors.set(id, this.spawn(id))
   }
   private spawn(id: string) {
     const avatar = this.office.avatars[id] ?? {}

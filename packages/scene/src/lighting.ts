@@ -66,7 +66,7 @@ function palette(
   }
 }
 const palettes = {
-  day: palette('#70b7e7', '#eff7ef', '#dce8ea', '#f2f7ff', '#fff0d6', 1.64, 1.72, [-0.44, 1, 0.28], 0.02),
+  day: palette('#70b7e7', '#eff7ef', '#dce8ea', '#f2f7ff', '#fff0d6', 1.64, 1.72, [-0.44, 1, 0.28], 0),
   sunset: palette('#865da1', '#ffb269', '#b08083', '#efb7b0', '#ffb06b', 1.12, 2.25, [-1, 0.32, -0.25], 0.48),
   night: palette('#101e48', '#345178', '#222e44', '#a0b6dc', '#c3d9ff', 0.62, 0.39, [0.45, 0.88, 0.4], 1),
   dawn: palette('#788cc5', '#f5c3b0', '#a3aac8', '#c8c8ed', '#ffdab4', 1.25, 1.57, [1, 0.45, -0.28], 0.4),

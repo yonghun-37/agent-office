@@ -3,7 +3,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { OpenCodeClient, OpenCodeError, type InventoryTool } from '@agent-office/opencode-adapter'
 import { parseConfig, ProjectFiles } from '@agent-office/opencode-adapter/files'
-import { agentSettings, select, settingsConfig } from './config-view.js'
+import { agentSettings, configuredAgentIds, select, settingsConfig } from './config-view.js'
 import { configSource } from './project-routes.js'
 import { body, HttpError, isObject, json } from './transport.js'
 
@@ -67,9 +67,14 @@ export async function remoteView(url: URL, client: OpenCodeClient, res: ServerRe
     }
     return json(res, 200, { path: null, config: settingsConfig(config) })
   }
+  if (url.pathname === '/api/native/agents') {
+    // The remote runtime registry does not identify an agent's Markdown source.
+    const configs = (await client.config()).flatMap((entry) =>
+      entry.type === 'document' && entry.path?.startsWith(directory + '/') ? [entry.info] : [],
+    )
+    return json(res, 200, { files: [], configured: configuredAgentIds(configs) })
+  }
   const agents = await client.agents()
-  if (url.pathname === '/api/native/agents')
-    return json(res, 200, { files: agents.map((a) => '.opencode/agents/' + a.id + '.md') })
   const id = decodeURIComponent(url.pathname.slice('/api/native/agents/'.length))
   const agent = agents.find((a) => a.id === id)
   if (!url.pathname.startsWith('/api/native/agents/') || !agent) throw new HttpError(404, 'Unknown agent')

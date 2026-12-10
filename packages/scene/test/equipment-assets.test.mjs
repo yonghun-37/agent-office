@@ -8,7 +8,11 @@ import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { furnitureModelTypes, isFurnitureModel } from '../dist/props/catalog.js';
 import { createDefaultOffice } from '@agent-office/world';
 import { equipmentDock, itemBounds, OHT_HEIGHT } from '@agent-office/world/scene';
-const office = createDefaultOffice();
+import { optionalEquipmentTemplates } from '@agent-office/world/decor';
+const equipmentAndFurniture = {
+  ...createDefaultOffice().world.items,
+  ...Object.fromEntries(optionalEquipmentTemplates('cleanroom').map((item) => [item.type, item])),
+};
 const runtime = new URL('../../../assets/runtime/', import.meta.url);
 const sources = JSON.parse(readFileSync(new URL('../../../assets/tools/sources.json', import.meta.url)));
 test('equipment exposes the mechanism, directional housing and glass separately in the shipped GLBs', () => {
@@ -54,7 +58,7 @@ test('working equipment leaves the lowering path clear for its destination carri
     carriers.set(kind, new Box3().setFromObject(scene, true));
   }
   let checked = 0;
-  for (const [id, machine] of Object.entries(office.world.items)) {
+  for (const [id, machine] of Object.entries(equipmentAndFurniture)) {
     const equipment = /^(pkg|hbm|rt)-(.+)$/.exec(machine.type);
     if (!equipment) continue;
     const port = equipmentDock(id, { ...machine, pose: [0, 0, 0, 0] });
@@ -123,11 +127,11 @@ test('the shipped TC bonder deposits eight individual layers under the shared bu
 });
 
 
-test('deployed furnishings and working machines stay inside their default navigation footprint', async () => {
+test('deployed furnishings and working machines stay inside their catalog navigation footprint', async () => {
   const loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
   let machines = 0;
   const furniture = new Set();
-  for (const [id, item] of Object.entries(office.world.items)) {
+  for (const [id, item] of Object.entries(equipmentAndFurniture)) {
     const fixture = isFurnitureModel(item.type);
     const equipment = /^(pkg|hbm|rt|met)-(.+)$/.exec(item.type);
     if (!fixture && !equipment) continue;

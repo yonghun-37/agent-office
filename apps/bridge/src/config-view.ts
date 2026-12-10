@@ -1,6 +1,9 @@
 import { isObject } from './transport.js'
 type Fields = Record<string, unknown>
 const record = (x: unknown): Fields => (isObject(x) ? x : {})
+export function configuredAgentIds(configs: Fields[]) {
+  return [...new Set(configs.flatMap((config) => Object.keys(record(config.agents))))]
+}
 export const select = (x: unknown, keys: string[]) =>
   Object.fromEntries(Object.entries(record(x)).filter(([key]) => keys.includes(key)))
 const secret = /(?:password|passwd|api[-_]?key|token|credential|authorization|secret|cookie|signature)/i

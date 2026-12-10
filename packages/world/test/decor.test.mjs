@@ -66,7 +66,7 @@ test('room resize updates associated wall segments and rescales meeting furnitur
   assert.equal(next.world.walls['meeting-east-north'].from[0], bounds[2])
   assert.ok(next.world.items['meeting-table'].scale[0] > office.world.items['meeting-table'].scale[0])
   const fitted = resizeRoom(office, 'cleanroom', [0, -10, 10, 10])
-  assert.ok(fitted.world.rooms.cleanroom.bounds[3] >= office.world.bays.hbm.bounds[3])
+  assert.ok(fitted.world.rooms.cleanroom.bounds[3] >= office.world.bays.pkg.bounds[3])
   assert.ok(resizeRoom(office, 'meeting', [-40, -12, -22, -3]).world.rooms.office.bounds[0] <= -40)
 })
 
@@ -154,12 +154,12 @@ test('duplicating a populated production bay keeps outlying operator spots routa
   assertOffice(removed)
 })
 
-test('room-tag dispatch finds both the default metrology bay and its copy', async () => {
+test('room-tag dispatch finds both the default C.PKG bay and its copy', async () => {
   const { duplicateSpace } = await import('../dist/decor.js')
-  const { office, id } = duplicateSpace(createDefaultOffice(), 'metrology')
-  office.activities['metrology-measure'].places = ['room-tag:metrology']
-  const places = tourPool(office, 'metrology-measure')
-  assert.deepEqual(places.map((place) => office.world.items[place].bay).sort(), ['metrology', id])
+  const { office, id } = duplicateSpace(createDefaultOffice(), 'pkg')
+  office.activities.review = { label: '확인', verb: '확인', zone: 'cleanroom', places: ['room-tag:pkg'] }
+  const places = tourPool(office, 'review')
+  assert.deepEqual(places.map((place) => office.world.items[place].bay).sort(), ['pkg', id])
   assert.equal(Object.values(office.world.items).filter((item) => item.bay === id).length, 12)
   assertOffice(office)
 })

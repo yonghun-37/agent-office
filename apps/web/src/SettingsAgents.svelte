@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte'
-  import { previewTool, type Office } from '@agent-office/world/scene'
+  import { previewTool, residentActorIds, type Office } from '@agent-office/world/scene'
   import AvatarForm from './AvatarForm.svelte'
   import { rulesForLevel, nativePermissionAction } from '@agent-office/opencode-adapter/permissions'
   import PermissionRules from './PermissionRules.svelte'
@@ -61,7 +61,10 @@
   }
   const decisionLabels = { allow: '허용', ask: '실행 전 확인', deny: '차단' }
   const colors = ['#155d91', '#2f8059', '#9c4829', '#8c731f', '#6a5ba8']
-  let files = $state<string[]>([]),
+  // OpenCode 2.3 exposes visibility but no built-in marker. A project model override
+  // (for example agents.title.model) does not by itself put a built-in on the floor.
+  const builtIns = new Set(['build', 'plan', 'general', 'explore', 'compaction', 'title', 'summary'])
+  let sources = $state.raw<{ files: string[]; configured: string[] }>({ files: [], configured: [] }),
     selected = $state<Entry>({ id: '' }),
     sourceMeta = $state.raw<AgentMetadata>({}),
     etag = $state('"missing"')
@@ -80,20 +83,18 @@
     loading = $state(true),
     query = $state('')
   let entries = $derived.by((): Entry[] => {
-    const local: Entry[] = files.map((path) => ({
-      path,
-      id: path.replace(/^\.opencode\/agents?\//, '').replace(/\.md$/, ''),
-    }))
-    const ids = new Set(local.map((e) => e.id))
-    const native: Entry[] = [
-      ...local,
-      ...runtime.agents.filter((a) => !ids.has(a.id)).map((a) => ({ id: a.id })),
-    ]
-    const nativeActors = new Set(native.map(actorKey))
-    const officeOnly = Object.keys(office.avatars)
-      .filter((key) => !nativeActors.has(key))
-      .map((key) => ({ id: key.startsWith('agent/') ? key.slice(6) : key, officeActor: key }))
-    return [...native, ...officeOnly]
+    const rows = new Map<string, Entry>()
+    for (const path of sources.files) {
+      const id = path.replace(/^\.opencode\/agents?\//, '').replace(/\.md$/, '')
+      if (!rows.has('agent/' + id)) rows.set('agent/' + id, { id, path })
+    }
+    for (const id of sources.configured) {
+      if (!builtIns.has(id) && !rows.has('agent/' + id)) rows.set('agent/' + id, { id })
+    }
+    for (const key of [...Object.keys(office.avatars), ...residentActorIds(office)]) {
+      if (!rows.has(key)) rows.set(key, { id: key.replace(/^agent\//, ''), officeActor: key })
+    }
+    return [...rows.values()]
   })
   let locked = $derived(!writable || !!(selected.id && !selected.path))
   let toolList = $derived(
@@ -151,7 +152,13 @@
     '?folder=' +
     (e.path?.startsWith('.opencode/agent/') ? 'agent' : 'agents')
   async function list() {
-    files = (await api.request<{ files: string[] }>('native/agents')).data.files
+    const { files, configured } =
+      (await api.request<{ files: string[]; configured?: string[] }>('native/agents')).data
+    // Older remote bridges synthesized a Markdown path for every runtime agent.
+    sources = {
+      files: !source.path && !configured ? [] : files,
+      configured: configured ?? Object.keys(source.config.agents ?? {}),
+    }
   }
   async function select(e: Entry, nextSection: Section = section, remember = false) {
     busy = true
@@ -231,7 +238,10 @@
     let savedNative = false
     try {
       const creating = !selected.id
-      if (creating && entries.some((e) => e.id === draft.id))
+      if (
+        creating &&
+        (entries.some((e) => e.id === draft.id) || runtime.agents.some((a) => a.id === draft.id))
+      )
         throw new FieldError('id', '이미 사용 중인 에이전트 ID입니다.')
       const id = draft.id
       const nativeChanged =
@@ -367,7 +377,7 @@
                   ? '하위 에이전트'
                   : e.path
                     ? '프로젝트 에이전트'
-                    : '실행 중인 에이전트'}
+                    : '프로젝트 설정 에이전트'}
             {#if !e.officeActor}
               · {nativeModel(a?.model) || (e.path ? '기본 모델' : '실행 설정')}{/if}</small
           ></span

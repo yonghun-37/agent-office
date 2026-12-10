@@ -20,7 +20,6 @@ async function visit(page, id) {
   await page.getByRole('heading', { name: pages[id], exact: true, level: 1 }).waitFor()
 }
 async function login(page, password) {
-  await page.getByRole('button', { name: '관리자 로그인' }).click()
   const dialog = page.getByRole('dialog')
   await dialog.getByLabel('관리자 비밀번호').fill(password)
   await dialog.getByRole('button', { name: '로그인', exact: true }).click()
@@ -59,15 +58,26 @@ test('R3 settings on real opencode, stub provider and demo MCP', { timeout: 3300
     await page.getByRole('button', { name: '변경 저장' }).click()
     await page.getByText('저장했습니다.', { exact: true }).waitFor()
   }
-  await page.goto(demo.url + '/settings/display')
-  await page
-    .getByText('읽기 전용', { exact: true })
-    .waitFor()
-    .catch(async (e) => {
-      throw new Error((await page.locator('body').innerText()).slice(0, 500), { cause: e })
-    })
-  assert.equal(await page.getByLabel('제품명').isDisabled(), true)
-  await login(page, demo.adminPassword)
+  await t.test('settings entry prompts for login and cancellation preserves the entry route', async () => {
+    await page.goto(demo.url)
+    const settings = page.getByRole('button', { name: '관리자 설정' })
+    const cancel = page.getByRole('dialog').getByRole('button', { name: '취소' })
+    await settings.click()
+    await cancel.click()
+    assert.equal(new URL(page.url()).pathname, '/p/default/')
+    assert.ok(await settings.isVisible())
+    await settings.click()
+    await login(page, demo.adminPassword)
+    assert.equal(new URL(page.url()).pathname, '/p/default/settings/agents')
+
+    await page.goto(demo.url + '/settings/display')
+    await cancel.click()
+    assert.equal(new URL(page.url()).pathname, '/p/default/settings/display')
+    await page.getByRole('status').filter({ hasText: '설정을 편집하려면 관리자로 로그인하세요.' }).waitFor()
+    assert.ok(await page.getByLabel('제품명').isDisabled())
+    await page.getByRole('button', { name: '관리자 로그인' }).click()
+    await login(page, demo.adminPassword)
+  })
   await t.test(
     'create provider, default model, MCP and worker via forms; reload native configuration',
     async () => {
@@ -152,12 +162,12 @@ test('R3 settings on real opencode, stub provider and demo MCP', { timeout: 3300
       await dialog.getByRole('button', { name: '위치 보기' }).click()
       await viewer.locator('.callout b').filter({ hasText: '수율 조사원' }).waitFor()
       await page.reload()
+      await login(page, demo.adminPassword)
       await field('머리').waitFor()
       assert.equal(await field('머리').inputValue(), 'mohawk')
       assert.equal(await field('수염').inputValue(), 'goatee')
       assert.equal(await field('자리').inputValue(), 'lounge-reading-chair')
       assert.equal(await field('bandana').isChecked(), true)
-      await login(page, demo.adminPassword)
       await choose('cast/leader')
       await field('수염').selectOption('moustache')
       await page.getByRole('button', { name: '에이전트 저장' }).click()
@@ -371,6 +381,14 @@ test('R3 settings on real opencode, stub provider and demo MCP', { timeout: 3300
             .filter({ hasText: local ? 'AGENT_OFFICE_ADMIN_PASSWORD' : '외부 URL' })
             .waitFor()
           assert.ok(await ro.getByLabel('제품명').isDisabled())
+          if (local) {
+            assert.equal(await ro.getByRole('dialog').count(), 0)
+            await ro.getByRole('link', { name: '현장으로 돌아가기' }).click()
+            await ro.getByRole('button', { name: '관리자 설정' }).click()
+            await ro.getByRole('heading', { name: '에이전트', exact: true, level: 1 }).waitFor()
+            assert.ok(await ro.getByRole('button', { name: '관리자 로그인' }).isDisabled())
+            assert.equal(await ro.getByRole('dialog').count(), 0)
+          }
         } finally {
           await ro.close()
           const closing = bridge.close()

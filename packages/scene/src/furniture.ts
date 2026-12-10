@@ -17,6 +17,7 @@ const geometries = {
   box: new THREE.BoxGeometry(),
   screen: new THREE.BoxGeometry(),
   round: new RoundedBoxGeometry(1, 1, 1, 1, 0.1),
+  lens: new THREE.CylinderGeometry(0.5, 0.5, 1, 16),
   drum: new THREE.CylinderGeometry(0.5, 0.5, 1, 16),
   pot: new THREE.CylinderGeometry(0.5, 0.4, 1, 12),
   leaf: new THREE.IcosahedronGeometry(0.5, 0),
@@ -53,9 +54,10 @@ class FurnitureBatch {
     this.shapes.set(shape, instances)
   }
 
-  finish(scene: THREE.Object3D, screen: THREE.MeshStandardMaterial) {
+  finish(scene: THREE.Object3D, screen: THREE.MeshStandardMaterial, diffuser: THREE.MeshStandardMaterial) {
     for (const [shape, instances] of this.shapes) {
-      const material = shape === 'screen' ? screen : new THREE.MeshStandardMaterial({ roughness: 0.76 })
+      const material =
+        shape === 'screen' ? screen : shape === 'lens' ? diffuser : new THREE.MeshStandardMaterial({ roughness: 0.76 })
       const mesh = new THREE.InstancedMesh(geometries[shape], material, instances.length)
       instances.forEach(({ matrix, color }, i) => {
         mesh.setMatrixAt(i, matrix)
@@ -231,7 +233,7 @@ function workstation(b: FurnitureBatch, member: TeamMember, leader: boolean) {
     b.piece('drum', ink, [0.036, 0.37, 0.036], [rx, 1.055, -0.2])
     b.piece('box', brass, [0.31, 0.037, 0.04], [rx - 0.13, 1.24, -0.2], [0, 0, -0.12])
     b.piece('pot', member.color, [0.25, 0.14, 0.25], [rx - 0.27, 1.17, -0.2], [Math.PI, 0, 0])
-    b.piece('drum', '#ffeac2', [0.22, 0.02, 0.22], [rx - 0.27, 1.095, -0.2])
+    b.piece('lens', '#ffeac2', [0.22, 0.02, 0.22], [rx - 0.27, 1.095, -0.2])
   }
 }
 
@@ -503,8 +505,9 @@ export function buildFurnitureProp(
   label: string,
   models: OfficeFurnitureModels,
   screen: THREE.MeshStandardMaterial,
+  diffuser: THREE.MeshStandardMaterial,
 ) {
   const batch = new FurnitureBatch()
   furniture(root, batch, models, spec, [0, 0, 0], 0, label)
-  batch.finish(root, screen)
+  batch.finish(root, screen, diffuser)
 }
