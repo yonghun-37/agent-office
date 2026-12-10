@@ -5,21 +5,30 @@ import { createServer as createSocket } from 'node:net'
 import { once } from 'node:events'
 import { mkdir, mkdtemp, rm, writeFile, copyFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { isAbsolute, join, resolve } from 'node:path'
+import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { setTimeout as delay } from 'node:timers/promises'
 import { OpenCodeClient } from '@agent-office/opencode-adapter'
+import { isolatedChildEnv, opencodeBinary, spawnOpenCode, stopChild } from './opencode-process.mjs'
 import { startBridge } from '../apps/bridge/dist/startup.js'
 
 const root = fileURLToPath(new URL('../', import.meta.url))
 const host = '127.0.0.1'
-const demoPorts = Array.from({ length: 10 }, (_, i) => 8960 + i)
+const portBase = [
+  'AGENT_OFFICE_PORT',
+  'AGENT_OFFICE_OPENCODE_PORT',
+  'AGENT_OFFICE_MODEL_PORT',
+  'AGENT_OFFICE_MCP_PORT',
+].some((key) => /^906[0-9]$/.test(process.env[key] ?? ''))
+  ? 9060
+  : 8960
+const demoPorts = Array.from({ length: 10 }, (_, i) => portBase + i)
 async function choosePorts(
   choices = [
-    ['bridge', process.env.AGENT_OFFICE_PORT, 8969],
-    ['upstream', process.env.AGENT_OFFICE_OPENCODE_PORT, 8960],
-    ['model', process.env.AGENT_OFFICE_MODEL_PORT, 8961],
-    ['mcp', process.env.AGENT_OFFICE_MCP_PORT, 8962],
+    ['bridge', process.env.AGENT_OFFICE_PORT, demoPorts[9]],
+    ['upstream', process.env.AGENT_OFFICE_OPENCODE_PORT, demoPorts[0]],
+    ['model', process.env.AGENT_OFFICE_MODEL_PORT, demoPorts[1]],
+    ['mcp', process.env.AGENT_OFFICE_MCP_PORT, demoPorts[2]],
   ],
 ) {
   const result = {}
@@ -40,7 +49,8 @@ async function choosePorts(
         if (error.code !== 'EADDRINUSE') throw error
       }
     }
-    if (!result[role]) throw new Error('No available demo port (8960–8969) for ' + role)
+    if (!result[role])
+      throw new Error('No available demo port (' + demoPorts[0] + '–' + demoPorts[9] + ') for ' + role)
   }
   return result
 }
@@ -169,19 +179,7 @@ export async function startDemo(
   async function cleanup() {
     const draining = bridge?.close()
     bridge?.server.closeAllConnections()
-    await Promise.all(
-      children.map(async (proc) => {
-        if (proc.exitCode !== null || proc.signalCode !== null) return
-        const closed = once(proc, 'close')
-        proc.kill()
-        const timer = setTimeout(() => proc.kill('SIGKILL'), 2000)
-        try {
-          await closed
-        } finally {
-          clearTimeout(timer)
-        }
-      }),
-    )
+    await Promise.all(children.map(stopChild))
     await draining
     if (local.listening) {
       local.closeAllConnections()
@@ -267,8 +265,8 @@ export async function startDemo(
       ].join('\n'),
     )
     await new Promise((ok, fail) => local.once('error', fail).listen(ports.model, host, ok))
-    async function launch(bin, args) {
-      const proc = spawn(bin, args, { cwd: project, env, stdio: 'ignore' })
+    async function launch(bin, args, start = spawn) {
+      const proc = start(bin, args, { cwd: project, env: isolatedChildEnv(env), stdio: 'ignore' })
       await once(proc, 'spawn')
       children.push(proc)
       return proc
@@ -279,18 +277,11 @@ export async function startDemo(
       String(ports.mcp),
     ])
     await ready(async () => (await fetch(mcpUrl + '/health')).ok, 'MCP', mcp, signal)
-    const configuredBin = process.env.AGENT_OFFICE_OPENCODE_BIN || 'opencode'
-    const binary =
-      configuredBin.includes('/') && !isAbsolute(configuredBin) ? resolve(configuredBin) : configuredBin
-    const upstream = await launch(binary, [
-      'serve',
-      '--hostname',
-      host,
-      '--port',
-      String(ports.upstream),
-      '--log-level',
-      'error',
-    ])
+    const upstream = await launch(
+      opencodeBinary(),
+      ['serve', '--hostname', host, '--port', String(ports.upstream), '--log-level', 'error'],
+      spawnOpenCode,
+    )
     const password = env.OPENCODE_PASSWORD
     const client = new OpenCodeClient({ url, password, directory: project })
     await ready(
@@ -319,13 +310,13 @@ export async function startDemo(
       project,
       close,
       async readOnlyBridge(local) {
-        const { readOnly: readOnlyPort } = await choosePorts([['readOnly', undefined, 8963]])
+        const readOnlyPort = ports.readOnly ?? (await choosePorts([['readOnly', undefined, demoPorts[3]]])).readOnly
         const readOnly = await startBridge(
           {
             url,
             password,
             plugin: settings,
-            ...(local ? { project } : { directory: project, adminPassword }),
+            ...(local ? { project } : { directory: project, adminPassword, stateDir: join(dir, 'read-only') }),
           },
           host,
           readOnlyPort,
@@ -343,7 +334,7 @@ export async function startDemo(
     throw e
   }
 }
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (import.meta.main) {
   const stop = new AbortController()
   let demo
   for (const signal of ['SIGINT', 'SIGTERM'])

@@ -2,6 +2,7 @@ import { parseArgs } from 'node:util'
 import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { OpenCodeClient } from '@agent-office/opencode-adapter'
+import { canonicalPath } from '@agent-office/opencode-adapter/files'
 import { migrateProject } from './migration.js'
 import { demoCredentials, startBridge } from './startup.js'
 
@@ -43,7 +44,7 @@ export async function main(argv: string[]) {
   }
   if (command === 'migrate') {
     if (positionals.length !== 1) throw new Error(usage)
-    const project = resolve(positionals[0])
+    const project = canonicalPath(positionals[0])
     const upstream = url ? new OpenCodeClient({ url, directory: project, ...auth }) : undefined
     const report = await migrateProject(project, {
       apply: values.apply,

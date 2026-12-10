@@ -76,7 +76,8 @@ test('notification configuration persists private channel credentials atomically
   t.after(() => reopened.close())
   assert.deepEqual(reopened.settings(), view)
   for (const file of await readdir(join(root, '.agent-office/secrets'))) {
-    assert.equal((await stat(join(root, '.agent-office/secrets', file))).mode & 0o777, 0o600)
+    if (process.platform !== 'win32')
+      assert.equal((await stat(join(root, '.agent-office/secrets', file))).mode & 0o777, 0o600)
   }
   const sent = receiver(t)
   reopened.configure({ ...view, rules: { ...view.rules, minutes: 8 } })
@@ -209,14 +210,14 @@ test('SMTP submits multipart TCP replies, Unicode body and both envelope recipie
       }
     })
   })
-  relay.listen(9008, '127.0.0.1')
+  relay.listen(9068, '127.0.0.1')
   await once(relay, 'listening')
   t.after(() => new Promise((resolve) => relay.close(resolve)))
   await sendMail(
     {
       ...defaults().channels.smtp,
       host: '127.0.0.1',
-      port: 9008,
+      port: 9068,
       security: 'plain',
       from: 'office@local',
       to: 'a@local,b@local',

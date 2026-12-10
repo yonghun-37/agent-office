@@ -21,14 +21,15 @@ test('project edits retain JSONC comments and create a private backup of the ori
   const [backup] = (await fs.readdir(backups)).filter((name) => name.endsWith('.bak'))
   assert.equal(await fs.readFile(join(backups, '.gitignore'), 'utf8'), '*\n')
   assert.equal(await fs.readFile(join(path, '.agent-office/backups', backup), 'utf8'), original)
-  assert.equal((await fs.stat(join(path, '.agent-office/backups', backup))).mode & 0o777, 0o600)
+  if (process.platform !== 'win32')
+    assert.equal((await fs.stat(join(path, '.agent-office/backups', backup))).mode & 0o777, 0o600)
 })
 
 test('rejects aliased agent directories and traversal, and exactly one CAS writer wins', async (t) => {
   const path = await fs.mkdtemp(join(tmpdir(), 'office-files-'))
   t.after(() => fs.rm(path, { recursive: true, force: true }))
   const files = new ProjectFiles(path)
-  await fs.symlink(path, join(path, '.opencode'))
+  await fs.symlink(path, join(path, '.opencode'), 'junction')
   assert.throws(() => files.read('.opencode/agents/proof.md'))
   assert.throws(() => files.read('.opencode/agents/../../secret.md'))
   const file = '.agent-office/office.json'

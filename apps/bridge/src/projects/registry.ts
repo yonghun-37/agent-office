@@ -1,21 +1,30 @@
 import { randomUUID } from 'node:crypto'
 import { mkdirSync, realpathSync } from 'node:fs'
-import { dirname, isAbsolute, resolve } from 'node:path'
-import { ProjectFiles } from '@agent-office/opencode-adapter/files'
+import { dirname } from 'node:path'
+import {
+  ProjectFiles,
+  canonicalPath,
+  sameDirectory,
+  isAbsoluteDirectory,
+} from '@agent-office/opencode-adapter/files'
 import { HttpError, object, string } from '../transport.js'
 
 export function privateDirectory(path: string): string {
   try {
-    if (realpathSync(path) !== path) throw new Error('Invalid bridge state directory')
+    if (!sameDirectory(realpathSync.native(path), canonicalPath(path)))
+      throw new Error('Invalid bridge state directory')
   } catch (e) {
     if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e
-    privateDirectory(dirname(path))
+    const parent = dirname(path)
+    if (parent === path) throw e
+    privateDirectory(parent)
     try {
       mkdirSync(path, { mode: 0o700 })
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
     }
-    if (realpathSync(path) !== path) throw new Error('Invalid bridge state directory')
+    if (!sameDirectory(realpathSync.native(path), canonicalPath(path)))
+      throw new Error('Invalid bridge state directory')
   }
   return path
 }
@@ -52,13 +61,13 @@ export function parseProject(input: unknown, id: string = randomUUID()): Project
   const name = string(data.name, 120).trim()
   const url = serverUrl(string(data.url, 2048))
   const project = data.project ? string(data.project, 4096).trim() : undefined
-  if (project && (!isAbsolute(project) || project.includes('\0')))
+  if (project && !isAbsoluteDirectory(project))
     throw new HttpError(422, '로컬 프로젝트의 절대 경로를 입력하세요.')
   return {
     id,
     name,
     url,
-    ...(project && { project: resolve(project) }),
+    ...(project && { project: canonicalPath(project) }),
     ...(!!data.username && { username: string(data.username, 256) }),
     ...(!!data.password && { password: string(data.password, 4096) }),
   }

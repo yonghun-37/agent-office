@@ -3,14 +3,14 @@ import { once } from 'node:events'
 import { after, before, test } from 'node:test'
 import { demoServer } from './mcp-demo.mjs'
 
-const base = 'http://127.0.0.1:8964'
+const base = 'http://127.0.0.1:9064'
 let server
 const latency = process.env.MCP_DEMO_LATENCY
 
 before(async () => {
   process.env.MCP_DEMO_LATENCY = '0'
   server = demoServer()
-  server.listen(8964, '127.0.0.1')
+  server.listen(9064, '127.0.0.1')
   await once(server, 'listening')
 })
 after(async () => {

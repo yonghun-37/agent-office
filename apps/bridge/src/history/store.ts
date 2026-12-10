@@ -1,3 +1,4 @@
+import { openRegular, openSubdirectory, type LocalDirectory } from '@agent-office/opencode-adapter/files'
 import { retainedSources, recoveredMutationSources, publicStep } from '../artifacts/archive.js'
 import { randomUUID } from 'node:crypto'
 import {
@@ -7,15 +8,13 @@ import {
   fstatSync,
   ftruncateSync,
   mkdirSync,
-  openSync,
   readFileSync,
   readdirSync,
-  realpathSync,
   renameSync,
   unlinkSync,
   writeFileSync,
 } from 'node:fs'
-import { join, resolve } from 'node:path'
+import { resolve } from 'node:path'
 import type { Step } from '@agent-office/opencode-adapter'
 import { createInterpreter, type Office } from '@agent-office/world'
 import { aggregate, sessionOf } from '../reports/aggregate.js'
@@ -26,14 +25,6 @@ import { localDate, midnight, shift } from './dates.js'
 import { HttpError } from '../transport.js'
 
 const segment = /^\d{4}-\d{2}-\d{2}\.jsonl$/
-const dirFlags = constants.O_DIRECTORY | constants.O_NOFOLLOW | constants.O_RDONLY
-function file(path: string, flags: number) {
-  const fd = openSync(path, flags | constants.O_NONBLOCK | constants.O_NOFOLLOW, 0o600)
-  const stat = fstatSync(fd)
-  if (stat.isFile() && stat.nlink === 1) return fd
-  closeSync(fd)
-  throw new Error('Invalid history file')
-}
 function checkDays(value: unknown): number {
   if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 1 || value > 3650)
     throw new HttpError(400, '보관 일수는 1일부터 3650일까지 입력하세요.')
@@ -94,7 +85,7 @@ function recoveredMessage(s: Step) {
 }
 
 export class HistoryStore {
-  private readonly directory: number
+  private readonly directory: LocalDirectory
   private days: number
   private records = new Map<string, HistoryStep>()
   private oldest = ''
@@ -114,22 +105,10 @@ export class HistoryStore {
     this.days = checkDays(days)
     const path = resolve(stateDir)
     mkdirSync(path, { recursive: true, mode: 0o700 })
-    if (realpathSync(path) !== path) throw new Error('Invalid project state path')
-    const state = openSync(path, dirFlags)
-    try {
-      const history = join('/proc/self/fd', String(state), 'history')
-      try {
-        mkdirSync(history, { mode: 0o700 })
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
-      }
-      this.directory = openSync(history, dirFlags)
-    } finally {
-      closeSync(state)
-    }
+    this.directory = openSubdirectory(path, 'history', true)
     try {
       try {
-        const fd = file(this.path('.gitignore'), constants.O_CREAT | constants.O_EXCL | constants.O_WRONLY)
+        const fd = openRegular(this.path('.gitignore'), constants.O_CREAT | constants.O_EXCL | constants.O_WRONLY)
         try {
           writeFileSync(fd, '*\n')
         } finally {
@@ -140,7 +119,7 @@ export class HistoryStore {
       }
       const settings = this.path('settings.json')
       if (existsSync(settings)) {
-        const fd = file(settings, constants.O_RDONLY)
+        const fd = openRegular(settings, constants.O_RDONLY)
         try {
           const state = JSON.parse(readFileSync(fd, 'utf8'))
           this.days = checkDays(state.retentionDays)
@@ -159,7 +138,7 @@ export class HistoryStore {
       for (const day of readdirSync(this.path(''))
         .filter((f) => segment.test(f))
         .sort()) {
-        const fd = file(this.path(day), constants.O_RDWR)
+        const fd = openRegular(this.path(day), constants.O_RDWR)
         try {
           const bytes = readFileSync(fd)
           const end = bytes.lastIndexOf(10) + 1
@@ -189,7 +168,7 @@ export class HistoryStore {
     }
   }
   private path(name: string) {
-    return join('/proc/self/fd', String(this.directory), name)
+    return this.directory.at(name)
   }
   private invalidate() {
     this.sorted = undefined
@@ -229,7 +208,7 @@ export class HistoryStore {
   }
   private settings(days: number, shareText: boolean, shareFrom: number, privacyEpoch: number) {
     const temp = this.path(randomUUID() + '.tmp')
-    const fd = file(temp, constants.O_CREAT | constants.O_EXCL | constants.O_WRONLY)
+    const fd = openRegular(temp, constants.O_CREAT | constants.O_EXCL | constants.O_WRONLY)
     try {
       writeFileSync(fd, JSON.stringify({ retentionDays: days, shareText, shareFrom, privacyEpoch }) + '\n')
     } finally {
@@ -275,7 +254,7 @@ export class HistoryStore {
     }
     const value = project(s, this.publicText && s.created >= this.shareFrom)
     value.equipment = equipment
-    const fd = file(
+    const fd = openRegular(
       this.path(localDate(s.created) + '.jsonl'),
       constants.O_CREAT | constants.O_APPEND | constants.O_WRONLY,
     )
@@ -364,7 +343,7 @@ export class HistoryStore {
     if (!this.closed) {
       this.closed = true
       clearTimeout(this.cleanup)
-      closeSync(this.directory)
+      this.directory.close()
     }
   }
 }

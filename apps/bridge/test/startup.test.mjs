@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
 import { chmod, copyFile, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -28,8 +29,35 @@ test('existing demo migrates once, retains edited native files on restart, and k
   await writeFile(join(legacy, 'opencode.url'), 'http://127.0.0.1:8967\n', { mode: 0o600 })
   const credential = join(legacy, 'opencode.password')
   await writeFile(credential, 'local-test-credential\n', { mode: 0o600 })
+  if (process.platform === 'win32') {
+    // CI temp folders have machine-dependent inherited ACLs. Own the two fixture files.
+    for (const name of ['opencode.url', 'opencode.password']) {
+      execFileSync(
+        'powershell.exe',
+        [
+          '-NoProfile',
+          '-NonInteractive',
+          '-Command',
+          `
+        $ErrorActionPreference = 'Stop'
+        $user = [Security.Principal.WindowsIdentity]::GetCurrent().User
+        $acl = New-Object Security.AccessControl.FileSecurity
+        $acl.SetOwner($user)
+        $acl.SetAccessRuleProtection($true, $false)
+        $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($user, 'FullControl', 'Allow'))
+        Set-Acl -LiteralPath $env:TEST_CREDENTIAL_FILE -AclObject $acl
+      `,
+        ],
+        { env: { ...process.env, TEST_CREDENTIAL_FILE: join(legacy, name) } },
+      )
+    }
+  }
   assert.equal(demoCredentials(legacy).password, 'local-test-credential')
-  await chmod(credential, 0o644)
+  if (process.platform !== 'win32') {
+    await chmod(credential, 0o644)
+  } else {
+    execFileSync('icacls.exe', [credential, '/grant', '*S-1-1-0:R'])
+  }
   assert.throws(() => demoCredentials(legacy), /Invalid demo state file/)
   const prior = Object.fromEntries(
     ['OFFICE_LLM_MODEL', 'OFFICE_LLM_MODEL_FAST'].map((k) => [k, process.env[k]]),

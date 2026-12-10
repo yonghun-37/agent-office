@@ -17,7 +17,7 @@ opencode의 대화와 도구 호출을 3D 반도체 현장에서 관찰한다. �
 
 ## 팀 서버에 연결
 
-Linux, Node.js 22.18 이상, npm과 util-linux의 `flock`이 필요하다. 저장소 루트에서 실행한다.
+Windows, Linux, macOS에서 Node.js 22.18 이상과 npm을 사용한다. Linux는 util-linux의 `flock`도 필요하다. 저장소 루트에서 실행한다.
 
 ```bash
 npm ci
@@ -26,7 +26,22 @@ export AGENT_OFFICE_PROJECT_DIR=/srv/team/project
 npm start
 ```
 
-`npm ci`가 웹과 브리지를 빌드한다. `npm start`는 `./scripts/run.sh`를 실행한다. 기본 접속 주소는 `http://127.0.0.1:8969`다. 원격 서버를 관찰할 때는 프로젝트 경로를 생략한다. 일치하는 로컬 프로젝트에서는 관리자 암호로 질문과 대화 관리, 설정 편집을 할 수 있다. 사이드바에서 프로젝트를 전환하고 저장된 조사를 재생하거나 일일 리포트와 도구 통계를 조회한다. [인증과 폐쇄망 설치](docs/COMPANY_GUIDE.md)
+`npm ci`가 웹과 브리지를 빌드한다. `npm start`는 OS에 맞는 실행 스크립트를 선택한다. 기본 접속 주소는 `http://127.0.0.1:8969`다. 원격 서버를 관찰할 때는 프로젝트 경로를 생략한다. 일치하는 로컬 프로젝트에서는 관리자 암호로 질문과 대화 관리, 설정 편집을 할 수 있다. 사이드바에서 프로젝트를 전환하고 저장된 조사를 재생하거나 일일 리포트와 도구 통계를 조회한다. [인증과 폐쇄망 설치](docs/COMPANY_GUIDE.md)
+
+### Windows PowerShell
+
+프로젝트 폴더에서 실행 중인 opencode에 연결할 때는 PowerShell에서 아래처럼 설정한다. 경로는 그 서버가 연 프로젝트로 바꾼다.
+
+```powershell
+npm.cmd ci
+$env:AGENT_OFFICE_OPENCODE_URL = 'http://127.0.0.1:9060'
+$env:AGENT_OFFICE_PROJECT_DIR = 'C:\work\team'
+$env:AGENT_OFFICE_PORT = '9069'
+$env:AGENT_OFFICE_ADMIN_PASSWORD = [Net.NetworkCredential]::new('', (Read-Host '브리지 관리자 암호' -AsSecureString)).Password
+npm.cmd start
+```
+
+브라우저에서 `http://127.0.0.1:9069`를 연다. 데모를 새로 실행하려면 opencode 설치 후 같은 셸에서 `npm.cmd run demo`를 사용한다. [운영체제별 설정 위치와 우선순위](docs/COMPANY_GUIDE.md#opencode-설정의-출처)
 
 ## 데모 실행
 
@@ -47,7 +62,7 @@ AGENT_OFFICE_ASK_DEMO=1 AGENT_OFFICE_PORT=8965 npm start
 
 ## 변경 후 확인
 
-실제 연동·브라우저 테스트에는 opencode 실행 파일과 Playwright Chromium이 필요하다. 검증할 때는 8960–8969, 8988, 9000–9008 포트를 비워 둔다.
+실제 연동·브라우저 테스트에는 opencode 실행 파일과 Playwright Chromium이 필요하다. 검증할 때는 9060–9069 포트를 비워 둔다.
 
 ```bash
 npx --offline playwright install chromium

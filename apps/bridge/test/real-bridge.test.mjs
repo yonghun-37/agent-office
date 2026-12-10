@@ -1,11 +1,11 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises'
-import { spawn } from 'node:child_process'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { once } from 'node:events'
 import { setTimeout as delay } from 'node:timers/promises'
+import { isolatedChildEnv, spawnOpenCode, stopChild } from '../../../scripts/opencode-process.mjs'
 import { contractBinary } from '../../../scripts/contract-binary.mjs'
 import { OpenCodeClient } from '@agent-office/opencode-adapter'
 import { openBridge } from '../dist/http.js'
@@ -41,22 +41,17 @@ test(
       OPENCODE_DISABLE_AUTOUPDATE: 'true',
       OPENCODE_DISABLE_MODELS_FETCH: 'true',
     }
-    const proc = spawn(bin, ['serve', '--hostname', '127.0.0.1', '--port', '8967', '--log-level', 'error'], {
-      cwd: project,
-      env,
-      stdio: 'ignore',
-    })
-    const closed = once(proc, 'close')
-    t.after(async () => {
-      proc.kill()
-      const timer = setTimeout(() => proc.kill('SIGKILL'), 2000)
-      try {
-        await closed
-      } finally {
-        clearTimeout(timer)
-      }
-    })
-    const url = 'http://127.0.0.1:8967',
+    const proc = spawnOpenCode(
+      bin,
+      ['serve', '--hostname', '127.0.0.1', '--port', '9067', '--log-level', 'error'],
+      {
+        cwd: project,
+        env: isolatedChildEnv(env),
+        stdio: 'ignore',
+      },
+    )
+    t.after(() => stopChild(proc))
+    const url = 'http://127.0.0.1:9067',
       adminPassword = 'test-bridge',
       password = 'test-upstream'
     const client = new OpenCodeClient({ url, directory: project, password })
@@ -70,10 +65,10 @@ test(
     assert.ok(ready)
     const bridge = await openBridge({ url, project, adminPassword, password })
     t.after(() => bridge.close())
-    bridge.server.listen(8969, '127.0.0.1')
+    bridge.server.listen(9069, '127.0.0.1')
     await once(bridge.server, 'listening')
     const call = (path, method = 'GET', data) =>
-      fetch('http://127.0.0.1:8969/api/' + path, {
+      fetch('http://127.0.0.1:9069/api/' + path, {
         method,
         headers: {
           authorization: 'Bearer ' + adminPassword,
@@ -93,7 +88,7 @@ test(
     assert.ok((await (await call('conversations')).json()).data.some((r) => r.id === s.id))
     assert.equal((await call(route, 'DELETE')).status, 204)
     assert.equal((await call(route)).status, 404)
-    const readOnly = await openBridge({ url, adminPassword, password })
+    const readOnly = await openBridge({ url, adminPassword, password, stateDir: join(root, 'read-only') })
     await readOnly.close()
   },
 )

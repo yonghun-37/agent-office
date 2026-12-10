@@ -1,7 +1,8 @@
 import { execFile, spawn } from 'node:child_process'
 import type { IncomingMessage } from 'node:http'
-import { dirname, win32 } from 'node:path'
+import { posix, win32 } from 'node:path'
 import { promisify } from 'node:util'
+import { isAbsoluteDirectory } from '@agent-office/opencode-adapter/files'
 import { hostPlatform, nativeArtifactPath, type ArtifactSource } from './files.js'
 import { HttpError } from '../transport.js'
 
@@ -62,11 +63,12 @@ export async function openWithSystem(
     return runner(command, args)
   }
   try {
-    if (platform === 'linux') await launch('xdg-open', [action === 'reveal' ? dirname(path) : path])
+    if (platform === 'linux') await launch('xdg-open', [action === 'reveal' ? posix.dirname(path) : path])
     else if (platform === 'darwin') await launch('open', action === 'reveal' ? ['-R', path] : [path])
     else if (platform === 'win32' || platform === 'wsl') {
       const target = platform === 'wsl' ? (await launch('wslpath', ['-w', path])).trimEnd() : path
-      if (!win32.isAbsolute(target) || /[\x00-\x1f"]/.test(target)) throw new Error('Invalid Windows path')
+      if (!isAbsoluteDirectory(target, win32) || /[\x00-\x1f"]/.test(target))
+        throw new Error('Invalid Windows path')
       await launch('explorer.exe', action === 'reveal' ? ['/select,', target] : [target])
     } else throw new Error('Unsupported system')
   } catch (error) {

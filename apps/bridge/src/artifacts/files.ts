@@ -1,7 +1,8 @@
+import { sameDirectory, isWithin, isAbsoluteDirectory } from '@agent-office/opencode-adapter/files'
 import { constants } from 'node:fs'
 import { open, realpath, stat } from 'node:fs/promises'
 import { release } from 'node:os'
-import { basename, extname, isAbsolute, relative, resolve, sep } from 'node:path'
+import pathApi, { extname } from 'node:path'
 import { HttpError } from '../transport.js'
 
 export interface ArtifactSource {
@@ -88,18 +89,21 @@ function allowedName(name: string) {
   )
 }
 
-function projectPath(root: string, source: ArtifactSource) {
+export function projectPath(root: string, source: ArtifactSource, api = pathApi) {
   const input = source.path
   if (
     !input ||
     !allowedName(source.name) ||
-    basename(input) !== source.name ||
-    input.split(sep).includes('..')
+    (api.sep === '\\'
+      ? api.basename(input).toLowerCase() !== source.name.toLowerCase()
+      : api.basename(input) !== source.name) ||
+    (api.sep === '\\' && api.parse(input).root && !isAbsoluteDirectory(input, api)) ||
+    (api.sep === '\\' ? input.split(/[\\/]/) : input.split('/')).includes('..')
   )
     throw unavailable()
-  const path = resolve(root, input)
-  const rel = relative(root, path)
-  if (!rel || isAbsolute(rel) || !rel.split(sep).every(allowedName)) throw unavailable()
+  const path = api.resolve(root, input)
+  const rel = api.relative(root, path)
+  if (!isWithin(root, path, api) || !rel.split(api.sep).every(allowedName)) throw unavailable()
   return path
 }
 
@@ -154,7 +158,7 @@ async function load(root: string | undefined, source: ArtifactSource, full: bool
   if (!root) throw unavailable()
   const path = projectPath(root, source)
   try {
-    if ((await realpath(path)) !== path) throw unavailable()
+    if (!sameDirectory(await realpath(path), path, pathApi)) throw unavailable()
     const before = await stat(path, { bigint: true })
     if (!before.isFile() || before.nlink !== 1n) throw unavailable()
     const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
@@ -165,7 +169,7 @@ async function load(root: string | undefined, source: ArtifactSource, full: bool
       // Inspect the actual open descriptor on Linux, including WSL, before reading any bytes.
       if (process.platform === 'linux' && (await realpath('/proc/self/fd/' + file.fd)) !== path)
         throw unavailable()
-      if ((await realpath(path)) !== path) throw unavailable()
+      if (!sameDirectory(await realpath(path), path, pathApi)) throw unavailable()
       const size = Number(opened.size)
       if (size > limit) throw tooLarge()
       const bytes = Buffer.alloc(full ? size : Math.min(size, sampleLength))

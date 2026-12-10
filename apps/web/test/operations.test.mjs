@@ -4,7 +4,7 @@ import { createServer } from 'node:http'
 import { mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import { chromium } from 'playwright'
-import { startDemo } from '../../../scripts/viewer-demo.mjs'
+import { startDemo } from './demo.mjs'
 
 test(
   'two real projects isolate questions, replay, equipment warnings and webhook delivery',
@@ -13,13 +13,13 @@ test(
     const admin = 'operations-test'
     const a = await startDemo(admin, {
       settings: true,
-      testPorts: { upstream: 9000, model: 9001, mcp: 9002, bridge: 9003 },
+      testPorts: { upstream: 9060, model: 9061, mcp: 9062, bridge: 9063 },
     })
     t.after(() => a.close())
     const b = await startDemo(admin, {
       settings: true,
       upstreamOnly: true,
-      testPorts: { upstream: 9004, model: 9005, mcp: 9006 },
+      testPorts: { upstream: 9064, model: 9065, mcp: 9066 },
     })
     t.after(() => b.close())
     const received = []
@@ -29,7 +29,7 @@ test(
       received.push(JSON.parse(payload))
       res.writeHead(204).end()
     })
-    await new Promise((ok, fail) => receiver.once('error', fail).listen(9007, '127.0.0.1', ok))
+    await new Promise((ok, fail) => receiver.once('error', fail).listen(9067, '127.0.0.1', ok))
     t.after(() => new Promise((ok) => receiver.close(ok)))
     const browser = await chromium.launch({ args: ['--enable-unsafe-swiftshader'] })
     t.after(() => browser.close())
@@ -93,7 +93,7 @@ test(
     await page.getByText('저장했습니다.', { exact: true }).waitFor()
     await page.getByRole('link', { name: '알림', exact: true }).click()
     await page.getByLabel('채널 사용').check()
-    await page.getByLabel('웹훅 URL').fill('http://127.0.0.1:9007/receiver')
+    await page.getByLabel('웹훅 URL').fill('http://127.0.0.1:9067/receiver')
     await page.getByLabel('최근 24시간 도구 실패율이 기준을 넘을 때').check()
     await page.getByLabel('실패율 기준 (%)').fill('0')
     await page.getByRole('button', { name: '알림 설정 저장' }).click()

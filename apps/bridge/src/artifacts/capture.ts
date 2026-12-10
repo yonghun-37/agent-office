@@ -1,3 +1,4 @@
+import { sameDirectory } from '@agent-office/opencode-adapter/files'
 import type { Location, Message, OpenCodeClient, Step } from '@agent-office/opencode-adapter'
 import type { HistoryStore } from '../history/store.js'
 import { archiveArtifactMessages } from './archive.js'
@@ -17,7 +18,7 @@ async function captureTurn(
     signal.aborted ||
     session.id !== step.sessionID ||
     session.projectID !== location.project.id ||
-    session.location.directory !== location.directory
+    !sameDirectory(session.location.directory, location.directory)
   )
     return
   const messages: Message[] = []

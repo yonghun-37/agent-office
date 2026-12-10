@@ -30,7 +30,13 @@ test('missing revision, nested agent files, and filesystem boundaries', (t) => {
   assert.throws(() => files.read('../opencode.json'))
   symlinkSync(join(root, 'opencode.json'), join(root, '.opencode/agents/bad.md'))
   assert.throws(() => files.read('.opencode/agents/bad.md'))
-  mkdirSync(join(root, '.agent-office'))
-  symlinkSync(root, join(root, '.opencode/agents/out'))
+  mkdirSync(join(root, '.agent-office'), { recursive: true })
+  symlinkSync(root, join(root, '.opencode/agents/out'), 'junction')
   assert.throws(() => files.write('.opencode/agents/out/evil.md', '"missing"', 'escaped'))
+})
+
+test('edits UTF-8 BOM JSONC with CRLF and preserves its original encoding marker', () => {
+  const original = '\uFEFF{\r\n  "model": "a"\r\n}\r\n'
+  assert.deepEqual(parseConfig(original), { model: 'a' })
+  assert.equal(editJson(original, ['model'], 'b'), original.replace('"a"', '"b"'))
 })

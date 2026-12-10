@@ -5,21 +5,26 @@ import {
   constants,
   existsSync,
   fstatSync,
+  lstatSync,
   fsyncSync,
-  mkdirSync,
   openSync,
   readFileSync,
-  realpathSync,
   renameSync,
   writeSync,
 } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { OpenCodeClient } from '@agent-office/opencode-adapter'
-import { ProjectFiles } from '@agent-office/opencode-adapter/files'
+import {
+  canonicalPath,
+  LocalDirectory,
+  openRegular,
+  openSubdirectory,
+  ProjectFiles,
+  tryLock,
+} from '@agent-office/opencode-adapter/files'
 import { openBridge, type BridgeOptions } from './http.js'
 import { migrateProject } from './migration.js'
 
-const dirFlags = constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW
 const sourceNames = [
   'team.json',
   'team.demo.json',
@@ -30,31 +35,60 @@ const sourceNames = [
   'conversations.json',
 ]
 
+// Equivalent to the Unix ownership/mode check for existing demo connection files.
+function privateWindowsCredential(path: string) {
+  const script = `
+    $ErrorActionPreference = 'Stop'
+    $sid = [Security.Principal.SecurityIdentifier]
+    $user = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+    $acl = Get-Acl -LiteralPath $env:AGENT_OFFICE_CREDENTIAL_FILE
+    if ($acl.GetOwner($sid).Value -ne $user) { exit 1 }
+    foreach ($rule in $acl.GetAccessRules($true, $true, $sid)) {
+      if ($rule.AccessControlType -eq 'Allow' -and
+          $rule.IdentityReference.Value -notin @($user, 'S-1-5-18', 'S-1-5-32-544')) { exit 1 }
+    }
+  `
+  const powershell = join(
+    process.env.SystemRoot || 'C:\\Windows',
+    'System32/WindowsPowerShell/v1.0/powershell.exe',
+  )
+  const result = spawnSync(
+    powershell,
+    ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')],
+    {
+      env: { ...process.env, AGENT_OFFICE_CREDENTIAL_FILE: path },
+      stdio: 'ignore',
+      windowsHide: true,
+      timeout: 10000,
+    },
+  )
+  return result.status === 0
+}
+
 // Pin the directory and the regular file before reading service credentials.
 function readCredential(dir: string, name: string) {
-  if (realpathSync(dir) !== resolve(dir)) throw new Error('Invalid demo state directory')
-  const folder = openSync(dir, dirFlags)
+  const folder = LocalDirectory.open(dir)
   try {
-    const fd = openSync(
-      join('/proc/self/fd', String(folder), name),
-      constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
-    )
+    const fd = openRegular(folder.at(name), constants.O_RDONLY)
     try {
       const stat = fstatSync(fd)
       if (
         !stat.isFile() ||
         stat.nlink !== 1 ||
         stat.size > 4096 ||
-        (stat.mode & 0o077) !== 0 ||
-        stat.uid !== process.getuid?.()
+        (process.platform === 'win32'
+          ? !privateWindowsCredential(folder.at(name))
+          : (stat.mode & 0o077) !== 0 || stat.uid !== process.getuid?.())
       )
         throw new Error('Invalid demo state file: ' + name)
+      const current = lstatSync(folder.at(name))
+      if (current.dev !== stat.dev || current.ino !== stat.ino) throw new Error('Demo state file changed')
       return readFileSync(fd, 'utf8').trim()
     } finally {
       closeSync(fd)
     }
   } finally {
-    closeSync(folder)
+    folder.close()
   }
 }
 
@@ -82,19 +116,12 @@ export async function migrateOnFirstRun(
     sourceNames.some((name) => existsSync(join(dir, name))),
   )
   if (!hasLegacyStores && !existsSync(join(legacyDir, 'opencode/roster.json'))) return
-  mkdirSync(state, { recursive: true, mode: 0o700 })
-  const folder = openSync(state, dirFlags)
-  const at = (name: string) => join('/proc/self/fd', String(folder), name)
+  const folder = openSubdirectory(root, '.agent-office', true)
+  const at = (name: string) => folder.at(name)
   try {
-    const lock = openSync(
-      at('migration.lock'),
-      constants.O_CREAT | constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
-      0o600,
-    )
+    const release = tryLock(folder, root, 'migration')
+    if (!release) throw new Error('Unable to acquire the project migration lock')
     try {
-      if (!fstatSync(lock).isFile()) throw new Error('Invalid migration lock')
-      const locked = spawnSync('flock', ['-n', '3'], { stdio: ['ignore', 'ignore', 'ignore', lock] })
-      if (locked.status !== 0) throw new Error('Unable to acquire the project migration lock')
       if (existsSync(at('migration-complete.log'))) return
       const name = 'migration-' + randomUUID() + '.log'
       const log = openSync(at(name), 'wx', 0o600)
@@ -113,16 +140,16 @@ export async function migrateOnFirstRun(
         writeSync(log, (result.backup ? 'Backup ' + result.backup + '\n' : '') + 'Complete\n')
         fsyncSync(log)
         renameSync(at(name), at('migration-complete.log'))
-        fsyncSync(folder)
+        folder.sync()
         console.log('Migration report ' + join(state, 'migration-complete.log'))
       } finally {
         closeSync(log)
       }
     } finally {
-      closeSync(lock)
+      release()
     }
   } finally {
-    closeSync(folder)
+    folder.close()
   }
 }
 
@@ -131,7 +158,7 @@ export async function startBridge(options: BridgeOptions, host: string, port: nu
   const bridge = await openBridge(options)
   try {
     if (legacyDir && options.project) {
-      const directory = options.directory ?? resolve(options.project)
+      const directory = options.directory ?? canonicalPath(options.project)
       await migrateOnFirstRun(options.project, new OpenCodeClient({ ...options, directory }), legacyDir)
     }
     await new Promise<void>((done, fail) => {

@@ -1,9 +1,9 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { chmod, link, mkdir, mkdtemp, readFile, rm, symlink, truncate, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { join, basename, win32 } from 'node:path'
 import { release, tmpdir } from 'node:os'
-import { describeArtifact, readArtifact } from '../dist/artifacts/files.js'
+import { describeArtifact, readArtifact, projectPath } from '../dist/artifacts/files.js'
 import { localViewer, openArtifact, openWithSystem } from '../dist/artifacts/opener.js'
 
 async function workspace(t) {
@@ -84,11 +84,7 @@ test('reject traversal, hidden state, aliased or special files, unrelated paths,
     '.env',
     '.',
   ]) {
-    await assert.rejects(
-      describeArtifact(root, { name: path.split('/').at(-1), path }),
-      { status: 404 },
-      path,
-    )
+    await assert.rejects(describeArtifact(root, { name: basename(path), path }), { status: 404 }, path)
   }
   await writeFile(join(root, 'large.txt'), '')
   await truncate(join(root, 'large.txt'), 17 * 1024 * 1024)
@@ -248,3 +244,29 @@ test(
     assert.deepEqual(JSON.parse(await readFile(join(root, 'argv.json'), 'utf8')), [name])
   },
 )
+
+test('Windows artifact paths stay inside the selected drive or UNC share', () => {
+  const root = 'D:\\Work\\Team'
+  for (const candidate of [
+    'C:\\Work\\Team\\file.md',
+    'D:relative\\file.md',
+    '\\file.md',
+    '..\\Team\\file.md',
+    'out/../file.md',
+    'D:\\Work\\TeamCopy\\file.md',
+    'hidden/file.md:stream',
+    '\\\\server\\other\\file.md',
+    '\\\\?\\D:\\Work\\Team\\file.md',
+    'NUL/file.md',
+  ]) {
+    assert.throws(
+      () => projectPath(root, { name: win32.basename(candidate), path: candidate }, win32),
+      { status: 404 },
+      candidate,
+    )
+  }
+  for (const base of [root, '\\\\server\\share\\Team']) {
+    const input = base.toUpperCase() + '/docs/file.md'
+    assert.equal(projectPath(base, { name: 'file.md', path: input }, win32), win32.normalize(input))
+  }
+})

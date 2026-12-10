@@ -1,8 +1,8 @@
 import { createHash } from 'node:crypto'
-import { basename, join, resolve } from 'node:path'
+import { join, resolve } from 'node:path'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { OpenCodeClient, type ConnectionOptions } from '@agent-office/opencode-adapter'
-import { FileConflict, ProjectFiles, parseConfig } from '@agent-office/opencode-adapter/files'
+import { FileConflict, ProjectFiles, parseConfig, sameDirectory, locationPaths, localLocation } from '@agent-office/opencode-adapter/files'
 import { createDefaultOffice, assertOffice, migrateOffice, type Office } from '@agent-office/world'
 import { projectMemberIds } from '../config-view.js'
 import { artifactRoute, privateArtifactTokens } from '../artifacts/routes.js'
@@ -12,6 +12,7 @@ import { ConversationRouting } from '../conversation-routing.js'
 import { Feed } from '../feed.js'
 import { confirmPermissions, ifMatch, projectRoute } from '../project-routes.js'
 import { PermissionConfirmations } from '../permission-confirmation.js'
+import { nativeCatalog } from '../native-catalog.js'
 import { runtime, remoteView, testProvider, testMcp } from '../settings-routes.js'
 import { updateJsonText } from '../native-edits.js'
 import { conversationRoute } from '../conversation-routes.js'
@@ -43,20 +44,23 @@ export async function openProject(
   adminPassword: string,
   upstream?: OpenCodeClient,
 ) {
-  const directory = options.directory ?? (options.project && resolve(options.project))
+  const localHost = ['127.0.0.1', 'localhost', '[::1]'].includes(new URL(options.url).hostname)
+  const requested = options.directory ?? (options.project && resolve(options.project))
+  const local = localHost && !!options.project
+  const directory = local && requested ? localLocation(requested) : requested
   const initial = upstream ?? new OpenCodeClient({ ...options, directory })
   const location = await initial.location()
-  if (!location?.directory || !location.project?.id || (directory && directory !== location.directory)) {
+  const reported = local && location?.directory ? localLocation(location.directory) : location?.directory
+  if (!reported || !location.project?.id || (directory && !sameDirectory(directory, reported))) {
     throw new HttpError(422, 'opencode 프로젝트 경로가 일치하지 않습니다.')
   }
-  const localHost = ['127.0.0.1', 'localhost', '[::1]'].includes(new URL(options.url).hostname)
   const files = options.project ? new ProjectFiles(resolve(options.project)) : undefined
   // An explicit local workspace can own the Office layout/privacy for a
   // remote location. Only the upstream's verified local project owns native files.
-  const nativeFiles = localHost && files?.root === location.directory ? files : undefined
+  const nativeFiles = localHost && sameDirectory(files?.root, reported) ? files : undefined
   const confirmations = new PermissionConfirmations()
   const client =
-    !directory && !upstream ? new OpenCodeClient({ ...options, directory: location.directory }) : initial
+    directory !== location.directory && !upstream ? new OpenCodeClient({ ...options, directory: location.directory }) : initial
   const capabilities = await client.detect()
   if (project.id !== 'default' && options.project && !nativeFiles)
     throw new HttpError(422, '로컬 경로는 같은 PC의 opencode 프로젝트와 일치해야 합니다.')
@@ -75,7 +79,7 @@ export async function openProject(
   if (!files && state.etag === '"missing"')
     state.etag = officeFiles.write(officePath, state.etag, JSON.stringify(state.office) + '\n').etag
   const routing = new ConversationRouting(client, () => state.office)
-  const name = project.name || basename(location.directory)
+  const name = project.name || locationPaths(location.directory).basename(location.directory)
   const feed = new Feed(state.office)
   const history = new HistoryStore(join(stateRoot, '.agent-office'), () => state.office)
   let notify: ProjectNotifications
@@ -171,6 +175,8 @@ export async function openProject(
           authenticated: admin,
           writable: !!nativeFiles && admin,
         })
+      if (url.pathname === '/api/settings/catalog' && method === 'GET')
+        return json(res, 200, await nativeCatalog(client, location.directory, nativeFiles?.root))
       if (url.pathname === '/api/settings/runtime' && method === 'GET')
         return json(res, 200, await runtime(client, feed.tools()))
       if (url.pathname === '/api/office/defaults' && method === 'GET')

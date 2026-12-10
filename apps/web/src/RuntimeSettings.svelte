@@ -2,6 +2,7 @@
   import type { Office } from '@agent-office/world/scene'
   import { onMount } from 'svelte'
   import Connections from './SettingsConnections.svelte'
+  import Catalog from './SettingsCatalog.svelte'
   import Mcp from './SettingsMcp.svelte'
   import Agents from './SettingsAgents.svelte'
   import Permissions from './SettingsPermissions.svelte'
@@ -27,6 +28,15 @@
     error = $state(''),
     runtimeError = $state(''),
     inventoryReady = $state(false)
+  let editing = $state(false),
+    adding = $state(false)
+  const catalogPage = $derived(page === 'connections' || page === 'mcp')
+  function edit(add: boolean) {
+    adding = add
+    source = undefined
+    editing = true
+    void load()
+  }
   const req = runtimeRequest(() => password)
   let runtimeRevision = 0
   async function loadSource(path = '') {
@@ -72,7 +82,7 @@
     }
   }
   onMount(() => {
-    void load()
+    if (!catalogPage) void load()
     const update = () =>
       refresh().catch((e) => {
         runtimeError = e.message
@@ -94,9 +104,23 @@
         onclick={() => refresh().catch((e) => (runtimeError = e.message))}>다시 확인</button
       >
     </p>{/if}
-  {#if source && (inventoryReady || runtimeError || !['agents', 'permissions'].includes(page))}
+  {#if catalogPage && editing}
+    <div class="source-select">
+      <button
+        onclick={() => {
+          editing = false
+          error = ''
+        }}>적용된 설정 보기</button
+      >
+      {#if source?.path && files.length < 2}
+        · 프로젝트 파일 <code>{source.path}</code>{/if}
+    </div>
+  {/if}
+  {#if catalogPage && !editing}
+    <Catalog {page} {writable} {api} {runtime} {edit} />
+  {:else if source && (inventoryReady || runtimeError || !['agents', 'permissions'].includes(page))}
     {#if files.length > 1 && page !== 'agents'}<label class="source-select"
-        >편집할 원본<select
+        >{writable ? '편집할 원본' : '설정 원본'}<select
           value={source.path}
           onchange={(e) => loadSource(e.currentTarget.value).catch((e) => (error = e.message))}
           >{#each files as file}<option>{file}</option>{/each}</select
@@ -104,6 +128,7 @@
       >{/if}
     {#key source.path}
       {#if page === 'connections'}<Connections
+          {adding}
           {source}
           {runtime}
           {writable}
@@ -111,6 +136,7 @@
           reload={() => loadSource(source!.path)}
         />
       {:else if page === 'mcp'}<Mcp
+          {adding}
           {source}
           {runtime}
           {writable}

@@ -1,3 +1,4 @@
+import { canonicalPath, sameDirectory } from '@agent-office/opencode-adapter/files'
 import { createHash } from 'node:crypto'
 import { homedir } from 'node:os'
 import { basename, join, resolve } from 'node:path'
@@ -30,7 +31,7 @@ export class Projects {
     private upstream?: OpenCodeClient,
   ) {
     const url = serverUrl(options.url)
-    const project = options.project && resolve(options.project)
+    const project = options.project && canonicalPath(options.project)
     const key = createHash('sha256')
       .update(JSON.stringify([url, options.directory ?? '']))
       .digest('hex')
@@ -128,7 +129,7 @@ export class Projects {
     return this.change(async () => {
       const project = parseProject(input)
       for (const { project: other, runtime } of this.slots.values()) {
-        if (project.project && other.project === project.project)
+        if (project.project && sameDirectory(other.project, project.project))
           throw new HttpError(409, '이미 등록한 프로젝트 경로입니다.')
         if (project.url !== other.url) continue
         if (
@@ -137,7 +138,7 @@ export class Projects {
         )
           throw new HttpError(409, '같은 서버에는 같은 연결 인증 정보를 사용하세요.')
         if (
-          (project.project && runtime?.directory === project.project) ||
+          (project.project && sameDirectory(runtime?.directory, project.project)) ||
           (!project.project && !other.project)
         )
           throw new HttpError(409, '이미 등록한 서버 프로젝트입니다.')

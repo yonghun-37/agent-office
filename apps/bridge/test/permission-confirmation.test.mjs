@@ -43,11 +43,11 @@ test('native writes require fresh password confirmation for full project and age
       }),
     },
   )
-  bridge.server.listen(8988, '127.0.0.1')
+  bridge.server.listen(9068, '127.0.0.1')
   await once(bridge.server, 'listening')
   t.after(() => bridge.close())
   const request = (route, method, data, etag, login = true) =>
-    fetch('http://127.0.0.1:8988/api/native/' + route, {
+    fetch('http://127.0.0.1:9068/api/native/' + route, {
       method,
       headers: {
         connection: 'close',

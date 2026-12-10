@@ -1,3 +1,4 @@
+import { locationPaths, isAbsoluteDirectory } from '@agent-office/opencode-adapter/files'
 import { createHash } from 'node:crypto'
 import { posix, win32 } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -24,7 +25,8 @@ function nameOf(path: string) {
 }
 export function pathSource(raw: string, directory?: string): ArtifactSource | undefined {
   if (!raw || raw.length > 4096 || /[\x00-\x1f\x7f]/.test(raw)) return
-  const pathApi = directory && win32.isAbsolute(directory) && !posix.isAbsolute(directory) ? win32 : posix
+  const pathApi = directory ? locationPaths(directory) : posix
+  if (pathApi === win32 && pathApi.parse(raw).root && !isAbsoluteDirectory(raw, pathApi)) return
   const path = (
     directory ? pathApi.relative(directory, pathApi.resolve(directory, raw)) : pathApi.normalize(raw)
   )
@@ -32,10 +34,10 @@ export function pathSource(raw: string, directory?: string): ArtifactSource | un
     .join('/')
   if (!path || path === '..' || path.startsWith('../') || pathApi.isAbsolute(path) || win32.isAbsolute(path))
     return
-  if (path.split(/[\\/]/).some((s) => s === '.git' || s === '.agent-office' || /^\.env(?:\.|$)/i.test(s)))
+  if (path.split(/[\\/]/).some((s) => /^\.(git|agent-office)$/i.test(s) || /^\.env(?:\.|$)/i.test(s)))
     return
   const name = nameOf(path)
-  if (name) return { key: 'path:' + digest('path/' + path), name, path }
+  if (name) return { key: 'path:' + digest('path/' + (pathApi === win32 ? path.toLowerCase() : path)), name, path }
 }
 
 const languages: Record<string, string> = {
@@ -149,7 +151,7 @@ function attachment(part: unknown, directory?: string): ArtifactSource | undefin
     try {
       return pathSource(
         fileURLToPath(uri, {
-          windows: !!directory && win32.isAbsolute(directory) && !posix.isAbsolute(directory),
+          windows: !!directory && locationPaths(directory) === win32,
         }),
         directory,
       )

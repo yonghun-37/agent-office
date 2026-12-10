@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { copyFile, mkdir, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { chromium } from 'playwright'
-import { startDemo } from '../../../scripts/viewer-demo.mjs'
+import { startDemo } from './demo.mjs'
 
 const partNames = ['C.PKG 파트', 'S.PKG 파트', 'TEST 파트', '신뢰성/평가 파트']
 const question = '오늘 HBM OO 제품 불량 현황 요약해줘'

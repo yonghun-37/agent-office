@@ -12,7 +12,14 @@ import { createHash, randomUUID } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
 import { basename, join, resolve, isAbsolute } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
-import { editJson, parseConfig, ProjectFiles } from '@agent-office/opencode-adapter/files'
+import {
+  editJson,
+  parseConfig,
+  ProjectFiles,
+  openRegular,
+  openSubdirectory,
+  sameDirectory,
+} from '@agent-office/opencode-adapter/files'
 import { projectMemberIds } from './config-view.js'
 import { agentMarkdown } from './agent-markdown.js'
 import type { OpenCodeClient } from '@agent-office/opencode-adapter'
@@ -39,47 +46,34 @@ const missing = (e: unknown) => (e as NodeJS.ErrnoException).code === 'ENOENT'
 const marker = 'agent-office'
 export const ownedMetadata = { [marker]: true }
 
-// Walk from a pinned project directory. A concurrent symlink swap in a
-// legacy directory must not redirect a read or publish a backup outside it.
+// Walk validated parent components for both legacy input and backup destinations.
 function withParent<T>(root: string, name: string, create: boolean, fn: (path: string) => T): T {
-  const parts = name.split('/')
+  const parts = name.replaceAll('\\', '/').split('/')
   if (
     isAbsolute(name) ||
-    parts.some((p) => !p || p === '..' || p === '.' || p === '.git' || p.includes('.env'))
+    parts.some(
+      (p) => !p || p === '..' || p === '.' || p.includes(':') || /^\.git$/i.test(p) || /\.env/i.test(p),
+    )
   ) {
     throw new Error('Invalid migration input path')
   }
-  const flags = constants.O_DIRECTORY | constants.O_NOFOLLOW | constants.O_RDONLY
-  let fd = openSync(root, flags)
+  const parent = openSubdirectory(root, parts.slice(0, -1).join('/'), create)
   try {
-    for (const part of parts.slice(0, -1)) {
-      const child = join('/proc/self/fd', String(fd), part)
-      if (create) {
-        try {
-          mkdirSync(child, { mode: 0o700 })
-        } catch (e) {
-          if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e
-        }
-      }
-      const next = openSync(child, flags)
-      closeSync(fd)
-      fd = next
-    }
-    return fn(join('/proc/self/fd', String(fd), parts.at(-1)!))
+    return fn(parent.at(parts.at(-1)!))
   } catch (e) {
     if (['ENOTDIR', 'ELOOP'].includes((e as NodeJS.ErrnoException).code ?? '')) {
       throw new Error('Symlink or invalid migration path')
     }
     throw e
   } finally {
-    closeSync(fd)
+    parent.close()
   }
 }
 
 function readSource(root: string, name: string): string | undefined {
   try {
     return withParent(root, name, false, (path) => {
-      const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
+      const fd = openRegular(path, constants.O_RDONLY)
       try {
         const stat = fstatSync(fd)
         if (!stat.isFile() || stat.nlink !== 1 || stat.size > 4 * 1024 * 1024)
@@ -247,7 +241,7 @@ export async function migrateProject(
         agents[id] = entry
         continue
       }
-      if (!/^[a-z0-9][a-z0-9_-]{0,127}$/.test(id) || entry !== 'agents/' + id + '.md')
+      if (!/^[a-z0-9][a-z0-9_-]{0,127}$/.test(id) || entry.replaceAll('\\', '/') !== 'agents/' + id + '.md')
         throw new Error('Invalid legacy agent reference')
       const text = read('.agent-office/' + entry)?.replace(/^\uFEFF/, '')
       if (!text || !text.startsWith('---') || Buffer.byteLength(text) > 256 * 1024)
@@ -261,12 +255,13 @@ export async function migrateProject(
     for (const [id, agent] of Object.entries(team.agents)) {
       if (agent.prompt && !Object.hasOwn(promptBodies, id)) {
         if (!agent.prompt.endsWith('.md')) throw new Error('Expected a Markdown prompt')
-        let body = read(agent.prompt)
+        const promptPath = agent.prompt.replaceAll('\\', '/')
+        let body = read(promptPath)
         if (
           body === undefined &&
-          /^opencode\/agents\/(office-analyst|office-researcher)\.prompt\.md$/.test(agent.prompt)
+          /^opencode\/agents\/(office-analyst|office-researcher)\.prompt\.md$/.test(promptPath)
         ) {
-          body = readSource(repo, 'apps/bridge/migration-data/' + basename(agent.prompt))
+          body = readSource(repo, 'apps/bridge/migration-data/' + basename(promptPath))
         }
         if (body === undefined) throw new Error('Missing prompt for agent ' + id)
         promptBodies[id] = body
@@ -352,7 +347,7 @@ export async function migrateProject(
       problems.push('Connect the original opencode server to verify and tag existing conversations.')
     if (upstream && conversations.length) {
       const location = await upstream.location()
-      if (!location.project?.id || location.directory !== files.root)
+      if (!location.project?.id || !sameDirectory(location.directory, files.root))
         throw new Error('Wrong upstream project scope')
       for (const id of new Set<string>(conversations.map((r) => r.id))) {
         if (!/^ses_[A-Za-z0-9_-]+$/.test(id)) throw new Error('Invalid legacy session ID')
@@ -360,7 +355,7 @@ export async function migrateProject(
         if (
           session.id !== id ||
           session.projectID !== location.project.id ||
-          session.location?.directory !== files.root ||
+          !sameDirectory(session.location?.directory, files.root) ||
           session.parentID ||
           session.fork
         )

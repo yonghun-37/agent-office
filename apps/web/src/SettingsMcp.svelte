@@ -6,11 +6,20 @@
     source,
     runtime,
     writable,
+    adding,
     api,
     reload,
-  }: { source: Source; runtime: Runtime; writable: boolean; api: RuntimeApi; reload: () => Promise<void> } =
-    $props()
-  let selected = $state(untrack(() => Object.keys(source.config.mcp?.servers ?? {})[0] ?? ''))
+  }: {
+    source: Source
+    runtime: Runtime
+    adding: boolean
+    writable: boolean
+    api: RuntimeApi
+    reload: () => Promise<void>
+  } = $props()
+  let selected = $state(
+    untrack(() => (adding ? '' : (Object.keys(source.config.mcp?.servers ?? {})[0] ?? ''))),
+  )
   let draft = $state(untrack(() => mcpDraft(selected, source.config.mcp?.servers?.[selected])))
   let notice = $state(''),
     error = $state(''),

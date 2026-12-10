@@ -1,3 +1,4 @@
+import { sameDirectory } from '@agent-office/opencode-adapter/files'
 import {
   OpenCodeError,
   StepNormalizer,
@@ -148,7 +149,7 @@ export async function backfillHistory(
   if (!caps.sessions || signal.aborted) return
   const sessions = (
     await pages((cursor) => client.sessions({ directory: location.directory, cursor }), signal)
-  ).filter((s) => s.location.directory === location.directory && s.projectID === location.project.id)
+  ).filter((s) => sameDirectory(s.location.directory, location.directory) && s.projectID === location.project.id)
   const byID = new Map(sessions.map((s) => [s.id, s]))
   const groups = new Map<string, Session[]>()
   const servers = caps.mcp ? (await client.mcp()).map((s) => s.name) : []
@@ -180,7 +181,7 @@ export async function backfillHistory(
           for await (const e of client.sessionEvents(s.id, signal)) {
             if (signal.aborted) return
             if (!isObject(e) || !isObject(e.data) || e.data.sessionID !== s.id) continue
-            if (isObject(e.location) && e.location.directory && e.location.directory !== location.directory)
+            if (isObject(e.location) && e.location.directory && !sameDirectory(e.location.directory, location.directory))
               continue
             events.push(e)
             received = true
