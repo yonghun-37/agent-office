@@ -9,18 +9,19 @@ const button = (page, name) => page.getByRole('button', { name, exact: true })
 const windows = office => Object.entries(office.world.walls).filter(([, wall]) => wall.kind === 'window')
 const alongEdge = (wall, axis, coord) => wall.from[axis] === coord && wall.to[axis] === coord
 
-test('wizard exterior windows follow office growth and retain user edits through regeneration and reload', { timeout: 180000 }, async t => {
+test('wizard exterior windows follow office growth and retain user edits through regeneration and reload', { timeout: process.env.AGENT_OFFICE_R25_SCREENSHOTS ? 300000 : 180000 }, async t => {
   const demo = await startDemo('windows-browser')
   t.after(() => demo.close())
   const browser = await chromium.launch({ args: ['--enable-unsafe-swiftshader'] })
   t.after(() => browser.close())
-  const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, reducedMotion: 'reduce' })
+  const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, reducedMotion: 'reduce' })
+  const page = await context.newPage()
   const errors = []
   page.on('pageerror', error => errors.push(error.message))
-  const shots = process.env.AGENT_OFFICE_R21_SCREENSHOTS
+  const shots = process.env.AGENT_OFFICE_R25_SCREENSHOTS
   if (shots) await mkdir(shots, { recursive: true })
   const shot = async name => {
-    if (shots) await page.screenshot({ path: join(shots, 'r21-' + name + '.png'), scale: 'css' })
+    if (shots) await page.screenshot({ path: join(shots, 'r25-' + name + '.png'), scale: 'css' })
   }
   const save = async () => {
     await button(page, '배치 저장').click()
@@ -32,6 +33,17 @@ test('wizard exterior windows follow office growth and retain user edits through
 
   await page.goto(demo.url)
   await button(page.getByRole('region', { name: '첫 방문 투어' }), '건너뛰기').click()
+  if (shots) {
+    const canvas = page.locator('.site canvas')
+    await canvas.waitFor()
+    await button(page, '사무실').click()
+    await page.getByLabel('현장 시간대').selectOption('day')
+    await canvas.press('-')
+    await canvas.press('-')
+    await canvas.press('q')
+    await canvas.press('q')
+    await page.locator('.site').screenshot({ path: join(shots, 'r25-default-with-fab.png') })
+  }
   await button(page, '관리자 설정').click()
   await page.getByLabel('관리자 비밀번호').fill(demo.adminPassword)
   await button(page, '로그인').click()
@@ -41,18 +53,62 @@ test('wizard exterior windows follow office growth and retain user edits through
   await button(page, '미리보기').click()
   const preview = page.getByRole('img', { name: '사무 공간과 팹 라인 배치 미리보기' })
   await preview.waitFor()
+  // The default fab touches the east facade. The office-only recipe exposes that facade again.
+  const orientations = async () => new Set(await preview.locator('line[data-window]').evaluateAll(lines =>
+    lines.map(line => line.dataset.window.match(/-(north|east|south|west)-/)[1])))
+  assert.deepEqual(await orientations(), new Set(['west', 'north']))
+  await shot('wizard-with-fab')
+  await button(page, '이전').click()
+  const lineOptions = page.getByRole('group', { name: '팹 라인' }).locator('input:checked')
+  while (await lineOptions.count()) await lineOptions.first().uncheck()
+  await button(page, '미리보기').click()
+  await preview.waitFor()
+  assert.deepEqual(await orientations(), new Set(['west', 'north', 'east']))
+  for (const room of ['meeting', 'meeting-2', 'lounge', 'office-analysis']) {
+    const glass = preview.locator('line[data-glass-room="' + room + '"]')
+    assert.ok(await glass.count() >= 4, room)
+    assert.ok(await preview.locator(
+      'line[data-glass-room="' + room + '"][stroke-dasharray]').count(), room + ' doorway')
+  }
   const previewWindows = await preview.locator('line[data-window]').count()
-  assert.ok(previewWindows > 0)
-  await shot('wizard-windows')
+  await shot('wizard-office')
   await button(page, '배치 적용').click()
   const generated = await save()
   const panels = windows(generated)
   assert.equal(panels.length, previewWindows)
   const [west, north, east, south] = generated.world.rooms.office.bounds
-  for (const [axis, edge] of [[0, west], [1, north], [0, east], [1, south]])
+  for (const [axis, edge] of [[0, west], [1, north], [0, east]])
     assert.ok(panels.some(([, wall]) => wall.auto && alongEdge(wall, axis, edge)), 'exterior edge ' + edge)
-  const fab = generated.world.rooms.cleanroom.bounds
-  assert.ok(panels.every(([, w]) => !alongEdge(w, 0, east) || w.to[1] < fab[1] || w.from[1] > fab[3]))
+  assert.ok(panels.every(([, w]) => !alongEdge(w, 1, south)))
+
+  if (shots) {
+    const viewer = await context.newPage()
+    try {
+      viewer.on('pageerror', error => errors.push(error.message))
+      viewer.on('console', message => {
+        if (message.type() === 'error' && /WebGL|Shader/i.test(message.text())) errors.push(message.text())
+      })
+      await viewer.setViewportSize({ width: 1920, height: 1000 })
+      await viewer.goto(demo.url)
+      const scene = viewer.locator('.site canvas')
+      await scene.waitFor()
+      await button(viewer, '사무실').click()
+      await scene.press('-')
+      const light = viewer.getByLabel('현장 시간대')
+      for (const [angle, turns] of [['front', 0], ['west', -5], ['east', 9]]) {
+        // Rotating the long floor onto the horizontal axis needs more room in this viewport.
+        if (angle === 'west') await scene.press('-')
+        for (let n = 0; n < Math.abs(turns); n++) await scene.press(turns < 0 ? 'q' : 'e')
+        for (const phase of ['day', 'sunset', 'night', 'dawn']) {
+          await light.selectOption(phase)
+          await viewer.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+          await viewer.locator('.site').screenshot({ path: join(shots, 'r25-' + phase + '-' + angle + '.png') })
+        }
+      }
+    } finally {
+      await viewer.close()
+    }
+  }
 
   // Expand an exterior lounge past the building perimeter using the real resize handles.
   const area = page.getByLabel('편집 구역')
@@ -106,20 +162,6 @@ test('wizard exterior windows follow office growth and retain user edits through
   await button(page, '창문').click()
   await marker(movedId).waitFor()
   assert.equal(await marker(deletedId).count(), 0)
-  assert.ok(await button(page, '외벽 창문 보정').isDisabled())
-  if (shots) {
-    await page.goto(demo.url)
-    await button(page, '사무실').click()
-    const light = page.getByLabel('현장 시간대')
-    const scene = page.locator('.site .canvas canvas')
-    await scene.press('-')
-    await scene.press('q')
-    await scene.press('q')
-    for (const phase of ['day', 'sunset', 'night', 'dawn']) {
-      await light.selectOption(phase)
-      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
-      await shot('windows-' + phase)
-    }
-  }
+  assert.ok(await button(page, '창문·유리 파티션 보정').isDisabled())
   assert.deepEqual(errors, [])
 })

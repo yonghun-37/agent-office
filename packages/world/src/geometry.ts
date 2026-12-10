@@ -35,6 +35,21 @@ export function itemBounds(item: Item): Bounds {
     corners(item.footprint ?? [-0.5, -0.5, 0.5, 0.5]).map((p) => transform(p, item.pose, item.scale)),
   );
 }
+export type Interval = [number, number];
+
+/** Keep exposed portions of a line segment after clipping overlapping obstructions. */
+export function subtractIntervals([start, end]: Interval, covered: readonly Interval[]): Interval[] {
+  const remaining: Interval[] = [];
+  for (const [a, b] of covered.slice().sort(([l], [r]) => l - r)) {
+    if (a >= end) break;
+    if (a > start) remaining.push([start, a]);
+    start = Math.max(start, b);
+    if (start >= end) break;
+  }
+  if (start < end) remaining.push([start, end]);
+  return remaining;
+}
+
 export function contains(b: Bounds, x: number, z: number) {
   return x >= b[0] && x <= b[2] && z >= b[1] && z <= b[3];
 }

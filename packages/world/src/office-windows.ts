@@ -1,11 +1,12 @@
+import { reconcileRoomEnclosures } from './room-enclosures.js'
 import { siteAccess } from './access.js'
-import { contains, gateApproach, itemBounds, showerFootprint, transform, zoneOf } from './geometry.js'
+import { contains, gateApproach, itemBounds, showerFootprint, subtractIntervals, transform, zoneOf, type Interval } from './geometry.js'
 import type { Bounds, Office, Point } from './types.js'
 
 type Wall = Office['world']['walls'][string]
 const paneWidth = 2.8
 const pitch = 4.5
-const cornerGap = 0.6
+const cornerGap = 1
 const wallGap = 0.45
 const maxSlots = 4096
 const sides = [
@@ -15,7 +16,6 @@ const sides = [
   { name: 'west', along: 1, across: 0, high: false },
 ] as const
 const precision = (n: number) => Math.round(n * 1e5) / 1e5
-const overlap = (a: Bounds, b: Bounds) => a[0] <= b[2] && a[2] >= b[0] && a[1] <= b[3] && a[3] >= b[1]
 const around = ([x, z]: Point, gap: number): Bounds => [x - gap, z - gap, x + gap, z + gap]
 const lineBounds = (from: Point, to: Point, gap: number): Bounds => [
   Math.min(from[0], to[0]) - gap, Math.min(from[1], to[1]) - gap,
@@ -57,7 +57,7 @@ function wallBlocksPane(wall: Wall, from: Point, to: Point) {
   })
 }
 
-function reservedAreas(office: Office) {
+function reservedAreas(office: Office, entrance: ReturnType<typeof siteAccess>['entrance']) {
   const blocked: Bounds[] = []
   for (const item of Object.values(office.world.items)) {
     if (item.capabilities.includes('gown')) {
@@ -74,13 +74,26 @@ function reservedAreas(office: Office) {
       blocked.push(around([x, z], 0.4))
     }
   }
-  const { entrance } = siteAccess(office)
   if (entrance) blocked.push(around([entrance.x, entrance.z], 1.65))
   return blocked
 }
 
-function windowSlots(office: Office) {
-  const { rooms, walls } = office.world
+type Side = typeof sides[number]['name']
+type Axis = 0 | 1
+
+interface ExteriorSegment {
+  room: string
+  side: Side
+  from: Point
+  to: Point
+  entranceSide: boolean
+  fabSide: boolean
+}
+
+const sizeError = '외벽 창문을 배치하기에는 바닥 범위가 너무 큽니다.'
+
+function exteriorFloors(office: Office) {
+  const { rooms } = office.world
   const floors = Object.entries(rooms).filter(([, room]) => {
     const parent = room.parent && rooms[room.parent]
     if (!parent) return true
@@ -92,61 +105,129 @@ function windowSlots(office: Office) {
   floors.sort((a, b) => Number(!!a.parent) - Number(!!b.parent) || (a.id < b.id ? -1 : 1))
   // Check dimensions before entrance discovery, which searches a facade for a
   // clear gate. Reject geometry whose precision or allocation is unworkable.
-  const sizeError = '외벽 창문을 배치하기에는 바닥 범위가 너무 큽니다.'
   for (const { bounds, zone } of floors) {
     if (zone === 'cleanroom') continue
     if (bounds.some(n => !Number.isSafeInteger(Math.round(n * 1e5))) ||
         bounds[2] - bounds[0] > pitch * maxSlots || bounds[3] - bounds[1] > pitch * maxSlots)
       throw Error(sizeError)
   }
-  const manualWalls = Object.values(walls).filter(wall => !wall.auto)
-  const blocked = reservedAreas(office)
-  const slots = new Map<string, Wall>()
-  let budget = maxSlots
+  return floors
+}
+
+function exteriorGeometry(office: Office, floors: ReturnType<typeof exteriorFloors>) {
+  const { entrance } = siteAccess(office)
+  const segments: ExteriorSegment[] = []
   for (const [index, floor] of floors.entries()) {
     if (floor.zone === 'cleanroom') continue
     for (const { name, along, across, high } of sides) {
       const edgeIndex = across + (high ? 2 : 0)
       const edge = floor.bounds[edgeIndex]
       const outward = edge + (high ? 0.01 : -0.01)
-      const adjoining = floors.filter((other, i) => {
-        if (index === i) return false
-        if (other.bounds[across] <= outward && other.bounds[across + 2] >= outward) return true
-        return other.bounds[edgeIndex] === edge && (i < index || other.zone === 'cleanroom')
+      const covered: Interval[] = []
+      let fabSide = false
+      for (const [i, other] of floors.entries()) {
+        if (index === i || other.bounds[along] >= floor.bounds[along + 2] ||
+            other.bounds[along + 2] <= floor.bounds[along]) continue
+        const fab = other.zone === 'cleanroom'
+        const touchesFab = fab && Math.abs(other.bounds[across + (high ? 0 : 2)] - edge) <= 0.02
+        const beyondEdge = other.bounds[across] <= outward && other.bounds[across + 2] >= outward
+        const sameEdge = other.bounds[edgeIndex] === edge && (i < index || fab)
+        if (touchesFab || beyondEdge || sameEdge) {
+          covered.push([other.bounds[along], other.bounds[along + 2]])
+          if (fab) fabSide = true
+        }
+      }
+      const entranceSide = entrance?.room === floor.id &&
+        (across === 0 ? entrance.x : entrance.z) === edge &&
+        Math.sign(entrance.outside[across * 2] - entrance.inside[across * 2]) === (high ? 1 : -1)
+      for (const [start, end] of subtractIntervals([floor.bounds[along], floor.bounds[along + 2]], covered)) {
+        segments.push({ room: floor.id, side: name, entranceSide, fabSide,
+          from: along === 0 ? [start, edge] : [edge, start],
+          to: along === 0 ? [end, edge] : [edge, end] })
+      }
+    }
+  }
+  return { segments, entrance }
+}
+
+export function officeExteriorSegments(office: Office) {
+  return exteriorGeometry(office, exteriorFloors(office)).segments
+}
+
+// Project just the part of the wall that reaches the facade. A partition set
+// back at the standard 1m room inset also needs an opaque post at its junction.
+function wallIntervals(wall: Wall, along: Axis, across: Axis, edge: number): Interval[] {
+  const delta = wall.to[across] - wall.from[across]
+  const half = (wall.thickness ?? 0.12) / 2
+  const band = (delta ? cornerGap : wallGap) + half
+  if (!delta) {
+    if (Math.abs(wall.from[across] - edge) > band) return []
+    if (wall.kind === 'low') {
+      const direction = Math.sign(wall.to[along] - wall.from[along])
+      return wall.openings.map(opening => {
+        const center = wall.from[along] + direction * opening.at
+        return [center - opening.width / 2, center + opening.width / 2]
       })
-      let start = floor.bounds[along]
-      const end = floor.bounds[along + 2]
-      const covered = adjoining.map(({ bounds }) => [bounds[along], bounds[along + 2]])
-        .sort(([a], [b]) => a - b)
-      covered.push([end, end])
-      for (const [left, right] of covered) {
-        const stop = Math.min(left, end)
-        const min = start + cornerGap
-        const max = stop - cornerGap - paneWidth
-        start = Math.max(start, right)
-        if (max < min) continue
-        // World-space pitch keeps a slot's identity when either end grows. A
-        // short exposed return can fit a pane entirely between two grid lines.
-        let first = Math.ceil((min - cornerGap) / pitch)
-        let last = Math.floor((max - cornerGap) / pitch)
-        let fallback: number | undefined
-        if (last < first) {
-          fallback = (min + max) / 2
-          first = last = Math.round((fallback - cornerGap) / pitch)
-        }
-        if (last - first + 1 > budget) throw Error(sizeError)
-        budget -= last - first + 1
-        for (let slot = first; slot <= last; slot++) {
-          const a = precision(fallback ?? (cornerGap + slot * pitch))
-          const b = precision(a + paneWidth)
-          const from: Point = along === 0 ? [a, edge] : [edge, a]
-          const to: Point = along === 0 ? [b, edge] : [edge, b]
-          const box = lineBounds(from, to, 0.2)
-          if (blocked.some(area => overlap(area, box)) || manualWalls.some(wall => wallBlocksPane(wall, from, to)))
-            continue
-          const id = 'window-' + floor.id + '-' + name + '-' + slot
-          slots.set(id, { kind: 'window', room: floor.id, from, to, openings: [], auto: true })
-        }
+    }
+  }
+  let start = 0, end = 1
+  if (delta) {
+    const a = (edge - band - wall.from[across]) / delta
+    const b = (edge + band - wall.from[across]) / delta
+    start = Math.max(0, Math.min(a, b))
+    end = Math.min(1, Math.max(a, b))
+    if (start > end) return []
+  }
+  const p = wall.from[along] + (wall.to[along] - wall.from[along]) * start
+  const q = wall.from[along] + (wall.to[along] - wall.from[along]) * end
+  return [[Math.min(p, q) - half, Math.max(p, q) + half]]
+}
+
+function windowSlots(office: Office, floors: ReturnType<typeof exteriorFloors>, omitted: Set<string>) {
+  const { segments, entrance } = exteriorGeometry(office, floors)
+  const areas = reservedAreas(office, entrance)
+  const fixedWalls: Wall[] = [], movedWindows: Wall[] = []
+  for (const [id, wall] of Object.entries(office.world.walls)) {
+    if (wall.auto) continue
+    if (wall.kind === 'window' && omitted.has(id)) movedWindows.push(wall)
+    else fixedWalls.push(wall)
+  }
+  const slots = new Map<string, Wall>()
+  let budget = maxSlots
+  for (const segment of segments) {
+    if (segment.entranceSide || segment.fabSide) continue
+    const along = segment.from[0] === segment.to[0] ? 1 : 0
+    const across = along === 0 ? 1 : 0
+    const edge = segment.from[across]
+    const blocked = fixedWalls.flatMap(wall => wallIntervals(wall, along, across, edge))
+    for (const area of areas) {
+      if (area[across] <= edge + 0.2 && area[across + 2] >= edge - 0.2)
+        blocked.push([area[along], area[along + 2]])
+    }
+    const prefix = 'window-' + segment.room + '-' + segment.side + '-'
+    const holes: Interval[] = []
+    for (const id of omitted) {
+      if (!id.startsWith(prefix)) continue
+      const suffix = id.slice(prefix.length)
+      // R21 used grid indices. New slots record their actual world coordinate
+      // so a centered row can move on resize without refilling a deleted pane.
+      const start = suffix.startsWith('at-') ? Number(suffix.slice(3)) :
+        /^-?\d+$/.test(suffix) ? 0.6 + Number(suffix) * pitch : NaN
+      if (Number.isFinite(start)) holes.push([precision(start), precision(start + paneWidth)])
+    }
+    for (const [left, right] of subtractIntervals([segment.from[along], segment.to[along]], blocked)) {
+      const count = 1 + Math.floor(precision(right - left - 2 * cornerGap - paneWidth) / pitch)
+      if (count <= 0) continue
+      if (count > budget) throw Error(sizeError)
+      budget -= count
+      const first = (left + right - (count - 1) * pitch - paneWidth) / 2
+      for (let i = 0; i < count; i++) {
+        const a = precision(first + i * pitch), b = precision(a + paneWidth)
+        if (holes.some(([start, end]) => start < b && a < end)) continue
+        const from: Point = along === 0 ? [a, edge] : [edge, a]
+        const to: Point = along === 0 ? [b, edge] : [edge, b]
+        if (movedWindows.some(wall => wallBlocksPane(wall, from, to))) continue
+        slots.set(prefix + 'at-' + a, { kind: 'window', room: segment.room, from, to, openings: [], auto: true })
       }
     }
   }
@@ -159,22 +240,31 @@ function samePose(a: Wall, b: Wall) {
 }
 
 export function repairOfficeWindows(office: Office, previous?: Office) {
+  const floors = exteriorFloors(office)
+  office = reconcileRoomEnclosures(office)
   const added: string[] = []
   const updated: string[] = []
   const removed: string[] = []
   const walls = { ...office.world.walls }
   const omitted = new Set(office.world.omittedWindowSlots ?? previous?.world.omittedWindowSlots)
-  let slots = windowSlots(office)
+  let slots = windowSlots(office, floors, omitted)
 
   if (previous) {
     // A floor edit can move a slot or remove it. Compare a directly saved
     // pane to both its old position and its expected position on the new floor.
+    const missing = [...slots].filter(([id]) => !walls[id])
     for (const [id, old] of Object.entries(previous.world.walls)) {
       if (!old.auto) continue
       const incoming = walls[id]
       const expected = slots.get(id)
       if (!incoming) {
-        if (expected) omitted.add(id)
+        // An older editor can delete an R21 grid pane just as its row is
+        // recentered. A pre-repaired resize already contains its replacements.
+        const along = old.from[0] === old.to[0] ? 1 : 0
+        const face = sides.find(side => id.startsWith('window-' + old.room + '-' + side.name + '-'))
+        if (expected || (face && missing.some(([key, pane]) =>
+          key.startsWith('window-' + old.room + '-' + face.name + '-') &&
+          pane.from[along] < old.to[along] && pane.to[along] > old.from[along]))) omitted.add(id)
         continue
       }
       if (incoming.auto && (samePose(incoming, old) || (expected && samePose(incoming, expected)))) continue
@@ -185,7 +275,8 @@ export function repairOfficeWindows(office: Office, previous?: Office) {
         updated.push(id)
       }
     }
-    if (updated.length) slots = windowSlots({ ...office, world: { ...office.world, walls } })
+    if (updated.length || omitted.size !== (office.world.omittedWindowSlots?.length ?? 0))
+      slots = windowSlots({ ...office, world: { ...office.world, walls } }, floors, omitted)
   }
   for (const [id, wall] of Object.entries(walls)) {
     if (wall.auto && (!slots.has(id) || omitted.has(id))) {
@@ -225,7 +316,7 @@ function editWindow(office: Office, id: string, delta?: Point) {
       throw Error('창문을 사무실 바닥 안에 놓으세요.')
     if (Object.entries(walls).some(([key, other]) => key !== id && wallBlocksPane(other, wall.from, wall.to)))
       throw Error('다른 벽이나 창문과 겹칩니다.')
-    if (reservedAreas(office).some(area => intersects(wall, area))) throw Error('출입구 또는 작업 위치를 막습니다.')
+    if (reservedAreas(office, siteAccess(office).entrance).some(area => intersects(wall, area))) throw Error('출입구 또는 작업 위치를 막습니다.')
     walls[id] = wall
   } else {
     delete walls[id]

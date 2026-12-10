@@ -303,7 +303,9 @@ test('v2 CLI migration preserves the edited floor and includes Markdown and conf
     if (item.gateFor) delete geometry.items[id]
     else delete item.deskOwner
   }
-  for (const [id, wall] of Object.entries(geometry.walls)) if (wall.auto) delete geometry.walls[id]
+  assert.ok(Object.values(geometry.walls).some(wall => wall.kind === 'glass' && wall.generatedEnclosure))
+  for (const [id, wall] of Object.entries(geometry.walls))
+    if (wall.auto || wall.generatedEnclosure) delete geometry.walls[id]
   assert.deepEqual(geometry, legacy.world)
   assert.deepEqual(Object.values(office.world.items).flatMap(i => i.deskOwner ?? []).sort(), ['agent/reliability', 'agent/spkg'])
   assert.equal(office.parts[0].name,'사무 공간 1')
@@ -365,10 +367,16 @@ test('v4 gate repair can be previewed and keeps the exact pre-repair document in
   assert.deepEqual((await migrateProject(root)).diff, [])
 })
 
-test('v4 window migration preserves authored walls, backs up exact bytes and has no second write', async (t) => {
+test('R21 layout migration removes entrance and fab windows, encloses rooms and backs up exact bytes once', async (t) => {
   const { root, state } = await project(t)
   const office = JSON.parse(await source('packages/world/data/office.json'))
   for (const [id, wall] of Object.entries(office.world.walls)) if (wall.auto) delete office.world.walls[id]
+  const authoredWalls = structuredClone(office.world.walls)
+  const [, , east, south] = office.world.rooms.office.bounds
+  const legacyPane = { kind: 'window', room: 'office', openings: [], auto: true }
+  office.world.walls['window-office-south--5'] = { ...legacyPane, from: [-21.9, south], to: [-19.1, south] }
+  office.world.walls['window-office-east--4'] = { ...legacyPane, from: [east, -17.4], to: [east, -14.6] }
+  office.world.omittedWindowSlots = ['window-office-north--3']
   const original = '\uFEFF// 기존 창문 배치\r\n' + JSON.stringify(office, null, 2).replaceAll('\n', '\r\n')
   const path = join(state, 'office.json')
   await writeFile(path, original)
@@ -380,7 +388,12 @@ test('v4 window migration preserves authored walls, backs up exact bytes and has
   const saved = await readFile(path, 'utf8')
   const walls = parseConfig(saved).world.walls
   assert.ok(Object.values(walls).some(wall => wall.kind === 'window' && wall.auto))
-  for (const [id, wall] of Object.entries(office.world.walls)) assert.deepEqual(walls[id], wall)
+  for (const id of ['window-office-south--5', 'window-office-east--4', 'window-office-north--3']) {
+    assert.equal(walls[id], undefined, id)
+  }
+  assert.deepEqual(parseConfig(saved).world.omittedWindowSlots, office.world.omittedWindowSlots)
+  assert.ok(Object.values(walls).some(wall => wall.room === 'lounge' && wall.kind === 'glass' && wall.openings.length))
+  for (const [id, wall] of Object.entries(authoredWalls)) assert.deepEqual(walls[id], wall)
   assert.equal((await migrateProject(root, { apply: true })).backup, undefined)
   assert.equal(await readFile(path, 'utf8'), saved)
 })

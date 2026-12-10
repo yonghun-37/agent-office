@@ -6,7 +6,6 @@
     "deskColumns": 3,
     "deskPitch": [4, 4],
     "desk": "desk-query",
-    "partition": "work-glazed-screen",
     "analysis": {
       "depth": 12,
       "fixtures": [

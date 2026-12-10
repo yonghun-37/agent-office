@@ -372,6 +372,7 @@
           "pattern": "^[^\\u0000-\\u001f\\u007f]+$"
         },
         "auto": { "const": true },
+        "generatedEnclosure": { "const": true },
         "thickness": {
           "type": "number",
           "exclusiveMinimum": 0

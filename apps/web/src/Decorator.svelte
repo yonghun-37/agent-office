@@ -779,7 +779,7 @@
         </select>
       </label>
       <button disabled={!editEnabled || !windowRepair || windowRepair.office === draft}
-        onclick={() => change(() => repairOfficeWindows(draft).office)}>외벽 창문 보정</button>
+        onclick={() => change(() => repairOfficeWindows(draft).office)}>창문·유리 파티션 보정</button>
       {:else}
       <h2>카탈로그</h2>
       <div class="space-tools">
