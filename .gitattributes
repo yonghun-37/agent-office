@@ -1,0 +1,2 @@
+# Asset verification hashes the deployed catalog byte for byte.
+assets/runtime/characters/avatar-catalog.json -text

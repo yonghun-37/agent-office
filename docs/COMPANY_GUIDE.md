@@ -2,7 +2,7 @@
 
 ## 팀의 opencode에 연결
 
-팀의 opencode 서버를 먼저 실행한다. 로컬 파일을 편집하려면 브리지와 opencode를 같은 Linux 호스트에 두고, opencode가 연 프로젝트의 실제 절대경로와 루프백 주소를 사용한다.
+팀의 opencode 서버를 먼저 실행한다. 로컬 파일을 편집하려면 브리지와 opencode를 같은 호스트에 두고, opencode가 연 프로젝트의 실제 절대경로와 루프백 주소를 사용한다.
 
 ```bash
 npm ci
@@ -23,6 +23,42 @@ export AGENT_OFFICE_OPENCODE_PASSWORD
 ```
 
 `npm start`를 실행하고 브라우저에서 `http://127.0.0.1:8969`를 연다. 설정에서 **브리지 관리자 암호**로 로그인한다. 암호를 비우면 읽기 전용이다. 대화 본문은 기본 공개이므로 사내 공개 전에 **설정 → 공개 범위**를 확인한다. 다른 PC에는 사내 HTTPS 프록시를 통해 제공하거나 `AGENT_OFFICE_HOST`에 서비스 인터페이스를 지정한다. 원격 opencode는 URL만 지정해 연결한다. 로컬 프로젝트의 모델·도구는 `opencode.json(c)`에, 에이전트는 `.opencode/agents/*.md`에 저장된다.
+
+## Windows 설치와 실행
+
+1. Node.js 22.18 이상과 npm을 설치한다. 새 데모를 띄울 때는 `npm.cmd install --global @opencode/cli@2.3.2`로 opencode도 설치한다.
+2. 기존 프로젝트에 연결하려면 그 프로젝트에서 `opencode.exe serve --hostname 127.0.0.1 --port 9060`을 실행한다. npm 전역 설치를 사용한 경우 명령 이름은 `opencode.cmd`다.
+3. 브리지 저장소에서 아래 PowerShell 명령을 실행한다. 브라우저에서 `http://127.0.0.1:9069`를 열고 입력한 암호로 로그인한다.
+
+```powershell
+npm.cmd ci
+$env:AGENT_OFFICE_OPENCODE_URL = 'http://127.0.0.1:9060'
+$env:AGENT_OFFICE_PROJECT_DIR = 'C:\work\team'
+$env:AGENT_OFFICE_PORT = '9069'
+$env:AGENT_OFFICE_ADMIN_PASSWORD = [Net.NetworkCredential]::new('', (Read-Host '브리지 관리자 암호' -AsSecureString)).Password
+npm.cmd start
+```
+
+프로젝트와 브리지 상태 폴더의 Windows 보안 탭에서 서비스 계정과 관리자에게만 쓰기 권한을 부여한다. 비밀 파일과 백업은 상위 폴더의 ACL을 상속하므로 읽기 권한도 제한한다.
+
+opencode가 인증을 요구하면 같은 환경에 `AGENT_OFFICE_OPENCODE_USERNAME`과 `AGENT_OFFICE_OPENCODE_PASSWORD`를 지정한다. 데모는 `npm.cmd run demo`로 시작하고 Ctrl+C로 종료한다. PowerShell에서 직접 실행할 때는 각각 `.\scripts\run.ps1`과 `.\scripts\demo.ps1`을 사용한다.
+
+## opencode 설정의 출처
+
+**설정 → 연결 · 모델**과 **MCP 서버**는 현재 프로젝트에 연결된 opencode 서버의 설정·공급자·모델·MCP 목록을 읽는다. 공급자 행을 펼치면 모델마다 **읽어온 위치**를 볼 수 있다. 서버가 파일을 제시하면 경로, 운영체제와 설정 계층을 표시한다. 실행 시 등록된 항목은 해당 API를 표시한다. 원격 서버의 경로만으로 Linux와 macOS를 구분할 수 없으면 **원격 POSIX**로 표시한다.
+
+opencode 2.3.2의 기본 사용자 설정 디렉터리는 다음과 같다.
+
+| 실행 호스트 | 전역 설정 디렉터리 | 기본 데이터 디렉터리 |
+|---|---|---|
+| Windows | `%USERPROFILE%\.config\opencode` | `%USERPROFILE%\.local\share\opencode` |
+| Linux · macOS | `~/.config/opencode` | `~/.local/share/opencode` |
+
+어느 OS에서나 `XDG_CONFIG_HOME`과 `XDG_DATA_HOME`을 지정하면 각각 그 아래의 `opencode`를 사용한다. Windows의 `%APPDATA%\opencode`는 자동 대체 경로에서 제외된다. 그 위치에 설치한 팀은 opencode를 시작하는 환경의 `OPENCODE_CONFIG_DIR`에 해당 경로를 지정한다.
+
+낮은 우선순위부터 전역 설정(`OPENCODE_CONFIG_DIR`이 있으면 그 디렉터리), `OPENCODE_CONFIG` 파일, 상위 폴더부터 프로젝트까지의 설정 파일, 같은 순서의 `.opencode` 디렉터리 설정, `OPENCODE_CONFIG_CONTENT`, 시스템 관리 설정이 적용된다. 각 디렉터리에서는 `opencode.json` 뒤에 `opencode.jsonc`를 읽는다. 인증은 opencode가 관리한다. 브리지에서 인증 저장소를 열 필요는 없다.
+
+서버의 설정 API를 사용할 수 없을 때는 같은 PC에서 경로가 확인된 프로젝트에 한해 브리지 프로세스 환경으로 설정 파일을 찾는다. opencode 서비스에 별도의 XDG·OPENCODE 변수를 지정했다면 브리지에도 같은 값을 전달한다. **프로젝트 설정 편집**에서 저장할 프로젝트 파일을 선택한다. 전역·상속 설정은 해당 원본에서 관리한다.
 
 ## 에이전트 권한과 외형
 

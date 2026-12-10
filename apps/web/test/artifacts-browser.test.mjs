@@ -4,7 +4,7 @@ import { chmod, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs
 import { tmpdir } from 'node:os'
 import { join, delimiter } from 'node:path'
 import { chromium } from 'playwright'
-import { startDemo } from '../../../scripts/viewer-demo.mjs'
+import { startDemo } from './demo.mjs'
 
 const files = new Map([
   ['조사 요약.md', '# 조사 요약\n\n이번 조사에서 확인한 세 가지 결과를 정리했습니다.\n'],
@@ -51,7 +51,7 @@ async function installOpeners(t) {
 
 test(
   '실제 OpenCode 답변의 산출물을 다운로드하고 로컬 관리자만 PC에서 연다',
-  { timeout: 120000 },
+  { timeout: 120000, skip: process.platform === 'win32' && 'the opener fixture requires POSIX shebangs' },
   async (t) => {
     const log = await installOpeners(t)
     const demo = await startDemo('r14-demo-admin', {

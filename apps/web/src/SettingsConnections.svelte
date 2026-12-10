@@ -14,11 +14,18 @@
     source,
     runtime,
     writable,
+    adding,
     api,
     reload,
-  }: { source: Source; runtime: Runtime; writable: boolean; api: RuntimeApi; reload: () => Promise<void> } =
-    $props()
-  let selected = $state(untrack(() => Object.keys(source.config.providers ?? {})[0] ?? ''))
+  }: {
+    source: Source
+    runtime: Runtime
+    adding: boolean
+    writable: boolean
+    api: RuntimeApi
+    reload: () => Promise<void>
+  } = $props()
+  let selected = $state(untrack(() => (adding ? '' : (Object.keys(source.config.providers ?? {})[0] ?? ''))))
   let draft = $state(untrack(() => providerDraft(selected, source.config.providers?.[selected])))
   let model = $state(untrack(() => nativeModel(source.config.model))),
     small = $state(untrack(() => nativeModel(source.config.agents?.title?.model)))

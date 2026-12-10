@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { dirname, relative } from 'node:path'
+import { posix } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import { agentMarkdown } from './agent-markdown.js'
 import { editsOf, fieldValue, updateJsonText } from './native-edits.js'
@@ -201,7 +201,7 @@ export async function projectRoute(
       text = editJson(
         text,
         ['providers', provider, 'settings', 'apiKey'],
-        '{file:' + relative(dirname(path), secretPath) + '}',
+        '{file:' + posix.relative(posix.dirname(path), secretPath) + '}',
       )
       const saved = files.write(secretPath, '"missing"', value)
       newSecret = { path: secretPath, etag: saved.etag }

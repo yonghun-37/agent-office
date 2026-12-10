@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url'
 import { createServer } from 'vite'
 
 const root = fileURLToPath(new URL('../', import.meta.url))
-const vite = await createServer({ root, server: { middlewareMode: true, hmr: false, watch: null } })
+const vite = await createServer({ root, server: { middlewareMode: true, ws: false, hmr: false, watch: null } })
 after(() => vite.close())
 const { render } = await vite.ssrLoadModule('svelte/server')
 const { default: Record } = await vite.ssrLoadModule('/src/Record.svelte')

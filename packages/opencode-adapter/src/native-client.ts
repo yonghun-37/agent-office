@@ -1,3 +1,4 @@
+import { sameDirectory } from './local-path.js'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { frames } from './sse.js'
 import { StepNormalizer, type Step, type Usage } from './steps.js'
@@ -410,7 +411,7 @@ export class OpenCodeClient {
         record(data.location).directory ??
         logSession?.location.directory ??
         directories.get(id)
-      if (typeof directory !== 'string' || (this.options.directory && directory !== this.options.directory))
+      if (typeof directory !== 'string' || (this.options.directory && !sameDirectory(directory, this.options.directory)))
         return []
       const client = scope(directory)
       if (!client) return []
@@ -444,7 +445,7 @@ export class OpenCodeClient {
             do {
               const page: Page<Session> = await this.sessions({ cursor })
               for (const session of page.data) {
-                if (this.options.directory && session.location.directory !== this.options.directory) continue
+                if (this.options.directory && !sameDirectory(session.location.directory, this.options.directory)) continue
                 const client = scope(session.location.directory)
                 if (!client) continue
                 const normalizer = await context(client)
@@ -497,7 +498,7 @@ export class OpenCodeClient {
             if (
               caps.mcp &&
               ['config.updated', 'mcp.tools.changed'].includes(String(record(frame).type)) &&
-              (!this.options.directory || record(record(frame).location).directory === this.options.directory)
+              (!this.options.directory || sameDirectory(record(record(frame).location).directory, this.options.directory))
             ) {
               const directory = record(record(frame).location).directory
               const client = typeof directory === 'string' ? scope(directory) : projectClient ? undefined : this

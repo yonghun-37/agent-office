@@ -10,12 +10,13 @@ import { fileURLToPath } from 'node:url'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { OpenCodeClient } from '../dist/native-client.js'
 
+import { isolatedChildEnv, spawnOpenCode, stopChild } from '../../../scripts/opencode-process.mjs'
 import { contractBinary } from '../../../scripts/contract-binary.mjs'
 
 const repo = fileURLToPath(new URL('../../../', import.meta.url))
 const binary = contractBinary()
 const expected = process.env.AGENT_OFFICE_CONTRACT_VERSION
-const api = 'http://127.0.0.1:8960'
+const api = 'http://127.0.0.1:9060'
 async function until(check, label) {
   const end = Date.now() + 30000
   let last
@@ -29,17 +30,6 @@ async function until(check, label) {
     await sleep(80)
   }
   throw new Error('Timed out waiting for ' + label, { cause: last })
-}
-async function stop(proc) {
-  if (!proc || proc.exitCode !== null || proc.signalCode !== null) return
-  const closed = once(proc, 'close')
-  proc.kill()
-  const timer = setTimeout(() => proc.kill('SIGKILL'), 2500)
-  try {
-    await closed
-  } finally {
-    clearTimeout(timer)
-  }
 }
 // Every response depends solely on the current request's messages + offered tools.
 function providerResult(body) {
@@ -176,7 +166,7 @@ for (const plugin of [false, true])
         ac.abort()
         // Close both ends of the long-lived HTTP response before joining the
         // reader; a stalled upstream must not block fixture teardown.
-        await Promise.all([stop(opencode), stop(mcp)])
+        await Promise.all([stopChild(opencode), stopChild(mcp)])
         await stream?.catch(() => {})
         if (local.listening) {
           local.closeAllConnections()
@@ -185,13 +175,13 @@ for (const plugin of [false, true])
         await rm(project, { recursive: true, force: true })
         await rm(root, { recursive: true, force: true })
       })
-      await new Promise((ok, fail) => local.once('error', fail).listen(8961, '127.0.0.1', ok))
-      mcp = spawn(process.execPath, [join(repo, 'opencode/demo/mcp-demo.mjs'), '--port', '8962'], {
+      await new Promise((ok, fail) => local.once('error', fail).listen(9061, '127.0.0.1', ok))
+      mcp = spawn(process.execPath, [join(repo, 'opencode/demo/mcp-demo.mjs'), '--port', '9062'], {
         cwd: project,
-        env: isolated,
+        env: isolatedChildEnv(isolated),
         stdio: 'ignore',
       })
-      await until(async () => (await fetch('http://127.0.0.1:8962/health')).ok, 'demo MCP')
+      await until(async () => (await fetch('http://127.0.0.1:9062/health')).ok, 'demo MCP')
       const model = 'r1/fixture'
       await writeFile(
         join(project, 'opencode.json'),
@@ -204,13 +194,13 @@ for (const plugin of [false, true])
             r1: {
               name: 'fixture',
               package: '@opencode/ai/providers/openai-compatible',
-              settings: { baseURL: 'http://127.0.0.1:8961/v1', apiKey: 'r1-local-fixture' },
+              settings: { baseURL: 'http://127.0.0.1:9061/v1', apiKey: 'r1-local-fixture' },
               models: { fixture: { name: 'fixture' } },
             },
           },
           agents: { title: { model } },
           mcp: {
-            servers: { catalog: { type: 'remote', oauth: false, url: 'http://127.0.0.1:8962/catalog/mcp' } },
+            servers: { catalog: { type: 'remote', oauth: false, url: 'http://127.0.0.1:9062/catalog/mcp' } },
           },
         }),
       )
@@ -244,12 +234,12 @@ for (const plugin of [false, true])
           new URL('../plugin/agent-office.mjs', import.meta.url),
           join(project, '.opencode/plugins/r1-observer.ts'),
         )
-      opencode = spawn(
+      opencode = spawnOpenCode(
         binary,
-        ['serve', '--hostname', '127.0.0.1', '--port', '8960', '--log-level', 'error'],
+        ['serve', '--hostname', '127.0.0.1', '--port', '9060', '--log-level', 'error'],
         {
           cwd: project,
-          env: isolated,
+          env: isolatedChildEnv(isolated),
           stdio: process.env.AGENT_OFFICE_CONTRACT_TRACE ? 'inherit' : 'ignore',
         },
       )

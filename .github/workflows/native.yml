@@ -1,0 +1,40 @@
+name: Native build and tests
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      # The workspace prepare hook builds TypeScript and the Svelte app.
+      - run: npm ci
+      - name: Unit tests
+        shell: pwsh
+        run: |
+          $integration = @('native-contract', 'real-bridge', 'settings-native', 'viewer', 'operations')
+          $files = Get-ChildItem packages/*/test/*.test.mjs, apps/*/test/*.test.mjs, opencode/demo/*.test.mjs |
+            Where-Object { $_.Name -notlike '*-browser.test.mjs' -and ($_.Name -replace '\.test\.mjs$','') -notin $integration }
+          node --test --test-concurrency=1 @($files.FullName)
+          exit $LASTEXITCODE
+      - name: Install pinned opencode
+        run: npm install --global @opencode/cli@2.3.2
+      - name: Native Windows settings and file watching
+        if: runner.os == 'Windows'
+        run: node --test apps/bridge/test/settings-native.test.mjs
+      - name: Live opencode and browser tests
+        if: runner.os == 'Linux'
+        run: |
+          npx --no-install playwright install --with-deps chromium
+          node --test --test-concurrency=1 packages/opencode-adapter/test/native-contract.test.mjs apps/bridge/test/{real-bridge,settings-native}.test.mjs apps/web/test/{viewer,operations,*-browser}.test.mjs
+      - run: npm run test:assets

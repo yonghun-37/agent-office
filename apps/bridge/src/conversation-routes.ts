@@ -1,10 +1,11 @@
+import { sameDirectory } from '@agent-office/opencode-adapter/files'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { OpenCodeClient, Session, Message, Location } from '@agent-office/opencode-adapter'
 import { ConversationRouting, newConversationMetadata, routingHistory } from './conversation-routing.js'
 import { body, HttpError, isObject, json, string } from './transport.js'
 
 const scope = (session: Session, location: Location) =>
-  session.location.directory === location.directory &&
+  sameDirectory(session.location.directory, location.directory) &&
   session.projectID === location.project.id &&
   !session.parentID &&
   !session.fork &&

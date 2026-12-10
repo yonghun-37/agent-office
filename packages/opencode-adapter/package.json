@@ -5,6 +5,7 @@
   "type": "module",
   "exports": {
     ".": "./dist/index.js",
+    "./discovery": "./dist/discovery.js",
     "./files": "./dist/files.js",
     "./permissions": "./dist/permissions.js",
     "./permissions-confirm": "./dist/permissions-confirm.js",

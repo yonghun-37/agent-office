@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import { chromium } from 'playwright'
-import { startDemo } from '../../../scripts/viewer-demo.mjs'
+import { startDemo } from './demo.mjs'
 
 const shots = process.env.AGENT_OFFICE_SCREENSHOTS
 const chatShots = process.env.AGENT_OFFICE_R12_SCREENSHOTS

@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { editJson, parseConfig } from '@agent-office/opencode-adapter/files'
 import { chromium } from 'playwright'
-import { startDemo } from '../../../scripts/viewer-demo.mjs'
+import { startDemo } from './demo.mjs'
 
 test(
   'agent levels govern real OpenCode write and shell calls and require admin reauthentication',

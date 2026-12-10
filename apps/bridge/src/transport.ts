@@ -1,7 +1,8 @@
+import { isWithin, sameDirectory } from '@agent-office/opencode-adapter/files'
 import { createHash, timingSafeEqual } from 'node:crypto'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { createReadStream, realpathSync, statSync } from 'node:fs'
-import { resolve, extname, sep } from 'node:path'
+import { resolve, extname } from 'node:path'
 
 export class HttpError extends Error {
   constructor(
@@ -77,13 +78,13 @@ const mime: Record<string, string> = {
 }
 export function serveStatic(res: ServerResponse, base: string | undefined, pathname: string, head: boolean) {
   const parts = pathname.split('/').filter(Boolean)
-  if (!base || parts.some((s) => s.startsWith('.') || /\.env(?:\.|$)/i.test(s)))
+  if (!base || parts.some((s) => s.startsWith('.') || /[\\:\0]/.test(s) || /\.env(?:\.|$)/i.test(s)))
     throw new HttpError(404, 'Not found')
   const root = realpathSync(base)
   const path = resolve(root, ...(parts.length ? parts : ['index.html']))
-  if (!path.startsWith(root + sep)) throw new HttpError(404, 'Not found')
+  if (!isWithin(root, path)) throw new HttpError(404, 'Not found')
   try {
-    if (realpathSync(path) !== path || !statSync(path).isFile()) throw new Error()
+    if (!sameDirectory(realpathSync.native(path), path) || !statSync(path).isFile()) throw new Error()
   } catch {
     throw new HttpError(404, 'Not found')
   }

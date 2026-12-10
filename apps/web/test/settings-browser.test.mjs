@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { startDemo } from '../../../scripts/viewer-demo.mjs'
+import { startDemo } from './demo.mjs'
 import { runDecorFlow } from './decor-flow.mjs'
 import { chromium } from 'playwright'
 const pages = {
@@ -393,6 +393,10 @@ test('R3 settings on real opencode, stub provider and demo MCP', { timeout: 3300
             .filter({ hasText: local ? 'AGENT_OFFICE_ADMIN_PASSWORD' : '외부 URL' })
             .waitFor()
           assert.ok(await ro.getByLabel('제품명').isDisabled())
+          await visit(ro, 'connections')
+          await ro.getByRole('button', { name: '프로젝트 설정 보기' }).click()
+          await ro.getByLabel('기본 URL', { exact: true }).waitFor()
+          assert.ok(await ro.getByLabel('기본 URL', { exact: true }).isDisabled())
           if (local) {
             assert.equal(await ro.getByRole('dialog').count(), 0)
             await ro.getByRole('link', { name: '현장으로 돌아가기' }).click()

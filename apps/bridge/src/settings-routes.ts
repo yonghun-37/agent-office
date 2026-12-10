@@ -1,8 +1,8 @@
-import { dirname, posix } from 'node:path'
+import { posix } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { OpenCodeClient, OpenCodeError, type InventoryTool } from '@agent-office/opencode-adapter'
-import { parseConfig, ProjectFiles } from '@agent-office/opencode-adapter/files'
+import { parseConfig, ProjectFiles, locationPaths, isWithin } from '@agent-office/opencode-adapter/files'
 import { agentSettings, configuredAgentIds, select, settingsConfig } from './config-view.js'
 import { configSource } from './project-routes.js'
 import { body, HttpError, isObject, json } from './transport.js'
@@ -57,12 +57,15 @@ export async function runtime(client: OpenCodeClient, observed: InventoryTool[])
 }
 
 export async function remoteView(url: URL, client: OpenCodeClient, res: ServerResponse, directory: string) {
+  // Remote paths use the server's conventions even when the bridge runs on another OS.
+  const path = locationPaths(directory)
+  const inProject = (file: string) => path.isAbsolute(file) && isWithin(directory, file, path)
   if (url.pathname === '/api/native/configs') return json(res, 200, { files: [] })
   if (url.pathname === '/api/native/config') {
     const entries = await client.config()
     const config: Fields = Object.create(null)
     for (const entry of entries) {
-      if (entry.type === 'document' && (!entry.path || entry.path.startsWith(directory + '/')))
+      if (entry.type === 'document' && (!entry.path || inProject(entry.path)))
         Object.assign(config, entry.info)
     }
     return json(res, 200, { path: null, config: settingsConfig(config) })
@@ -70,7 +73,7 @@ export async function remoteView(url: URL, client: OpenCodeClient, res: ServerRe
   if (url.pathname === '/api/native/agents') {
     // The remote runtime registry does not identify an agent's Markdown source.
     const configs = (await client.config()).flatMap((entry) =>
-      entry.type === 'document' && entry.path?.startsWith(directory + '/') ? [entry.info] : [],
+      entry.type === 'document' && entry.path && inProject(entry.path) ? [entry.info] : [],
     )
     return json(res, 200, { files: [], configured: configuredAgentIds(configs) })
   }
@@ -118,7 +121,7 @@ export async function testProvider(req: IncomingMessage, res: ServerResponse, fi
     } else if (key.startsWith('{file:')) {
       if (key !== stored.apiKey || stored.baseURL !== input.baseURL)
         throw new HttpError(422, 'apiKey · 새 주소에서 사용할 키를 입력하세요.')
-      const path = posix.normalize(posix.join(dirname(source), key.slice(6, -1)))
+      const path = posix.normalize(posix.join(posix.dirname(source), key.slice(6, -1).replaceAll('\\', '/')))
       if (!/^\.agent-office\/secrets\/[a-f0-9-]{36}$/.test(path))
         throw new HttpError(422, 'apiKey · 연결 확인에 사용할 키를 입력하세요.')
       key = files.read(path).text?.trim()
