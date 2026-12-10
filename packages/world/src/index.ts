@@ -14,3 +14,6 @@ export { deriveOht } from './oht.js';
 export { siteAccess } from './access.js';
 
 export { migrateOffice } from './migrate.js';
+
+export { bayPresets, applyBayPreset, type BayPresetId } from './presets/index.js';
+export { previewOhtOptimization, type OhtPreview, type OhtMetrics } from './oht.js';

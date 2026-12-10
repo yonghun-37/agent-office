@@ -1,6 +1,7 @@
 <script lang="ts">
   import { apiUrl } from "./operations/routes"
   import { onMount, untrack } from 'svelte'
+  import BayLayoutPreview from './BayLayoutPreview.svelte'
   import {
     itemBounds,
     zoneOf,
@@ -50,6 +51,7 @@
     ),
     mode = $state<'items' | 'walls'>('items'),
     plan = $state(true)
+  let layoutTool = $state<'preset' | 'oht'>()
   let kind = $state<SpaceKind>('meeting')
   let spaces = $derived(spaceList(draft))
   let activeSpace = $derived(spaces.find((s) => s.id === room))
@@ -326,6 +328,7 @@
   }
   function keys(e: KeyboardEvent) {
     if (
+      layoutTool ||
       e.target instanceof HTMLInputElement ||
       e.target instanceof HTMLSelectElement ||
       e.target instanceof HTMLTextAreaElement
@@ -622,7 +625,28 @@
 </script>
 
 <svelte:window onkeydown={keys} />
-<header class="decor-heading"><h1>공간 꾸미기</h1></header>
+<header class="decor-heading">
+  <h1>공간 꾸미기</h1>
+  <div class="layout-actions">
+    <button disabled={!editEnabled} onclick={() => (layoutTool = 'preset')}>기본 배치 적용</button>
+    <button disabled={!editEnabled} onclick={() => (layoutTool = 'oht')}>OHT 라인 최적화</button>
+  </div>
+</header>
+{#if layoutTool}
+  <BayLayoutPreview tool={layoutTool} office={draft} {templates} selectedSpace={room}
+    oncancel={() => (layoutTool = undefined)}
+    onapply={(next, bay) => {
+      if (!editEnabled) return
+      change(() => next)
+      if (bay) room = bay
+      selected = []
+      armed = ''
+      mode = 'items'
+      layoutTool = undefined
+      focus()
+    }}
+  />
+{/if}
 <section class="decor" aria-label="공간 배치 초안">
   <div class="bar">
     <label
@@ -912,7 +936,14 @@
     color: var(--ink);
     border-top: 1px solid var(--line);
   }
+  .decor-heading, .layout-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
   .decor-heading {
+    justify-content: space-between;
     padding: 22px 24px 14px;
   }
   .decor {

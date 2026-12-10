@@ -6,6 +6,7 @@ export type Motions = Partial<Record<'working' | 'success' | 'error', string>>;
 export type Zone = 'cleanroom' | 'office';
 export type ActorKey = string;
 export interface Room {
+  ohtRouting?: 'process';
   label: string;
   kind: string;
   bounds: Bounds;
@@ -70,7 +71,17 @@ export interface Office {
         openings: { at: number; width: number; toRoom: string }[];
       }
     >;
-    bays: Record<string, { room: string; label: string; bounds: Bounds; tags?: string[]; signPose?: Pose }>;
+    bays: Record<
+      string,
+      {
+        room: string;
+        label: string;
+        bounds: Bounds;
+        tags?: string[];
+        signPose?: Pose;
+        ohtRouting?: 'process';
+      }
+    >;
     items: Record<string, Item>;
   };
   activities: Record<string, Activity>;

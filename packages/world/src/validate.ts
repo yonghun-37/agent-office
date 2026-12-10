@@ -1,7 +1,7 @@
 import schema from './office-v2.schema.json' with { type: 'json' };
 import { Ajv } from 'ajv';
 import { deriveNavigation } from './paths.js';
-import { hasDock, deriveOht } from './oht.js';
+import { hasDock, verifyOht } from './oht.js';
 import type { Bounds, Office } from './types.js';
 
 export const officeSchema = schema;
@@ -52,20 +52,7 @@ function verifyPaths(office: Office) {
         }
     for (const id of required) if (!nav.nodes[id] || !reached.has(id)) fail('unreachable work spot ' + id);
   }
-  const rail = deriveOht(office);
-  const ports = new Set(rail.nodes.map((n) => n.port));
-  for (const [room, r] of Object.entries(office.world.rooms)) {
-    if (r.kind !== 'cleanroom') continue;
-    const ids = Object.entries(office.world.items)
-      .filter(([, i]) => i.oht && (i.room === room || office.world.rooms[i.room]?.parent === room))
-      .map(([id]) => id);
-    if (
-      ids.some((id) => !ports.has(id)) ||
-      (ids.length > 1 &&
-        rail.links.filter(([a, b]) => ids.includes(a) && ids.includes(b)).length < ids.length - 1)
-    )
-      fail('disconnected OHT in ' + room);
-  }
+  verifyOht(office);
   verifiedWorld = revision;
 }
 export function assertOfficeShape(value: unknown): asserts value is Office {
