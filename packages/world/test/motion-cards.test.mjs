@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { createDefaultOffice, assertOffice } from '../dist/index.js'
+import { createDefaultOffice, assertOffice, defaultLayoutRecipe, generateOfficeLayout } from '../dist/index.js'
 import * as scene from '../dist/scene.js'
 
 const target = (tool, server = 'lab') => ({ tool, server, description: '' })
@@ -82,28 +82,41 @@ test('the caller owns advanced activity even when a legacy owner or another rout
   assert.equal(start(office, target('doc_search', 'plant_docs')).actor, 'agent/resident')
 })
 
-test('missing card asset and equipment outside the actual caller’s mapped lines fall back to their desk', () => {
-  const office = createDefaultOffice(['agent/resident', 'agent/other'])
-  const ownDesk = Object.keys(office.world.items).find(
-    (id) => office.world.items[id].deskOwner === 'agent/resident',
-  )
-  office.parts[0].lineIds = ['pkg']
-  office.parts.push({ ...office.parts[0], id: 'other-part', areaId: 'meeting', lineIds: [], memberIds: [] })
-  assert.equal(typeof scene.setMotionCard, 'function')
-  scene.setMotionCard(office, { server: 'lab' }, 'equipment')
-  const assignment = () => start(office, target('walk'), { partId: 'other-part' })
-  assert.ok(assignment().tour.every((id) => office.world.items[id].bay === 'pkg'))
-  assert.equal(assignment().motion, 'operate_panel')
-  for (const item of Object.values(office.world.items)) if (item.bay === 'pkg') item.visitable = false
-  assert.equal(scene.motionCardAvailable(office, 'equipment', 'agent/resident'), false)
-  const missing = assignment()
-  assert.equal(missing.place, ownDesk)
-  assert.equal(missing.motion, 'typing')
-  assert.equal(missing.gowning, undefined)
-  assert.deepEqual(missing.tour, [ownDesk])
-  scene.setMotionCard(office, { server: 'lab' }, 'desk')
-  assert.equal(assignment().place, ownDesk)
-})
+for (const [agent, lineId, routedPart, tag] of [
+  ['resident', 'cpkg', 'spkg', 'pkg'],
+  ['other', 'spkg', 'cpkg', 'hbm'],
+]) {
+  test(`equipment uses the caller’s ${lineId} machines and falls back to their desk when unavailable`, () => {
+    const office = createDefaultOffice(['agent/resident', 'agent/other'])
+    const actor = 'agent/' + agent
+    const { items } = office.world
+    const { bayIds } = office.lines.find(line => line.id === lineId)
+    const machines = Object.keys(items).filter(id => bayIds.includes(items[id].bay) && items[id].tags.includes(tag))
+    assert.ok(machines.length > 1)
+    const walk = target('walk')
+    scene.setMotionCard(office, { server: 'lab' }, 'equipment')
+    const assignment = () => start(office, walk, { agent, partId: routedPart })
+    const live = assignment()
+    assert.ok(live.tour.length > 1 && live.tour.every(id => machines.includes(id)))
+    assert.ok(machines.includes(live.place))
+    assert.equal(live.motion, 'operate_panel')
+    assert.equal(scene.motionCardAvailable(office, 'equipment', actor), true)
+    assert.deepEqual(new Set(scene.previewTool(office, walk, agent).places), new Set(machines))
+
+    const [unmapped, ...unavailable] = machines
+    delete items[unmapped].bay
+    for (const id of unavailable) items[id].visitable = false
+    assert.equal(scene.motionCardAvailable(office, 'equipment', actor), false)
+    const missing = assignment()
+    assert.equal(items[missing.place].deskOwner, actor)
+    assert.equal(missing.motion, 'typing')
+    assert.equal(missing.gowning, undefined)
+    assert.deepEqual(missing.tour, [missing.place])
+    assert.deepEqual(scene.previewTool(office, walk, agent).places, [missing.place])
+    scene.setMotionCard(office, { server: 'lab' }, 'desk')
+    assert.equal(assignment().place, missing.place)
+  })
+}
 
 test('a custom activity occupying a generated ID survives edits, including explicit raw motion settings', () => {
   const office = createDefaultOffice(['agent/resident'])
@@ -139,11 +152,10 @@ test('changing server defaults releases identical plain overrides and retains cu
 })
 
 test('all nine cards use real work spots, and preview shows the same eligible locations as live work', () => {
-  const office = createDefaultOffice(['agent/resident'])
-  office.parts[0].lineIds = ['pkg']
-  const sample = office.world.items['pkg-die-bonder']
-  office.world.items['outside'] = { ...sample, bay: undefined }
-  office.world.items['gauge'] = { ...sample, type: 'met-shadow-moire', tags: ['metrology'], bay: undefined }
+  const recipe = defaultLayoutRecipe(['agent/resident'])
+  // Metrology is shared even when the only gauges are on the other part’s line.
+  recipe.lines.find(line => line.id === 'spkg').metrology = true
+  const office = generateOfficeLayout(createDefaultOffice(), recipe)
   const inspect = target('check')
   for (const [id, type, motion] of [
     ['query', 'queryTool', 'operate_panel'],
@@ -152,7 +164,7 @@ test('all nine cards use real work spots, and preview shows the same eligible lo
     ['glossary', 'kiosk', 'mouse_click'],
     ['structure', 'structureTable', 'point'],
     ['equipment', /^pkg-/, 'operate_panel'],
-    ['metrology', 'met-shadow-moire', 'operate_panel'],
+    ['metrology', /^met-/, 'operate_panel'],
     ['meeting', 'meetingTable', 'write_whiteboard'],
     ['desk', 'workstation', 'typing'],
   ]) {
@@ -168,7 +180,7 @@ test('all nine cards use real work spots, and preview shows the same eligible lo
     const preview = scene.previewTool(office, inspect, 'resident')
     assert.equal(preview.matched, true)
     assert.ok(preview.places.includes(preview.place), id)
-    if (id === 'equipment') assert.ok(!preview.places.includes('outside'))
+    assert.ok(live.tour.every(stop => preview.places.includes(stop)), id)
   }
   const desk = Object.values(office.world.items).find((i) => i.deskOwner === 'agent/resident')
   desk.type = 'desk'
@@ -201,11 +213,7 @@ test('a placed asset without an accessible work spot uses the desk fallback', ()
 
 test('equipment previews use a member with a mapped line when the default part has none', () => {
   const office = createDefaultOffice(['agent/office', 'agent/operator'])
-  const [first] = office.parts
-  first.memberIds = ['agent/office']
-  first.leadAgent = 'agent/office'
-  first.lineIds = []
-  office.parts.push({ ...first, id: 'fab', memberIds: ['agent/operator'], leadAgent: 'agent/operator', lineIds: ['pkg'] })
+  office.parts.find(part => part.id === office.routing.defaultPartId).lineIds = []
   assert.equal(scene.motionPreviewActor(office, 'equipment'), 'agent/operator')
   assert.equal(scene.motionPreviewActor(office, 'desk'), 'agent/office')
 })

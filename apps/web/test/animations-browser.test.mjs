@@ -41,6 +41,7 @@ test('animation settings list uncalled MCP tools, suggest cards, inherit, overri
   await page.getByRole('button', { name: '로그인', exact: true }).click()
   await page.getByRole('heading', { name: '애니메이션', exact: true }).waitFor()
   assert.equal(new URL(page.url()).pathname, '/p/default/settings/animations')
+  await page.getByRole('region', { name: '관리자 투어' }).getByRole('button', { name: '건너뛰기' }).click()
   const server = page.getByLabel('workflow 서버 기본 모션', { exact: true })
   const tool = name => page.getByLabel('workflow:' + name + ' 모션', { exact: true })
   const open = async () => {
