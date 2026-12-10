@@ -262,7 +262,7 @@ export class ChatView {
     for (const [i, msg] of messages.entries()) {
       const reference = msg.replyTo ? lookup.get(msg.replyTo) : undefined;
       const question = msg.questionId ? lookup.get(msg.questionId) : undefined;
-      const signature = JSON.stringify([msg.questionId, msg.speechKind ? undefined : msg.text, msg.reason, msg.evidence?.map(e => e.event_id), reference?.id, msg.memberId, msg.speaker, msg.color]);
+      const signature = JSON.stringify([msg.questionId, msg.speechKind || msg.kind === 'work' ? undefined : msg.text, msg.reason, msg.evidence?.map(e => e.event_id), reference?.id, msg.memberId, msg.speaker, msg.color]);
       let item = this.rows.get(msg.id);
       if (!item || item.signature !== signature) {
         const row = this.createRow(msg, reference, question);
@@ -273,12 +273,18 @@ export class ChatView {
         }
         item = { row, signature, message: msg };
         this.rows.set(msg.id, item);
-      } else if (msg.speechKind) {
+      } else if (msg.speechKind || msg.kind === 'work') {
         item.row.dataset.kind = msg.kind;
         if (item.message.text !== msg.text) {
-          const body = item.row.querySelector<HTMLElement>('.speech-body')!;
-          body.innerHTML = answerMarkup(msg.text);
-          this.updateFold(body);
+          if (msg.speechKind) {
+            const body = item.row.querySelector<HTMLElement>('.speech-body')!;
+            body.innerHTML = answerMarkup(msg.text);
+            this.updateFold(body);
+          } else {
+            item.row.querySelector('.message-text')!.textContent = msg.text;
+            const bubble = item.row.querySelector<HTMLButtonElement>('button.bubble');
+            bubble?.setAttribute('aria-label', [msg.speaker, msg.text, bubble.title].join('. '));
+          }
         }
         item.message = msg;
       }

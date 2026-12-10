@@ -44,10 +44,9 @@ export class AskView {
     this.form.addEventListener('submit', event => { event.preventDefault(); void this.submit(); });
     this.form.addEventListener('input', () => this.controls());
     this.question.addEventListener('keydown', event => {
-      if (event.key === 'Enter' && (event.ctrlKey || event.metaKey) && !event.isComposing) {
-        event.preventDefault();
-        this.form.requestSubmit();
-      }
+      if (event.key !== 'Enter' || event.shiftKey || event.isComposing || event.keyCode === 229) return;
+      event.preventDefault();
+      if (!this.send.disabled && !this.active) this.form.requestSubmit();
     });
     this.thread.addEventListener('change', () => { this.display(); this.changed(); });
     this.cancel.addEventListener('click', () => void this.stop());

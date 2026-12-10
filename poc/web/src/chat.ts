@@ -89,20 +89,12 @@ function phrase(event: StepEvent, choices: readonly string[]) {
   return choices[hash % choices.length];
 }
 
-const workText = {
-  glossary: ['질문에 나온 용어를 표준 용어집에서 찾아볼게요.', '용어집에서 정의와 코드를 확인할게요.'],
-  catalog: ['데이터 카탈로그를 열어 볼게요.', '카탈로그에서 관련 데이터를 찾아볼게요.'],
-  sql: ['조회 장비에서 쿼리를 실행할게요.', '요청한 데이터 조회를 시작할게요.'],
-  rag: ['관련 문서를 찾아볼게요.', '문서 라이브러리를 살펴볼게요.'],
-  structure: ['제품 구조를 확인할게요.', '제품 구조 자료를 열어 볼게요.'],
-  other: ['요청하신 작업을 시작할게요.', '네, 제가 확인할게요.'],
-};
 const requests = {
   glossary: '질문에 나온 용어를 확인해', catalog: '데이터 카탈로그를 살펴봐',
   sql: '데이터를 조회해', rag: '관련 문서를 찾아', structure: '제품 구조를 확인해', other: '이 작업을 맡아',
 };
-const completed = {
-  glossary: '용어 조회', catalog: '카탈로그 확인', sql: '데이터 조회', rag: '문서 검색', structure: '구조 조회', other: '도구 실행',
+const workLabels = {
+  glossary: '용어 조회', catalog: '카탈로그 확인', sql: '데이터 조회', rag: '문서 검토', structure: '구조 조회', other: '도구 실행',
 };
 const metricLabels = { rows: ['결과', '행'], rows_scanned: ['스캔', '행'], ms: ['소요 시간', 'ms'],
   score: ['검색 점수', ''], freshness_hours: ['갱신 경과', '시간'] } as const;
@@ -124,35 +116,13 @@ function publicResult(event: StepEvent) {
   return [artifact.title, artifact.items?.[0], metrics[0]].filter(part => part != null).map(chatPunctuation).join(', ');
 }
 
-function toolResult(event: StepEvent, kind: keyof typeof workText) {
-  const artifact = event.artifact;
-  const item = artifact?.items?.[0];
-  if (!event.summary && artifact) {
-    if (kind === 'sql' && artifact.metrics?.rows != null) {
-      const rows = numbers.format(artifact.metrics.rows);
-      const count = phrase(event, ['조회 결과는 ' + rows + '행이에요.', rows + '행을 조회했어요.']);
-      return item ? `${count} 결과에 ‘${chatPunctuation(item)}’라고 나와요.` : count;
-    }
-    if (kind === 'catalog' && artifact.metrics?.freshness_hours != null) {
-      return artifact.title + ' 갱신 이후 ' + numbers.format(artifact.metrics.freshness_hours) + '시간이 지났어요.';
-    }
-    if (item && kind === 'rag') return phrase(event, [`‘${item}’ 문서를 찾았어요.`, `검색 결과에 ‘${item}’ 문서가 있어요.`]);
-    if (item && kind === 'glossary') return phrase(event, [`용어집에 ‘${item}’라고 나와요.`, `용어집에서 ‘${item}’ 항목을 찾았어요.`]);
-    const details = artifact.items?.slice(0, 2).map(chatPunctuation).join(', ');
-    if (details && kind === 'structure') return `구조 자료에 ‘${details}’라고 나와요.`;
-    if (details && kind === 'catalog') return `카탈로그에서 ‘${details}’ 항목을 찾았어요.`;
-  }
-  const detail = publicResult(event) ?? event.label;
-  return detail ? `${completed[kind]} 결과에 ‘${detail}’라고 나와요.` : `${completed[kind]} 작업을 마쳤어요.`;
-}
-
 function message(event: StepEvent, kind: MessageKind, member: Pick<TeamMember, 'id' | 'label'> & { color?: string }, text: string, replyTo?: string): ChatMessage {
   return { id: idFor(event, kind), event, kind, memberId: member.id, speaker: member.label, color: member.color, text, replyTo };
 }
 
 function specialty(event: StepEvent) {
   const kind = event.tool_kind ?? event.artifact?.kind;
-  return kind && Object.hasOwn(workText, kind) ? kind as keyof typeof workText : 'other';
+  return kind && Object.hasOwn(workLabels, kind) ? kind as keyof typeof workLabels : 'other';
 }
 
 function stateNotice(event: StepEvent, subject: string) {
@@ -165,101 +135,111 @@ function stateNotice(event: StepEvent, subject: string) {
   return phrase(event, [subject + ' 작업이 취소됐어요.', subject + ' 단계에서 취소됐어요.']);
 }
 
-function activityWork(event: StepEvent, team: Team, activity: NonNullable<ReturnType<Team['activityFor']>>, assignment?: string) {
-  const label = activity.label;
-  const performer = team.resolve(event);
-  const caller = team.delegator(event);
-  const handoff = event.status === 'started' && caller.id !== performer.id ?
-    message(event, 'assignment', caller, performer.label + '님, ‘' + label + '’ 작업을 맡아 주세요.') : undefined;
-  const work = message(event, 'work', performer, (activity.station.requires_cleanroom ? '팹에서 ' : '') + label + ' 중이에요.', handoff?.id ?? assignment);
-  return handoff ? [handoff, work] : [work];
-}
-
-function toolMessages(event: StepEvent, team: Team, tables: readonly string[], previous?: StepEvent, assignment?: string) {
-  // Sparse status updates retain identity, but never inherit a prior outcome.
-  const source = { ...event, tool_kind: event.tool_kind ?? previous?.tool_kind, tool_name: event.tool_name ?? previous?.tool_name ?? null };
-  const member = team.resolve(source);
-  const station = team.stationFor(source);
-  const chatKind = station?.chat_kind && team.stationFor(source, false)?.chat_kind;
+function legacyRequest(event: StepEvent, team: Team, tables: readonly string[], previous?: StepEvent) {
+  const station = team.stationFor(event);
+  const chatKind = team.stationFor(event, false)?.chat_kind;
   if (station && !chatKind) {
-    const subject = source.tool_name ? `${station.label} · ${source.tool_name}` : station.label;
-    if (event.status === 'started') {
-      const ask = member.id === team.leader.id ? undefined : message(event, 'assignment', team.leader,
-        `${member.label}님, ${station.label}에서 ‘${event.label ?? source.tool_name ?? '도구 실행'}’ 작업을 맡아 주세요.`);
-      return [...(ask ? [ask] : []), message(event, 'work', member, `${subject} 작업을 시작할게요.`, ask?.id)];
-    }
-    if (event.status === 'succeeded') {
-      const detail = publicResult(event);
-      return [message(event, 'reply', member,
-        `${subject} 작업을 마쳤어요.${detail ? ' ' + detail : ''}`, assignment)];
-    }
-    if (event.status === 'running') return [message(event, 'work', member, `${subject} 작업을 진행하고 있어요.`, assignment)];
-    return [message(event, event.status === 'failed' ? 'error' : event.status,
-      member, stateNotice(event, subject), assignment)];
+    return station.label + '에서 ‘' + (event.label ?? event.tool_name ?? '도구 실행') + '’ 작업을 맡아 주세요.';
   }
-  const kind = chatKind ?? specialty(source);
-  const subject = completed[kind];
-  if (event.status === 'started') {
-    const retry = previous?.status === 'failed' || /재시도|재조회|다시 (?:시도|조회)/.test(event.label ?? '');
-    const table = tableFor(event.artifact, tables);
-    const label = event.label ?? event.artifact?.title;
-    const job = table && kind === 'sql' ? table + ' 테이블을 ' + (retry ? '재조회해' : '조회해') :
-      source.tool_name === 'glossary_lookup' || label === '표준 용어 확인' ? '이 용어의 표준 코드를 찾아' :
-      source.tool_name === 'catalog_search' || label === '카탈로그 검색' ? '분석에 쓸 테이블을 찾아' :
-      kind === 'sql' && label === 'ClickHouse 조회' ? 'ClickHouse에서 데이터를 조회해' :
-      source.tool_name === 'catalog_table' || label === '스키마와 계보 확인' ? '테이블 스키마와 계보를 확인해' :
-      source.tool_name === 'doc_search' && label?.includes('4M') ? '4M 관련 문서 근거를 찾아' :
-      source.tool_name === 'product_structure' && label?.includes('FBGA') ? 'FBGA 구성품을 확인해' :
-      label && label !== '조사 요청' ? '‘' + label + '’ 작업을 맡아' : requests[kind];
-    const ask = member.id === team.leader.id ? undefined : message(event, 'assignment', team.leader,
-      member.label + '님, ' + job + phrase(event, [' 주세요.', ' 주시겠어요?']));
-    const text = retry ? (table ? table + ' 테이블 조회를 다시 시도할게요.' : '앞선 작업을 다시 시도할게요.') :
-      table && kind === 'sql' ? phrase(event, [table + ' 테이블에서 조회를 시작할게요.', table + ' 데이터를 조회할게요.']) :
-      phrase(event, workText[kind]);
-    return [...(ask ? [ask] : []), message(event, 'work', member, text, ask?.id)];
-  }
-  if (event.status === 'succeeded') {
-    return [message(event, 'reply', member, toolResult(event, kind), assignment)];
-  }
-  if (event.status === 'running') return [message(event, 'work', member,
-    phrase(event, [subject + ' 진행 중이에요.', subject + ' 작업을 진행하고 있어요.']), assignment)];
-  const state = event.status === 'failed' ? 'error' : event.status;
-  return [message(event, state, member, stateNotice(event, subject), assignment)];
+  const kind = chatKind ?? specialty(event);
+  const retry = previous?.status === 'failed' || /재시도|재조회|다시 (?:시도|조회)/.test(event.label ?? '');
+  const table = tableFor(event.artifact, tables);
+  const label = event.label ?? event.artifact?.title;
+  const job = table && kind === 'sql' ? table + ' 테이블을 ' + (retry ? '재조회해' : '조회해') :
+    event.tool_name === 'glossary_lookup' || label === '표준 용어 확인' ? '이 용어의 표준 코드를 찾아' :
+    event.tool_name === 'catalog_search' || label === '카탈로그 검색' ? '분석에 쓸 테이블을 찾아' :
+    kind === 'sql' && label === 'ClickHouse 조회' ? 'ClickHouse에서 데이터를 조회해' :
+    event.tool_name === 'catalog_table' || label === '스키마와 계보 확인' ? '테이블 스키마와 계보를 확인해' :
+    event.tool_name === 'doc_search' && label?.includes('4M') ? '4M 관련 문서 근거를 찾아' :
+    event.tool_name === 'product_structure' && label?.includes('FBGA') ? 'FBGA 구성품을 확인해' :
+    label && label !== '조사 요청' ? '‘' + label + '’ 작업을 맡아' : requests[kind];
+  return job + phrase(event, [' 주세요.', ' 주시겠어요?']);
 }
 
-// Each stem can end in a polite request or a first-person commitment.
-const fileList = ['파일 목록을 찾아', '파일 목록을 확인했어요.'] as const;
-const fileEdit = ['파일 수정을 진행해', '파일 수정을 마쳤어요.'] as const;
-const shellWork = ['터미널에서 명령을 실행해', '명령 실행이 끝났어요.'] as const;
-const codeWork: Record<string, readonly [string, string]> = {
-  glob: fileList, list: fileList, read: ['파일 내용을 살펴', '파일을 읽었어요.'],
-  grep: ['파일에서 일치하는 내용을 찾아', '파일 안에서 검색을 마쳤어요.'],
-  bash: shellWork, shell: shellWork,
-  write: ['파일을 작성해', '파일을 작성했어요.'],
-  edit: fileEdit, patch: fileEdit, apply_patch: fileEdit,
-  webfetch: ['웹페이지를 열어', '웹페이지를 확인했어요.'], websearch: ['웹에서 자료를 찾아', '웹 검색을 마쳤어요.'],
-  todowrite: ['할 일 목록을 정리해', '할 일 목록을 정리했어요.'],
-  todoread: ['할 일 목록을 확인해', '할 일 목록을 확인했어요.'],
+const codeRequests: Record<string, string> = {
+  glob: '파일 목록을 찾아', list: '파일 목록을 찾아', read: '파일 내용을 살펴', grep: '파일에서 일치하는 내용을 찾아',
+  bash: '터미널에서 명령을 실행해', shell: '터미널에서 명령을 실행해', write: '파일을 작성해',
+  edit: '파일 수정을 진행해', patch: '파일 수정을 진행해', apply_patch: '파일 수정을 진행해',
+  webfetch: '웹페이지를 열어', websearch: '웹에서 자료를 찾아', todowrite: '할 일 목록을 정리해', todoread: '할 일 목록을 확인해',
 };
 
-function serverWork(tool: string, rule?: string): readonly [string, string] {
-  // A shared station describes where the actor stands, not what the MCP call does.
-  if (!/(?:^|_)(?:query|lookup|search|fetch|list|get)(?:_|$)/i.test(tool)) return ['도구를 호출해', '응답을 받았어요.'];
-  if (/issues?|tickets?/i.test(tool)) return ['이슈 내역을 찾아', '이슈 검색을 마쳤어요.'];
-  if (/metrics?|timeseries/i.test(tool)) return ['지표를 조회해', '지표 조회를 마쳤어요.'];
-  if (/catalog|metadata/i.test(tool)) return ['카탈로그를 살펴', '카탈로그 확인을 마쳤어요.'];
-  if (/docs?|pages?|confluence/i.test(tool)) return ['관련 문서를 찾아', '문서 검색을 마쳤어요.'];
-  if (/glossary|terms?/i.test(tool)) return ['용어를 찾아', '용어 확인을 마쳤어요.'];
-  // A short operation such as "search" often gets its subject from the configured service.
-  if (/^(?:query|lookup|search|fetch|list|get)$/i.test(tool)) {
-    if (rule === 'catalog') return ['카탈로그 항목을 찾아', '카탈로그 검색을 마쳤어요.'];
-    if (rule === 'docs') return ['관련 문서를 찾아', '문서 검색을 마쳤어요.'];
-    if (rule === 'issue') return ['이슈 내역을 찾아', '이슈 검색을 마쳤어요.'];
-    if (rule === 'monitor') return ['운영 지표를 조회해', '운영 지표를 확인했어요.'];
-    if (rule === 'process') return ['공정 기록을 조회해', '공정 기록을 확인했어요.'];
-    if (tool === 'search') return ['관련 항목을 찾아', '검색을 마쳤어요.'];
+function toolAssignment(event: StepEvent, team: Team, tables: readonly string[], activity?: string, previous?: StepEvent) {
+  const member = team.resolve(event);
+  const caller = team.delegator(event);
+  if (event.status !== 'started' || caller.id === member.id) return;
+  let request: string;
+  if (activity) request = '‘' + activity + '’ 작업을 맡아 주세요.';
+  else if (event.agent_id !== 'opencode') request = legacyRequest(event, team, tables, previous);
+  else {
+    if (event.mcp_server || event.tool_name === 'todowrite' && event.todo_progress) return;
+    const name = event.tool_name ?? '';
+    let stem = Object.hasOwn(codeRequests, name) ? codeRequests[name] : '도구를 실행해';
+    if (isDelegation(event)) stem = event.label && event.label !== name ? '‘' + event.label + '’ 건을 맡아' : '이 부분을 맡아';
+    request = stem + phrase(event, [' 주세요.', ' 주시겠어요?']);
   }
-  return ['요청한 데이터를 조회해', '조회가 끝났어요.'];
+  return message(event, 'assignment', caller, member.label + '님, ' + request);
+}
+
+const serviceLabels: Record<string, string> = { sql: '데이터 조회', docs: '문서 검토', catalog: '카탈로그 확인',
+  issue: '이슈 조회', monitor: '지표 조회', process: '공정 조회' };
+
+function toolLabel(event: StepEvent, team: Team) {
+  const name = event.tool_name ?? '';
+  if (event.agent_id === 'opencode') {
+    if (!event.mcp_server) return Object.hasOwn(builtinLabels, name) ? builtinLabels[name] : '도구 실행';
+    const service = team.serverFor(event)?.id;
+    const label = service && Object.hasOwn(serviceLabels, service) ? serviceLabels[service] : '도구 호출';
+    return event.mcp_server + ' ' + label;
+  }
+  const station = team.stationFor(event);
+  const kind = team.stationFor(event, false)?.chat_kind;
+  if (station && !kind) return [station.label, name].filter(Boolean).join(' · ');
+  return workLabels[kind ?? specialty(event)];
+}
+
+function toolNotice(event: StepEvent, team: Team, assignment?: string) {
+  const member = team.resolve(event);
+  const kind = event.status === 'failed' ? 'error' : event.status === 'waiting' ? 'waiting' : 'cancelled';
+  if (event.agent_id !== 'opencode') {
+    const label = toolLabel(event, team);
+    return message(event, kind, member, stateNotice(event, label === '문서 검토' ? '문서 검색' : label), assignment);
+  }
+  const title = event.label && event.label !== event.tool_name ? event.label : undefined;
+  const subject = title ? '‘' + title + '’' : event.mcp_server ? event.mcp_server + ' 요청' : isDelegation(event) ? '맡은 조사' : '이번 작업';
+  const text = kind === 'error' ? phrase(event, [subject + ' 도중 오류가 났어요.', subject + ' 중 오류를 만났어요.']) :
+    kind === 'waiting' ? subject + ' 대기 중이에요.' : subject + ' 도중 취소됐어요.';
+  return message(event, kind, member, text, assignment);
+}
+
+interface BurstCall { label: string; event: StepEvent }
+interface WorkBurst { row: ChatMessage; caller: string; parentTask?: string; calls: BurstCall[] }
+
+function summarizeWork(calls: BurstCall[], ended: boolean) {
+  const labels = new Map<string, number>();
+  let failed = 0;
+  let cancelled = 0;
+  let pending = 0;
+  let rows: number | undefined;
+  let metric: string | undefined;
+  for (const { label, event } of calls) {
+    labels.set(label, (labels.get(label) ?? 0) + 1);
+    if (event.status === 'failed') failed++;
+    else if (event.status === 'cancelled') cancelled++;
+    else if (!terminal(event)) pending++;
+    else if (event.artifact) {
+      const count = event.artifact.metrics?.rows;
+      if (count != null) rows = (rows ?? 0) + count;
+      metric = artifactMetrics(event.artifact)[0] ?? metric;
+    }
+  }
+  const counts = [...labels].slice(0, 3).map(([label, count]) => label + ' ' + count + '건');
+  if (labels.size > 3) counts.push('외 ' + (labels.size - 3) + '종');
+  const detail = counts.join(', ');
+  let summary = detail + '을 마쳤어요';
+  if (pending && !ended) summary = '자료 조사 중 · ' + detail;
+  else if (pending || cancelled || failed) summary = '작업 기록 · ' + detail;
+  return [summary, failed && failed + '건 실패', cancelled && cancelled + '건 취소',
+    rows != null ? '결과 ' + numbers.format(rows) + '행' : metric].filter(Boolean).join(' · ');
 }
 
 function readTarget(event: StepEvent) {
@@ -269,73 +249,20 @@ function readTarget(event: StepEvent) {
   return target.split(/[\\/]/).at(-1) || undefined;
 }
 
-function todoUpdate({ total, completed, titles }: NonNullable<StepEvent['todo_progress']>) {
-  if (total === 0) return '현재 할 일 목록이 비어 있어요.';
-  const items = (titles ?? []).slice(0, 2).map(title => '‘' + title + '’');
-  const examples = items.length ? items.join(', ') + (items.length < total ? ' 등 ' : ' 항목을 포함해 ') : '';
-  const list = examples + '할 일 ' + total + '개';
-  if (completed === 0) return list + '를 정리했어요. 아직 끝낸 일은 없어요.';
-  if (completed === total) return list + '를 모두 마쳤어요.';
-  return list + ' 중 ' + completed + '개를 마쳤어요.';
-}
-
-function opencodeToolMessages(event: StepEvent, team: Team, steps: Map<string, StepEvent>, assignment?: string, previousTitle?: string | null) {
+function delegationReport(event: StepEvent, team: Team, steps: Map<string, StepEvent>, assignment?: string) {
   const member = team.resolve(event);
   const requester = team.delegator(event);
-  const name = event.tool_name ?? '';
-  const title = event.label && event.label !== name ? event.label : undefined;
-  const file = readTarget(event);
-  const task = isDelegation(event);
-  const server = event.mcp_server;
-  const location = server ? server + '에서 ' : '';
-  const [action, done] = server ? serverWork(name.slice(server.replace(/[^a-zA-Z0-9_-]/g, '_').length + 1), team.serverFor(event)?.id) :
-    codeWork[name] ?? ['도구를 실행해', '도구 실행을 마쳤어요.'];
-  if (event.status === 'started') {
-    // The completed write publishes the updated checklist in a single message.
-    if (name === 'todowrite' && event.todo_progress) return [];
-    const request = task ? title ? '‘' + title + '’ 건을 맡아' : '이 부분을 맡아' : location + action;
-    const ask = server || member.id === requester.id ? undefined : message(event, 'assignment', requester,
-      member.label + '님, ' + request + phrase(event, [' 주세요.', ' 주시겠어요?']));
-    let speech = location + action + '볼게요.';
-    if (task) {
-      const anotherDelegate = [...steps.values()].some(other => other.step_id !== event.step_id &&
-        other.parent_step_id === event.parent_step_id && isDelegation(other) && !terminal(other));
-      speech = anotherDelegate && title ? '그동안 저는 ‘' + title + '’ 건을 살펴볼게요.' :
-        phrase(event, ['네, 제가 살펴볼게요.', '맡겨 주세요. 확인해 볼게요.']);
-    }
-    else if (title) speech = file ?
-      '‘' + file + '’ 내용을 읽어볼게요.' : location + '‘' + title + '’부터 확인할게요.';
-    return [...(ask ? [ask] : []), message(event, 'work', member, speech, ask?.id ?? assignment)];
-  }
-  if (event.status === 'succeeded') {
-    if (task) {
-      const reads = [...steps.values()].filter(step => step.status === 'succeeded' &&
-        team.parentTask(step) === event.step_id && step.tool_name === 'read');
-      const target = reads.length === 1 && readTarget(reads[0]);
-      const detail = target ? '‘' + target + '’ 내용을 읽었어요. ' :
-        reads.length ? '파일 읽기 ' + reads.length + '회를 마쳤어요. ' : '';
-      const text = detail + (title ? '‘' + title + '’ 건을 마쳤어요.' : '맡은 부분을 확인했어요.');
-      const report = message(event, 'reply', member, text, assignment);
-      if (member.id === requester.id) return [report];
-      return [report, message(event, 'acknowledgment', requester,
-        phrase(event, ['고마워요. 답변에 참고할게요.', '확인했어요. 이어서 정리할게요.']), report.id)];
-    }
-    let text = location + done;
-    const todo = event.todo_progress;
-    if (name === 'todowrite' && todo) {
-      text = todoUpdate(todo);
-    } else if (file) {
-      text = '‘' + file + '’ 내용을 읽었어요.';
-    } else if (title && title !== previousTitle) {
-      text = location + '‘' + title + '’ 작업을 마쳤어요.';
-    }
-    return [message(event, 'reply', member, text, assignment)];
-  }
-  const subject = title ? '‘' + title + '’' : server ? server + ' 요청' : task ? '맡은 조사' : '이번 작업';
-  if (event.status === 'running') return [message(event, 'work', member, subject + ' 진행 중이에요.', assignment)];
-  const text = event.status === 'failed' ? phrase(event, [subject + ' 도중 오류가 났어요.', subject + ' 중 오류를 만났어요.']) :
-    event.status === 'waiting' ? subject + ' 대기 중이에요.' : subject + ' 도중 취소됐어요.';
-  return [message(event, event.status === 'failed' ? 'error' : event.status, member, text, assignment)];
+  const title = event.label && event.label !== event.tool_name ? event.label : undefined;
+  const reads = [...steps.values()].filter(step => step.status === 'succeeded' &&
+    team.parentTask(step) === event.step_id && step.tool_name === 'read');
+  const target = reads.length === 1 && readTarget(reads[0]);
+  const detail = target ? '‘' + target + '’ 내용을 읽었어요. ' :
+    reads.length ? '파일 읽기 ' + reads.length + '회를 마쳤어요. ' : '';
+  const text = detail + (title ? '‘' + title + '’ 건을 마쳤어요.' : '맡은 부분을 확인했어요.');
+  const report = message(event, 'reply', member, text, assignment);
+  if (member.id === requester.id) return [report];
+  return [report, message(event, 'acknowledgment', requester,
+    phrase(event, ['고마워요. 답변에 참고할게요.', '확인했어요. 이어서 정리할게요.']), report.id)];
 }
 
 const questioner = { id: 'user', label: '질문자' };
@@ -382,7 +309,7 @@ export function speechPartId(step: string) {
 function collectSpeech(events: StepEvent[]) {
   const parts = new Map<string, { first: StepEvent; chunks: Map<number, StepEvent> }>();
   for (const event of events) {
-    if (event.agent_id !== 'opencode' || event.step_type !== 'speech' || !event.speech) continue;
+    if (event.step_type !== 'speech' || !event.speech) continue;
     const id = speechPartId(event.step_id);
     const number = id === event.step_id ? 1 : Number(event.step_id.slice(id.length + '-cont-'.length));
     let part = parts.get(id);
@@ -409,6 +336,64 @@ function conversationTurn(events: StepEvent[], team: Team, tables: readonly stri
   const reports = new Set([...utterances].filter(([, part]) => part.kind === 'report').map(([event]) => event.parent_step_id));
   const answered = [...utterances.values()].some(part => part.kind === 'answer');
   const showOpening = !utterances.size && events.some(e => isToolCall(e) || e.step_type === 'turn' && terminal(e));
+  const bursts: WorkBurst[] = [];
+  const current = new Map<string, WorkBurst>();
+  // Finishes can arrive after speech or a hand-off has started another burst.
+  const calls = new Map<string, BurstCall>();
+
+  function projectTool(step: StepEvent, previous?: StepEvent) {
+    const member = team.resolve(step);
+    const caller = team.delegator(step);
+    const parent = team.parentTask(step);
+    const activity = team.activityFor(step);
+    const delegation = isDelegation(step);
+    if (delegation && (step.status === 'started' || terminal(step))) {
+      current.delete(caller.id);
+      current.delete(member.id);
+    }
+
+    let call = calls.get(step.step_id);
+    if (call && terminal(call.event) && step.status === 'started') call = undefined;
+    let burst = current.get(member.id);
+    if (burst?.caller !== caller.id || burst.parentTask !== parent) burst = undefined;
+    if (delegation || (!call && !burst)) {
+      const ask = toolAssignment(step, team, tables, activity?.label, previous);
+      if (ask) {
+        current.delete(caller.id);
+        messages.push(ask);
+        assignments.set(step.step_id, ask.id);
+      }
+    }
+    let thread = assignments.get(step.step_id) ?? assignments.get(parent ?? '');
+    if (call) {
+      call.event = step;
+    } else if (!delegation || activity) {
+      if (!burst) {
+        const row = message(step, 'work', member, '', thread);
+        burst = { row, caller: caller.id, parentTask: parent, calls: [] };
+        current.set(member.id, burst);
+        bursts.push(burst);
+        messages.push(row);
+      }
+      call = { label: activity?.label ?? toolLabel(step, team), event: step };
+      calls.set(step.step_id, call);
+      burst.calls.push(call);
+      thread = burst.row.replyTo;
+      if (thread) assignments.set(step.step_id, thread);
+    }
+    if (step.status === 'waiting' || step.status === 'failed' || step.status === 'cancelled') {
+      messages.push(toolNotice(step, team, thread));
+    } else if (delegation && step.status === 'succeeded' && !reports.has(step.step_id)) {
+      messages.push(...delegationReport(step, team, steps, thread));
+    } else if (delegation && !activity && step.status === 'started' && !speakers.has(step.step_id)) {
+      const parallel = [...steps.values()].some(other => other.step_id !== step.step_id &&
+        other.parent_step_id === step.parent_step_id && isDelegation(other) && !terminal(other));
+      const acceptance = parallel && step.label && step.label !== step.tool_name ? '그동안 저는 ‘' + step.label + '’ 건을 살펴볼게요.' :
+        phrase(step, ['네, 제가 살펴볼게요.', '맡겨 주세요. 확인해 볼게요.']);
+      messages.push(message(step, 'work', member, acceptance, thread));
+    }
+  }
+
   let verdictSeen = false;
   let closed = false;
   if (!open) messages.push(message(events[0], 'context', system, '질문 원문을 수신하지 못했어요.'));
@@ -426,14 +411,17 @@ function conversationTurn(events: StepEvent[], team: Team, tables: readonly stri
     if (event.step_type === 'speech') {
       const part = utterances.get(event);
       if (part) {
+        const speaker = team.resolve(step);
+        current.delete(speaker.id);
         const kinds = { say: 'work', thinking: 'reasoning', report: 'reply', answer: 'report' } as const;
-        const row = message(event, kinds[part.kind], team.resolve(step), part.text, assignments.get(step.parent_step_id ?? ''));
+        const row = message(event, kinds[part.kind], speaker, part.text, assignments.get(step.parent_step_id ?? ''));
         row.id = JSON.stringify([event.session_id, event.run_id, 'speech', part.id]);
         row.speechKind = part.kind;
         messages.push(row);
       }
       continue;
     }
+    if (event.step_type === 'answer' || event.step_type === 'report') current.delete(team.leader.id);
     if (event.status === 'succeeded' && event.artifact?.kind === 'verdict' && ['answer', 'turn'].includes(event.step_type)) {
       if (!verdictSeen) {
         const row = message(event, 'verdict', team.leader, event.artifact.title);
@@ -446,19 +434,9 @@ function conversationTurn(events: StepEvent[], team: Team, tables: readonly stri
       continue;
     }
     if (event.step_type === 'tool' || isToolCall(step)) {
-      const assignment = assignments.get(event.step_id);
-      const activity = team.activityFor(step);
-      const thread = assignment ?? assignments.get(team.parentTask(step) ?? '');
-      const rows = activity && (step.status === 'started' || step.status === 'running') ?
-        activityWork(step, team, activity, thread) :
-        opencode ? opencodeToolMessages(step, team, steps, thread, previous?.label) :
-          toolMessages(step, team, tables, previous, assignment);
-      const assigned = rows.find(row => row.kind === 'assignment');
-      if (assigned) assignments.set(event.step_id, assigned.id);
-      if (isDelegation(step) && step.status === 'succeeded' && reports.has(step.step_id)) continue;
-      const spoken = !activity && isDelegation(step) && speakers.has(step.step_id);
-      messages.push(...rows.filter(row => !spoken || row.kind !== 'work'));
-      if (event.artifact && terminal(event) && event.status !== 'cancelled') evidence.set(event.step_id, event);
+      projectTool(step, previous);
+      const spokenReport = isDelegation(step) && step.status === 'succeeded' && reports.has(step.step_id);
+      if (!spokenReport && event.artifact && terminal(event) && event.status !== 'cancelled') evidence.set(event.step_id, event);
       continue;
     }
     if (opencode) {
@@ -491,6 +469,9 @@ function conversationTurn(events: StepEvent[], team: Team, tables: readonly stri
     }
     messages.push(message(event, event.step_type === 'answer' ? 'report' : 'reasoning', team.leader, leaderUpdate(event, subject)));
     if (event.artifact && event.status === 'succeeded') evidence.set(event.step_id, event);
+  }
+  for (const burst of bursts) {
+    burst.row.text = summarizeWork(burst.calls, closed || current.get(burst.row.memberId) !== burst);
   }
   const typing: Typing[] = [];
   if (!closed) {

@@ -42,17 +42,16 @@ test('display names follow the actual opencode speaker and the configured activi
   assert.equal(memberRouter(manifest, roster).memberById('junior').label, '탐색 담당자');
 });
 
-test('stable assignment/acknowledgment/reply relationships and concrete reports for every specialty', () => {
+test('each specialty updates its assignment-linked work row from a sparse completion', () => {
   for (const [kind, member] of Object.entries({ glossary: 'steward', catalog: 'steward', sql: 'query', rag: 'research', structure: 'structure' })) {
     const start = event(2, 'tool', 'started', { tool_kind: kind, label: '조사 요청' });
     const done = event(3, 'tool', 'succeeded', { summary: '공개 요약 · 실제 항목', artifact: { kind, title: '현장 기록', items: ['실제 항목'], metrics: { rows: 0 } } });
     const rows = messages([open, done, start]);
-    assert.deepEqual(rows.map(m => m.kind), ['question', 'assignment', 'work', 'reply']);
+    assert.deepEqual(rows.map(m => m.kind), ['question', 'assignment', 'work']);
     assert.equal(rows[1].memberId, 'leader');
     assert.equal(rows[2].memberId, member);
-    assert.equal(rows[3].memberId, member);
-    assert.equal(rows[3].replyTo, rows[1].id);
-    assert.match(rows[3].text, /공개 요약, 실제 항목.+요\.$/);
+    assert.equal(rows[2].replyTo, rows[1].id);
+    assert.match(rows[2].text, /1건을 마쳤어요 · 결과 0행/);
     assert.deepEqual(rows, messages([start, open, done, done]));
   }
 });
@@ -66,7 +65,8 @@ test('error, cancellation, waiting, empty results, and retries describe only obs
   assert.doesNotMatch(rows.map(m => m.text).join(' '), /재시도|다시 시도|수정했|수정해/);
   rows = messages([open, start, failed, event(4, 'tool', 'started', { tool_kind: 'sql' }),
     event(5, 'tool', 'waiting'), event(6, 'tool', 'cancelled')]);
-  assert.ok(rows.some(m => /재시도|다시 시도/.test(m.text)));
+  assert.match(rows.find(m => m.kind === 'work').text, /데이터 조회 2건.*1건 실패.*1건 취소/);
+  assert.equal(rows.filter(m => m.kind === 'waiting').length, 1);
   assert.equal(rows.at(-1).kind, 'cancelled');
   assert.deepEqual(conversation([open, start, failed], team).typing, []);
   const sparse = messages([open, event(8, 'tool', 'succeeded', { tool_kind: 'sql' })]);
@@ -123,21 +123,13 @@ test('parallel typing uses actual open steps; closed and legacy runs stay out of
   assert.ok(!fallback.some(m => m.kind === 'verdict'));
 });
 
-test('templates vary deterministically across event IDs without claiming missing results', () => {
-  const phrases = new Set(Array.from({ length: 32 }, (_, i) => {
-    const start = event(2, 'tool', 'started', { tool_kind: 'glossary', event_id: 'variant-' + i });
-    return messages([open, start]).find(m => m.kind === 'work').text;
-  }));
-  assert.ok(phrases.size >= 2);
-});
-
 test('source hints specify the actual SQL relation and retry, and only supplied evidence becomes a reason', () => {
   const retry = event(2, 'tool', 'started', { tool_kind: 'sql', label: '스키마 확인 후 재조회', artifact: {
     kind: 'sql', title: '조회', sql: 'SELECT * FROM fab.anomaly_mart WHERE day = ?',
   } });
   const rows = conversation([open, retry], team, ['anomaly_mart']).messages;
   assert.match(rows[1].text, /anomaly_mart.*재조회/);
-  assert.match(rows[2].text, /anomaly_mart.*다시 시도/);
+  assert.match(rows[2].text, /데이터 조회 1건/);
   const verdict = event(3, 'answer', 'succeeded', { artifact: { kind: 'verdict', title: '이상 없음' } });
   assert.equal(messages([open, verdict]).at(-1).reason, undefined);
 });
@@ -213,23 +205,20 @@ test('opencode wraps up once and gives glob its real purpose without treating me
     ocEvent(5, 'thinking', 'succeeded', { stage: 1 }), ocEvent(6, 'thinking', 'succeeded', { stage: 6 }),
     ocEvent(7, 'answer', 'started'), ocEvent(8, 'answer', 'succeeded'), ocEvent(9, 'turn', 'succeeded')]);
   assert.match(rows.find(m => m.kind === 'assignment').text, /파일 목록/);
-  assert.match(rows.find(m => m.kind === 'reply').text, /파일 목록/);
+  assert.match(rows.find(m => m.kind === 'work').text, /파일 검색 1건을 마쳤어요/);
   assert.equal(rows.filter(m => ['reasoning', 'report'].includes(m.kind) && m.event.seq > 4).length, 1);
   assert.match(rows.at(-1).text, /답변/);
   assert.doesNotMatch(rows.map(m => m.text).join(' '), /glob|38자|근거|판정/);
 });
 
-test('opencode todo reports observed counts including zero and optional titles only on successful updates', () => {
+test('opencode checklist writes share a work summary and a failed write keeps its own error', () => {
   const todo = { tool_name: 'todowrite', tool_kind: 'catalog', label: 'todowrite',
     todo_progress: { total: 3, completed: 2, titles: ['폴더 구조 조사'] } };
   const rows = ocMessages([ocOpen, ocEvent(2, 'tool', 'started', todo), ocEvent(3, 'tool', 'succeeded', todo),
     ocEvent(4, 'tool', 'failed', { ...todo, step_id: 'next' }),
     ocEvent(5, 'tool', 'succeeded', { ...todo, step_id: 'zero', todo_progress: { total: 3, completed: 0 } })]);
-  assert.ok(!rows.some(m => m.event.seq === 2 && ['assignment', 'work'].includes(m.kind)));
-  const replies = rows.filter(m => m.kind === 'reply');
-  assert.match(replies[0].text, /3개 중 2개/);
-  assert.match(replies[0].text, /폴더 구조 조사/);
-  assert.match(replies[1].text, /할 일 3개.+아직.+없어요/);
+  assert.deepEqual(rows.map(row => row.kind), ['question', 'work', 'error']);
+  assert.match(rows[1].text, /할 일 목록 3건.*1건 실패/);
   assert.doesNotMatch(rows.find(m => m.kind === 'error').text, /마쳤|끝냈|3개 중 2개/);
 });
 
@@ -242,7 +231,8 @@ for (const tool_name of ['task', 'subagent']) test(`opencode ${tool_name} links 
   assert.equal(asks.length, 1);
   assert.match(asks[0].text, /문서 목차 조사/);
   const childRows = rows.filter(m => m.event.step_id === 'child-read');
-  assert.ok(childRows.some(m => /guide\.md/.test(m.text)));
+  assert.deepEqual(childRows.map(row => row.kind), ['work']);
+  assert.match(childRows[0].text, /파일 읽기 1건을 마쳤어요/);
   const [report, ack] = rows.filter(m => m.event.seq === 5);
   assert.equal(report.memberId, childRows[0].memberId);
   assert.notEqual(report.memberId, 'leader');
@@ -252,14 +242,14 @@ for (const tool_name of ['task', 'subagent']) test(`opencode ${tool_name} links 
   assert.doesNotMatch(report.text, /파일 \d+개|판정/);
 });
 
-test('MCP messages name the server, use a public tool title and keep output sizes out of dialogue', () => {
+test('unmapped MCP summaries name the server and operation and keep output sizes out of dialogue', () => {
   const call = { tool_name: 'catalog_ops_catalog_search', tool_kind: 'catalog', mcp_server: 'catalog_ops',
     label: 'Find process catalog' };
   const rows = ocMessages([ocOpen, ocEvent(2, 'tool', 'started', call),
     ocEvent(3, 'tool', 'succeeded', { ...call, summary: '결과 텍스트 34자' })]);
   const text = rows.map(m => m.text).join(' ');
   assert.match(text, /catalog_ops/);
-  assert.match(text, /Find process catalog/);
+  assert.match(text, /카탈로그 확인 1건/);
   assert.doesNotMatch(text, /catalog_ops_catalog_search|결과 텍스트|34자/);
 });
 
@@ -301,20 +291,10 @@ test('read titles use the filename in chat and only the reporting subagent’s s
   const rows = ocMessages([ocOpen, ocEvent(2, 'tool', 'started', task), ocEvent(3, 'tool', 'started', child),
     ocEvent(4, 'tool', 'succeeded', { ...child, label: 'tmp/ad-office-check/project/lot-guide.md' }),
     ocEvent(5, 'tool', 'succeeded', other), ocEvent(6, 'tool', 'succeeded', task)]);
-  const receipt = rows.find(m => m.event.seq === 4);
-  assert.match(receipt.text, /lot-guide\.md/);
-  assert.doesNotMatch(receipt.text, /ad-office-check/);
+  assert.equal(rows.filter(m => m.event.seq === 4).length, 0);
   const report = rows.find(m => m.event.seq === 6 && m.kind === 'reply');
   assert.match(report.text, /lot-guide\.md/);
   assert.doesNotMatch(report.text, /secret\.md|ad-office-check/);
-});
-
-test('completed checklist reports all done and keeps multiple supplied item names', () => {
-  const entry = { tool_name: 'todowrite', todo_progress: { completed: 2, total: 2, titles: ['LOT 확인', '장비 확인'] } };
-  const reply = ocMessages([ocOpen, ocEvent(2, 'tool', 'succeeded', entry)]).at(-1);
-  assert.match(reply.text, /2개.+모두/);
-  assert.match(reply.text, /LOT 확인/);
-  assert.match(reply.text, /장비 확인/);
 });
 
 test('catalog search and warehouse queries announce distinct work even with a generic MCP tool name', () => {
@@ -434,4 +414,82 @@ test('recorded 2.3.2 speech keeps both original speakers when another agent perf
     ['junior','기준 자료를 확인하겠습니다.'], ['leader','조사원의 보고를 기다립니다.'],
     ['junior','기준과 표본을 확인했습니다.'], ['leader','**판정**\n\n수율은 기준을 충족했습니다.'],
   ]);
+});
+
+const workRows = rows => rows.filter(row => row.kind === 'work' && !row.speechKind);
+
+test('five tool calls update one work row at its original position through completion', () => {
+  const events = [open];
+  let id;
+  for (let i = 1; i <= 5; i++) {
+    const call = { step_id: 'query-' + i, tool_kind: 'sql', tool_name: 'clickhouse_query' };
+    events.push(event(events.length + 1, 'tool', 'started', call));
+    const [running] = workRows(messages(events));
+    id ??= running.id;
+    assert.equal(running.id, id);
+    assert.match(running.text, new RegExp('조사 중.*데이터 조회 ' + i + '건'));
+    events.push(event(events.length + 1, 'tool', 'succeeded', { ...call,
+      artifact: { kind: 'sql', title: '조회', metrics: { rows: 248 } } }));
+  }
+  const rows = messages(events);
+  assert.deepEqual(rows.map(row => row.kind), ['question', 'assignment', 'work']);
+  assert.equal(rows[2].id, id);
+  assert.match(rows[2].text, /데이터 조회 5건.*마쳤어요.*결과 1,240행/);
+  assert.doesNotMatch(rows[2].text, /끝났어요|확인했어요/);
+});
+
+test('interleaved members retain one burst each with a separate failure notice', () => {
+  const events = [open];
+  for (const [step_id, tool_kind, status] of [
+    ['a', 'sql', 'started'], ['b', 'rag', 'started'], ['b', 'rag', 'succeeded'],
+    ['c', 'rag', 'started'], ['d', 'sql', 'started'], ['a', 'sql', 'failed'],
+    ['c', 'rag', 'succeeded'], ['d', 'sql', 'succeeded'],
+  ]) events.push(event(events.length + 1, 'tool', status, { step_id, tool_kind }));
+  const rows = messages(events);
+  const work = workRows(rows);
+  assert.deepEqual(work.map(m => m.memberId), ['query', 'research']);
+  assert.match(work[0].text, /데이터 조회 2건.*1건 실패/);
+  assert.match(work[1].text, /문서 검토 2건/);
+  assert.equal(rows.filter(m => m.kind === 'error').length, 1);
+  assert.equal(rows.filter(m => m.kind === 'reply').length, 0);
+});
+
+test('own speech and delegation split a burst; a late tool result updates its original row', () => {
+  const task = { step_id: 'agent', tool_name: 'task', subagent_type: 'explore' };
+  const child = { parent_step_id: 'agent', tool_name: 'read' };
+  const events = [ocOpen, ocEvent(2, 'tool', 'started', task),
+    ocEvent(3, 'tool', 'started', { ...child, step_id: 'first' }),
+    speech(4, 'said', 'say', '다음 문서를 확인합니다.', false, 'agent'),
+    ocEvent(5, 'tool', 'started', { ...child, step_id: 'second' }),
+    ocEvent(6, 'tool', 'succeeded', { ...child, step_id: 'first' }),
+    ocEvent(7, 'tool', 'succeeded', { ...child, step_id: 'second' }),
+    ocEvent(8, 'tool', 'started', { ...child, step_id:'nested', tool_name:'subagent', subagent_type:'general' }),
+    ocEvent(9, 'tool', 'succeeded', { ...child, step_id: 'third' })];
+  const rows = ocMessages(events);
+  const reads = workRows(rows).filter(row => row.event.tool_name === 'read');
+  assert.deepEqual(reads.map(row => row.event.seq), [3, 5, 9]);
+  for (const row of reads) assert.match(row.text, /파일 읽기 1건.*마쳤어요/);
+  assert.equal(rows.filter(row => row.speechKind).length, 1);
+});
+
+test('one activity owner groups different catalog labels on both event paths', () => {
+  const config = {
+    catalog: [{id: 'query', station: 'terminal', label: '데이터 조회', motions: {}},
+      {id: 'review', station: 'library', label: '문서 검토', motions: {}}],
+    choices: {research: {role: 'research', activities: ['query', 'review']}},
+    mapping: [{match: 'lookup', activity: 'query'}, {match: 'read', activity: 'review'}],
+  };
+  for (const agent_id of ['opencode', 'openwebui']) {
+    const router = memberRouter(manifest, undefined, config);
+    const events = [{...open, agent_id}];
+    for (const tool_name of ['lookup', 'read', 'lookup']) {
+      const call = {step_id: 'call-' + events.length, tool_name, agent_id, parent_step_id:'turn'};
+      events.push(event(events.length + 1, 'tool', 'started', call));
+      events.push(event(events.length + 1, 'tool', 'succeeded', call));
+    }
+    const rows = conversation(events, router).messages;
+    assert.deepEqual(rows.map(row => row.kind), ['question', 'assignment', 'work']);
+    assert.equal(rows[2].memberId, 'research');
+    assert.match(rows[2].text, /데이터 조회 2건, 문서 검토 1건을 마쳤어요/);
+  }
 });
