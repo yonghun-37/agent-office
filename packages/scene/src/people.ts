@@ -7,6 +7,7 @@ import {
   type Office,
   type Position,
 } from '@agent-office/world/scene'
+import type { OfficeMonitors } from './monitors.js'
 import { hasStationSeat } from './props/catalog.js'
 import { TeamCharacter } from './models.js'
 import { loadAvatarCatalog, savedLook } from './avatar.js'
@@ -46,7 +47,7 @@ export class People {
   readonly workingPlaces = new Set<string>()
   private lockHolders = new Map<string, string>()
 
-  constructor(office: Office) {
+  constructor(office: Office, private monitors?: OfficeMonitors) {
     this.office = office
     this.nav = deriveNavigation(office)
     for (const id of residentActorIds(office)) this.actors.set(id, this.spawn(id))
@@ -63,6 +64,7 @@ export class People {
         [suit]: { asset: asset(suit) },
       },
       { id, character: role, suit, color: avatar.recolor?.accent ?? '#447985', recolor: avatar.recolor },
+      this.monitors?.forItem(id, id),
     )
     if (avatar.parts || avatar.colors)
       void loadAvatarCatalog()

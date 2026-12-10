@@ -194,6 +194,7 @@
           "required": [],
           "additionalProperties": false
         },
+        "monitorScreen": { "enum": ["random", "claude", "opencode", "codex", "windows", "off"] },
         "housingCutaway": {
           "enum": ["working", "always", "off"]
         },

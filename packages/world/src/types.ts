@@ -91,6 +91,7 @@ export interface Office {
     titles: Record<string, string>;
     lighting: { mode: 'auto' | 'day' | 'sunset' | 'night' | 'dawn'; sunrise: number; sunset: number };
     cameraPreset: string;
+    monitorScreen?: 'random' | 'claude' | 'opencode' | 'codex' | 'windows' | 'off';
     housingCutaway?: HousingCutaway;
     shareText: boolean;
     bubbles?: 'full' | 'compact' | 'off';

@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { attachLaptopScreen, type MonitorFace } from './monitors.js'
 import type { GLTF } from 'three/addons/loaders/GLTFLoader.js'
 import type { AssetSpec, CharacterSpec, TeamMember } from './types.js'
 
@@ -238,7 +239,7 @@ export class TeamCharacter {
   private otherHand = new THREE.Vector3()
   private stylus?: THREE.Mesh
 
-  constructor(characters: Record<string, CharacterSpec>, member: TeamMember) {
+  constructor(characters: Record<string, CharacterSpec>, member: TeamMember, private laptopFace?: MonitorFace) {
     const defaults = characters.default
     const office = { ...defaults, ...characters[member.character ?? 'default'] }
     this.officeSpec = office
@@ -520,6 +521,7 @@ export class TeamCharacter {
       if (this.disposed) return
       if (!this.props.has(prop)) {
         const object = gltf.scene.clone(true)
+        if (prop === 'laptop' && this.laptopFace) attachLaptopScreen(object, this.laptopFace)
         object.name = 'held-' + prop
         this.props.set(prop, object)
       }

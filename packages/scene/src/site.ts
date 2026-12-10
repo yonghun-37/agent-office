@@ -12,6 +12,7 @@ import {
 } from '@agent-office/world/scene'
 import { box, loadModel } from './models.js'
 import { buildFurnitureProp, chairs, floorTexture } from './furniture.js'
+import { attachLaptopScreen, OfficeMonitors } from './monitors.js'
 import { OfficeFurnitureModels } from './props/furniture-models.js'
 import {
   at,
@@ -52,6 +53,7 @@ export function buildSite(scene: T.Scene, office: Office, shadowChanged: () => v
   const housingBounds = new Map<T.Object3D, T.Box3>()
   let disposed = false
   const cleanroom = new CleanroomLight()
+  const monitors = new OfficeMonitors(office.display.monitorScreen)
   const lamps = practicalLights(scene, office)
   const furniture = new OfficeFurnitureModels(shadowChanged, lamps.shade)
   for (const [roomId, room] of Object.entries(office.world.rooms)) {
@@ -95,7 +97,6 @@ export function buildSite(scene: T.Scene, office: Office, shadowChanged: () => v
   const decor: Record<string, (g: T.Group) => unknown> = {
     catalogShelf,
     libraryShelf,
-    kiosk: consoleDesk,
     evidenceBoard,
     structureTable: packageModel,
     queryTool,
@@ -165,6 +166,8 @@ export function buildSite(scene: T.Scene, office: Office, shadowChanged: () => v
           })
           shadowChanged()
           configureProp(model, { colors: item.style, accent: item.style?.accent })
+          if (asset === '/assets/characters/props/laptop.glb')
+            attachLaptopScreen(model, monitors.forItem(id, item.deskOwner))
           mount.add(model)
           const housing = fab && equipmentHousing(model, mount.rotation.y)
           if (housing) {
@@ -187,14 +190,15 @@ export function buildSite(scene: T.Scene, office: Office, shadowChanged: () => v
     } else if (item.type === 'stocker') {
       const pod = stocker(mount, item)
       if (pod) commonPods.set(id, pod)
-    } else if (decor[item.type]) decor[item.type](mount)
+    } else if (item.type === 'kiosk') consoleDesk(mount, monitors.forItem(id, item.deskOwner))
+    else if (decor[item.type]) decor[item.type](mount)
     else
       buildFurnitureProp(
         mount,
         { type: item.type, params: { label: item.label, colors: item.style, accent: item.style?.accent } },
         item.deskOwner ?? item.label,
         furniture,
-        lamps.screen,
+        monitors.forItem(id, item.deskOwner),
         lamps.diffuser,
       )
     if (fab || item.deskOwner)
@@ -267,7 +271,11 @@ export function buildSite(scene: T.Scene, office: Office, shadowChanged: () => v
     gate,
     windows,
     cleanroom,
-    setLampPower: lamps.setLampPower,
+    monitors,
+    setLampPower(power: number) {
+      lamps.setLampPower(power)
+      monitors.setLampPower(power)
+    },
     locks,
     housingBounds,
     updateHousing(towardCamera: T.Vector3, focused: (id: string) => boolean) {
@@ -279,6 +287,7 @@ export function buildSite(scene: T.Scene, office: Office, shadowChanged: () => v
     },
     dispose() {
       disposed = true
+      monitors.dispose()
       lamps.dispose()
       for (const shell of housings.values()) shell.dispose()
     },
