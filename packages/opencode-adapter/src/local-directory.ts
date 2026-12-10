@@ -11,17 +11,57 @@ import {
   type Stats,
 } from 'node:fs'
 import { createRequire } from 'node:module'
+import { tmpdir } from 'node:os'
 import path from 'node:path'
-import { sameDirectory } from './local-path.js'
+import { isAbsoluteDirectory, sameDirectory } from './local-path.js'
 
 const noFollow = constants.O_NOFOLLOW | constants.O_NONBLOCK
 const errno = (error: unknown, code: string) => (error as NodeJS.ErrnoException).code === code
 const sameFile = (a: Stats, b: Stats) => a.dev === b.dev && a.ino === b.ino
 const invalid = () => new Error('Symlink or invalid local file path')
 
-// macOS exposes private temp/variable directories through these OS aliases.
-export function localLocation(input: string, platform = process.platform) {
-  return platform === 'darwin' ? input.replace(/^\/(var|tmp)(?=\/|$)/, '/private/$1') : input
+export function localLocation(
+  input: string,
+  platform = process.platform,
+  temp?: string,
+  inspect = realpathSync,
+) {
+  if (platform === 'darwin') return input.replace(/^\/(var|tmp)(?=\/|$)/, '/private/$1')
+  const api = path.win32
+  if (platform !== 'win32' || !input.includes('~') || !isAbsoluteDirectory(input, api)) return input
+  temp ??= tmpdir()
+  const volume = api.parse(temp).root
+  if (!sameDirectory(volume, api.parse(input).root, api)) return input
+  const segments = (name: string) => api.relative(volume, name).split(api.sep)
+  const tempParts = segments(temp)
+  const parts = segments(input)
+  const prefix = parts.slice(0, tempParts.length)
+  const short = /^[^ .~]{1,6}~\d+(?:\.[^ .]{1,3})?$/i
+  if (prefix.length !== tempParts.length || !prefix.some((part) => short.test(part))) return input
+
+  // Windows runners may advertise TEMP using an 8.3 profile name. Node's
+  // link-walking realpath preserves short names but resolves junctions and symlinks.
+  // Expand only TEMP, leaving every descendant subject to its normal realpath check.
+  try {
+    const expanded = inspect.native(temp)
+    const names = segments(expanded)
+    if (
+      !sameDirectory(volume, api.parse(expanded).root, api) ||
+      names.length !== prefix.length ||
+      !prefix.every((part, i) => short.test(part) || part.toLowerCase() === names[i].toLowerCase())
+    )
+      return input
+    const candidate = api.join(volume, ...prefix)
+    if (
+      !sameDirectory(inspect(candidate), candidate, api) ||
+      !sameDirectory(inspect.native(candidate), expanded, api)
+    )
+      return input
+    return api.join(expanded, ...parts.slice(prefix.length))
+  } catch (error) {
+    if (errno(error, 'ENOENT') || errno(error, 'ENOTDIR') || errno(error, 'EACCES')) return input
+    throw error
+  }
 }
 
 export function canonicalPath(input: string) {

@@ -1,6 +1,6 @@
 import authored from '../data/office.json' with { type: 'json' }
 import templates from './layout-templates.json' with { type: 'json' }
-import { placeItems } from './decor.js'
+import { placeItems, resizeRoom, resizeConflict } from './decor.js'
 import { optionalEquipmentTemplates } from './equipment.js'
 import { contains, itemBounds, transform } from './geometry.js'
 import { previewOhtOptimization } from './oht.js'
@@ -23,7 +23,7 @@ export interface LayoutRecipe {
 }
 
 export function defaultLayoutRecipe(memberIds?: string[]): LayoutRecipe {
-  const parts = structuredClone(authored.parts)
+  const parts: OfficePart[] = structuredClone(authored.parts)
   if (memberIds) parts[0].memberIds = [...new Set(memberIds)]
   return {
     parts,
@@ -36,50 +36,66 @@ export function defaultLayoutRecipe(memberIds?: string[]): LayoutRecipe {
 
 export class DeskCapacityError extends Error {}
 
-export function assignPartDesks(source: Office): Office {
+function placePartDesk(office: Office, room: string) {
+  const [l, n, r, s] = office.world.rooms[room].bounds
+  const template = { ...catalog[officeTemplate.desk], room }
+  for (let z = n + 1.5; z <= s - 1.5; z += 2.5)
+    for (let x = l + 2; x <= r - 2; x += 3.5) {
+      try {
+        const next = placeItems(office, template, x, z, true)
+        const candidate = next.office.world.items[next.ids[0]]
+        if (candidate.room !== room) continue
+        const spot = transform(candidate.workSpots[0].offset, candidate.pose)
+        if (!Object.values(office.world.items).some(i => contains(itemBounds(i), spot[0], spot[2]))) return next
+      } catch {
+        // The candidate intersects furniture, an opening or another work spot.
+      }
+    }
+}
+
+function isAgentDesk(item: Item) {
+  return (item.type === 'workstation' || item.type === 'desk') && item.capabilities.includes('seat')
+}
+
+export function assignPartDesks(source: Office, mode: 'edit' | 'reconcile' = 'edit'): Office {
   let office = structuredClone(source)
-  const areas = new Set(office.parts.map((p) => p.areaId))
   const needed = new Map(office.parts.flatMap((p) => p.memberIds.map((id) => [id, p.areaId] as const)))
   for (const item of Object.values(office.world.items))
-    if (
-      item.deskOwner &&
-      (areas.has(item.room) || needed.has(item.deskOwner)) &&
-      needed.get(item.deskOwner) !== item.room
-    )
+    if (item.deskOwner && (needed.get(item.deskOwner) !== item.room || !isAgentDesk(item)))
       delete item.deskOwner
   for (const p of office.parts) {
     const area = office.world.rooms[p.areaId]
     if (!area) throw Error(p.name + '의 사무 공간을 선택하세요.')
-    area.label = p.name
-    for (const id of p.memberIds) {
-      const seats = Object.values(office.world.items).filter(
-        (i) => i.room === p.areaId && i.type === 'workstation',
+    if (mode === 'edit') area.label = p.name
+    const assigned = new Set(Object.values(office.world.items).filter(i => i.room === p.areaId).map(i => i.deskOwner))
+    const pending = p.memberIds.filter(id => !assigned.has(id))
+    for (const [index, id] of pending.entries()) {
+      let seat = Object.values(office.world.items).find(
+        i => i.room === p.areaId && !i.deskOwner && isAgentDesk(i),
       )
-      if (seats.some((i) => i.deskOwner === id)) continue
-      let seat = seats.find((i) => !i.deskOwner)
       if (!seat) {
-        const [l, n, r, s] = area.bounds
-        search: for (let z = n + 1.5; z <= s - 1.5; z += 2.5)
-          for (let x = l + 2; x <= r - 2; x += 3.5) {
-            try {
-              const next = placeItems(office, { ...catalog[officeTemplate.desk], room: p.areaId }, x, z, true)
-              const candidate = next.office.world.items[next.ids[0]]
-              if (candidate.room !== p.areaId) continue
-              const spot = transform(candidate.workSpots[0].offset, candidate.pose)
-              if (Object.values(office.world.items).some((i) => contains(itemBounds(i), spot[0], spot[2])))
-                continue
-              office = next.office
-              seat = candidate
-              break search
-            } catch {
-              /* Try the next unoccupied grid position in this room. */
-            }
+        let next = placePartDesk(office, p.areaId)
+        if (!next && mode === 'reconcile') {
+          const [l, n, r, s] = office.world.rooms[p.areaId].bounds
+          const count = pending.length - index
+          const depth = 4 + Math.ceil(count / Math.max(1, Math.floor((r - l - 1) / 3.5))) * 3.5
+          const width = 4 + Math.ceil(count / Math.max(1, Math.floor((s - n - 1) / 2.5))) * 3.5
+          const bounds: Bounds[] = [
+            [l, n, r, s + depth], [l, n - depth, r, s],
+            [l - width, n, r, s], [l, n, r + width, s],
+          ]
+          for (const candidate of bounds) {
+            const expanded = resizeRoom(office, p.areaId, candidate)
+            if (resizeConflict(office, expanded, p.areaId)) continue
+            next = placePartDesk(expanded, p.areaId)
+            if (next) break
           }
+        }
+        if (!next)
+          throw new DeskCapacityError(p.name + '에 책상 공간이 부족합니다. 사무 공간을 확장하거나 레이아웃을 생성하세요.')
+        office = next.office
+        seat = office.world.items[next.ids[0]]
       }
-      if (!seat)
-        throw new DeskCapacityError(
-          p.name + '에 책상 공간이 부족합니다. 사무 공간을 확장하거나 레이아웃을 생성하세요.',
-        )
       seat.deskOwner = id
     }
   }

@@ -1,21 +1,6 @@
-import { parseConfig, type ProjectFiles } from '@agent-office/opencode-adapter/files'
 import { isObject } from './transport.js'
 type Fields = Record<string, unknown>
 const record = (x: unknown): Fields => (isObject(x) ? x : {})
-export function configuredAgentIds(configs: Fields[]) {
-  return [...new Set(configs.flatMap((config) => Object.keys(record(config.agents))))]
-}
-export function projectMemberIds(files: ProjectFiles): string[] {
-  const config = files.configs().flatMap(path => {
-    const text = files.read(path).text
-    // A partially edited native config must not prevent the floor from opening.
-    try { return [parseConfig(text ?? '{}')] } catch { return [] }
-  })
-  const builtIns = new Set(['build', 'plan', 'general', 'explore', 'compaction', 'title', 'summary'])
-  const names = [...files.agents().map(path => path.replace(/^\.opencode\/agents?\//, '').replace(/\.md$/, '')),
-    ...configuredAgentIds(config).filter(id => !builtIns.has(id))]
-  return [...new Set(names.map(id => 'agent/' + id))]
-}
 export const select = (x: unknown, keys: string[]) =>
   Object.fromEntries(Object.entries(record(x)).filter(([key]) => keys.includes(key)))
 const secret = /(?:password|passwd|api[-_]?key|token|credential|authorization|secret|cookie|signature)/i

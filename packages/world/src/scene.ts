@@ -14,20 +14,23 @@ import type { Office } from './types.js'
 export { compileRule, globMatcher, toolKey, type Tool } from './rules.js'
 
 export function residentActorIds(office: Office) {
-  return new Set(Object.values(office.world.items).flatMap(item => item.deskOwner ? [item.deskOwner] : []))
+  return new Set(office.parts.flatMap(part => part.memberIds))
 }
 
 /** Simulate the first call in a fresh session, using the same dispatch and place selection as live work. */
 export function previewTool(office: Office, tool: Tool, agent?: string) {
   const key = toolKey(tool.server, tool.tool)
-  const matched = office.rules.some(rule => compileRule(rule.match)(key, tool.description))
+  const rule = office.rules.find(rule => compileRule(rule.match)(key, tool.description))
   const assignment = createInterpreter(office).apply({
     ...tool, server: tool.server ?? undefined, agent, id: 'preview', kind: 'tool.start',
     sessionID: 'preview', created: 0,
   }).assignments[0]
-  const {activity, actor, place} = assignment
-  return {matched, activity, actor, place, places: matched ? tourPool(office,activity) : place ? [place] : []}
+  const matched = !!rule
+  const activity = assignment?.activity ?? rule?.activity ?? 'other'
+  const actor = assignment?.actor ?? null
+  const place = assignment?.place ?? null
+  return { matched, activity, actor, place, places: matched ? tourPool(office, activity) : place ? [place] : [] }
 }
 
 export { siteAccess } from './access.js'
-export { createInterpreter, sceneHash } from './projection.js'
+export { createInterpreter, sceneHash, defaultActorId, eventActorId } from './projection.js'

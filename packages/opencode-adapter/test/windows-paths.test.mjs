@@ -104,3 +104,33 @@ test('macOS aliases canonicalize for local projects only', () => {
   assert.equal(localLocation('/var/tmp', 'linux'), '/var/tmp')
   assert.equal(localLocation('/variable', 'darwin'), '/variable')
 })
+
+test('local Windows temp paths use native long names while preserving descendants for link checks', () => {
+  const temporary = 'C:\\Users\\RUNNER~1\\AppData\\Local\\Temp'
+  const expanded = 'C:\\Users\\Runner Admin\\AppData\\Local\\Temp'
+  const other = temporary.replace('RUNNER~1', 'OTHERA~1')
+  const inspect = Object.assign((input) => input, {
+    native: (input) =>
+      win32.relative(other, input) === '' ? expanded.replace('Runner Admin', 'Other Admin') : expanded,
+  })
+  const normalize = (name) => localLocation(name, 'win32', temporary, inspect)
+  assert.equal(
+    normalize('c:/users/runner~1/AppData/Local/TEMP/build/alias/doc.txt'),
+    win32.join(expanded, 'build', 'alias', 'doc.txt'),
+  )
+  assert.equal(localLocation(temporary + '\\project', 'win32', expanded, inspect), expanded + '\\project')
+  for (const outside of [
+    temporary + 'Copy\\doc.txt',
+    'D:\\Users\\RUNNER~1\\AppData\\Local\\Temp\\doc.txt',
+    other + '\\doc.txt',
+  ]) {
+    assert.equal(normalize(outside), outside)
+  }
+  // The link-walking realpath resolves a junction, whereas a DOS short name keeps its spelling.
+  const junction = Object.assign(() => expanded, { native: () => expanded })
+  assert.equal(localLocation(temporary, 'win32', temporary, junction), temporary)
+  for (const other of ['D:\\Other\\Temp', expanded.replace('Local', 'LocalCopy')]) {
+    const redirected = Object.assign(() => temporary, { native: () => other })
+    assert.equal(localLocation(temporary, 'win32', temporary, redirected), temporary)
+  }
+})

@@ -71,7 +71,6 @@ test('a routed lead receives the question and members only visit machines on eli
     verb: '조사',
     places: ['tag:routed'],
     main: 'tag:routed',
-    owner: 'cast/query',
     tour: 'balanced',
   }
   office.rules.unshift({ match: 'probe', activity: 'probe' })
@@ -95,7 +94,7 @@ test('a routed lead receives the question and members only visit machines on eli
     return interpreter.snapshot().assignments
   }
   const single = run(['s'])
-  assert.ok(single.every((a) => a.actor === 'agent/worker' && a.caller === 'agent/lead'))
+  assert.ok(single.every((a) => a.actor === 'agent/lead' && a.caller === 'agent/lead'))
   assert.ok(single.every((a) => [a.place, ...a.tour].every((p) => office.world.items[p].bay === 'alpha')))
   const both = run(['s', 'c'])
   assert.deepEqual(
@@ -144,7 +143,7 @@ test('the user’s HBM question sends the built-in query activity to the S.PKG l
   }
   const assignment = interpreter.apply(step).assignments[0]
   assert.equal(assignment.activity, 'terminal')
-  assert.equal(assignment.actor, 'agent/member-hbm')
+  assert.equal(assignment.actor, 'agent/lead-hbm')
   const allowed = office.lines.find((line) => line.id === 'hbm').bayIds
   assert.ok(assignment.spot)
   assert.ok(assignment.tour.length)

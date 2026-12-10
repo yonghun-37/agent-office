@@ -60,7 +60,7 @@ test(
       selectTool: () => [...files].map(([path, content]) => ({ name: 'write', args: { path, content } })),
     })
     t.after(() => demo.close())
-    const agent = join(demo.project, '.opencode/agents/analyst.md')
+    const agent = join(demo.project, '.opencode/agents/office-analyst.md')
     await writeFile(
       agent,
       (await readFile(agent, 'utf8')).replace(

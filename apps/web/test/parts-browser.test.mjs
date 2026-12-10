@@ -24,8 +24,8 @@ test(
       }
     })
     const agents = join(demo.project, '.opencode', 'agents')
-    for (const name of ['hbm-lead', 'test-lead', 'z-reliability-lead']) {
-      await copyFile(join(agents, 'analyst.md'), join(agents, name + '.md'))
+    for (const name of ['c-pkg-lead', 'hbm-lead', 'measurement-lead']) {
+      await copyFile(join(agents, 'office-analyst.md'), join(agents, name + '.md'))
     }
     assert.equal((await demo.reload()).status, 204)
     browser = await chromium.launch({ args: ['--enable-unsafe-swiftshader'] })
@@ -115,13 +115,38 @@ test(
         office.parts.map((p) => p.lineIds),
         [['pkg'], ['hbm'], ['test'], ['reliability']],
       )
-      assert.ok(office.parts.every((p) => p.leadAgent?.startsWith('agent/') && p.memberIds.length > 1))
+      assert.ok(office.parts.every((p) => p.leadAgent?.startsWith('agent/') && p.memberIds.length >= 1))
+      assert.deepEqual(office.parts.flatMap(p => p.memberIds).sort(), [
+        'agent/c-pkg-lead', 'agent/hbm-lead', 'agent/measurement-lead', 'agent/office-analyst', 'agent/office-researcher',
+      ])
       assert.equal(Object.values(office.world.rooms).filter((r) => r.kind === 'meeting').length, 2)
       assert.equal(Object.values(office.world.rooms).filter((r) => r.kind === 'lounge').length, 1)
       assert.deepEqual(
         JSON.parse(await readFile(join(demo.project, '.agent-office', 'office.json'))).parts,
         office.parts,
       )
+
+      await link('에이전트').click()
+      await button('새 에이전트').click()
+      await page.getByLabel('에이전트 ID', { exact: true }).fill('part-worker')
+      await button('외형').click()
+      await page.getByLabel('소속 파트').selectOption(spkg.id)
+      await page.getByLabel('아바타 프리셋').selectOption('query')
+      await button('에이전트 저장').click()
+      await page.getByText('에이전트를 저장했습니다.', { exact: true }).waitFor()
+      const withWorker = await json('office')
+      const worker = 'agent/part-worker'
+      const desk = Object.keys(withWorker.world.items).find(id => withWorker.world.items[id].deskOwner === worker)
+      assert.equal(withWorker.world.items[desk].room, spkg.areaId)
+      assert.equal(withWorker.parts.find(p => p.memberIds.includes(worker)).id, spkg.id)
+      assert.equal(withWorker.avatars[worker].preset, 'query')
+      await button('기본 정보').click()
+      page.once('dialog', dialog => dialog.accept())
+      await button('에이전트 삭제').click()
+      await page.getByText('에이전트를 삭제했습니다.', { exact: true }).waitFor()
+      const restored = await json('office')
+      assert.equal(restored.world.items[desk].deskOwner, undefined)
+      assert.ok(!restored.parts.some(p => p.memberIds.includes(worker)))
 
       await link('라우팅').click()
       await page.getByLabel('편집할 파트').selectOption(pkg.id)

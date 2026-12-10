@@ -47,7 +47,7 @@ test('two edited showers run independently and a second user waits until their c
   const people = new People(office)
   const jobs = []
   const wardrobe = new Map()
-  for (const [person, lane] of [['a', 'north'], ['b', 'south'], ['c', 'north']]) {
+  for (const [person, lane] of [['agent/a', 'north'], ['agent/b', 'south'], ['agent/c', 'north']]) {
     const home = lane + '-home/work'
     const object = new Group()
     object.position.set(...office.world.items[lane + '-home'].pose.slice(0, 3))
@@ -89,4 +89,15 @@ test('two edited showers run independently and a second user waits until their c
   assert.ok(simultaneouslySpraying)
   assert.ok(waited)
   assert.equal(crossed.size, 6, 'all three users cross both doors in both directions')
+})
+
+test('retired cast keys and the user never spawn a scene character from history or speech', () => {
+  const people = new People(createDefaultOffice())
+  const obsolete = ['cast/leader', 'user']
+  people.showReplayActors(new Set(obsolete))
+  for (const actor of obsolete) {
+    people.speaker(actor, Date.now())
+    people.sync([{id: actor, actor, spot: 'desk-query/operator', status: 'running'}], false)
+  }
+  assert.deepEqual([...people.actors.keys()], [])
 })

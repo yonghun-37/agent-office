@@ -23,10 +23,20 @@ function nameOf(path: string) {
     ? name
     : undefined
 }
-export function pathSource(raw: string, directory?: string): ArtifactSource | undefined {
+export type LocationNormalizer = (path: string) => string
+
+export function pathSource(
+  raw: string,
+  directory?: string,
+  normalizeLocal?: LocationNormalizer,
+): ArtifactSource | undefined {
   if (!raw || raw.length > 4096 || /[\x00-\x1f\x7f]/.test(raw)) return
   const pathApi = directory ? locationPaths(directory) : posix
   if (pathApi === win32 && pathApi.parse(raw).root && !isAbsoluteDirectory(raw, pathApi)) return
+  if (directory && normalizeLocal && pathApi === win32 && pathApi.isAbsolute(raw)) {
+    directory = normalizeLocal(directory)
+    raw = normalizeLocal(raw)
+  }
   const path = (
     directory ? pathApi.relative(directory, pathApi.resolve(directory, raw)) : pathApi.normalize(raw)
   )
@@ -141,12 +151,16 @@ const mimeExtensions: Record<string, string> = {
   'text/markdown': 'md',
   'application/json': 'json',
 }
-function attachment(part: unknown, directory?: string): ArtifactSource | undefined {
+function attachment(
+  part: unknown,
+  directory?: string,
+  normalizeLocal?: LocationNormalizer,
+): ArtifactSource | undefined {
   if (!isObject(part)) return
   const origin = isObject(part.source) ? part.source : {}
   const uri = [part.uri, part.url, origin.uri].find((v): v is string => typeof v === 'string')
   if (typeof part.path === 'string' || typeof origin.path === 'string')
-    return pathSource(String(part.path ?? origin.path), directory)
+    return pathSource(String(part.path ?? origin.path), directory, normalizeLocal)
   if (uri?.startsWith('file:')) {
     try {
       return pathSource(
@@ -154,6 +168,7 @@ function attachment(part: unknown, directory?: string): ArtifactSource | undefin
           windows: !!directory && locationPaths(directory) === win32,
         }),
         directory,
+        normalizeLocal,
       )
     } catch {
       return
@@ -200,18 +215,22 @@ function attachment(part: unknown, directory?: string): ArtifactSource | undefin
   return base
 }
 
-export function messageSources(message: Message, directory?: string): ArtifactSource[] {
+export function messageSources(
+  message: Message,
+  directory?: string,
+  normalizeLocal?: LocationNormalizer,
+): ArtifactSource[] {
   if (message.type !== 'assistant') return []
   const sources: ArtifactSource[] = []
   function addMutations(name: string, input: unknown, metadata: unknown) {
     const tool = name.replace(/^tools\./, '').replace(/^opencode\./, '')
     for (const raw of mutationPaths(tool, input, metadata)) {
-      const source = pathSource(raw, directory)
+      const source = pathSource(raw, directory, normalizeLocal)
       if (source) sources.push(source)
     }
   }
   const addFile = (v: unknown) => {
-    const result = attachment(v, directory)
+    const result = attachment(v, directory, normalizeLocal)
     if (result) sources.push(result)
   }
   for (const part of message.content ?? []) {

@@ -3,8 +3,9 @@ import { join, resolve } from 'node:path'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { OpenCodeClient, type ConnectionOptions } from '@agent-office/opencode-adapter'
 import { FileConflict, ProjectFiles, parseConfig, sameDirectory, locationPaths, localLocation } from '@agent-office/opencode-adapter/files'
-import { createDefaultOffice, assertOffice, migrateOffice, type Office } from '@agent-office/world'
-import { projectMemberIds } from '../config-view.js'
+import { createDefaultOffice, assertOffice, migrateOffice, reconcileOfficeAgents, type Office } from '@agent-office/world'
+import { memberIds, ProjectAgents } from './agents.js'
+import { writeAgent } from './agent-edits.js'
 import { artifactRoute, privateArtifactTokens } from '../artifacts/routes.js'
 import { archiveArtifactMessages } from '../artifacts/archive.js'
 import { turnCaptures } from '../artifacts/capture.js'
@@ -22,18 +23,11 @@ import { ProjectNotifications } from '../notify/index.js'
 import { privateDirectory, type Project } from './registry.js'
 import type { Subscriptions } from './subscriptions.js'
 const officePath = '.agent-office/office.json'
-function officeDocument(files: ProjectFiles, nativeFiles?: ProjectFiles): { office: Office; etag: string } {
-  const stored = files.read(officePath)
-  if (stored.text == null)
-    return {
-      office: createDefaultOffice(nativeFiles ? projectMemberIds(nativeFiles) : []),
-      etag: '"missing"',
-    }
-  const value: unknown = parseConfig(stored.text)
-  const legacy = value && typeof value === 'object' && 'schemaVersion' in value && value.schemaVersion !== 3
+function officeDocument(stored: ReturnType<ProjectFiles['read']>, members: string[]) {
   return {
-    office: migrateOffice(value, legacy && nativeFiles ? projectMemberIds(nativeFiles) : undefined),
+    office: stored.text === null ? createDefaultOffice(members) : migrateOffice(parseConfig(stored.text), members),
     etag: stored.etag,
+    members: JSON.stringify(members),
   }
 }
 export async function openProject(
@@ -74,14 +68,23 @@ export async function openProject(
     stateRoot = join(stateRoot, identity)
   }
   const officeFiles = files ?? new ProjectFiles(privateDirectory(stateRoot))
-  let state = officeDocument(officeFiles, nativeFiles)
+  const agents = new ProjectAgents(client, location.directory, nativeFiles)
+  await agents.refresh()
+  const members = () => memberIds(agents.view().ids)
+  let state = officeDocument(officeFiles.read(officePath), members())
   // An observed server has no writable upstream filesystem. Persist its floor in bridge-owned storage.
   if (!files && state.etag === '"missing"')
     state.etag = officeFiles.write(officePath, state.etag, JSON.stringify(state.office) + '\n').etag
   const routing = new ConversationRouting(client, () => state.office)
   const name = project.name || locationPaths(location.directory).basename(location.directory)
   const feed = new Feed(state.office)
-  const history = new HistoryStore(join(stateRoot, '.agent-office'), () => state.office)
+  const history = new HistoryStore(
+    join(stateRoot, '.agent-office'),
+    () => state.office,
+    undefined,
+    undefined,
+    nativeFiles ? localLocation : undefined,
+  )
   let notify: ProjectNotifications
   try {
     notify = new ProjectNotifications(stateRoot, {
@@ -99,14 +102,26 @@ export async function openProject(
     throw error
   }
   const abort = new AbortController()
+  const publish = () => {
+    history.refreshPrivacy()
+    notify.refreshPrivacy()
+    feed.update(state.office)
+  }
   const refresh = () => {
-    const doc = officeFiles.read(officePath)
-    if (doc.etag !== state.etag) {
-      state = officeDocument(officeFiles, nativeFiles)
-      history.refreshPrivacy()
-      notify.refreshPrivacy()
-      feed.update(state.office)
+    const stored = officeFiles.read(officePath)
+    const ids = members()
+    if (stored.etag !== state.etag || JSON.stringify(ids) !== state.members) {
+      state = officeDocument(stored, ids)
+      publish()
     }
+  }
+  function save(office: Office, expected: string) {
+    const old = officeFiles.read(officePath)
+    if (old.etag !== expected) throw new FileConflict(old.etag)
+    const text = old.text === null
+      ? JSON.stringify(office, null, 2) + '\n'
+      : updateJsonText(old.text, parseConfig(old.text), office)
+    return officeFiles.write(officePath, expected, text)
   }
   const visible = () => {
     refresh()
@@ -152,7 +167,10 @@ export async function openProject(
       requireAdmin: () => void,
     ) {
       const method = req.method
+      if (['/api/native/agents', '/api/office', '/api/office/defaults', '/api/snapshot', '/api/stream'].includes(url.pathname))
+        await agents.refresh()
       refresh()
+      if (url.pathname === '/api/native/agents' && method === 'GET') return json(res, 200, agents.view())
       if (url.pathname.startsWith('/api/artifacts/')) {
         return await artifactRoute(req, res, url, {
           mask,
@@ -180,7 +198,7 @@ export async function openProject(
       if (url.pathname === '/api/settings/runtime' && method === 'GET')
         return json(res, 200, await runtime(client, feed.tools()))
       if (url.pathname === '/api/office/defaults' && method === 'GET')
-        return json(res, 200, createDefaultOffice(nativeFiles ? projectMemberIds(nativeFiles) : []))
+        return json(res, 200, createDefaultOffice(members()))
       if (url.pathname === '/api/snapshot' && method === 'GET')
         return json(res, 200, {
           ...feed.snapshot(),
@@ -208,18 +226,11 @@ export async function openProject(
         } catch (error) {
           throw new HttpError(422, error instanceof Error ? error.message : 'Invalid office document')
         }
-        const old = nativeFiles.read(officePath)
-        if (old.etag !== expected) throw new FileConflict(old.etag)
-        const text =
-          old.text === null
-            ? JSON.stringify(value, null, 2) + '\n'
-            : updateJsonText(old.text, parseConfig(old.text), value)
-        const saved = nativeFiles.write(officePath, expected, text)
-        state = { office: value, etag: saved.etag }
-        history.refreshPrivacy()
-        notify.refreshPrivacy()
-        feed.update(value)
-        return json(res, 200, value, saved.etag)
+        const next = reconcileOfficeAgents(value, members())
+        const saved = save(next, expected)
+        state = { office: next, etag: saved.etag, members: JSON.stringify(members()) }
+        publish()
+        return json(res, 200, next, saved.etag)
       }
       if (url.pathname.startsWith('/api/native/')) {
         if (method !== 'GET') requireAdmin()
@@ -233,9 +244,21 @@ export async function openProject(
           return await testMcp(req, res, client, nativeFiles, feed.tools())
         if (method === 'POST' && url.pathname === '/api/native/permission-confirm')
           return await confirmPermissions(req, res, nativeFiles, adminPassword, confirmations)
-        return await projectRoute(req, res, url, nativeFiles, admin, confirmations, async () =>
-          capabilities.plugin ? (await client.inventory()).tools : [],
+        const result = await projectRoute(req, res, url, nativeFiles, admin, confirmations,
+          async () => capabilities.plugin ? (await client.inventory()).tools : [],
+          (path, old, text, input) => {
+            agents.refreshFiles()
+            refresh()
+            const saved = writeAgent(nativeFiles, agents, state, save, path, old, text, input)
+            refresh()
+            return saved
+          },
         )
+        if (method === 'PUT' && url.pathname === '/api/native/config') {
+          agents.refreshFiles()
+          refresh()
+        }
+        return result
       }
       if (url.pathname === '/api/conversations' || url.pathname.startsWith('/api/conversations/')) {
         if (method !== 'GET' && !nativeFiles) throw new HttpError(403, '읽기 전용 프로젝트입니다.')

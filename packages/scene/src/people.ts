@@ -147,6 +147,7 @@ export class People {
     return queue
   }
   speaker(id: string, time: number) {
+    if (!id.startsWith('agent/')) return
     if (!this.actors.has(id)) this.actors.set(id, this.spawn(id))
     const actor = this.actors.get(id)!
     if (actor.speakingUntil >= time + 6500) return
@@ -159,14 +160,14 @@ export class People {
   }
   showReplayActors(present: Set<string>) {
     for (const id of present)
-      if (!this.actors.has(id)) this.actors.set(id, this.spawn(id))
+      if (id.startsWith('agent/') && !this.actors.has(id)) this.actors.set(id, this.spawn(id))
     for (const [id, actor] of this.actors) actor.model.object.visible = actor.resident || present.has(id)
   }
   sync(assignments: Assignment[], initial: boolean) {
     this.assignments = new Map(assignments.map((a) => [a.id, a]))
     for (const id of this.seen) if (!this.assignments.has(id)) this.seen.delete(id)
     for (const a of assignments) {
-      if (!a.spot || a.status === 'waiting' || this.seen.has(a.id)) continue
+      if (!a.actor.startsWith('agent/') || !a.spot || a.status === 'waiting' || this.seen.has(a.id)) continue
       this.seen.add(a.id)
       if (initial && !['running', 'started'].includes(a.status)) continue
       if (!this.actors.has(a.actor)) this.actors.set(a.actor, this.spawn(a.actor))
@@ -242,7 +243,7 @@ export class People {
   private idleErrand() {
     if (this.clock < this.nextBreak) return
     this.nextBreak = this.clock + 38
-    const candidates = [...this.actors.values()].filter((a) => a.desk && !a.queue.length && !a.jobs.length)
+    const candidates = [...this.actors.values()].filter((a) => a.resident && a.desk && !a.queue.length && !a.jobs.length)
     const places = Object.entries(this.office.world.items).filter(
       ([, i]) =>
         i.visitable !== false &&
@@ -327,7 +328,7 @@ export class People {
       }
       const action = queue[0]
       if (!action) {
-        if (!actor.resident && actor.node === 'entrance/outside') {
+        if (!actor.resident && Date.now() >= actor.speakingUntil && (actor.node === 'entrance/outside' || !this.nav.nodes['entrance/outside'])) {
           this.group.remove(model.object)
           model.dispose()
           this.actors.delete(id)

@@ -81,7 +81,7 @@ export async function openBridge(options: BridgeOptions, upstream?: OpenCodeClie
         return json(res, [400, 404, 409, 429, 501].includes(e.status) ? e.status : 502, {
           error: 'Upstream operation failed',
         })
-      if (e instanceof HttpError) return json(res, e.status, { error: e.message })
+      if (e instanceof HttpError) return json(res, e.status, { error: e.message, field: e.field })
       json(res, 500, { error: 'Unable to process request' })
     }
   })

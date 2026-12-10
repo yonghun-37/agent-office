@@ -1,5 +1,5 @@
 {
-  "schemaVersion": 3,
+  "schemaVersion": 4,
   "assetSet": "office-assets-v1",
   "world": {
     "rooms": {
@@ -1101,7 +1101,7 @@
       },
       "desk-leader": {
         "type": "workstation",
-        "label": "리더 책상",
+        "label": "업무 책상",
         "room": "work",
         "pose": [
           -13.888,
@@ -1126,7 +1126,6 @@
           }
         ],
         "oht": false,
-        "deskOwner": "cast/leader",
         "footprint": [
           -1.4000002043819384,
           -0.5900004849742546,
@@ -1136,7 +1135,7 @@
       },
       "desk-steward": {
         "type": "workstation",
-        "label": "데이터 스튜어드 책상",
+        "label": "업무 책상",
         "room": "work",
         "pose": [
           -15.71,
@@ -1161,7 +1160,6 @@
           }
         ],
         "oht": false,
-        "deskOwner": "cast/steward",
         "footprint": [
           -1.2500001846390496,
           -0.5650004084935918,
@@ -1171,7 +1169,7 @@
       },
       "desk-query": {
         "type": "workstation",
-        "label": "쿼리 엔지니어 책상",
+        "label": "업무 책상",
         "room": "work",
         "pose": [
           -11.22,
@@ -1196,7 +1194,6 @@
           }
         ],
         "oht": false,
-        "deskOwner": "cast/query",
         "footprint": [
           -1.2500001846390496,
           -0.56500040849359,
@@ -1206,7 +1203,7 @@
       },
       "desk-research": {
         "type": "workstation",
-        "label": "문서 리서처 책상",
+        "label": "업무 책상",
         "room": "work",
         "pose": [
           -15.71,
@@ -1231,7 +1228,6 @@
           }
         ],
         "oht": false,
-        "deskOwner": "cast/research",
         "footprint": [
           -1.2500001846390496,
           -0.5650004084935918,
@@ -1241,7 +1237,7 @@
       },
       "desk-structure": {
         "type": "workstation",
-        "label": "구조 분석가 책상",
+        "label": "업무 책상",
         "room": "work",
         "pose": [
           -11.22,
@@ -1266,7 +1262,6 @@
           }
         ],
         "oht": false,
-        "deskOwner": "cast/structure",
         "footprint": [
           -1.2500001846390505,
           -0.56500040849359,
@@ -2811,8 +2806,7 @@
       "places": [
         "type:kiosk"
       ],
-      "main": "type:kiosk",
-      "owner": "cast/steward"
+      "main": "type:kiosk"
     },
     "catalog": {
       "label": "자료 조사",
@@ -2821,8 +2815,7 @@
       "places": [
         "type:catalogShelf"
       ],
-      "main": "type:catalogShelf",
-      "owner": "cast/steward"
+      "main": "type:catalogShelf"
     },
     "library": {
       "label": "문서 검토",
@@ -2831,8 +2824,7 @@
       "places": [
         "type:libraryShelf"
       ],
-      "main": "type:libraryShelf",
-      "owner": "cast/research"
+      "main": "type:libraryShelf"
     },
     "structure": {
       "label": "구조 분석",
@@ -2841,8 +2833,7 @@
       "places": [
         "type:structureTable"
       ],
-      "main": "type:structureTable",
-      "owner": "cast/structure"
+      "main": "type:structureTable"
     },
     "terminal": {
       "label": "데이터 조회",
@@ -2852,7 +2843,6 @@
         "tag:fab"
       ],
       "main": "type:queryTool",
-      "owner": "cast/query",
       "tour": "balanced",
       "indicators": [
         {
@@ -2922,7 +2912,6 @@
         "tag:fab"
       ],
       "main": "type:validation",
-      "owner": "cast/steward",
       "tour": "balanced",
       "indicators": [
         {
@@ -2992,7 +2981,6 @@
         "tag:fab"
       ],
       "main": "type:histogram",
-      "owner": "cast/structure",
       "tour": "balanced",
       "indicators": [
         {
@@ -3062,7 +3050,6 @@
         "tag:fab"
       ],
       "main": "type:anomaly",
-      "owner": "cast/research",
       "tour": "balanced",
       "indicators": [
         {
@@ -3231,80 +3218,7 @@
       "main": "tag:metrology"
     }
   },
-  "avatars": {
-    "cast/leader": {
-      "displayName": "리더",
-      "preset": "leader",
-      "legacySuit": "leader-suit",
-      "gowning": "random"
-    },
-    "cast/steward": {
-      "displayName": "데이터 스튜어드",
-      "preset": "steward",
-      "legacySuit": "steward-suit",
-      "gowning": "random"
-    },
-    "cast/query": {
-      "displayName": "쿼리 엔지니어",
-      "preset": "query",
-      "legacySuit": "query-suit",
-      "gowning": "random"
-    },
-    "cast/research": {
-      "displayName": "문서 리서처",
-      "preset": "research",
-      "legacySuit": "research-suit",
-      "gowning": "random"
-    },
-    "cast/structure": {
-      "displayName": "구조 분석가",
-      "preset": "structure",
-      "legacySuit": "structure-suit",
-      "gowning": "random"
-    },
-    "cast/spc": {
-      "displayName": "공정 분석가",
-      "preset": "spc",
-      "legacySuit": "spc-suit",
-      "gowning": "random"
-    },
-    "cast/equipment": {
-      "displayName": "설비 엔지니어",
-      "preset": "equipment",
-      "legacySuit": "equipment-suit",
-      "gowning": "random"
-    },
-    "cast/qa": {
-      "displayName": "품질 담당자",
-      "preset": "qa",
-      "legacySuit": "qa-suit",
-      "gowning": "random"
-    },
-    "cast/junior": {
-      "displayName": "탐색 담당자",
-      "preset": "junior",
-      "legacySuit": "junior-suit",
-      "gowning": "random"
-    },
-    "cast/senior": {
-      "displayName": "선임 분석가",
-      "preset": "senior",
-      "legacySuit": "senior-suit",
-      "gowning": "random"
-    },
-    "cast/infra": {
-      "displayName": "인프라 엔지니어",
-      "preset": "infra",
-      "legacySuit": "infra-suit",
-      "gowning": "random"
-    },
-    "cast/generic": {
-      "displayName": "지원 담당자",
-      "preset": "generic",
-      "legacySuit": "generic-suit",
-      "gowning": "random"
-    }
-  },
+  "avatars": {},
   "rules": [
     {
       "match": "plant_clickhouse:*",
@@ -3694,13 +3608,7 @@
       "description": "",
       "areaId": "work",
       "lineIds": [],
-      "memberIds": [
-        "cast/leader",
-        "cast/steward",
-        "cast/query",
-        "cast/research",
-        "cast/structure"
-      ]
+      "memberIds": []
     }
   ],
   "lines": [

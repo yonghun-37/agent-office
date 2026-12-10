@@ -561,9 +561,9 @@
     selected =
       r.actor === 'user'
         ? ''
-        : office?.avatars[r.actor] || scene.assignments.some((a) => a.actor === r.actor)
+        : office?.parts.some(part => part.memberIds.includes(r.actor)) || scene.assignments.some((a) => a.actor === r.actor)
           ? r.actor
-          : (r.place ?? r.actor)
+          : (r.place ?? '')
   }
   async function focus(id: string) {
     tab = 'scene'
@@ -798,9 +798,9 @@
       <label
         >사람 또는 장소<select bind:value={field} required
           ><option value="">선택하세요</option>
-          {#each Object.entries(office?.avatars ?? {}).filter(([id]) => Object.values(office?.world.items ?? {}).some((i) => i.deskOwner === id) || scene.assignments.some((a) => a.actor === id && a.spot)) as [id, a]}<option
-              value={id}>{a.displayName ?? id}</option
-            >{/each}
+          {#each office?.parts.flatMap(p => p.memberIds) ?? [] as id}
+            <option value={id}>{office?.avatars[id]?.displayName || id.replace(/^agent\//, '')}</option>
+          {/each}
           {#each Object.entries(office?.world.bays ?? {}) as [id, b]}<option value={id}>{b.label}</option
             >{/each}
           {#each Object.entries(office?.world.items ?? {}) as [id, i]}<option value={id}>{i.label}</option

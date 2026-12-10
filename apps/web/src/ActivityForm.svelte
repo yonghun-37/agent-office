@@ -2,10 +2,12 @@
   import { onMount } from 'svelte'
   import { compileRule, toolKey, previewTool, type Tool, type Office } from '@agent-office/world/scene'
   import { api } from './api'
+  import { memberName, nativeMembers } from './part-roster'
   import { ruleError, placeChoices, selectorError } from './office-settings'
   let { draft, writable }: { draft: Office; writable: boolean } = $props()
   let tools = $state.raw<Tool[]>([]),
     registry = $state(false),
+    members = $state<string[]>([]),
     loadError = $state(''),
     query = $state(''),
     description = $state(''),
@@ -26,6 +28,7 @@
     query.trim() ? previewTool(draft, tool, agent.replace(/^agent\//, '') || undefined) : null,
   )
   onMount(() => {
+    nativeMembers().then(ids => (members = ids)).catch(e => (loadError = e.message))
     api<{ tools: Tool[]; registry: boolean }>('settings/runtime')
       .then((data) => {
         tools = data.tools
@@ -50,9 +53,9 @@
     <label>도구<input list="known-tools" bind:value={query} placeholder="서버:도구" /></label>
     <label
       >호출 에이전트<select bind:value={agent}
-        ><option value="">리더</option
-        >{#each Object.keys(draft.avatars).filter((id) => id.startsWith('agent/')) as id}<option value={id}
-            >{draft.avatars[id].displayName ?? id}</option
+        ><option value="">기본 담당자</option
+        >{#each members as id}<option value={id}
+            >{memberName(draft, id)}</option
           >{/each}</select
       ></label
     >
@@ -62,7 +65,7 @@
     >{#each tools as t}<option value={toolKey(t.server, t.tool)}></option>{/each}</datalist
   >
   {#if sample}<output class="route-preview"
-      ><b>{draft.avatars[sample.actor]?.displayName ?? sample.actor}</b> → {draft.activities[sample.activity]
+      ><b>{sample.actor ? memberName(draft, sample.actor) : '담당자 없음'}</b> → {draft.activities[sample.activity]
         .label} → <b>{draft.world.items[sample.place ?? '']?.label ?? '배정 가능한 장소 없음'}</b></output
     >{/if}
 </section>
@@ -128,7 +131,7 @@
             else delete draft.activities[activity].owner
           }}
           ><option value="">도구를 호출한 에이전트</option
-          >{#each Object.entries(draft.avatars) as [id, av]}<option value={id}>{av.displayName ?? id}</option
+          >{#each members as id}<option value={id}>{memberName(draft, id)}</option
             >{/each}</select
         ></label
       >

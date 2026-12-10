@@ -2,7 +2,7 @@
   import { onMount } from 'svelte'
   import type { Office } from '@agent-office/world/scene'
   import { matchQuestion } from '@agent-office/world/routing'
-  import { nextEntityId, memberName, nativeMembers, officeMembers } from './part-roster'
+  import { nextEntityId, memberName, nativeMembers } from './part-roster'
   let { draft, writable }: { draft: Office; writable: boolean } = $props()
   let selected = $state(''),
     sample = $state(''),
@@ -14,7 +14,6 @@
       .catch((e) => (rosterError = e.message))
   })
   let part = $derived(draft.parts.find((p) => p.id === selected) ?? draft.parts[0])
-  let members = $derived([...new Set([...officeMembers(draft), ...native])])
   let result = $derived.by(() => {
     if (!sample.trim()) return
     try {
@@ -28,7 +27,8 @@
       p.memberIds = p.memberIds.filter((m) => m !== id)
       if (p.leadAgent === id && (!checked || p.id !== part.id)) delete p.leadAgent
     }
-    if (checked) part.memberIds.push(id)
+    const target = checked ? part : draft.parts.find(p => p.id === draft.routing.defaultPartId)
+    if (target) target.memberIds.push(id)
   }
   function move(index: number, offset: number) {
     const rules = [...draft.routing.rules]
@@ -56,13 +56,15 @@
       </div>
       <label>파트 설명<textarea maxlength="600" rows="2" bind:value={part.description}></textarea></label>
       <h3>구성원</h3>
+      {#if draft.parts.length > 1}<p>선택한 구성원은 이 파트로 이동합니다. 선택을 해제하면 기본 파트로 돌아갑니다.</p>{/if}
       {#if rosterError}<p role="alert">{rosterError}</p>{/if}
       <div class="checks">
-        {#each members as id}
+        {#each native as id}
           <label
             ><input
               type="checkbox"
               checked={part.memberIds.includes(id)}
+              disabled={part.id === draft.routing.defaultPartId && part.memberIds.includes(id)}
               onchange={(e) => toggleMember(id, e.currentTarget.checked)}
             />
             {memberName(draft, id)}</label
@@ -78,7 +80,7 @@
           }}
         >
           <option value="">기본 에이전트</option
-          >{#each part.memberIds.filter((m) => native.includes(m) || m === part.leadAgent) as id}
+          >{#each part.memberIds.filter((m) => native.includes(m)) as id}
             <option value={id}>{memberName(draft, id)}</option>{/each}
         </select></label
       >

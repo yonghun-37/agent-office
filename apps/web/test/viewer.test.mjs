@@ -41,24 +41,37 @@ test('real OpenCode viewer', { timeout: 360000 }, async (t) => {
   page.on('response', (r) => {
     if (r.url().includes('/assets/') && r.status() >= 400) badAssets.push(r.url())
   })
-  await page.goto(demo.url)
+  // Select the entrance before the first arrival starts. Two residents can both
+  // finish scanning their badges while a software-rendered browser opens the picker.
+  const startScene = Promise.withResolvers()
+  await page.route('**/ui/three-*.js', async route => {
+    await startScene.promise
+    await route.continue()
+  }, { times: 1 })
+  await page.goto(demo.url, { waitUntil: 'domcontentloaded' })
   const thread = page.getByRole('list', { name: '대화 내역' })
   await thread.waitFor()
   const floor = await (await fetch(demo.url + '/api/office')).json()
   const desks = Object.values(floor.world.items).filter(item => item.deskOwner)
-  assert.ok(desks.some(item => item.deskOwner === 'agent/analyst'))
-  await page.getByText('사무실 ' + desks.length + '명', { exact: true }).waitFor()
+  const roster = ['agent/office-analyst', 'agent/office-researcher']
+  assert.deepEqual(desks.map(item => item.deskOwner).sort(), roster)
+  assert.deepEqual(floor.parts.flatMap(part => part.memberIds).sort(), roster)
   await t.test('staff tap their badge and cross the speed gate before it closes', async () => {
-    await locate(page, 'entrance')
+    try {
+      await locate(page, 'entrance')
+    } finally {
+      startScene.resolve()
+    }
     const phase = page.locator('.callout small')
     await phase.filter({ hasText: '사원증 태그' }).waitFor()
     await phase.filter({ hasText: '게이트 통과' }).waitFor()
     await shot(page, 'speed-gate')
     await phase.filter({ hasText: '닫힘' }).waitFor({ timeout: 30000 })
+    await page.getByText('사무실 ' + desks.length + '명', { exact: true }).waitFor()
   })
   const editor = page.getByLabel('후속 질문'),
     question = '몰드 보이드 증가 원인을 조사해줘'
-  const queryChips = thread.locator('[data-actor="cast/query"]').getByRole('button', {
+  const queryChips = thread.locator('[data-actor="agent/office-analyst"]').getByRole('button', {
     name: /plant_clickhouse\.clickhouse_query/,
   })
   const row = queryChips.first()
@@ -91,7 +104,7 @@ test('real OpenCode viewer', { timeout: 360000 }, async (t) => {
       )
       assert.equal(await row.getAttribute('class').then((v) => v.includes('chosen')), true)
       await shot(page, 'equipment')
-      const bubble = page.locator('.work-bubble[data-actor="cast/query"][data-visible="true"]')
+      const bubble = page.locator('.work-bubble[data-actor="agent/office-analyst"][data-visible="true"]')
       await bubble.waitFor({ timeout: 30000 })
       assert.match(await bubble.textContent(), /조회/)
       await bubble.focus()
@@ -100,13 +113,13 @@ test('real OpenCode viewer', { timeout: 360000 }, async (t) => {
       await shot(page, 'work-bubble')
       await page.locator('.tool-list').getByText('plant_clickhouse.clickhouse_query', { exact: true }).waitFor()
       const asked = page.locator('.chat-question').getByText(question, { exact: true })
-      const reply = page.locator('[data-kind=reply][data-actor="agent/analyst"] .chat-reply').first()
+      const reply = page.locator('[data-kind=reply][data-actor="agent/office-analyst"] .chat-reply').first()
       await reply.getByText('조회 결과를 확인했습니다.', { exact: true }).waitFor()
       const qBox = await asked.boundingBox(), aBox = await reply.boundingBox()
       assert.ok(qBox.x > aBox.x && qBox.x + qBox.width > aBox.x + aBox.width)
       const snapshot = await (await fetch(demo.url + '/api/snapshot')).json()
       assert.ok(
-        snapshot.scene.assignments.find((a) => a.actor === 'cast/query' && a.gowning && a.tour.length),
+        snapshot.scene.assignments.find((a) => a.actor === 'agent/office-analyst' && a.gowning && a.tour.length),
       )
     },
   )
@@ -181,7 +194,7 @@ test('real OpenCode viewer', { timeout: 360000 }, async (t) => {
     for (const [id, name] of [
       ['pkg', 'pkg'],
       ['oht-1', 'oht'],
-      ['cast/leader', 'avatar'],
+      ['agent/office-researcher', 'avatar'],
     ]) {
       await locate(page, id)
       if (name === 'oht') {
@@ -195,14 +208,15 @@ test('real OpenCode viewer', { timeout: 360000 }, async (t) => {
     await locate(page, 'instrument-terminal')
     await row.click()
     const callout = page.locator('.callout')
-    await callout.getByText('쿼리 엔지니어', { exact: true }).waitFor()
+    await callout.getByText(floor.avatars['agent/office-analyst']?.displayName || 'office-analyst', { exact: true }).waitFor()
     const canvas = page.locator('.site canvas')
     await canvas.click()
     await callout.getByText('조회 장비', { exact: true }).waitFor()
     await queryChips.and(page.locator('.work-chip.chosen')).waitFor()
     const response = await fetch(demo.url + '/api/office'),
       layout = await response.json()
-    layout.avatars['cast/leader'].parts = { hair: 'mohawk', facialHair: 'goatee' }
+    layout.avatars['agent/office-researcher'] ??= {}
+    layout.avatars['agent/office-researcher'].parts = { hair: 'mohawk', facialHair: 'goatee' }
     const assets = Promise.all(
       ['hair/mohawk', 'facialHair/goatee'].map((part) =>
         page.waitForResponse((r) => r.url().endsWith('/' + part + '.glb') && r.ok()),
@@ -219,7 +233,7 @@ test('real OpenCode viewer', { timeout: 360000 }, async (t) => {
     })
     assert.equal(edited.status, 200)
     await assets
-    await locate(page, 'cast/leader')
+    await locate(page, 'agent/office-researcher')
     await page.waitForTimeout(400)
     await shot(page, 'avatar-custom')
     const still = await canvas.screenshot()

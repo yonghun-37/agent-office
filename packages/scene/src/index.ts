@@ -121,7 +121,9 @@ export function createScene(
   let entries: Bubble[] = []
   function syncSpeakers() {
     const now = replayTime ?? Date.now()
-    const present = replayTime === undefined ? undefined : new Set(state.assignments.map((a) => a.actor))
+    const present = replayTime === undefined
+      ? undefined
+      : new Set(state.assignments.filter(a => ['running', 'waiting'].includes(a.status)).map(a => a.actor))
     for (const b of entries) {
       if (b.job || !recentBubble(b.time, now)) continue
       if (present) present.add(b.actor)

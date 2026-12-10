@@ -1,4 +1,4 @@
-import type { Office } from '@agent-office/world/scene'
+import { eventActorId, type Office } from '@agent-office/world/scene'
 import type { Bubble } from '@agent-office/scene'
 import type { Display, Message, Step } from './api'
 export interface Row {
@@ -20,7 +20,7 @@ export function recordBubbles(rows: Row[], mode: Office['display']['bubbles']): 
   if (mode === 'off') return []
   const bubbles: Bubble[] = []
   for (const { actor, id, bubble } of rows) {
-    if (bubble)
+    if (bubble && actor)
       bubbles.push({ ...bubble, actor, row: id, text: mode === 'compact' ? bubble.label : bubble.text })
   }
   return bubbles
@@ -50,7 +50,7 @@ export function records(
     extra: Partial<Entry> = {},
   ) {
     const who =
-      office?.avatars[actor]?.displayName ?? (actor === 'user' ? '사용자' : actor.split('/').at(-1)!)
+      office?.avatars[actor]?.displayName ?? (actor === 'user' ? '사용자' : (actor.replace(/^agent\//, '') || '에이전트'))
     const avatar = office?.avatars[actor]
     const color = avatar?.colors?.top ?? avatar?.colors?.topAccent ?? avatar?.recolor?.accent
     entries.set(id, {
@@ -67,11 +67,16 @@ export function records(
       ...extra,
     })
   }
+  function speakerId(agent?: string) {
+    if (office) return eventActorId(office, agent) ?? ''
+    if (!agent || agent === 'unknown') return ''
+    return agent === 'user' ? 'user' : 'agent/' + agent
+  }
   const nativeMessages = new Map(messages.filter((m) => m.text).map((m) => [m.id, m]))
   const speech = new Map<string, string[]>()
   for (const s of steps) {
     const assignment = scene.assignments.find((a) => a.id === s.stepId && a.session === s.sessionID)
-    const speaker = s.agent === 'user' ? 'user' : s.agent ? 'agent/' + s.agent : 'cast/leader'
+    const speaker = speakerId(s.agent)
     const actor = assignment?.actor ?? speaker
     const bubble = (label: string, text: string, job?: string) => ({
       label,
@@ -110,7 +115,7 @@ export function records(
         artifactRoot: s.rootSessionID ?? scope,
       })
     } else if (s.kind === 'delegation' || s.timelineKind === 'delegation') {
-      const who = office?.avatars[speaker]?.displayName ?? speaker.split('/').at(-1)
+      const who = office?.avatars[speaker]?.displayName ?? (speaker.replace(/^agent\//, '') || '에이전트')
       const recipient =
         s.childAgent && (office?.avatars['agent/' + s.childAgent]?.displayName ?? s.childAgent)
       const request = recipient ? who + ' → ' + recipient + '에게 요청' : '작업 위임'
@@ -182,7 +187,7 @@ export function records(
     }
   }
   for (const m of messages) {
-    const actor = m.type === 'user' ? 'user' : m.agent ? 'agent/' + m.agent : 'cast/leader'
+    const actor = m.type === 'user' ? 'user' : speakerId(m.agent)
     for (const t of m.tools ?? []) {
       if (steps.some((s) => s.sessionID === session && s.messageID === m.id && s.callID === t.id)) continue
       const id = JSON.stringify([session, m.id, t.id])

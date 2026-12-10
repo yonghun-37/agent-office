@@ -1,5 +1,6 @@
 import { openRegular, openSubdirectory, type LocalDirectory } from '@agent-office/opencode-adapter/files'
 import { retainedSources, recoveredMutationSources, publicStep } from '../artifacts/archive.js'
+import type { LocationNormalizer } from '../artifacts/sources.js'
 import { randomUUID } from 'node:crypto'
 import {
   closeSync,
@@ -32,7 +33,7 @@ function checkDays(value: unknown): number {
 }
 
 // Store only the normalized projection. Never persist upstream envelopes, directories, or tool inputs/results.
-function project(s: HistoryStep, shared: boolean): HistoryStep {
+function project(s: HistoryStep, shared: boolean, normalizeLocal?: LocationNormalizer): HistoryStep {
   const publicText = shared && !(s.timelineKind === 'prompt' && s.parentSessionID)
   return {
     id: s.id,
@@ -59,7 +60,7 @@ function project(s: HistoryStep, shared: boolean): HistoryStep {
     lot: s.lot,
     rootSessionID: s.rootSessionID,
     equipment: s.equipment,
-    artifactSources: retainedSources(s, shared),
+    artifactSources: retainedSources(s, shared, normalizeLocal),
     artifactFinal: s.artifactFinal,
     description: shared ? s.description : undefined,
     text: publicText ? s.text : undefined,
@@ -101,6 +102,7 @@ export class HistoryStore {
     readonly office: () => Office,
     days = 30,
     readonly now: () => number = Date.now,
+    readonly normalizeLocal?: LocationNormalizer,
   ) {
     this.days = checkDays(days)
     const path = resolve(stateDir)
@@ -149,7 +151,8 @@ export class HistoryStore {
             const s: HistoryStep & { privacyEpoch?: number } = JSON.parse(line)
             if (!s.id || !s.sessionID || !Number.isFinite(s.created))
               throw new Error('Invalid history record')
-            this.records.set(s.id, project(s, this.publicText && (s.privacyEpoch ?? 0) === this.privacyEpoch))
+            const shared = this.publicText && (s.privacyEpoch ?? 0) === this.privacyEpoch
+            this.records.set(s.id, project(s, shared, normalizeLocal))
           }
         } finally {
           closeSync(fd)
@@ -247,12 +250,12 @@ export class HistoryStore {
     if (!s.id || !s.sessionID || !Number.isFinite(s.created) || s.created < this.cutoff()) return false
     const saved = this.records.get(s.id)
     if (saved) {
-      for (const supplement of recoveredMutationSources(saved, s)) {
+      for (const supplement of recoveredMutationSources(saved, s, this.normalizeLocal)) {
         if (!this.records.has(supplement.id)) this.append(supplement)
       }
       return false
     }
-    const value = project(s, this.publicText && s.created >= this.shareFrom)
+    const value = project(s, this.publicText && s.created >= this.shareFrom, this.normalizeLocal)
     value.equipment = equipment
     const fd = openRegular(
       this.path(localDate(s.created) + '.jsonl'),

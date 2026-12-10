@@ -35,8 +35,8 @@ test(
     t.after(() => browser.close())
     const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, reducedMotion: 'reduce' })
     const button = (name) => page.getByRole('button', { name, exact: true })
-    const native = async (prompt) => {
-      const session = await demo.client.create({ agent: 'analyst' })
+    const native = async (prompt, agent = 'office-analyst') => {
+      const session = await demo.client.create({ agent })
       await demo.client.prompt(session.id, prompt)
       for (let i = 0; i < 100; i++) {
         const { data } = await demo.client.messages(session.id)
@@ -50,7 +50,7 @@ test(
     const save = async () => {
       await Promise.all([
         page.waitForResponse(
-          (r) => new URL(r.url()).pathname === '/api/projects/default/native/agents/analyst' && r.request().method() === 'PUT' && r.ok(),
+          (r) => new URL(r.url()).pathname === '/api/projects/default/native/agents/office-analyst' && r.request().method() === 'PUT' && r.ok(),
         ),
         button('에이전트 저장').click(),
       ])
@@ -67,7 +67,7 @@ test(
     const login = page.getByRole('dialog')
     await login.getByLabel('관리자 비밀번호').fill(demo.adminPassword)
     await login.getByRole('button', { name: '로그인', exact: true }).click()
-    await page.locator('[data-actor="agent/analyst"]').click()
+    await page.locator('[data-actor="agent/office-analyst"]').click()
     await button('권한').click()
     await page.getByText('사용자 지정', { exact: true }).waitFor()
     await button('읽기 전용').click()
@@ -133,5 +133,19 @@ test(
     await saved
     const config = parseConfig(await readFile(join(demo.project, 'opencode.jsonc'), 'utf8'))
     assert.deepEqual(config.permissions, [{ action: '*', resource: '*', effect: 'allow' }])
+    assert.equal((await demo.reload()).status, 204)
+    await native('R6-LOOKUP', 'build')
+    await page.waitForFunction(async () => {
+      const { scene } = await (await fetch('/api/snapshot')).json()
+      return scene.assignments.some(job => job.actor === 'agent/build' && job.status === 'succeeded')
+    })
+    await page.getByRole('link', { name: '에이전트', exact: true }).click()
+    const rows = page.locator('.r-list [data-actor]')
+    await rows.first().waitFor()
+    assert.deepEqual(await rows.evaluateAll(buttons => buttons.map(b => b.dataset.actor).sort()),
+      ['agent/office-analyst', 'agent/office-researcher'])
+    const floor = await (await fetch(demo.url + '/api/office')).json()
+    assert.ok(!Object.values(floor.world.items).some(item => item.deskOwner === 'agent/build'))
+
   },
 )

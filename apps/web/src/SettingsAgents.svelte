@@ -1,6 +1,8 @@
 <script lang="ts">
   import { onMount } from 'svelte'
-  import { previewTool, residentActorIds, type Office } from '@agent-office/world/scene'
+  import { previewTool, type Office } from '@agent-office/world/scene'
+  import { ApiError } from './api'
+  import type { AgentSources } from './part-roster'
   import AvatarForm from './AvatarForm.svelte'
   import { rulesForLevel, nativePermissionAction } from '@agent-office/opencode-adapter/permissions'
   import PermissionRules from './PermissionRules.svelte'
@@ -27,12 +29,18 @@
     api,
     office,
     saveOffice,
+    refreshOffice,
+    officeEtag,
+    officeConflict,
   }: {
     source: Source
     runtime: Runtime
     writable: boolean
     api: RuntimeApi
     office: Office
+    refreshOffice: () => Promise<void>
+    officeEtag: string
+    officeConflict: () => void
     saveOffice: (office: Office, expected?: string) => Promise<string>
   } = $props()
   interface AgentDoc {
@@ -41,8 +49,8 @@
     template?: string
     path: string | null
   }
-  type Entry = { id: string; path?: string; officeActor?: string }
-  const actorKey = (e: Entry) => e.officeActor ?? 'agent/' + e.id
+  type Entry = { id: string; path?: string }
+  const actorKey = (e: Entry) => 'agent/' + e.id
   const sections = [
     ['basic', '기본 정보'],
     ['model', '모델'],
@@ -61,10 +69,7 @@
   }
   const decisionLabels = { allow: '허용', ask: '실행 전 확인', deny: '차단' }
   const colors = ['#155d91', '#2f8059', '#9c4829', '#8c731f', '#6a5ba8']
-  // OpenCode 2.3 exposes visibility but no built-in marker. A project model override
-  // (for example agents.title.model) does not by itself put a built-in on the floor.
-  const builtIns = new Set(['build', 'plan', 'general', 'explore', 'compaction', 'title', 'summary'])
-  let sources = $state.raw<{ files: string[]; configured: string[] }>({ files: [], configured: [] }),
+  let entries = $state.raw<Entry[]>([]),
     selected = $state<Entry>({ id: '' }),
     sourceMeta = $state.raw<AgentMetadata>({}),
     etag = $state('"missing"')
@@ -74,7 +79,8 @@
     originalLook = $state(''),
     originalPrompt = $state(''),
     originalTemplate = $state(''),
-    appearancePending = $state(false),
+    partId = $state(''),
+    originalPart = $state(''),
     sourcePath = $state('')
   let busy = $state(false),
     notice = $state(''),
@@ -82,20 +88,6 @@
     bad = $state(''),
     loading = $state(true),
     query = $state('')
-  let entries = $derived.by((): Entry[] => {
-    const rows = new Map<string, Entry>()
-    for (const path of sources.files) {
-      const id = path.replace(/^\.opencode\/agents?\//, '').replace(/\.md$/, '')
-      if (!rows.has('agent/' + id)) rows.set('agent/' + id, { id, path })
-    }
-    for (const id of sources.configured) {
-      if (!builtIns.has(id) && !rows.has('agent/' + id)) rows.set('agent/' + id, { id })
-    }
-    for (const key of [...Object.keys(office.avatars), ...residentActorIds(office)]) {
-      if (!rows.has(key)) rows.set(key, { id: key.replace(/^agent\//, ''), officeActor: key })
-    }
-    return [...rows.values()]
-  })
   let locked = $derived(!writable || !!(selected.id && !selected.path))
   let toolList = $derived(
     runtime.tools
@@ -116,16 +108,13 @@
       id.toLowerCase().includes(query.toLowerCase()),
     ),
   )
+  let selectedPart = $derived(office.parts.find(p => p.id === partId))
   let desks = $derived(
-    Object.entries(office.world.items).filter(([, i]) => {
-      const key = actorKey(selected)
-      const part = office.parts.find((p) => p.memberIds.includes(key))
-      return (
-        i.capabilities.includes('seat') &&
-        (!i.deskOwner || i.deskOwner === key) &&
-        (office.parts.length < 2 || !part || i.room === part.areaId || i.deskOwner === key)
-      )
-    }),
+    Object.entries(office.world.items).filter(([, item]) =>
+      ['workstation', 'desk'].includes(item.type) && item.capabilities.includes('seat') &&
+      item.room === selectedPart?.areaId &&
+      (!item.deskOwner || item.deskOwner === actorKey(selected)),
+    ),
   )
   let compiled = $derived(
     expandPrompt(draft.prompt, {
@@ -158,13 +147,13 @@
     '?folder=' +
     (e.path?.startsWith('.opencode/agent/') ? 'agent' : 'agents')
   async function list() {
-    const { files, configured } =
-      (await api.request<{ files: string[]; configured?: string[] }>('native/agents')).data
-    // Older remote bridges synthesized a Markdown path for every runtime agent.
-    sources = {
-      files: !source.path && !configured ? [] : files,
-      configured: configured ?? Object.keys(source.config.agents ?? {}),
+    const { files, ids } = (await api.request<AgentSources>('native/agents')).data
+    const paths = new Map<string, string>()
+    for (const path of files) {
+      const id = path.replace(/^\.opencode\/agents?\//, '').replace(/\.md$/, '')
+      if (!paths.has(id)) paths.set(id, path)
     }
+    entries = ids.map(id => ({ id, path: paths.get(id) }))
   }
   async function select(e: Entry, nextSection: Section = section, remember = false) {
     busy = true
@@ -185,7 +174,7 @@
         template = r.data.template
         path = r.data.path ?? ''
         version = r.etag
-      } else if (e.id && !e.officeActor) {
+      } else if (e.id) {
         meta = { ...runtime.agents.find((a) => a.id === e.id), ...source.config.agents?.[e.id] }
         prompt = (meta as AgentMetadata & { system?: string }).system ?? ''
       }
@@ -199,10 +188,11 @@
       draft = agentDraft(e.id, meta, originalTemplate, !e.id)
       if (!e.id) draft.permissions = rulesForLevel('read', runtime.tools)
       look = officeAppearance(office, actorKey(e))
+      partId = office.parts.find(p => p.memberIds.includes(actorKey(e)))?.id ?? office.routing.defaultPartId ?? office.parts[0]?.id ?? ''
+      originalPart = partId
       if (remember) rememberActor(e)
-      showSection(e.officeActor ? 'appearance' : nextSection)
+      showSection(nextSection)
       originalLook = JSON.stringify(look)
-      appearancePending = false
     } catch (e) {
       error = e instanceof Error ? e.message : '원본을 불러오지 못했습니다.'
     } finally {
@@ -221,11 +211,8 @@
       const requested = sections.find(([id]) => '#' + id === location.hash)?.[0] ?? 'basic'
       const savedActor = new URL(location.href).searchParams.get('actor')
       const remembered = entries.find((e) => actorKey(e) === savedActor)
-      const first =
-        requested === 'appearance'
-          ? entries.find((e) => actorKey(e) === Object.keys(office.avatars)[0])
-          : undefined
-      await select(remembered ?? first ?? entries[0] ?? { id: '' }, requested)
+      const customized = requested === 'appearance' ? entries.find(e => office.avatars[actorKey(e)]) : undefined
+      await select(remembered ?? customized ?? entries[0] ?? { id: '' }, requested, !!savedActor && !remembered)
     } catch (e) {
       error = e instanceof Error ? e.message : '목록을 불러오지 못했습니다.'
     } finally {
@@ -241,131 +228,77 @@
     error = ''
     notice = ''
     bad = ''
-    let savedNative = false
     try {
-      const creating = !selected.id
-      if (
-        creating &&
-        (entries.some((e) => e.id === draft.id) || runtime.agents.some((a) => a.id === draft.id))
-      )
-        throw new FieldError('id', '이미 사용 중인 에이전트 ID입니다.')
       const id = draft.id
-      const nativeChanged =
-        !locked &&
-        (creating || JSON.stringify(draft) !== JSON.stringify(agentDraft(id, sourceMeta, originalTemplate)))
-      const edits = nativeChanged ? agentEdits(draft, sourceMeta) : []
-      const target = selected.path ? selected : { id, path: '.opencode/agents/' + id + '.md' }
-      let updatedOffice =
-        creating || appearancePending || originalLook !== JSON.stringify(look)
-          ? officeAssignment(office, creating ? 'agent/' + id : actorKey(selected), look)
-          : undefined
-      if (updatedOffice) {
-        const key = creating ? 'agent/' + id : actorKey(selected)
-        if (!updatedOffice.parts.some((p) => p.memberIds.includes(key))) {
-          const room = updatedOffice.world.items[look.desk]?.room
-          const part =
-            updatedOffice.parts.find((p) => p.areaId === room) ??
-            (updatedOffice.parts.length === 1 ? updatedOffice.parts[0] : undefined)
-          if (part) {
-            part.memberIds.push(key)
-            if (!look.desk) {
-              const { assignPartDesks } = await import('@agent-office/world/layout')
-              updatedOffice = assignPartDesks(updatedOffice)
-            }
+      const creating = !selected.id
+      const renaming = !creating && id !== selected.id
+      if ((creating || renaming) && entries.some(e => e.id === id))
+        throw new FieldError('id', '이미 사용 중인 에이전트 ID입니다.')
+      const target = creating ? { id, path: '.opencode/agents/' + id + '.md' } : selected
+      const placementChanged = creating || partId !== originalPart || originalLook !== JSON.stringify(look)
+      const key = actorKey(target)
+      if (target.path) {
+        const edits = agentEdits(draft, sourceMeta)
+        const promptChanged = creating || draft.prompt !== originalTemplate ||
+          (JSON.stringify(draft) !== JSON.stringify(agentDraft(id, sourceMeta, originalTemplate)) && originalPrompt !== compiled)
+        if (edits.length || renaming || promptChanged || placementChanged) {
+          const { desk, displayName, ...appearance } = look
+          const avatar = displayName ? { ...appearance, displayName } : appearance
+          await api.request(agentPath(target), 'PUT', {
+            edits, confirmationToken,
+            ...(promptChanged && { prompt: compiled, template: draft.prompt }),
+            ...(renaming && { renameTo: id }),
+            ...((placementChanged || renaming) && { officeEtag }),
+            ...(placementChanged && { ...(partId && { partId }), deskId: desk, avatar }),
+          }, etag)
+        }
+      } else if (placementChanged) {
+        let next = officeAssignment(office, key, look)
+        for (const p of next.parts) {
+          if (p.id === partId) {
+            if (!p.memberIds.includes(key)) p.memberIds.push(key)
+          } else {
+            p.memberIds = p.memberIds.filter(m => m !== key)
+            if (p.leadAgent === key) delete p.leadAgent
           }
         }
-      }
-      const promptChanged =
-        nativeChanged && (creating || originalPrompt !== compiled || draft.prompt !== originalTemplate)
-      if (edits.length || promptChanged) {
-        const r = await api.request<{ etag: string }>(
-          agentPath(target),
-          'PUT',
-          {
-            edits,
-            confirmationToken,
-            ...(promptChanged ? { prompt: compiled, template: draft.prompt } : {}),
-          },
-          etag,
-        )
-        selected = target
-        etag = r.etag || r.data.etag
-        savedNative = true
-        const saved = await api.request<AgentDoc>(agentPath(target))
-        sourceMeta = saved.data.metadata
-        originalPrompt = saved.data.prompt
-        originalTemplate = saved.data.template ?? saved.data.prompt
-        sourcePath = saved.data.path ?? ''
-        etag = saved.etag
-        if (creating) {
-          await list()
-          rememberActor(target)
+        if (!look.desk) {
+          const { assignPartDesks } = await import('@agent-office/world/layout')
+          next = assignPartDesks(next, 'reconcile')
         }
+        await saveOffice(next)
       }
-      if (updatedOffice) {
-        appearancePending = true
-        await saveOffice(updatedOffice)
-        appearancePending = false
-        originalLook = JSON.stringify(look)
-      }
-      notice = '에이전트를 저장했습니다.'
+      if (target.path && (placementChanged || renaming)) await refreshOffice()
+      if (creating || renaming) await list()
+      await select(entries.find(e => e.id === id) ?? target, section, true)
+      if (!error) notice = '에이전트를 저장했습니다.'
       void api.refresh().catch(() => {})
     } catch (e) {
       bad = e instanceof FieldError ? e.field : ''
+      if (e instanceof ApiError && e.field === 'office') officeConflict()
       if (bad === 'id') showSection('basic')
       if (bad === 'temperature') showSection('model')
-      if (bad === 'desk') showSection('appearance')
+      if (bad === 'desk' || bad === 'partId') showSection('appearance')
       if (bad === 'permissions') showSection('permissions')
-      error =
-        (savedNative ? '네이티브 파일 저장됨. ' : '') +
-        (e instanceof Error ? e.message : '저장하지 못했습니다.')
+      error = e instanceof Error ? e.message : '저장하지 못했습니다.'
     } finally {
       busy = false
     }
   }
   async function remove() {
-    if (!selected.path || !confirm(draft.id + ' 에이전트 파일을 삭제할까요?')) return
+    if (!selected.path || !confirm(selected.id + ' 에이전트 파일을 삭제할까요?')) return
     busy = true
     notice = ''
     error = ''
     try {
-      const path = agentPath(selected)
-      const key = actorKey(selected)
-      const original = office
-      let officeRevision: string | undefined
-      if (
-        office.avatars[key] ||
-        office.parts.some((p) => p.memberIds.includes(key)) ||
-        Object.values(office.world.items).some((i) => i.deskOwner === key)
-      ) {
-        const next: Office = structuredClone(office)
-        delete next.avatars[key]
-        for (const part of next.parts) {
-          part.memberIds = part.memberIds.filter((id) => id !== key)
-          if (part.leadAgent === key) delete part.leadAgent
-        }
-        for (const item of Object.values(next.world.items)) if (item.deskOwner === key) delete item.deskOwner
-        officeRevision = await saveOffice(next)
-      }
-      try {
-        await api.request(path, 'DELETE', undefined, etag)
-      } catch (nativeError) {
-        if (officeRevision) {
-          try {
-            await saveOffice(original, officeRevision)
-          } catch {
-            throw new Error(
-              '에이전트 삭제와 현장 배정 복원에 실패했습니다. 최신 에이전트 파일과 자리를 확인하세요.',
-            )
-          }
-        }
-        throw nativeError
-      }
+      await api.request(agentPath(selected), 'DELETE', { officeEtag }, etag)
+      await refreshOffice()
       await list()
-      await api.refresh()
-      await select(entries.find((e) => actorKey(e) !== key) ?? { id: '' }, 'basic', true)
+      await select(entries[0] ?? { id: '' }, 'basic', true)
       notice = '에이전트를 삭제했습니다.'
+      void api.refresh().catch(() => {})
     } catch (e) {
+      if (e instanceof ApiError && e.field === 'office') officeConflict()
       error = e instanceof Error ? e.message : '삭제하지 못했습니다.'
     } finally {
       busy = false
@@ -378,9 +311,8 @@
     <header class="r-heading">
       <h1>에이전트</h1>
       <button
-        aria-label="에이전트 추가"
         disabled={!writable || busy || loading}
-        onclick={() => select({ id: '' }, 'basic', true)}>추가</button
+        onclick={() => select({ id: '' }, 'basic', true)}>새 에이전트</button
       >
     </header>
     {#each entries as e, i (e.path ?? actorKey(e))}
@@ -398,17 +330,10 @@
         ></span>
         <span
           ><b>{office.avatars[actorKey(e)]?.displayName || e.id}</b><small>{actorKey(e)}</small><small
-            >{e.officeActor
-              ? '현장 구성원'
-              : a?.mode === 'primary'
-                ? '주 에이전트'
-                : a?.mode === 'subagent'
-                  ? '하위 에이전트'
-                  : e.path
-                    ? '프로젝트 에이전트'
-                    : '프로젝트 설정 에이전트'}
-            {#if !e.officeActor}
-              · {nativeModel(a?.model) || (e.path ? '기본 모델' : '실행 설정')}{/if}</small
+            >{a?.mode === 'primary'
+              ? '주 에이전트'
+              : a?.mode === 'subagent' ? '하위 에이전트' : e.path ? '프로젝트 에이전트' : '실행 설정 에이전트'}
+            · {nativeModel(a?.model) || '기본 모델'}</small
           ></span
         >
       </button>
@@ -420,17 +345,13 @@
         <h2>{selected.id ? look.displayName || selected.id : '새 에이전트'}</h2>
         <small class="r-mono"
           >{sourcePath ||
-            (selected.officeActor
-              ? '.agent-office/office.json · ' + selected.officeActor
-              : selected.id
-                ? 'opencode · ' + selected.id
-                : '.opencode/agents/' + (draft.id || '…') + '.md')}</small
+            (selected.id ? 'opencode · ' + selected.id : '.opencode/agents/' + (draft.id || '…') + '.md')}</small
         >
       </div>
       <div class="r-actions">
         <button disabled={busy || loading} onclick={() => select(selected)}>되돌리기</button><button
           class="primary"
-          disabled={!writable || busy || loading || (locked && originalLook === JSON.stringify(look))}
+          disabled={!writable || busy || loading || (locked && originalPart === partId && originalLook === JSON.stringify(look))}
           onclick={save}>에이전트 저장</button
         >
       </div>
@@ -446,7 +367,7 @@
         <button
           type="button"
           aria-pressed={section === id}
-          disabled={busy || loading || (selected.officeActor !== undefined && id !== 'appearance')}
+          disabled={busy || loading}
           onclick={() => showSection(id)}>{label}</button
         >
       {/each}
@@ -456,13 +377,13 @@
       </p>{/if}
     {#if section === 'basic'}
       <fieldset class="r-card r-grid" disabled={locked || busy || loading}>
-        {#if !selected.id}<label class="r-wide"
+        <label class="r-wide"
             >에이전트 ID<input
               bind:value={draft.id}
               aria-invalid={bad === 'id'}
               placeholder="structure"
             /></label
-          >{/if}
+          >
         <label>설명<input bind:value={draft.description} placeholder="담당 업무를 입력하세요." /></label>
         <label
           >역할<select aria-label="역할" bind:value={draft.mode}
@@ -542,6 +463,9 @@
           actor={draft.id}
           writable={writable && !busy && !loading}
           {desks}
+          parts={office.parts}
+          {partId}
+          changePart={(id) => { partId = id; look.desk = '' }}
           invalidDesk={bad === 'desk'}
         />
       {/key}

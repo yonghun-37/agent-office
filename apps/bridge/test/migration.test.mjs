@@ -274,7 +274,7 @@ test('native v1-only project dry run preserves custom rooms, backs up the origin
   const applied = await migrateProject(root, { apply: true, expectedDiff: preview.diff })
   assert.equal(await readFile(join(root, applied.backup, '.agent-office/office.json'), 'utf8'), original)
   const result = parseConfig(await readFile(path, 'utf8'))
-  assert.equal(result.schemaVersion, 3)
+  assert.equal(result.schemaVersion, 4)
   assert.equal(result.activities.terminal.main, 'type:queryTool')
   assert.equal(result.world.rooms.meeting.label, '설계 회의실')
   assert.deepEqual((await migrateProject(root, { apply: true })).diff, [])
@@ -297,10 +297,46 @@ test('v2 CLI migration preserves the edited floor and includes Markdown and conf
   await writeFile(join(root,'.opencode','opencode.jsonc'),'{')
   await migrateProject(root,{apply:true})
   const office = parseConfig(await readFile(path,'utf8'))
-  assert.equal(office.schemaVersion,3)
-  assert.deepEqual(office.world,legacy.world)
+  assert.equal(office.schemaVersion,4)
+  const geometry = structuredClone(office.world)
+  for (const item of Object.values(geometry.items)) delete item.deskOwner
+  assert.deepEqual(geometry, legacy.world)
+  assert.deepEqual(Object.values(office.world.items).flatMap(i => i.deskOwner ?? []).sort(), ['agent/reliability', 'agent/spkg'])
   assert.equal(office.parts[0].name,'사무 공간 1')
   assert.ok(office.parts[0].memberIds.includes('agent/spkg'))
   assert.ok(office.parts[0].memberIds.includes('agent/reliability'))
   assert.ok(!office.parts[0].memberIds.includes('agent/title'))
+})
+
+test('v3 CLI migration backs up cast residents, preserves the real agent and is repeatable', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'office-v3-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const folder = join(root, '.agent-office')
+  await mkdir(folder)
+  // Imported projects can still have their v1 team beside newer native edits.
+  await writeFile(join(folder, 'team.json'), await source('apps/bridge/test/fixtures/team.json'))
+  await mkdir(join(root, '.opencode/agents'), { recursive: true })
+  await writeFile(join(root, '.opencode/agents/reviewer.md'), 'Review.')
+  const legacy = JSON.parse(await source('packages/world/data/office.json'))
+  legacy.schemaVersion = 3
+  legacy.parts[0].memberIds = ['cast/qa', 'agent/reviewer', 'agent/retired']
+  legacy.avatars = { 'cast/qa': {}, 'agent/reviewer': { displayName: '검토 담당' } }
+  legacy.activities.terminal.owner = 'cast/qa'
+  legacy.world.items['desk-query'].deskOwner = 'cast/qa'
+  legacy.world.items['desk-research'].deskOwner = 'agent/reviewer'
+  const path = join(folder, 'office.json')
+  const original = '// migration source\n' + JSON.stringify(legacy, null, 2)
+  await writeFile(path, original)
+  const preview = await migrateProject(root)
+  assert.equal(await readFile(path, 'utf8'), original)
+  const applied = await migrateProject(root, { apply: true, expectedDiff: preview.diff })
+  assert.equal(await readFile(join(root, applied.backup, '.agent-office/office.json'), 'utf8'), original)
+  const current = parseConfig(await readFile(path, 'utf8'))
+  assert.equal(current.schemaVersion, 4)
+  assert.deepEqual(current.parts[0].memberIds, ['agent/reviewer'])
+  assert.deepEqual(current.avatars, { 'agent/reviewer': { displayName: '검토 담당' } })
+  assert.equal(current.world.items['desk-research'].deskOwner, 'agent/reviewer')
+  assert.equal(current.world.items['desk-query'].deskOwner, undefined)
+  assert.equal(current.activities.terminal.owner, undefined)
+  assert.deepEqual((await migrateProject(root, { apply: true })).diff, [])
 })

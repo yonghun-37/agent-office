@@ -4,7 +4,7 @@ import * as world from '../dist/index.js'
 
 test('fresh offices have one named work area, two meeting rooms, one lounge and C.PKG', () => {
   const o = world.createDefaultOffice(['agent/kim'])
-  assert.equal(o.schemaVersion, 3)
+  assert.equal(o.schemaVersion, 4)
   assert.equal(o.parts.length, 1)
   assert.equal(Object.values(o.world.rooms).filter((r) => r.kind === 'meeting').length, 2)
   assert.ok(o.parts.some((p) => p.memberIds.includes('agent/kim')))
@@ -26,13 +26,15 @@ test('v2 migration retains edited geometry and groups the roster and existing ba
   source.schemaVersion = 2
   source.display.monitorScreen = 'claude'
   source.world.bays.pkg.label = 'A동 패키징'
+  source.world.rooms.work.label = '사용자 파트 공간'
   const migrated = world.migrateOffice(source, ['agent/a'])
   assert.equal(migrated.parts.length, 1)
   assert.equal(migrated.parts[0].name, '사무 공간 1')
-  assert.ok(migrated.parts[0].memberIds.includes('agent/a'))
-  assert.ok(migrated.parts[0].memberIds.includes('cast/query'))
+  assert.deepEqual(migrated.parts[0].memberIds, ['agent/a'])
   assert.ok(migrated.lines.some((l) => l.name === 'A동 패키징' && l.bayIds.includes('pkg')))
-  assert.deepEqual(migrated.world, source.world)
+  const layout = structuredClone(migrated.world)
+  for (const item of Object.values(layout.items)) delete item.deskOwner
+  assert.deepEqual(layout, source.world)
   assert.deepEqual(migrated.display, source.display)
   assert.deepEqual(world.migrateOffice(JSON.parse(JSON.stringify(migrated))), migrated)
 })
@@ -194,7 +196,7 @@ test('automatic OHT schedules each TEST floor when both lines keep their origina
 })
 
 test('optional office analysis area supports reference work without a fab or a gowning passage', () => {
-  const recipe = world.defaultLayoutRecipe()
+  const recipe = world.defaultLayoutRecipe(['agent/analyst'])
   recipe.analysis = true
   recipe.lines = []
   const o = world.generateOfficeLayout(world.createDefaultOffice(), recipe)

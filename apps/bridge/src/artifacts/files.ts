@@ -1,4 +1,4 @@
-import { sameDirectory, isWithin, isAbsoluteDirectory } from '@agent-office/opencode-adapter/files'
+import { sameDirectory, isWithin, isAbsoluteDirectory, localLocation } from '@agent-office/opencode-adapter/files'
 import { constants } from 'node:fs'
 import { open, realpath, stat } from 'node:fs/promises'
 import { release } from 'node:os'
@@ -89,7 +89,7 @@ function allowedName(name: string) {
   )
 }
 
-export function projectPath(root: string, source: ArtifactSource, api = pathApi) {
+export function projectPath(root: string, source: ArtifactSource, api = pathApi, normalize = localLocation) {
   const input = source.path
   if (
     !input ||
@@ -101,9 +101,10 @@ export function projectPath(root: string, source: ArtifactSource, api = pathApi)
     (api.sep === '\\' ? input.split(/[\\/]/) : input.split('/')).includes('..')
   )
     throw unavailable()
-  const path = api.resolve(root, input)
-  const rel = api.relative(root, path)
-  if (!isWithin(root, path, api) || !rel.split(api.sep).every(allowedName)) throw unavailable()
+  const base = normalize(root)
+  const path = normalize(api.resolve(root, input))
+  const rel = api.relative(base, path)
+  if (!isWithin(base, path, api) || !rel.split(api.sep).every(allowedName)) throw unavailable()
   return path
 }
 
@@ -156,8 +157,8 @@ async function load(root: string | undefined, source: ArtifactSource, full: bool
     return { bytes: full ? bytes : bytes.subarray(0, sampleLength), size, mode: undefined }
   }
   if (!root) throw unavailable()
-  const path = projectPath(root, source)
   try {
+    const path = projectPath(root, source)
     if (!sameDirectory(await realpath(path), path, pathApi)) throw unavailable()
     const before = await stat(path, { bigint: true })
     if (!before.isFile() || before.nlink !== 1n) throw unavailable()

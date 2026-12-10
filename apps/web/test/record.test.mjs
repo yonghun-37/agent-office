@@ -10,6 +10,16 @@ const { render } = await vite.ssrLoadModule('svelte/server')
 const { default: Record } = await vite.ssrLoadModule('/src/Record.svelte')
 const props = { draft: '계속', selected: '', busy: false, canCompact: true, session: 's', notice: '' }
 
+test('the selected visitor is distinguished from a resident in the scene callout', async () => {
+  const { createDefaultOffice } = await import('@agent-office/world')
+  const { default: ScenePane } = await vite.ssrLoadModule('/src/ScenePane.svelte')
+  const office = createDefaultOffice(['agent/office-analyst'])
+  const scene = { assignments: [], timeline: [], lights: {}, chat: [] }
+  const callout = selected => render(ScenePane, { props: { office, scene, selected, dark: false, pick() {} } }).body
+  assert.match(callout('agent/build'), /방문자/)
+  assert.doesNotMatch(callout('agent/office-analyst'), /방문자/)
+})
+
 test('selected work chip, measured context and follow-up controls render together', () => {
   const { body } = render(Record, {
     props: {
@@ -18,14 +28,14 @@ test('selected work chip, measured context and follow-up controls render togethe
         {
           kind: 'work',
           id: 't',
-          actor: 'cast/query',
+          actor: 'agent/office-analyst',
           who: '쿼리 엔지니어',
           what: '작업 완료 · 도구 1건',
           calls: [{ id: 't', tool: 'query' }],
           time: 1,
         },
       ],
-      selected: 'cast/query',
+      selected: 'agent/office-analyst',
       usage: 30,
       limit: 100,
     },

@@ -7,7 +7,7 @@
     type LayoutRecipe,
     type LineTemplateId,
   } from '@agent-office/world/layout'
-  import { nextEntityId, officeMembers, nativeMembers, memberName } from './part-roster'
+  import { nextEntityId, nativeMembers, memberName } from './part-roster'
 
   let { office, onapply, oncancel }: { office: Office; onapply: (o: Office) => void; oncancel: () => void } =
     $props()
@@ -21,9 +21,9 @@
   let names = $state(base.parts.length ? base.parts.map((p) => p.name) : ['사무 공간 1'])
   let chosen = $state<LineTemplateId[]>(['pkg']),
     metrology = $state<LineTemplateId[]>([])
-  let members = $state(officeMembers(base)),
-    native = $state<string[]>([]),
-    rosterLoading = $state(true)
+  let native = $state<string[]>([]),
+    rosterLoading = $state(true),
+    rosterError = $state(false)
   let preview = $state.raw<Office>(),
     error = $state(''),
     loading = $state(false)
@@ -33,9 +33,9 @@
     nativeMembers()
       .then((ids) => {
         native = ids
-        members = [...new Set([...officeMembers(base), ...ids])]
       })
       .catch(() => {
+        rosterError = true
         error = '프로젝트 에이전트 목록을 불러오지 못했습니다.'
       })
       .finally(() => { rosterLoading = false })
@@ -72,10 +72,8 @@
         lineIds: line ? [line.id] : [],
       }
     })
-    // Give each part a native lead when possible. Extra cast members share the remaining desks.
-    const ordered = [...new Set([...native, ...members])]
     const retainTeam = base.parts.length === parts.length
-    ordered.forEach((id, i) => {
+    native.forEach((id, i) => {
       const prior = retainTeam && base.parts.find((p) => p.memberIds.includes(id))
       const target = prior && parts.find((p) => p.id === prior.id)
       const assigned = target || parts[i % parts.length]
@@ -86,7 +84,7 @@
       const lead =
         retainTeam && previousLead && p.memberIds.includes(previousLead)
           ? previousLead
-          : p.memberIds.find((id) => native.includes(id))
+          : p.memberIds[0]
       if (lead) p.leadAgent = lead
     })
     const recipe: LayoutRecipe = { meetingRooms: meeting, lounges: lounge, analysis, parts, lines }
@@ -261,7 +259,7 @@
         {/each}
       </fieldset>
       <footer>
-        <button class="primary" disabled={loading || rosterLoading}>{loading ? '배치 계산 중…' : '미리보기'}</button>
+        <button class="primary" disabled={loading || rosterLoading || !!rosterError}>{loading ? '배치 계산 중…' : '미리보기'}</button>
       </footer>
     </form>
   {/if}

@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createDefaultOffice } from '@agent-office/world'
 import * as world from '@agent-office/world/scene'
-import { records } from '../src/records.ts'
+import { records, recordBubbles } from '../src/records.ts'
 
 test('record groups adjacent calls with a stable first id, preserving real messages, delegations and failures', () => {
   const make = (id, kind, props = {}) => ({
@@ -47,10 +47,24 @@ test('preview uses the same ordered rule, owner and destination as the world int
     'worker',
   )
   assert.equal(value.activity, 'terminal')
-  assert.equal(value.actor, office.activities.terminal.owner)
+  assert.equal(value.actor, 'agent/worker')
   assert.ok(value.places.includes(value.place))
   assert.equal(value.matched, true)
 })
+test('an unidentified reply uses the real default member and creates no visitor in an empty office', () => {
+  const reply = { id: 'reply', kind: 'text', sessionID: 'session', created: 1, text: '완료' }
+  const rows = (office, agent) => records({ timeline: [{ ...reply, agent }], assignments: [] }, office, 'session', [])
+  const empty = createDefaultOffice()
+  assert.equal(rows(empty)[0].who, '에이전트')
+  assert.deepEqual(recordBubbles(rows(empty), 'full'), [])
+  assert.deepEqual(recordBubbles(rows(empty, 'unknown'), 'full'), [])
+  const staffed = createDefaultOffice(['agent/office-analyst'])
+  assert.equal(rows(staffed)[0].actor, 'agent/office-analyst')
+  assert.equal(rows(staffed, 'unknown')[0].actor, 'agent/office-analyst')
+  assert.equal(rows(staffed, 'build')[0].actor, 'agent/build')
+  assert.deepEqual(staffed.parts.flatMap(p => p.memberIds), ['agent/office-analyst'])
+})
+
 test('restoring names, light and housing keeps added objects, geometry and privacy', async () => {
   const { restoreDisplay, ruleError, placeChoices } = await import('../src/office-settings.ts')
   const original = createDefaultOffice(),
@@ -148,7 +162,7 @@ test('work bubbles link grouped tools to their row and redact targets and speech
     assignments: ['1', '2', '4'].map((id) => ({
       id,
       session: 'root',
-      actor: 'cast/query',
+      actor: 'agent/office-analyst',
       activity: 'terminal',
       place: 'instrument-terminal',
       status: 'running',
