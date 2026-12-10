@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtemp, readdir, rm, stat } from 'node:fs/promises'
+import { mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { createServer } from 'node:net'
@@ -71,7 +71,7 @@ test('notification configuration persists private channel credentials atomically
   assert.throws(() => service.configure({ channels: { smtp: { host: 'different' } } }), /비밀번호/)
   assert.throws(() => service.configure({ perMinute: 0 }))
   assert.throws(() => service.configure({ channels: { webhook: { url: 'file:///etc/login' } } }))
-  assert.throws(() => service.configure({ rules: { failurePercent: 101 } }))
+  assert.throws(() => service.configure({ linkBase: 'javascript:alert(1)' }))
   const reopened = new ProjectNotifications(root, inputs)
   t.after(() => reopened.close())
   assert.deepEqual(reopened.settings(), view)
@@ -92,60 +92,206 @@ test('notification configuration persists private channel credentials atomically
   await assert.rejects(reopened.test('webhook'), (e) => e.status === 422 && !e.message.includes('write-only'))
 })
 
-test('per-project rules count terminal calls, cross a threshold, filter run duration and suppress duplicate errors', async (t) => {
-  const { service, steps } = await fixture(t),
-    sent = receiver(t)
-  service.configure({ channels: webhook, rules: { failurePercent: 40, finished: true, minutes: 1 } })
-  const step = async (data) => {
-    const s = {
+function question(steps, service, lot, partId = 'pkg') {
+  return async (timelineKind, status, fields = {}) => {
+    const step = {
       id: String(steps.length),
-      created: Date.now() + steps.length,
       sessionID: 'root',
-      lot: 'lot-a',
-      ...data,
+      lot,
+      partId,
+      kind: 'session.status',
+      agent: 'analyst',
+      created: 1000 + 1000 * steps.length,
+      timelineKind,
+      status,
+      ...fields,
     }
-    steps.push(s)
-    await service.observe(s)
+    steps.push(step)
+    await service.observe(step)
   }
-  await step({ kind: 'tool.end', tool: 'read', server: 'mcp', status: 'succeeded' })
-  await step({ kind: 'tool.end', tool: 'read', server: 'mcp', status: 'failed', text: 'private text' })
-  await step({ kind: 'tool.end', tool: 'read', server: 'mcp', status: 'failed' })
-  await step({ kind: 'session.status', timelineKind: 'execution', status: 'cancelled' })
-  await step({ kind: 'error', status: 'failed' })
-  await step({
-    kind: 'session.status',
-    lot: 'lot-b',
-    timelineKind: 'prompt',
-    status: 'started',
-    created: 1000,
-  })
-  await step({
-    kind: 'session.status',
-    lot: 'lot-b',
-    timelineKind: 'execution',
-    status: 'succeeded',
-    created: 62000,
-  })
-  await step({
-    kind: 'session.status',
-    lot: 'lot-c',
-    timelineKind: 'prompt',
-    status: 'started',
-    created: 1000,
-  })
-  await step({
-    kind: 'session.status',
-    lot: 'lot-c',
-    timelineKind: 'execution',
-    status: 'succeeded',
-    created: 1500,
-  })
-  assert.deepEqual(
-    sent.map((s) => s.payload.kind),
-    ['tool-failure', 'run-error', 'finished'],
+}
+
+test('only the first terminal result of a root question sends an answer notice', async (t) => {
+  const { service, steps, root } = await fixture(t)
+  const sent = receiver(t)
+  service.configure({ channels: webhook, linkBase: 'https://office.example' })
+  await writeFile(
+    join(root, '.agent-office/office.json'),
+    JSON.stringify({ parts: [{ id: 'pkg', name: '패키징 파트' }] }),
   )
-  assert.match(sent[0].payload.body, /50%/)
-  assert.doesNotMatch(JSON.stringify(sent), /private text/)
+  const emit = question(steps, service, 'a')
+  await emit('prompt', 'started', { text: '  수율 확인  ' })
+  await service.observe({
+    kind: 'tool.start',
+    timelineKind: 'tool',
+    status: 'started',
+    sessionID: 'root',
+    lot: 'a',
+  })
+  await service.observe({
+    kind: 'tool.detail',
+    timelineKind: 'session',
+    status: 'failed',
+    sessionID: 'root',
+    lot: 'a',
+  })
+  await emit('tool', 'failed', { kind: 'tool.end', tool: 'query', server: 'plant' })
+  await emit('error', 'failed', { kind: 'error' })
+  await emit('execution', 'failed', { sessionID: 'child', rootSessionID: 'root' })
+  assert.equal(sent.length, 0)
+  await emit('speech', 'succeeded', {
+    kind: 'text',
+    messageID: 'reply',
+    text: '# 보고서\n첫 번째 측정 결과입니다.\n두 번째 측정 결과입니다.\n분석을 마쳤습니다.',
+  })
+  await emit('execution', 'succeeded')
+  await emit('execution', 'succeeded')
+  await emit('execution', 'failed')
+  const second = question(steps, service, 'b')
+  await second('prompt', 'started', { text: '다음 질문' })
+  await second('execution', 'failed')
+  await second('error', 'failed', { kind: 'error' })
+  await second('execution', 'cancelled')
+  const third = question(steps, service, 'c')
+  await third('prompt', 'started')
+  await third('prompt', 'cancelled')
+  assert.deepEqual(
+    sent.map((n) => n.payload.title),
+    ['답변 완료', '답변 실패·중단', '답변 실패·중단'],
+  )
+  const result = sent[0].payload
+  assert.equal(result.question, '수율 확인')
+  assert.equal(result.partId, 'pkg')
+  assert.match(result.body, /패키징 파트/)
+  assert.equal(result.agent, 'analyst')
+  assert.equal(result.durationMs, 5000)
+  assert.equal(result.deliverables, 1)
+  assert.equal(result.link, 'https://office.example/p/test/c/root')
+  assert.doesNotMatch(JSON.stringify(sent), /"tool"|"server"|plant/)
+})
+
+test('a later terminal event for an already finished question stays silent after reopening the project', async (t) => {
+  const { root, inputs, service, steps } = await fixture(t)
+  const sent = receiver(t)
+  service.configure({ channels: webhook })
+  const emit = question(steps, service, 'a')
+  await emit('prompt', 'started')
+  await emit('execution', 'succeeded')
+  service.close()
+  const reopened = new ProjectNotifications(root, inputs)
+  t.after(() => reopened.close())
+  await question(steps, reopened, 'a')('execution', 'failed')
+  assert.deepEqual(
+    sent.map((n) => n.payload.title),
+    ['답변 완료'],
+  )
+})
+
+test('private questions, independent part filters and inclusive duration threshold', async (t) => {
+  const { service, steps, inputs } = await fixture(t)
+  const sent = receiver(t)
+  inputs.shareText = () => false
+  service.configure({
+    channels: webhook,
+    rules: { finishedParts: ['pkg'], runErrorParts: ['fab'], minimumDuration: true, minutes: 1 },
+  })
+  for (const [lot, part, status, duration] of [
+    ['a', 'pkg', 'succeeded', 59999],
+    ['b', 'pkg', 'succeeded', 60000],
+    ['c', 'fab', 'succeeded', 60001],
+    ['d', 'pkg', 'failed', 10],
+    ['e', 'fab', 'cancelled', 10],
+  ]) {
+    const emit = question(steps, service, lot, part)
+    await emit('prompt', 'started', { created: 100, text: '비밀 질문' })
+    await emit('execution', status, { created: 100 + duration })
+  }
+  assert.deepEqual(
+    sent.map((n) => n.payload.question),
+    ['대화 1건', '대화 1건'],
+  )
+  assert.doesNotMatch(JSON.stringify(sent), /비밀 질문/)
+})
+
+test('reads legacy settings while dropping obsolete rules and preserving the enabled duration condition', () => {
+  const old = updateSettings(
+    { rules: { toolFailure: true, failurePercent: 300, runError: false, finished: true, minutes: 7 } },
+    defaults(),
+  )
+  assert.equal(old.rules.minimumDuration, true)
+  assert.equal(old.rules.minutes, 7)
+  assert.equal(old.rules.runError, false)
+  assert.equal('toolFailure' in old.rules || 'failurePercent' in old.rules, false)
+  assert.equal(defaults().rules.finished, true)
+  assert.equal(defaults().rules.minimumDuration, false)
+})
+
+test('opening a saved R9 file preserves channel configuration and rewrites only current rules on save', async (t) => {
+  const { root, inputs, service } = await fixture(t)
+  service.configure({ channels: webhook })
+  service.close()
+  const path = join(root, '.agent-office/secrets/notifications.json')
+  const original = JSON.parse(await readFile(path, 'utf8'))
+  original.rules = {
+    finished: true,
+    minutes: 3,
+    runError: false,
+    dailyReport: true,
+    toolFailure: true,
+    failurePercent: 20,
+  }
+  await writeFile(path, JSON.stringify(original))
+  const reopened = new ProjectNotifications(root, inputs)
+  t.after(() => reopened.close())
+  const config = reopened.settings()
+  assert.deepEqual(config.rules, {
+    finished: true,
+    minutes: 3,
+    runError: false,
+    dailyReport: true,
+    minimumDuration: true,
+    finishedParts: [],
+    runErrorParts: [],
+  })
+  reopened.configure(config)
+  const stored = JSON.parse(await readFile(path, 'utf8'))
+  assert.deepEqual(stored.rules, config.rules)
+  assert.equal(stored.channels.webhook.url, webhook.webhook.url)
+})
+
+test('private browser history is redacted in open viewers and on reconnect', async (t) => {
+  const { service, steps, inputs } = await fixture(t)
+  const emit = question(steps, service, 'a')
+  await emit('prompt', 'started', { text: '공개된 원문' })
+  await emit('execution', 'succeeded')
+  async function subscribe() {
+    const frames = []
+    const viewer = Object.assign(new EventEmitter(), {
+      writableLength: 0,
+      writeHead() {},
+      write(frame) {
+        frames.push(frame)
+      },
+      end() {
+        this.emit('close')
+      },
+    })
+    await service.route(
+      { method: 'GET' },
+      viewer,
+      new URL('http://localhost/api/notifications/stream'),
+      false,
+    )
+    return frames
+  }
+  const frames = await subscribe()
+  assert.match(frames[0], /공개된 원문/)
+  inputs.shareText = () => false
+  service.refreshPrivacy()
+  assert.match(frames.at(-1), /대화 1건/)
+  assert.doesNotMatch(frames.at(-1), /공개된 원문/)
+  inputs.shareText = () => true
+  assert.doesNotMatch((await subscribe())[0], /공개된 원문/)
 })
 
 test('scheduled report runs once per local day across restarts and test-send shares the per-channel limit', async (t) => {
