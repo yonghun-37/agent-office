@@ -1,8 +1,25 @@
+<script module lang="ts">
+  import type { Project } from './routes'
+  export const projectStates = { starting: '시작 중', running: '실행 중', stopped: '중지됨', error: '오류' } as const
+  export type ListedProject = Project & { managed?: boolean; status?: keyof typeof projectStates; logs?: string[] }
+</script>
+
 <script lang="ts">
-  import { projectId, projectLink, type Project } from './routes'
-  let { projects, route, fallback }: { projects: Project[]; route: string; fallback: string } = $props()
+  import { api } from '../api'
+  import { projectId, projectLink } from './routes'
+  let { projects, route, fallback }: { projects: ListedProject[]; route: string; fallback: string } = $props()
   let expanded = $state(false),
     box: HTMLDivElement
+  let choices = $state.raw<ListedProject[]>()
+  $effect(() => {
+    choices = undefined
+    if (!expanded) return
+    let current = true
+    api<{ projects: ListedProject[] }>('projects')
+      .then((data) => { if (current) choices = data.projects })
+      .catch(() => {}) // The last loaded project list remains available offline.
+    return () => { current = false }
+  })
   function outside(event: PointerEvent) {
     if (!box.contains(event.target as Node)) expanded = false
   }
@@ -25,12 +42,16 @@
     >
   </button>
   {#if expanded}<div class="choices" aria-label="프로젝트 목록">
-      {#each projects as p}<a
+      {#each choices ?? projects as p (p.id)}<a
           href={projectLink(route.startsWith('/replay') ? '/' : route, p.id)}
+          aria-label={p.name}
+          aria-describedby={p.status ? 'switch-status-' + p.id : undefined}
           aria-current={projectId() === p.id ? 'true' : undefined}
           onclick={() => (expanded = false)}
         >
-          <span>{p.name}</span>{#if projectId() === p.id}<span aria-hidden="true">✓</span>{/if}
+          <span>{p.name}
+            {#if p.status}<small id={'switch-status-' + p.id}>{projectStates[p.status]}</small>{/if}
+          </span>{#if projectId() === p.id}<span aria-hidden="true">✓</span>{/if}
         </a>{/each}
     </div>{/if}
 </div>
@@ -77,5 +98,9 @@
   }
   .choices a[aria-current] {
     background: var(--sel);
+  }
+  .choices a small {
+    display: block;
+    color: var(--soft);
   }
 </style>
