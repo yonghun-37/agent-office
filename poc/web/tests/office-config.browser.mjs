@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { spawn, execFileSync } from 'node:child_process';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { chromium } from 'playwright';
@@ -11,10 +11,11 @@ import { fixture } from '../../../opencode/fixtures/plugin-harness.mjs';
 
 const repo = fileURLToPath(new URL('../../../', import.meta.url));
 const python = join(repo, 'poc/.venv/bin/python');
-const screenshots = join(repo, '.dev-archive/screenshots');
+const common = execFileSync('git',['rev-parse','--path-format=absolute','--git-common-dir'],{cwd:repo,encoding:'utf8'}).trim();
+const screenshots = join(dirname(common), '.dev-archive/screenshots');
 
-test('saved casting and display names apply to the office and replayed chat', { timeout: 120000 }, async t => {
-  const scratch = await mkdtemp(join(tmpdir(), 'al-browser-'));
+test('saved casting and display names apply to the office and replayed chat', { timeout: 240_000 }, async t => {
+  const scratch = await mkdtemp(join(tmpdir(), 'bg-browser-'));
 
   const map = JSON.parse(await readFile(join(repo, 'opencode/activity-map.example.json'), 'utf8'));
   // The recorded timeline has document and catalog MCPs. Route its exact document tool to the fab.
@@ -31,7 +32,7 @@ test('saved casting and display names apply to the office and replayed chat', { 
   ] }));
   const service = spawn(python, ['-m', 'uvicorn', 'collector.app:app', '--host', '127.0.0.1', '--port', '8900'], {
     cwd: join(repo, 'poc'), env: { ...process.env, AGENT_OFFICE_DATA_DIR: scratch, AGENT_OFFICE_DISABLE_DOTENV: '1',
-      AGENT_OFFICE_ACTIVITY_MAP: mapFile,
+      AGENT_OFFICE_ACTIVITY_MAP: mapFile, AGENT_OFFICE_ADMIN_TOKEN: '',
       AGENT_OFFICE_OFFICE_CONFIG: join(scratch, 'config.json'), AGENT_OFFICE_UI_EDIT: '1',
       AGENT_OFFICE_TEAM_ROSTER: rosterFile }, stdio: ['ignore', 'ignore', 'pipe'],
   });
@@ -73,8 +74,7 @@ test('saved casting and display names apply to the office and replayed chat', { 
   });
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
-  await page.goto(web.resolvedUrls.local[0]);
-  await page.locator('#office-open').click();
+  await page.goto(web.resolvedUrls.local[0] + 'admin#agents', {waitUntil: 'domcontentloaded'});
   const agent = page.locator('#office-agent');
   const name = page.getByRole('textbox', { name: '표시 이름' });
   const reset = page.getByRole('button', { name: '기본값으로' });
@@ -98,11 +98,11 @@ test('saved casting and display names apply to the office and replayed chat', { 
   await fab.check();
   await agent.selectOption(agentId);
   await mkdir(screenshots, { recursive: true });
-  await page.screenshot({ path: join(screenshots, 'al-panel.png') });
+  await page.screenshot({ path: join(screenshots, 'bg-panel.png') });
   await page.setViewportSize({width: 390, height: 844});
   const bounds = await page.locator('#office-panel').boundingBox();
   assert.ok(bounds.x >= 0 && bounds.x + bounds.width <= 390);
-  await page.screenshot({ path: join(screenshots, 'al-panel-mobile.png') });
+  await page.screenshot({ path: join(screenshots, 'bg-panel-mobile.png') });
   await page.setViewportSize({width: 1280, height: 850});
   const saving = page.waitForResponse(r => r.url().endsWith('/office/config') && r.request().method() === 'PUT');
   await page.locator('#office-save').click();
@@ -111,7 +111,7 @@ test('saved casting and display names apply to the office and replayed chat', { 
   assert.equal((await saved.json()).choices[agentId].name, displayName);
   await page.getByText('팀 구성을 저장했습니다.', { exact: true }).waitFor();
   assert.equal(await name.inputValue(), displayName);
-  if (await page.locator('#office-panel').isVisible()) await page.keyboard.press('Escape');
+  await page.getByRole('link',{name:'현장 보기'}).click();
   await page.locator('.member-feedback[data-member="research"][data-role="equipment"]').waitFor({ state: 'attached' });
 
   async function post(batch) {
@@ -128,7 +128,7 @@ test('saved casting and display names apply to the office and replayed chat', { 
     await page.locator('#viewport[data-instruments*="research:terminal"]').waitFor({ timeout: 30000 });
     // The suit flag is written on a render frame after the instrument claim, so wait for it.
     await page.locator('[data-member="research"].member-feedback[data-suit="true"]').waitFor({ state: 'attached', timeout: 15000 });
-    await page.screenshot({ path: join(screenshots, 'al-' + name + '.png') });
+    await page.screenshot({ path: join(screenshots, 'bg-' + name + '.png') });
     await post(events.slice(index + 1));
     await page.locator('#viewport[data-tours=""]').waitFor({ timeout: 30000 });
   }
@@ -165,7 +165,7 @@ test('saved casting and display names apply to the office and replayed chat', { 
     await page.waitForFunction(label => window.drawnOfficeLabels.has(label), speaker);
   }
   await checkSpeaker(displayName);
-  await page.screenshot({ path: join(screenshots, 'al-nameplate-chat.png') });
+  await page.screenshot({ path: join(screenshots, 'bg-nameplate-chat.png') });
   await page.locator('#agent-select').selectOption('junior');
   assert.equal(await page.locator('#agent-name').textContent(), displayName);
   await page.locator('#agent-close').click();
@@ -183,7 +183,8 @@ test('saved casting and display names apply to the office and replayed chat', { 
   await checkSpeaker(remote.choices[agentId].name);
   assert.equal(await page.evaluate(() => window.configViewer), true);
 
-  await page.locator('#office-open').click();
+  await page.goto(web.resolvedUrls.local[0] + 'admin#agents', {waitUntil: 'domcontentloaded'});
+  await agent.selectOption(agentId);
   assert.equal(await name.inputValue(), remote.choices[agentId].name);
   await reset.click();
   assert.equal(await name.inputValue(), defaultName);
@@ -193,14 +194,15 @@ test('saved casting and display names apply to the office and replayed chat', { 
   assert.equal(restored.status(), 200);
   assert.equal((await restored.json()).choices[agentId].name, undefined);
   await page.getByText('팀 구성을 저장했습니다.', { exact: true }).waitFor();
-  await page.keyboard.press('Escape');
+  await page.getByRole('link',{name:'현장 보기'}).click();
   await checkSpeaker(defaultName);
 
   await page.route('**/office/config', async route => {
     const response = await route.fetch();
     await route.fulfill({ response, json: { ...await response.json(), editable: false } });
   });
-  await page.locator('#office-open').click();
+  await page.goto(web.resolvedUrls.local[0] + 'admin#agents', {waitUntil: 'domcontentloaded'});
+  await agent.selectOption(agentId);
   await page.getByText('읽기 전용입니다.', { exact: true }).waitFor();
   assert.equal(await name.isEditable(), false);
   assert.equal(await reset.isDisabled(), true);

@@ -37,8 +37,8 @@ test('a complete bond_lift run fits the chat, seven stages, and verdict card', {
   });
 
   web = await createServer({
-    configFile: false,
-    server: { host: '127.0.0.1', port: 8908, strictPort: true, proxy: { '/stream': collector } },
+    configFile: false, envDir: false,
+    server: { host: '127.0.0.1', port: 8908, hmr:false, strictPort: true, proxy: { '/stream': collector } },
   });
   await web.listen();
   browser = await chromium.launch({ args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });

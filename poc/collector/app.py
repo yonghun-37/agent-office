@@ -1,4 +1,5 @@
 import asyncio
+import hmac
 import json
 import logging
 import os
@@ -13,7 +14,7 @@ from uuid import uuid4
 from fastapi import FastAPI, Header, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.exception_handlers import request_validation_exception_handler
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
 from fastapi.staticfiles import StaticFiles
@@ -415,13 +416,28 @@ async def invalid_input(request, error):
     return await request_validation_exception_handler(request, error)
 
 
+def admin_authorized(headers):
+    expected = os.getenv("AGENT_OFFICE_ADMIN_TOKEN", "")
+    return not expected or hmac.compare_digest(
+        headers.get("x-admin-token", "").encode("latin-1"), expected.encode("utf-8")
+    )
+
+
 @app.middleware("http")
-async def studio_access(request, call_next):
-    if request.url.path.startswith("/studio/"):
+async def admin_access(request, call_next):
+    path = request.url.path
+    if path in {"/admin", "/admin/"} and not admin_authorized(request.headers):
+        return FileResponse(Path(__file__).with_name("admin-login.html"), status_code=401,
+                            headers={"Cache-Control": "no-store"})
+    if path.startswith(("/office/", "/studio/")) and request.method in {"PUT", "POST", "DELETE"}:
+        if not admin_authorized(request.headers):
+            return JSONResponse({"detail": "관리자 토큰을 확인하세요."}, status_code=401,
+                                headers={"Cache-Control": "no-store"})
+        preview = request.method == "POST" and path == "/studio/agents/preview"
+        if not preview and not office_config.editable():
+            return JSONResponse({"detail": "오피스 설정이 읽기 전용입니다."}, status_code=403)
+    if path.startswith("/studio/"):
         if request.method not in {"GET", "HEAD", "OPTIONS"}:
-            preview = request.method == "POST" and request.url.path == "/studio/agents/preview"
-            if not preview and not office_config.editable():
-                return JSONResponse({"detail": "오피스 설정이 읽기 전용입니다."}, status_code=403)
             origin = request.headers.get("origin")
             if origin and origin != str(request.base_url).rstrip("/") and origin not in origins:
                 return JSONResponse({"detail": "같은 출처에서 설정을 변경하세요."}, status_code=403)
@@ -438,7 +454,7 @@ app.add_middleware(
     allow_origins=origins,
     allow_origin_regex=None if origins else r"http://(localhost|127\.0\.0\.1):\d+",
     allow_methods=["GET", "POST", "PUT", "DELETE"],
-    allow_headers=["Content-Type", "Last-Event-ID", "X-Ask-Token", "If-Match"],
+    allow_headers=["Content-Type", "Last-Event-ID", "X-Ask-Token", "X-Admin-Token", "If-Match"],
     expose_headers=["ETag", "X-Office-Editable"],
 )
 replay_size = int(os.getenv("RING_SIZE", "512"))
@@ -488,5 +504,20 @@ async def stream(last_event_id: Annotated[str | None, Header()] = None):
 
 
 dist = Path(__file__).resolve().parents[1] / "web" / "dist"
+
+
+@app.api_route("/admin", methods=["GET", "HEAD"], include_in_schema=False)
+@app.api_route("/admin/", methods=["GET", "HEAD"], include_in_schema=False)
+async def admin_page(request: Request):
+    headers = {"Cache-Control": "no-store"}
+    # Vite checks access here before transforming its own dev/preview index.
+    if request.method == "HEAD":
+        return Response(status_code=204, headers=headers)
+    index = dist / "index.html"
+    if not index.is_file():
+        raise HTTPException(503, "웹 앱을 먼저 빌드하세요.")
+    return FileResponse(index, headers=headers)
+
+
 if dist.is_dir():
     app.mount("/", CachedStaticFiles(directory=dist, html=True), name="web")

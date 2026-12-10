@@ -30,7 +30,7 @@ test('configure a workspace, model and two MCP tools, then seat the new agent', 
   });
   server = spawn(join(repo,'poc/.venv/bin/python'), ['-m','uvicorn','collector.app:app','--host','127.0.0.1','--port','8900'], {
     cwd:join(repo,'poc'), env:{...process.env, AGENT_OFFICE_DATA_DIR:join(scratch,'state'),
-      AGENT_OFFICE_DISABLE_DOTENV:'1', AGENT_OFFICE_UI_EDIT:'1', AGENT_OFFICE_UI_APPLY:'0',
+      AGENT_OFFICE_DISABLE_DOTENV:'1', AGENT_OFFICE_ADMIN_TOKEN:'', AGENT_OFFICE_UI_EDIT:'1', AGENT_OFFICE_UI_APPLY:'0',
       AGENT_OFFICE_WORKSPACE_ROOTS: project, AGENT_OFFICE_OPENCODE_URL:webUrl + '/test-upstream', AGENT_OFFICE_OPENCODE_AUTH:'', AGENT_OFFICE_TEAM_ROSTER:'',
       AGENT_OFFICE_ACTIVITY_MAP:'', AGENT_OFFICE_OFFICE_CONFIG:''}, stdio:['ignore','ignore','pipe'],
   });
@@ -68,8 +68,8 @@ test('configure a workspace, model and two MCP tools, then seat the new agent', 
     inspected.push(response.text().then(body => !body.includes(dummy)));
   });
   await page.goto(webUrl);
-  await page.getByRole('button',{name:'설정',exact:true}).click();
-  const panel = page.getByRole('dialog');
+  await page.getByRole('link',{name:'관리',exact:true}).click();
+  const panel = page.locator('.admin-shell');
   const action = name => panel.getByRole('button',{name,exact:true});
   const navigate = name => panel.getByRole('navigation').getByRole('button',{name,exact:true}).click();
   const field = name => panel.getByLabel(name,{exact:true});
@@ -78,17 +78,17 @@ test('configure a workspace, model and two MCP tools, then seat the new agent', 
     await click.click();
     assert.equal((await result).status(),200);
   }
-  await navigate('LLM 공급자');
+  await navigate('LLM·모델');
   await action('공급자 추가').click();
   await field('공급자 ID').fill('lab');
   await field('기본 URL').fill(webUrl + '/v1');
-  await panel.locator('input[type=password]').fill(dummy);
+  await field('API 키').fill(dummy);
   await action('연결 테스트').click();
   await panel.getByText('연결했습니다. 사용 가능한 모델은 1개입니다.').waitFor();
   assert.ok(tested);
   await saved('providers/lab',action('공급자 저장'));
   await panel.getByText('설정됨',{exact:true}).waitFor();
-  assert.equal(await panel.locator('input[type=password]').inputValue(), '');
+  assert.equal(await field('API 키').inputValue(), '');
   await panel.getByRole('button', {name:/모델 별칭.*등록/}).click();
   await action('별칭 추가').click();
   const alias = panel.locator('.studio-model-row').last();
@@ -100,7 +100,7 @@ test('configure a workspace, model and two MCP tools, then seat the new agent', 
   await field('최근 폴더와 허용 경로').selectOption(project);
   await saved('workspace',action('이 폴더 사용'));
   await panel.locator('.studio-current-path').filter({hasText:project}).waitFor();
-  assert.equal(await page.locator('#ask-composer select[data-workspace]').inputValue(), project);
+
   await navigate('활동·장소');
   await action('새 활동').click();
   await field('활동 ID').fill('fab-analysis'); await field('활동 이름').fill('팹 분석');
@@ -112,7 +112,7 @@ test('configure a workspace, model and two MCP tools, then seat the new agent', 
   await field('규칙 테스트').fill('plant_catalog:search');
   await panel.locator('output').getByText(/팹 분석/).waitFor();
   await mkdir(shots,{recursive:true});
-  await page.screenshot({timeout:60_000, path:join(shots,'at-mapping.png')});
+  await page.screenshot({timeout:60_000, path:join(shots,'bg-mapping.png')});
   await navigate('에이전트');
   await action('에이전트 추가').click();
   await field('ID').fill('fab-reader'); await field('표시 이름').fill('팹 분석 지민');
@@ -123,13 +123,14 @@ test('configure a workspace, model and two MCP tools, then seat the new agent', 
   await panel.getByRole('tab',{name:'도구',exact:true}).click();
   for (const tool of ['plant_catalog_search','plant_clickhouse_clickhouse_query']) await field(tool).check();
   await saved('agents',action('팀 저장'));
-  await action('설정 닫기').click();
+  await page.getByRole('link',{name:'현장 보기'}).click();
+  assert.equal(await page.locator('#ask-composer select[data-workspace]').inputValue(),project);
   await page.getByLabel('팹 분석 지민 팀원 정보').waitFor({state:'attached'});
   const person = page.getByRole('button',{name:'팹 분석 지민 팀원 정보'});
   await person.focus();
   assert.equal(await page.locator('#agent-alias').textContent(),'fab');
   assert.deepEqual(await page.locator('#agent-tools li').allTextContents(),['plant_catalog_search','plant_clickhouse_clickhouse_query']);
-  await page.screenshot({timeout:60_000, path:join(shots,'at-office.png')});
+  await page.screenshot({timeout:60_000, path:join(shots,'bg-team.png')});
   assert.ok(!(await page.content()).includes(dummy));
   assert.ok((await Promise.all(inspected)).every(Boolean));
   assert.deepEqual(pageErrors,[]);

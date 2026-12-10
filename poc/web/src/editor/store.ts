@@ -1,4 +1,5 @@
-import { emptyOverlay, mergeLayout, placedItems, validateLayout, type Overlay } from './model.ts';
+import {adminRequest} from '../admin-request.ts';
+import { emptyOverlay, mergeLayout, placedItems, rememberSavedRoomNames, validateLayout, type Overlay } from './model.ts';
 import type { Manifest, TeamRoster } from '../types';
 import { withTeamDesks } from './team-desks.ts';
 
@@ -16,6 +17,7 @@ export async function fetchLayout(base: Manifest, known?: LayoutResponse): Promi
   const editable = response.headers.get('X-Office-Editable') !== '0';
   if (known && etag && etag === known.etag) return { overlay: known.overlay, etag, editable };
   const overlay = await response.json();
+  if (overlay && typeof overlay === 'object') rememberSavedRoomNames(base, overlay);
   const problem = validateLayout(base, overlay);
   if (problem) throw Error(problem);
   return { overlay, etag, editable };
@@ -31,7 +33,7 @@ export function loadLayout(base: Manifest) {
 export async function putLayout(overlay: Overlay, etag: string | null): Promise<LayoutResponse> {
   const headers: Record<string, string> = { 'Content-Type': 'application/json' };
   if (etag) headers['If-Match'] = etag;
-  const response = await fetch('/office/layout', { method: 'PUT', headers, body: JSON.stringify(overlay) });
+  const response = await adminRequest('/office/layout', { method: 'PUT', headers, body: JSON.stringify(overlay) });
   if (response.status === 412)
     throw Error('다른 화면에서 배치를 저장했습니다. 현재 배치를 내보낸 뒤 최신 배치를 불러오세요.');
   if (response.status === 403) throw Error('이 현장은 읽기 전용입니다.');

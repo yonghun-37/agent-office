@@ -1,5 +1,7 @@
 import type { RosterAgent, ServerRule, TeamMember, TeamRoster } from './types';
 
+import { validateDisplay, validTitles, type Titles, type DisplaySettings } from './display-settings.ts';
+
 type Motions = NonNullable<ServerRule['motions']>;
 
 export interface Activity {
@@ -32,6 +34,8 @@ export interface AgentChoice {
 }
 
 export interface OfficeConfig {
+  display?: DisplaySettings;
+  titles?: Titles;
   roster?: TeamRoster;
   catalog: Activity[];
   choices: Record<string, AgentChoice>;
@@ -73,5 +77,7 @@ export async function loadOfficeConfig(): Promise<OfficeConfig | undefined> {
   if (response.status === 404 || !response.headers.get('content-type')?.includes('application/json')) return;
   const body = await response.json();
   if (!response.ok) throw new Error(typeof body.detail === 'string' ? body.detail : '팀 구성 설정을 읽을 수 없습니다.');
+  if (body.display !== undefined && !validateDisplay(body.display)) throw Error('현장 표시 설정을 확인하세요.');
+  if (body.titles !== undefined && !validTitles(body.titles)) throw Error('현장 표시 이름을 확인하세요.');
   return body;
 }

@@ -1,6 +1,7 @@
-import { loadOfficeConfig, agentChoiceKey, agentOptionLabels, type AgentChoice, type OfficeConfig } from './office-config.ts';
+import {adminRequest} from './admin-request.ts';
+import { agentChoiceKey, agentOptionLabels, type AgentChoice, type OfficeConfig } from './office-config.ts';
 import type { WardrobeRole } from './team.ts';
-import type { Manifest, StepEvent, TeamMember, TeamRoster } from './types';
+import type { StepEvent, TeamMember, TeamRoster } from './types';
 
 const defaultAgents = ['leader', 'query', 'steward', 'research', 'structure'];
 
@@ -138,11 +139,6 @@ export class OfficePanel {
     }, new Set(members.filter(member => !member.home).map(member => member.id)));
     this.role.replaceChildren(...Array.from(roles.values(), member =>
       new Option(member.label === member.badge ? member.label : member.label + ' (' + member.badge + ')', member.id)));
-    const open = element<HTMLButtonElement>('office-open');
-    open.hidden = false;
-    open.addEventListener('click', () => this.dialog.showModal());
-    element('office-close').addEventListener('click', () => this.dialog.close());
-    this.dialog.addEventListener('close', () => open.focus());
     this.agent.addEventListener('change', () => this.renderChoice(true));
     this.role.addEventListener('change', () => {
       const {avatar, suit, recolor, ...choice} = this.choices.get(this.agent.value);
@@ -324,7 +320,7 @@ export class OfficePanel {
     this.renderChoice();
     this.showStatus('팀 구성을 저장하는 중입니다.');
     try {
-      const response = await fetch('/office/config', {
+      const response = await adminRequest('/office/config', {
         method: 'PUT', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ choices: this.choices.payload() }), redirect: 'error',
       });
@@ -345,32 +341,4 @@ export class OfficePanel {
       this.renderChoice();
     }
   }
-}
-
-/** Mount a single settings dialog, retaining the casting editor on older collectors. */
-export function mountTeamPanel(createLegacy: (config: OfficeConfig) => OfficePanel,
-  onSaved: (config: OfficeConfig) => void, onError: (error: unknown) => void,
-  observed: () => Iterable<StepEvent>, world: () => Manifest, liveState?: (name: string) => 'run' | 'idle' | 'down') {
-  let current: OfficeConfig | undefined;
-  let legacy: OfficePanel | undefined;
-  let useLegacy = false;
-  function refresh(config: OfficeConfig) {
-    current = config;
-    if (!useLegacy) return;
-    if (legacy) legacy.refresh(config);
-    else {
-      legacy = createLegacy(config);
-      for (const event of observed()) legacy.observe(event);
-    }
-  }
-  void import('./studio').then(({installStudio}) => installStudio(async () => {
-    try {
-      const saved = await loadOfficeConfig();
-      if (saved) onSaved(saved);
-    } catch (error) { onError(error); }
-  }, world, () => current, liveState)).catch(() => false).then(installed => {
-    useLegacy = !installed;
-    if (useLegacy && current) refresh(current);
-  });
-  return {refresh, observe: (event: StepEvent) => legacy?.observe(event)};
 }

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { cutawayWall } from './wall-cutaway.ts';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { Asset, box } from './models.ts';
 import { at, configureProp, desk, propPalette, sign } from './office-props.ts';
@@ -24,7 +25,7 @@ const geometries = {
   leaf: new THREE.IcosahedronGeometry(.5, 0),
 };
 
-type Shape = keyof typeof geometries;
+type Shape = keyof typeof geometries | 'monitor' | 'lamp';
 type Instance = { matrix: THREE.Matrix4; color: THREE.Color };
 
 /** The pieces of all fixed furniture share one draw per primitive shape. */
@@ -58,7 +59,13 @@ class FurnitureBatch {
   finish(scene: THREE.Object3D) {
     for (const [shape, instances] of this.shapes) {
       const material = new THREE.MeshStandardMaterial({ roughness: .76 });
-      const mesh = new THREE.InstancedMesh(geometries[shape], material, instances.length);
+      if (shape === 'monitor' || shape === 'lamp') {
+        material.name = shape === 'monitor' ? 'monitor face' : 'desk lamp';
+        material.emissive.set(shape === 'monitor' ? '#498c9c' : '#ffdc99');
+        material.emissiveIntensity = 0;
+      }
+      const geometry = shape === 'monitor' ? geometries.box : shape === 'lamp' ? geometries.drum : geometries[shape];
+      const mesh = new THREE.InstancedMesh(geometry, material, instances.length);
       instances.forEach(({ matrix, color }, i) => {
         mesh.setMatrixAt(i, matrix);
         mesh.setColorAt(i, color);
@@ -164,7 +171,35 @@ function loungeRug(scene: THREE.Scene, sofaPosition: Position, yaw: number) {
   root.add(rug);
 }
 
-function glazing(scene: THREE.Scene, b: FurnitureBatch, bounds: Bounds, kind: string) {
+// The exterior view is emitted only at night. Repeating the panorama keeps
+// buildings proportional when a saved layout changes the length of a window.
+function nightWindow(span: number, height: number) {
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 64;
+  const ctx = canvas.getContext('2d')!;
+  const sky = ctx.createLinearGradient(0, 0, 0, 64);
+  sky.addColorStop(0, '#132039');
+  sky.addColorStop(1, '#4d6881');
+  ctx.fillStyle = sky;
+  ctx.fillRect(0, 0, 256, 64);
+  for (let i = 0; i < 16; i++) {
+    const x = i * 16, y = 24 + (i * 19) % 29;
+    ctx.fillStyle = i % 2 ? '#203349' : '#1c2b40';
+    ctx.fillRect(x, y, 16, 64 - y);
+    for (let row = y + 4; row < 62; row += 6) {
+      ctx.fillStyle = (i + row) % 3 === 0 ? '#b5c5cb' : '#d5ac74';
+      ctx.fillRect(x + 3 + (i + row) % 7, row, 3, 2);
+    }
+  }
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.wrapS = THREE.RepeatWrapping;
+  texture.repeat.x = span / (height * 4);
+  return texture;
+}
+
+function glazing(scene: THREE.Object3D, b: FurnitureBatch, bounds: Bounds, kind: string) {
   const [x, z, right, bottom] = bounds;
   const alongX = right - x > bottom - z;
   const span = Math.max(right - x, bottom - z);
@@ -183,7 +218,10 @@ function glazing(scene: THREE.Scene, b: FurnitureBatch, bounds: Bounds, kind: st
   const paneH = height - sill;
   const glass = new THREE.Mesh(new THREE.BoxGeometry(span, .99 * paneH, .045),
     new THREE.MeshStandardMaterial({
+      name: window ? 'outside window' : 'interior glazing',
       color: window ? '#80b9c3' : '#86c9bf',
+      emissive: window ? '#ffffff' : '#000000', emissiveIntensity: 0,
+      emissiveMap: window ? nightWindow(span, paneH) : null,
       roughness: .3, transparent: true, opacity: window ? .43 : .21, depthWrite: false,
     }));
   glass.position.set(origin[0], sill + paneH / 2, origin[2]);
@@ -217,12 +255,12 @@ function plant(b: FurnitureBatch, x = 0, y = 0, z = 0, s = 1) {
   }
 }
 
-function lightPool(scene: THREE.Scene, texture: THREE.CanvasTexture, x: number, z: number, w: number, d: number) {
+function lightPool(scene: THREE.Scene, texture: THREE.CanvasTexture, x: number, z: number, w: number, d: number, lamp = false) {
   const light = new THREE.Mesh(new THREE.PlaneGeometry(w, d), new THREE.MeshBasicMaterial({
-    map: texture, transparent: true, depthWrite: false, opacity: .30,
+    name: lamp ? 'floor lamp pool' : 'room light pool', map: texture, transparent: true, depthWrite: false, opacity: lamp ? 0 : .30,
   }));
   light.rotation.x = -Math.PI / 2;
-  light.position.set(x, .026, z);
+  light.position.set(x, lamp ? .047 : .026, z);
   scene.add(light);
 }
 
@@ -238,6 +276,11 @@ function officeLights(scene: THREE.Scene, layout: OfficeLayout) {
   ctx.fillRect(0, 0, 128, 128);
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
+  for (const { prop, position } of layout.furniture) {
+    if (prop.type !== 'floorLamp') continue;
+    const scale = propScale(prop.params?.scale);
+    lightPool(scene, tex, position[0], position[2], 3.5 * scale[0], 3.5 * scale[2], true);
+  }
   for (const room of Object.values(layout.rooms)) {
     const [l, t, r, b] = room.bounds;
     lightPool(scene, tex, (l + r) / 2, (t + b) / 2, (r - l) * .93, (b - t) * .81);
@@ -248,7 +291,7 @@ function screenStand(b: FurnitureBatch, x: number, y: number, z: number, w: numb
   b.piece('round', ink, [.50, .045, .27], [x, y + .023, z]);
   b.piece('box', ink, [.075, .27, .095], [x, y + .14, z]);
   b.piece('round', '#263a43', [w, .59, .085], [x, y + .53, z]);
-  b.piece('box', '#284953', [w - .08, .50, .012], [x, y + .53, z + .049]);
+  b.piece('monitor', '#284953', [w - .08, .50, .012], [x, y + .53, z + .049]);
   b.piece('box', accent, [w * .62, .033, .015], [x - w * .11, y + .70, z + .058]);
   for (let i = 0; i < 4; i++) {
     b.piece('box', i % 2 ? '#72a498' : '#a5b8a4', [w * (.18 + .11 * (i % 3)), .025, .016],
@@ -320,7 +363,7 @@ function workstation(b: FurnitureBatch, member: TeamMember, leader: boolean) {
     b.piece('drum', ink, [.036, .37, .036], [rx, 1.055, -.2]);
     b.piece('box', brass, [.31, .037, .04], [rx - .13, 1.24, -.2], [0, 0, -.12]);
     b.piece('pot', member.color, [.25, .14, .25], [rx - .27, 1.17, -.2], [Math.PI, 0, 0]);
-    b.piece('drum', '#ffeac2', [.22, .02, .22], [rx - .27, 1.095, -.2]);
+    b.piece('lamp', '#ffeac2', [.22, .02, .22], [rx - .27, 1.095, -.2]);
   }
 }
 
@@ -548,17 +591,24 @@ export function buildFurnitureProp(root: THREE.Group, spec: PropSpec, label: str
 }
 
 function floorSign(scene: THREE.Scene, label: string, x: number, z: number, width: number, color: string) {
-  const root = at(scene, [x, .18, z]);
-  root.rotation.x = -Math.PI / 2 + .66;
+  const root = at(scene, [x, .48, z]);
   sign(root, width, .90, 0, 0, 0, color, '#fbf5df', label);
+  return root;
 }
 
-export function buildOfficeInterior(scene: THREE.Scene, manifest: Manifest, models: OfficeFurnitureModels) {
+export function buildOfficeInterior(scene: THREE.Scene, manifest: Manifest, models: OfficeFurnitureModels, meetingMembers: string[]) {
   const { layout, navigation } = manifest.office;
   const b = new FurnitureBatch();
   floor(scene, layout, manifest.office.bounds ?? officeFloor);
   officeLights(scene, layout);
-  for (const wall of layout.walls) glazing(scene, b, wall.bounds, wall.kind);
+  const walls = layout.walls.map(wall => {
+    const root = new THREE.Group();
+    const frames = new FurnitureBatch();
+    glazing(root, frames, wall.bounds, wall.kind);
+    frames.finish(root);
+    scene.add(root);
+    return cutawayWall(root);
+  });
   const opening = navigation.nodes['meeting-door'];
   const northJamb = layout.walls.find(wall => wall.id === 'meeting-east-north');
   const southJamb = layout.walls.find(wall => wall.id === 'meeting-east-south');
@@ -580,6 +630,7 @@ export function buildOfficeInterior(scene: THREE.Scene, manifest: Manifest, mode
     sign(mount, (leader ? 1.33 : .99) - .09, .48, x, 1.39, -.12, '#284953', '#bdd0c9', '작업 중', 0);
     screensavers.set(spot, mount);
   }
+  const plates: THREE.Object3D[] = [];
   const deskPlates = new Map<string, (name: string) => void>();
   function nameplate(id: string, position: Position, yaw: number, accent: string, params?: PropParams) {
     const base = at(scene, position);
@@ -587,8 +638,10 @@ export function buildOfficeInterior(scene: THREE.Scene, manifest: Manifest, mode
     const alongBench = Math.abs(Math.sin(yaw)) > .5;
     const plateW = alongBench ? 1.08 : 1.72;
     const plateZ = alongBench ? 1.20 : .55;
-    box(base, accent, [plateW, .29, .06], [0, .86, plateZ]);
-    const setText = sign(base, plateW - .04, .26, 0, .87, plateZ + .036, '', '#fff9e8', '');
+    const plate = at(base, [0, .86, plateZ]);
+    plates.push(plate);
+    box(plate, accent, [plateW, .29, .06], [0, 0, 0]);
+    const setText = sign(plate, plateW - .04, .26, 0, .01, .036, '', '#fff9e8', '', 0);
     deskPlates.set(id, name => setText(params?.label ?? name));
     configureProp(base, { colors: params?.colors });
   }
@@ -614,7 +667,11 @@ export function buildOfficeInterior(scene: THREE.Scene, manifest: Manifest, mode
     screensaver(key, member.desk, yaw, member.id === 'leader', params);
     seats.push({ pose: navigation.nodes[key], yaw: navigation.facing[key] ?? Math.PI });
   }
-  // Keep the presenter and reporters' standing positions clear on both sides of the table.
+  for (const id of meetingMembers) {
+    const key = 'meeting-'+id;
+    if (navigation.nodes[key]) seats.push({pose:navigation.nodes[key],yaw:navigation.facing[key] ?? 0});
+  }
+  // Two spare chairs at the rear are part of the table footprint.
   const table = layout.furniture.find(item => item.prop.type === 'meetingTable');
   if (table) {
     const [x, , z] = table.position;
@@ -646,10 +703,14 @@ export function buildOfficeInterior(scene: THREE.Scene, manifest: Manifest, mode
     const [left, , right, bottom] = room.bounds;
     const width = Math.min(right - left, id === 'archive' ? 2.94 : id === 'lounge' ? 3.45 : 4.2);
     const x = id === 'archive' ? right - width / 2 - .54 : (left + right) / 2;
-    floorSign(scene, room.label, x, bottom - .63, width, id === 'lounge' ? '#385f58' : '#3f5958');
+    const plate = floorSign(scene, room.label, x, bottom - .63, width, id === 'lounge' ? '#385f58' : '#3f5958');
+    plate.userData.editKey = 'room:'+id;
+    plates.push(plate);
   }
   b.finish(scene);
   return {
+    plates,
+    walls,
     setVerdict,
     setOccupiedScreens(spots: ReadonlySet<string>) {
       for (const [spot, mount] of screensavers) mount.visible = !spots.has(spot);

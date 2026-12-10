@@ -31,6 +31,7 @@ export interface MapOverlay {
 }
 
 export interface MapLabel {
+  editKey?: string;
   text: string;
   minPixelsPerUnit?: number;
   shortText?: string;
@@ -84,6 +85,7 @@ export class MapLabels {
   private width = 0;
   private height = 0;
   private narrow = false;
+  private night = false;
 
   constructor(viewport: HTMLElement) {
     this.canvas.className = 'map-labels';
@@ -118,6 +120,21 @@ export class MapLabels {
   attachButton(label: MapLabel, button: HTMLButtonElement) {
     label.button = button;
     this.overlayLayer.append(button);
+  }
+
+  editableCenter(key: string) {
+    const label = this.stations.find(label => label.editKey === key && label.visible && label.placed);
+    if (!label) return;
+    const canvas = this.canvas.getBoundingClientRect();
+    return { x: canvas.left + label.rect.x + label.rect.width/2, y: canvas.top + label.rect.y + label.rect.height/2 };
+  }
+
+  editableAt(x: number, y: number) {
+    return this.stations.find(label => {
+      const rect = label.rect;
+      return label.editKey && label.visible && label.placed && x >= rect.x && y >= rect.y &&
+        x <= rect.x + rect.width && y <= rect.y + rect.height;
+    })?.editKey;
   }
 
   remove(label: MapLabel) {
@@ -182,9 +199,9 @@ export class MapLabels {
       const feet = (1 - point.y) * this.height / 2;
       const radius = label.bodyRadius * pixelsPerUnit;
       label.body.x = Math.min(label.x, footX) - radius;
-      label.body.y = label.y;
+      label.body.y = Math.min(label.y, feet - radius);
       label.body.width = Math.abs(footX - label.x) + radius * 2;
-      label.body.height = feet - label.y;
+      label.body.height = feet + radius - label.body.y;
     }
   }
 
@@ -271,7 +288,7 @@ export class MapLabels {
     element.style.transform = `translate(${rect.x}px, ${rect.y}px)`;
     const ctx = this.ctx;
     ctx.beginPath();
-    ctx.strokeStyle = '#527384';
+    ctx.strokeStyle = this.night ? '#b2d0d8' : '#527384';
     ctx.moveTo(anchorX, anchorY);
     ctx.lineTo(Math.max(rect.x + 7, Math.min(rect.x + rect.width - 7, anchorX)),
       anchorY < rect.y ? rect.y : rect.y + rect.height);
@@ -284,9 +301,9 @@ export class MapLabels {
     const ctx = this.ctx;
     ctx.beginPath();
     ctx.roundRect(x + 0.5, y + 0.5, width - 1, height - 1, lot ? 4 : 3);
-    ctx.fillStyle = lot ? '#34454b' : '#f6f7f4';
+    ctx.fillStyle = lot ? '#34454b' : this.night ? '#253849' : '#f6f7f4';
     ctx.fill();
-    ctx.strokeStyle = lot ? label.color : '#ccd3d3';
+    ctx.strokeStyle = lot ? label.color : this.night ? '#8dabb9' : '#ccd3d3';
     ctx.stroke();
     if (lot) {
       ctx.fillStyle = label.color;
@@ -309,14 +326,19 @@ export class MapLabels {
         ctx.fillRect(cx - 1, cy + 2, 2, 2);
       }
     }
-    ctx.fillStyle = lot ? '#ffffff' : '#303b3f';
+    ctx.fillStyle = lot || this.night ? '#ffffff' : '#303b3f';
     ctx.fillText(label.display, x + (width + (label.status ? 11 : 0)) / 2, y + height / 2 + 0.5, width - 10);
   }
 
-  draw(camera: OrthographicCamera) {
+  draw(camera: OrthographicCamera, night = false) {
+    this.night = night;
     const { ctx } = this;
     const scale = this.width / (camera.right - camera.left);
-    const stations = this.stations.filter(label => label.visible && scale >= (label.minPixelsPerUnit ?? 0));
+    const stations = this.stations.filter(label => {
+      if (label.visible && scale >= (label.minPixelsPerUnit ?? 0)) return true;
+      label.placed = false;
+      return false;
+    });
     const lots = this.lots.filter((label) => label.visible);
     ctx.clearRect(0, 0, this.width, this.height);
     this.placedCount = 0;
@@ -366,7 +388,7 @@ export class MapLabels {
       const lot = lots[i];
       if (!lot.placed) continue;
       const rect = lot.rect;
-      ctx.strokeStyle = '#315263';
+      ctx.strokeStyle = this.night ? '#b2d0d8' : '#315263';
       ctx.beginPath();
       ctx.moveTo(lot.x, lot.y);
       ctx.lineTo(Math.max(rect.x + 5, Math.min(rect.x + rect.width - 5, lot.x)), rect.y + rect.height);

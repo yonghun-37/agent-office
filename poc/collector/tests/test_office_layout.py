@@ -46,7 +46,9 @@ class OfficeLayoutTests(unittest.IsolatedAsyncioTestCase):
         resized_room = dict(EMPTY, sizes={"office": {"width": 39, "depth": 29.08}}, rooms={
             "lounge": {"label": "조용한 방", "bounds": [-38.704, -1.86, -20.661, 14.925], "finish": "wood"},
         })
-        for overlay in (EXAMPLE, resized_room, dict(EMPTY, items={"instrument-stocker": {"yaw": 90}}), EMPTY):
+        free_placement = dict(EMPTY, items={"archive-files": {"x": -14.3751, "z": -12.643, "yaw": 345}})
+        oblique = dict(EMPTY, items={"archive-files": {"yaw": 32.18}})
+        for overlay in (EXAMPLE, resized_room, free_placement, oblique, dict(EMPTY, items={"instrument-stocker": {"yaw": 90}}), EMPTY):
             response = await self.client.put("/office/layout", json=overlay)
             self.assertEqual(response.status_code, 200, response.text)
             self.assertEqual(response.json(), overlay)
@@ -54,6 +56,43 @@ class OfficeLayoutTests(unittest.IsolatedAsyncioTestCase):
             reload = await self.client.get("/office/layout")
             self.assertEqual(reload.json(), overlay)
             self.assertEqual(reload.headers["etag"], response.headers["etag"])
+
+    async def test_enlarged_meeting_room_keeps_table_scale_choice(self):
+        room = {"label": "회의실", "bounds": [-38.704, -13.725, -20.661, -1.98], "finish": "carpet"}
+        overlay = dict(EMPTY, sizes={"office": {"width": 39, "depth": 29.08}})
+        for scale in (True, False):
+            resized = dict(overlay, rooms={"meeting": dict(room, scaleTable=scale)})
+            response = await self.client.put("/office/layout", json=resized)
+            self.assertEqual(response.status_code, 200, response.text)
+            self.assertEqual((await self.client.get("/office/layout")).json(), resized)
+        invalid = dict(overlay, rooms={"meeting": dict(room, scaleTable="yes")})
+        self.assertEqual((await self.client.put("/office/layout", json=invalid)).status_code, 422)
+
+    async def test_existing_long_room_name_survives_unrelated_edit_until_renamed(self):
+        room = {"bounds": [-4, 2, -1, 5.5], "finish": "tile", "label": "이전"*32}
+        bg = dict(EMPTY, rooms={"quiet": room})
+        self.path.parent.mkdir(parents=True)
+        self.path.write_text(json.dumps(bg))
+        read = await self.client.get("/office/layout")
+        self.assertEqual(read.json(), bg)
+        changed = dict(bg, signs={"fab": "공정실"})
+        response = await self.client.put("/office/layout", json=changed, headers={"if-match": read.headers["etag"]})
+        self.assertEqual(response.status_code, 200, response.text)
+        invalid = dict(changed, rooms={"quiet": dict(room, label="다른 이름"*12)})
+        self.assertEqual((await self.client.put("/office/layout", json=invalid)).status_code, 422)
+        self.assertEqual((await self.client.put("/office/layout", json=EMPTY)).status_code, 200)
+        self.assertEqual((await self.client.put("/office/layout", json=bg)).status_code, 422)
+
+    async def test_scene_name_limits_and_sign_ids(self):
+        room = {"bounds": [-4, 2, -1, 5.5], "finish": "carpet", "label": "작업실"}
+        good = dict(EMPTY, items={"pkg-wire-bonder": {"label": "🌿" * 40}}, signs={"fab": "팹", "bay:0": "라인"},
+                    rooms={"quiet": room})
+        self.assertEqual((await self.client.put("/office/layout", json=good)).status_code, 200)
+        for bad in (dict(good, signs={"bay:222": "없음"}), dict(good, signs={"fab": " "}),
+                    dict(good, items={"pkg-wire-bonder": {"label": "장비\n"}}),
+                    dict(good, rooms={"quiet": dict(room, label="a"*41)})):
+            self.assertEqual((await self.client.put("/office/layout", json=bad)).status_code, 422)
+        self.assertEqual((await self.client.get("/office/layout")).json(), good)
 
     async def test_invalid_edits_preserve_the_stored_file(self):
         self.assertEqual((await self.client.put("/office/layout", json=EXAMPLE)).status_code, 200)
@@ -64,7 +103,7 @@ class OfficeLayoutTests(unittest.IsolatedAsyncioTestCase):
             dict(EMPTY, items={"desk-leader": {"desk_owner": ""}}),
             dict(EMPTY, items={"desk-query": {"desk_owner": "same"}, "desk-leader": {"desk_owner": "same"}}),
             dict(EMPTY, items={"archive-files": {"desk_owner": "someone"}}),
-            dict(EMPTY, items={"archive-files": {"type": "unlisted"}}), dict(EMPTY, items={"archive-files": {"x": 0.125}}),
+            dict(EMPTY, items={"archive-files": {"type": "unlisted"}}), dict(EMPTY, items={"archive-files": {"x": False}}),
             dict(EMPTY, items={"archive-files": {"z": "2"}}), dict(EMPTY, items={"archive-files": {"yaw": -90}}),
             dict(EMPTY, items={"archive-files": {"visitable": 1}}), dict(EMPTY, items={"archive-files": {"accent": "red"}}),
             dict(EMPTY, items={"archive-files": {"color": None}}), dict(EMPTY, items={"archive-files": {"station": "absent"}}),
@@ -84,7 +123,7 @@ class OfficeLayoutTests(unittest.IsolatedAsyncioTestCase):
             dict(EMPTY, items={"new": {"type": "sampler"}}),
             dict(EMPTY, items={"new": {"type": "queryTool", "x": 2, "z": 5}}),
             dict(EMPTY, items={"archive-files": {"yaw": False}}),
-            dict(EMPTY, items={"archive-files": {"x": 0.2500000001}}),
+            dict(EMPTY, items={"archive-files": {"yaw": 360}}),
             dict(EMPTY, rooms={"never-placed": None}),
             dict(EMPTY, sizes={"office": {"width": 500.5, "depth": 30}}),
             dict(EMPTY, rooms={"small": {"label": "a", "bounds": [-4, 2, -2, 5], "finish": "tile"}}),

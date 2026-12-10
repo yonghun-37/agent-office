@@ -57,7 +57,7 @@ COPY --from=dependencies /install/ /usr/local/
 COPY --from=frontend /src/dist/ web/dist/
 COPY --from=studio-dependencies /usr/local/bin/node /usr/local/bin/node
 COPY --from=studio-dependencies /studio/node_modules/ /app/opencode/node_modules/
-COPY poc/collector/*.py collector/
+COPY poc/collector/*.py poc/collector/admin-login.html collector/
 COPY opencode/activity-map.example.json opencode/team.example.json opencode/team.schema.json opencode/build-team-config.mjs opencode/studio-agents.mjs /app/opencode/
 COPY opencode/agents/ /app/opencode/agents/
 RUN install -d -o 65532 -g 65532 /app/.agent-office

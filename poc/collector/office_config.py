@@ -11,7 +11,7 @@ from typing import Annotated, Literal
 from unicodedata import category
 
 from fastapi import HTTPException, Request
-from pydantic import AliasChoices, BaseModel, ConfigDict, Field, StringConstraints, TypeAdapter, ValidationError, field_validator, model_validator
+from pydantic import AfterValidator, AliasChoices, BaseModel, ConfigDict, Field, StringConstraints, TypeAdapter, ValidationError, field_validator, model_validator
 
 ROOT = Path(__file__).resolve().parents[2]
 DATA = ROOT / ".agent-office"
@@ -130,13 +130,61 @@ class Choices(StrictModel):
     choices: dict[AgentKey, Choice]
 
 
+class Display(StrictModel):
+    mode: Literal["day", "night", "auto"]
+    sunrise: int = Field(ge=0, le=23)
+    sunset: int = Field(ge=0, le=23)
+    cameraPreset: Literal["front", "iso", "top"]
+
+    @model_validator(mode="after")
+    def daylight_hours(self):
+        if self.sunrise >= self.sunset:
+            raise ValueError("일출은 일몰보다 이른 시각이어야 합니다.")
+        return self
+
+
+DEFAULT_DISPLAY = Display(mode="day", sunrise=7, sunset=19, cameraPreset="front")
+
+
+def nonblank_label(value: str) -> str:
+    if not value.strip():
+        raise ValueError("빈 이름은 사용할 수 없습니다.")
+    return value
+
+
+DisplayLabel = Annotated[str, StringConstraints(min_length=1, max_length=40, pattern=r"^[^\p{Cc}]+$"),
+                         AfterValidator(nonblank_label)]
+TitleKey = Literal["pageTitle", "subtitle", "browserTitle", "product", "teamName", "countFormat", "chatTitle",
+                   "stage1", "stage2", "stage3", "stage4", "stage5", "stage6", "stage7"]
+
+
+def count_placeholder(titles):
+    value = titles.get("countFormat")
+    if value is not None and "{count}" not in value:
+        raise ValueError("팀 인원 표시 형식에 {count}를 넣으세요.")
+    return titles
+
+
+class TitlesUpdate(StrictModel):
+    titles: Annotated[dict[TitleKey, DisplayLabel | None], AfterValidator(count_placeholder)]
+
+
+class DisplayUpdate(StrictModel):
+    display: Display
+
+
+class SavedConfig(Choices):
+    titles: Annotated[dict[TitleKey, DisplayLabel], AfterValidator(count_placeholder)] | None = None
+    display: Display | None = None
+
+
 class AvatarUpdate(StrictModel):
     agent: AgentKey
     avatar: Avatar | None
     role: Text | None = None
 
 
-update_schema = TypeAdapter(Choices | AvatarUpdate)
+update_schema = TypeAdapter(Choices | AvatarUpdate | DisplayUpdate | TitlesUpdate)
 
 
 def chosen_path(env, name):
@@ -284,6 +332,14 @@ async def read_update(request: Request):
     try:
         return update_schema.validate_json(data)
     except ValidationError as exc:
+        if any(error["loc"] == ("TitlesUpdate", "titles") and "{count}" in error["msg"] for error in exc.errors(include_input=False)):
+            raise HTTPException(422, "팀 인원 표시 형식에 {count}를 넣으세요.") from None
+        if any(error["loc"][:2] == ("TitlesUpdate", "titles") and error["type"] != "missing"
+               for error in exc.errors(include_input=False)):
+            raise HTTPException(422, "표시 이름은 제어 문자 없이 1–40자로 입력하세요.") from None
+        if any(error["loc"][:2] == ("DisplayUpdate", "display") and error["type"] != "missing"
+               for error in exc.errors(include_input=False)):
+            raise HTTPException(422, "화면 모드, 카메라 및 일출·일몰 시각(0~23시)을 확인하세요.") from None
         if any(error["loc"][-1:] == ("name",) for error in exc.errors(include_input=False)):
             raise HTTPException(422, DISPLAY_NAME_ERROR) from None
         if any("avatar" in error["loc"] and error["type"] != "missing" for error in exc.errors(include_input=False)):
@@ -314,20 +370,33 @@ def _config(ring, update):
     # In a published studio team the agent documents own activities and roles.
     # An older panel snapshot may still mention activities the studio has removed.
     studio_team = bool(sources) and all(isinstance(ref, str) for ref in sources.values())
-    if isinstance(update, Choices):
-        if any(isinstance(ref, str) for ref in sources.values()):
-            raise HTTPException(409, "설정의 에이전트에서 편집하세요.")
-    else:
-        try:
-            saved = Choices.model_validate_json(path.read_bytes())
+    if isinstance(update, Choices) and any(isinstance(ref, str) for ref in sources.values()):
+        raise HTTPException(409, "설정의 에이전트에서 편집하세요.")
+    display = None
+    titles = {}
+    try:
+        saved = SavedConfig.model_validate_json(path.read_bytes())
+        display = saved.display
+        titles = saved.titles or {}
+        if not isinstance(update, Choices):
             if not studio_team:
                 validate_choices(saved, roles, ids)
             choices = saved.model_dump(exclude_none=True)["choices"]
-        except FileNotFoundError:
-            if studio_team:
-                choices = {}
-        except (OSError, ValueError):
-            raise HTTPException(503, "저장된 오피스 설정의 경로, 이름, 역할과 활동을 확인하세요.") from None
+    except FileNotFoundError:
+        if studio_team:
+            choices = {}
+    except (OSError, ValueError):
+        raise HTTPException(503, "저장된 오피스 설정의 경로, 이름, 역할, 활동과 화면 설정을 확인하세요.") from None
+    if isinstance(update, TitlesUpdate):
+        for key, name in update.titles.items():
+            if name is None:
+                titles.pop(key, None)
+            else:
+                titles[key] = name
+        update = Choices(choices=choices)
+    if isinstance(update, DisplayUpdate):
+        display = update.display
+        update = Choices(choices=choices)
     if isinstance(update, AvatarUpdate):
         projection, roster = office_team(choices)
         if roster is not None and update.agent not in projection:
@@ -346,7 +415,8 @@ def _config(ring, update):
                 validate_choices(update, roles, ids)
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from None
-        document = (update.model_dump_json(indent=2, exclude_none=True) + "\n").encode("utf-8")
+        saved = SavedConfig(choices=update.choices, display=display, titles=titles or None)
+        document = (saved.model_dump_json(indent=2, exclude_none=True) + "\n").encode("utf-8")
         if len(document) > MAX_BODY:
             raise HTTPException(413, "오피스 설정은 64 KiB 이하여야 합니다.")
         try:
@@ -357,5 +427,6 @@ def _config(ring, update):
     choices, roster = office_team(choices)
     descriptions = studio_mapping.tool_descriptions() if any(r["match"].startswith("keyword:") for r in mapping) else {}
     return {"catalog": catalog, "mapping": mapping, "choices": choices, "editable": editable(),
+            "titles": titles, "display": (display or DEFAULT_DISPLAY).model_dump(),
             "unmapped": unmatched_tools(ring, mapping, descriptions), "tool_descriptions": descriptions,
             **({"roster": roster} if roster is not None else {})}

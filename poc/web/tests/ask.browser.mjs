@@ -8,7 +8,7 @@ const event = (name, data) => `event: ${name}\ndata: ${JSON.stringify(data)}\n\n
 const answer = '## 판정\n\n**확인 완료**\n\n| 항목 | 수치 |\n| --- | --- |\n| WIP | 12 |\n\n<img src=x onerror="throw 1"> ![image](https://external.invalid/pixel)' + '\n\n긴 분석 근거를 정리합니다.'.repeat(40);
 
 test('private answers support safe Markdown, mobile collapse, token reuse and public view', { timeout: 60000 }, async t => {
-  const web = await createServer({ configFile: false, server: { host: '127.0.0.1', port: 0 } });
+  const web = await createServer({ configFile: false, envDir: false, server: { host: '127.0.0.1', port: 0 } });
   await web.listen();
   t.after(() => web.close());
   const browser = await chromium.launch({ args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
@@ -83,7 +83,7 @@ test('private answers support safe Markdown, mobile collapse, token reuse and pu
 test('a rejected token can be corrected and a queued question cancelled before work starts', { timeout: 60000 }, async t => {
   let pending;
   let cancelToken;
-  const web = await createServer({ configFile: false, server: { host: '127.0.0.1', port: 0 }, plugins: [{
+  const web = await createServer({ configFile: false, envDir: false, server: { host: '127.0.0.1', port: 0 }, plugins: [{
     name: 'ask-fixture', configureServer(server) {
       server.middlewares.use((req, res, next) => {
         if (req.url === '/ask/config') { res.end('{"enabled":true}'); return; }
@@ -148,7 +148,7 @@ test('a rejected token can be corrected and a queued question cancelled before w
 });
 
 test('public speech streams safely into one foldable bubble and briefly animates its speaker', { timeout: 60000 }, async t => {
-  const web = await createServer({ configFile: false, server: { host: '127.0.0.1', port: 0 } });
+  const web = await createServer({ configFile: false, envDir: false, server: { host: '127.0.0.1', port: 0 } });
   await web.listen();
   t.after(() => web.close());
   const browser = await chromium.launch({ args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
@@ -199,7 +199,7 @@ test('public speech streams safely into one foldable bubble and briefly animates
 });
 
 test('asker sees one copy when the public team thread carries the same question and answer', async t => {
-  const web = await createServer({ configFile: false, server: { host: '127.0.0.1', port: 0 } });
+  const web = await createServer({ configFile: false, envDir: false, server: { host: '127.0.0.1', port: 0 } });
   await web.listen();
   t.after(() => web.close());
   const browser = await chromium.launch({ args: ['--enable-unsafe-swiftshader'] });

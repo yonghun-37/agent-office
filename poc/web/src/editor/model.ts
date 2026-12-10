@@ -2,9 +2,12 @@ import type { Bounds } from '../office-layout';
 import type { Manifest, Position } from '../types';
 import { planFabRails, railObstacles } from '../fab-rails.ts';
 import type { ProcessEquipmentType } from '../props/catalog';
+import { validLabel } from '../display-settings.ts';
+import { signPlaces } from './scene-labels.ts';
 import { inventory, itemSpotId } from './catalog.ts';
 import type { CatalogEntry, Template } from './catalog';
 import { contains, inside, overlaps, patchNavigation, relocateBounds, relocatePoint } from './navigation.ts';
+import { fitMeetingFurniture } from './meeting-room.ts';
 import { floorBounds, mergeRooms, perimeterRoom } from './rooms.ts';
 import type { Zone } from './catalog';
 
@@ -12,6 +15,7 @@ export { catalog, itemSpotId } from './catalog.ts';
 export { floorBounds } from './rooms.ts';
 export type { Bounds, CatalogEntry, Zone };
 export type ItemEdit = {
+  label?: string;
   type?: string;
   x?: number;
   z?: number;
@@ -25,11 +29,13 @@ export type ItemEdit = {
 };
 export type Overlay = {
   version: 1;
+  signs?: Record<string, string>;
   items: Record<string, ItemEdit | null>;
   sizes?: Partial<Record<Zone, { width: number; depth: number }>>;
   rooms?: Record<string, Manifest['office']['layout']['rooms'][string] | null>;
 };
 export interface PlacedItem extends CatalogEntry {
+  customLabel?: string;
   id: string;
   x: number;
   z: number;
@@ -72,14 +78,33 @@ const only = (v: Record<string, unknown>, keys: string[]) => Object.keys(v).ever
 const finite = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
 const snapped = (v: unknown, scale: number) => finite(v) && Math.abs(Math.round(v * scale) - v * scale) < 1e-7;
 
+// Keep existing BG room names readable and editable. A new/imported name still
+// needs to meet the 40-character limit, including when reusing a room ID.
+const savedRoomNames = new WeakMap<Manifest, Map<string,string>>();
+export function rememberSavedRoomNames(base: Manifest, overlay: Overlay) {
+  const legacy = new Map<string,string>();
+  for (const [id,room] of Object.entries(overlay.rooms ?? {})) {
+    const name = room?.label;
+    if (typeof name !== 'string') continue;
+    const length = Array.from(name).length;
+    if (length > 40 && length <= 128 && name.trim() && !/\p{C}/u.test(name)) legacy.set(id,name);
+  }
+  savedRoomNames.set(base,legacy);
+}
+
 function checkOverlay(base: Manifest, value: unknown): asserts value is Overlay {
   if (
     !dict(value) ||
     value.version !== 1 ||
     !dict(value.items) ||
-    !only(value, ['version', 'items', 'sizes', 'rooms'])
+    !only(value, ['version', 'items', 'sizes', 'rooms', 'signs'])
   )
     throw Error('지원하지 않는 배치 오버레이 형식입니다.');
+  if ('signs' in value) {
+    const known = signPlaces(base);
+    if (!dict(value.signs) || !Object.entries(value.signs).every(([key,name]) => known.has(key) && validLabel(name)))
+      throw Error('현장 표지판 이름을 확인하세요.');
+  }
   const { sources, choices } = inventory(base);
   const availableIds = new Set([
     ...sources.keys(),
@@ -99,9 +124,10 @@ function checkOverlay(base: Manifest, value: unknown): asserts value is Overlay 
     }
     if (
       !dict(edit) ||
-      !only(edit, ['type', 'x', 'z', 'yaw', 'color', 'accent', 'linked_instrument', 'visitable', 'station', 'desk_owner'])
+      !only(edit, ['label', 'type', 'x', 'z', 'yaw', 'color', 'accent', 'linked_instrument', 'visitable', 'station', 'desk_owner'])
     )
       throw Error('배치 속성 오류 · ' + id);
+    if ('label' in edit && !validLabel(edit.label)) throw Error('배치 이름을 확인하세요 · ' + id);
     const choice = typeof edit.type === 'string' ? choices.get(edit.type) : undefined;
     if (
       source
@@ -110,10 +136,10 @@ function checkOverlay(base: Manifest, value: unknown): asserts value is Overlay 
     )
       throw Error('배치할 수 없는 유형 또는 ID · ' + id);
     for (const axis of ['x', 'z'])
-      if (axis in edit && !snapped(edit[axis], 4)) throw Error('좌표는 0.25m 격자여야 합니다 · ' + id);
+      if (axis in edit && !finite(edit[axis])) throw Error('유한한 좌표를 입력하세요 · ' + id);
     if (
       'yaw' in edit &&
-      (![0, 90, 180, 270].includes(Number(edit.yaw)) || !finite(edit.yaw) || source?.rotatable === false)
+      (!finite(edit.yaw) || edit.yaw < 0 || edit.yaw >= 360 || source?.rotatable === false)
     )
       throw Error('회전값을 확인하세요 · ' + id);
     for (const k of ['color', 'accent'])
@@ -166,11 +192,8 @@ function checkOverlay(base: Manifest, value: unknown): asserts value is Overlay 
       if (room === null) continue;
       if (
         !dict(room) ||
-        !only(room, ['label', 'bounds', 'finish']) ||
-        typeof room.label !== 'string' ||
-        !room.label.trim() ||
-        room.label.length > 128 ||
-        /\p{C}/u.test(room.label) ||
+        (!only(room, ['label', 'bounds', 'finish', 'scaleTable']) || ('scaleTable' in room && (id !== 'meeting' || typeof room.scaleTable !== 'boolean'))) ||
+        (!validLabel(room.label) && !(typeof room.label === 'string' && savedRoomNames.get(base)?.get(id) === room.label)) ||
         !['carpet', 'wood', 'tile'].includes(String(room.finish)) ||
         !Array.isArray(room.bounds) ||
         room.bounds.length !== 4 ||
@@ -222,7 +245,8 @@ function placements(base: Manifest, overlay: Overlay) {
     const item: PlacedItem = {
       id,
       type,
-      label,
+      label: edit?.label ?? t.prop.params?.label ?? label,
+      customLabel: edit?.label,
       group,
       zone,
       width,
@@ -256,7 +280,7 @@ function placements(base: Manifest, overlay: Overlay) {
   return rows;
 }
 export function placedItems(base: Manifest, overlay: Overlay): PlacedItem[] {
-  return placements(base, overlay).map((row) => row.item);
+  return placements(fitMeetingFurniture(base,overlay), overlay).map((row) => row.item);
 }
 
 function belongs(t: Template, id: string) {
@@ -306,6 +330,7 @@ function mergeItems(
     if (!edit) continue;
     const geo = missingSeat || !t || edit.x !== undefined || edit.z !== undefined || edit.yaw !== undefined;
     const prop = structuredClone(template.prop);
+    if (edit.label !== undefined) (prop.params ??= {}).label = edit.label;
     if (edit.color || edit.accent) {
       prop.params ??= {};
       prop.params.colors = {
@@ -368,7 +393,7 @@ function mergeItems(
       layout.deskYaw[key] = angle;
       if (member.id === 'leader' && m.office.zones.other) m.office.zones.other.position = pos;
     } else if (t?.source === 'zone') {
-      Object.assign(m.office.zones[key], { position: pos, prop, yaw: angle });
+      Object.assign(m.office.zones[key], { label: item.label, position: pos, prop, yaw: angle });
     } else if (item.group === 'station') {
       let station = t && m.stations.find((s) => s.id === key);
       if (!station) {
@@ -386,7 +411,9 @@ function mergeItems(
         m.stations.push(station);
         m.office.zones[key] = { label: item.label, position: pos };
       } else if (m.office.zones[station.zone]) m.office.zones[station.zone].position = pos;
-      Object.assign(station, { position: pos, prop, yaw: angle, spot });
+      if (edit.label && station.zone === station.id && m.office.zones[station.zone])
+        m.office.zones[station.zone].label = edit.label;
+      Object.assign(station, { label: item.label, position: pos, prop, yaw: angle, spot });
     } else if (item.group === 'instrument' || item.group === 'pkg') {
       const fields = {
         id: key,
@@ -414,7 +441,7 @@ function mergeItems(
         if (old) Object.assign(old, fields);
         else instruments.push(fields);
         const station = m.stations.find((s) => s.spot === spot);
-        if (station) Object.assign(station, { position: pos, yaw: angle, prop });
+        if (station) Object.assign(station, { ...(edit.label && {label:edit.label}), position: pos, yaw: angle, prop });
         if (item.type === 'queryTool') {
           m.cleanroom.query_tool.position = pos;
           if (geo && m.cleanroom.oht_path) {
@@ -424,6 +451,7 @@ function mergeItems(
         }
         if (item.type === 'stocker') {
           const stocker = m.cleanroom.stocker;
+          if (edit.label) stocker.label = edit.label;
           stocker.position = pos;
           stocker.prop = prop;
           Object.assign(stocker, { yaw: angle });
@@ -464,6 +492,8 @@ function roomLimit(base: Manifest, overlay: Overlay, placement: Placement): Boun
 
 export function mergeLayout(base: Manifest, overlay: Overlay): Manifest {
   checkOverlay(base, overlay);
+  const original = base;
+  base = fitMeetingFurniture(base,overlay);
   const m = structuredClone(base),
     changed = new Set<string>(),
     seated = new Map<string, Set<string>>();
@@ -480,7 +510,17 @@ export function mergeLayout(base: Manifest, overlay: Overlay): Manifest {
     throw Error('에어락 통로를 바닥 안에 유지하세요.');
   const rows = placements(base, overlay);
   mergeRooms(base, overlay, m, changed);
+  if (base !== original) {
+    const oldBounds = new Map(original.office.navigation.obstacles.map(o=>[o.id,o.bounds]));
+    for (const obstacle of base.office.navigation.obstacles) {
+      if (obstacle.bounds.some((value,i)=>value !== oldBounds.get(obstacle.id)?.[i])) changed.add(obstacle.id);
+    }
+  }
   mergeItems(base, m, overlay, rows, changed, seated);
+  if (overlay.signs) {
+    const signs = signPlaces(m);
+    for (const [key, name] of Object.entries(overlay.signs)) signs.get(key)!.label = name;
+  }
   const nav = m.office.navigation;
   const owners = new Map<string, string>();
   for (const row of rows) {
@@ -541,7 +581,7 @@ export function mergeLayout(base: Manifest, overlay: Overlay): Manifest {
   }
   patchNavigation(
     nav,
-    base.office.navigation,
+    original.office.navigation,
     office,
     fab,
     changed,
@@ -552,21 +592,24 @@ export function mergeLayout(base: Manifest, overlay: Overlay): Manifest {
   return m;
 }
 
-export function validateLayout(base: Manifest, overlay: unknown): string | null {
+export function checkLayout(base: Manifest, overlay: unknown): { manifest: Manifest; reason: null } | { manifest: null; reason: string } {
   try {
-    mergeLayout(base, overlay as Overlay);
-    return null;
+    return { manifest: mergeLayout(base, overlay as Overlay), reason: null };
   } catch (error) {
-    if (!(error instanceof Error)) return '배치를 적용할 수 없습니다.';
+    if (!(error instanceof Error)) return {manifest:null,reason:'배치를 적용할 수 없습니다.'};
     const [reason, details] = error.message.split(' · ');
-    if (!details) return reason;
+    if (!details) return {manifest:null,reason};
     const { sources } = inventory(base);
     const labels = details.split(' / ').map((id) => {
       const entry = sources.get(id) ?? [...sources.values()].find((s) => s.spot === id);
       return entry && entry.label !== id ? entry.label + ' (' + id + ')' : id;
     });
-    return reason + ' · ' + labels.join(' / ');
+    return {manifest:null,reason:reason + ' · ' + labels.join(' / ')};
   }
+}
+
+export function validateLayout(base: Manifest, overlay: unknown): string | null {
+  return checkLayout(base,overlay).reason;
 }
 
 export function relocateOverflow(base: Manifest, overlay: Overlay): Overlay | null {

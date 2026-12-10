@@ -69,7 +69,7 @@ export class ScenePreview {
     }
     this.root.visible = !!preview;
     if (!preview) return;
-    const color = getComputedStyle(document.documentElement).getPropertyValue(preview.valid ? '--lamp' : '--down').trim();
+    const color = getComputedStyle(document.documentElement).getPropertyValue(preview.valid ? '--run' : '--down').trim();
     this.fill.material.color.set(color);
     this.edge.material.color.set(color);
     this.ghostMaterial.color.set(color);
@@ -107,7 +107,12 @@ export class ScenePreview {
 
   surfacePoint(camera: THREE.Camera, rect: DOMRect, x: number, y: number, architecture: THREE.Object3D) {
     if (!this.pointRay(camera, rect, x, y)) return null;
-    const hit = this.ray.intersectObject(architecture, true)[0];
+    const hit = this.ray.intersectObject(architecture, true).find(({object}) => {
+      for (let node: THREE.Object3D | null = object; node; node = node.parent) {
+        if (!node.visible || node.userData.editorPassThrough) return false;
+      }
+      return true;
+    });
     return hit && { x: hit.point.x, z: hit.point.z };
   }
 
@@ -117,8 +122,8 @@ export class ScenePreview {
     return hit && { x: hit.x, z: hit.z };
   }
 
-  screenPoint(camera: THREE.Camera, rect: DOMRect, x: number, z: number) {
-    const p = new THREE.Vector3(x, 0, z).project(camera);
+  screenPoint(camera: THREE.Camera, rect: DOMRect, x: number, z: number, height = 0) {
+    const p = new THREE.Vector3(x, height, z).project(camera);
     return { x: rect.left + ((p.x + 1) / 2) * rect.width, y: rect.top + ((1 - p.y) / 2) * rect.height };
   }
 }

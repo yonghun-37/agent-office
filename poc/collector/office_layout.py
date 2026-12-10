@@ -6,13 +6,14 @@ import os
 from fcntl import LOCK_EX, flock
 from math import isclose
 from typing import Annotated, Literal
+from unicodedata import category
 
 from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import AfterValidator, ConfigDict, Field, FiniteFloat, StringConstraints, TypeAdapter
 from starlette.concurrency import run_in_threadpool
 from typing_extensions import NotRequired, TypedDict
 
-from .office_config import MAX_BODY, ROOT, chosen_path, editable, write_file
+from .office_config import DisplayLabel, MAX_BODY, ROOT, chosen_path, editable, write_file
 
 router = APIRouter()
 EMPTY = b'{"version":1,"items":{}}'
@@ -24,23 +25,17 @@ def safe_id(value: str) -> str:
     return value
 
 
-def quarter_meter(value: float) -> float:
-    if value % 0.25:
-        raise ValueError("0.25 m 단위로 입력하세요.")
-    return value
-
-
 ItemId = Annotated[str, StringConstraints(max_length=96, pattern=r"^[a-z][a-z0-9-]*$"), AfterValidator(safe_id)]
 Color = Annotated[str, StringConstraints(pattern=r"^#[0-9A-Fa-f]{6}$")]
-Coordinate = Annotated[FiniteFloat, AfterValidator(quarter_meter)]
 Dimension = Annotated[FiniteFloat, Field(gt=0, le=500)]
 
 
 class ItemEdit(TypedDict, total=False):
+    label: DisplayLabel
     type: str
-    x: Coordinate
-    z: Coordinate
-    yaw: Annotated[int, Field(ge=0, le=270, multiple_of=90)]
+    x: FiniteFloat
+    z: FiniteFloat
+    yaw: Annotated[FiniteFloat, Field(ge=0, lt=360)]
     color: Color
     accent: Color
     linked_instrument: ItemId
@@ -55,9 +50,12 @@ class Size(TypedDict):
 
 
 class Room(TypedDict):
-    label: Annotated[str, StringConstraints(min_length=1, max_length=128, pattern=r"^[^\p{C}]+$")]
+    # Stored BG rooms allowed up to 128 characters. Only an unchanged saved name
+    # may exceed the new limit when publishing the next overlay.
+    label: Annotated[str, StringConstraints(min_length=1, max_length=128, pattern=r"^[^\p{Cc}]+$")]
     bounds: Annotated[list[FiniteFloat], Field(min_length=4, max_length=4)]
     finish: Literal["carpet", "wood", "tile"]
+    scaleTable: NotRequired[bool]
 
 
 class Overlay(TypedDict):
@@ -66,6 +64,7 @@ class Overlay(TypedDict):
     items: dict[ItemId, ItemEdit | None]
     sizes: NotRequired[dict[Literal["office", "cleanroom"], Size]]
     rooms: NotRequired[dict[ItemId, Room | None]]
+    signs: NotRequired[dict[str, DisplayLabel]]
 
 
 overlay_schema = TypeAdapter(Overlay)
@@ -94,6 +93,11 @@ def validate_layout(data: bytes, error_status: int):
         manifest = json.loads((assets / "manifest.json").read_bytes())
         validate_items(manifest, overlay["items"], error_status)
         validate_space(manifest, overlay, error_status)
+        old_names = {key: room["label"] for key, room in overlay.get("rooms", {}).items()
+                     if room and len(room["label"]) > 40}
+        if any(any(category(c).startswith("C") for c in name) for name in old_names.values()):
+            raise HTTPException(error_status, "방 이름을 확인하세요.")
+        return old_names
     except (KeyError, IndexError, ValueError, TypeError, OSError):
         raise HTTPException(503, "오피스 매니페스트와 배치 카탈로그를 확인하세요.") from None
 
@@ -169,6 +173,11 @@ def validate_space(manifest, overlay, error_status):
     bounds = {"office": office.get("bounds", [-31.65, -13.95, 0, 15.13]),
               "cleanroom": manifest["cleanroom"].get("bounds", [0, -13.95, 20.24, 15.13])}
     rooms = office["layout"]["rooms"]
+    signs = {"fab", "airlock"} | {"zone:" + key for key in office["zones"]}
+    signs.update("station:" + row["id"] for row in manifest["stations"])
+    signs.update(f"bay:{i}" for i in range(len(manifest["cleanroom"].get("bay_signs", []))))
+    if set(overlay.get("signs", {})) - signs:
+        raise HTTPException(error_status, "현장 표지판을 찾을 수 없습니다.")
     for zone, size in overlay.get("sizes", {}).items():
         west, north, east, south = bounds[zone]
         for value, base in zip((size["width"], size["depth"]), (east - west, south - north)):
@@ -184,6 +193,8 @@ def validate_space(manifest, overlay, error_status):
             if key not in rooms:
                 raise HTTPException(error_status, "삭제할 방을 찾을 수 없습니다.")
             continue
+        if "scaleTable" in room and key != "meeting":
+            raise HTTPException(error_status, "회의실만 테이블 크기를 조절할 수 있습니다.")
         west, north, east, south = room["bounds"]
         if west >= east or north >= south or not room["label"].strip():
             raise HTTPException(error_status, "방 이름과 방의 경계 순서를 확인하세요.")
@@ -230,7 +241,7 @@ def get_layout():
 
 
 def save_layout(data, if_match):
-    validate_layout(data, 422)
+    old_names = validate_layout(data, 422)
     path = layout_path()
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -238,10 +249,15 @@ def save_layout(data, if_match):
         directory = os.open(path.parent, os.O_RDONLY)
         try:
             flock(directory, LOCK_EX)
+            current = read_layout(path) if old_names or if_match not in (None, "*") else EMPTY
             if if_match is not None and if_match != "*":
-                current = etag(read_layout(path))
-                if current not in [tag.strip() for tag in if_match.split(",")]:
+                current_tag = etag(current)
+                if current_tag not in [tag.strip() for tag in if_match.split(",")]:
                     raise HTTPException(412, "다른 사용자가 배치를 변경했습니다. 최신 배치를 불러오세요.")
+            if old_names:
+                previous = json.loads(current).get("rooms", {})
+                if any((previous.get(key) or {}).get("label") != name for key, name in old_names.items()):
+                    raise HTTPException(422, "방 이름은 제어 문자 없이 1–40자로 입력하세요.")
             write_file(path, data)
         finally:
             os.close(directory)

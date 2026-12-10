@@ -40,7 +40,7 @@ export async function sessionsPage(host:HTMLElement) {
     row.append(info);
     if (s.events) {
       const link = el('a', s.partial ? '남은 기록 재생' : '사무실 재생');
-      const url = new URL(location.href); url.searchParams.set('replay',s.id);
+      const url = new URL('/',location.href); url.searchParams.set('replay',s.id);
       link.href = url.href;
       row.append(link);
     }
@@ -55,19 +55,4 @@ export async function sessionsPage(host:HTMLElement) {
   }
   if (!logs.children.length) logs.append(el('li','수집한 opencode 이벤트가 없습니다.'));
   host.replaceChildren(head, feedback, el('h3','최근 세션'),rows,el('h3','최근 이벤트'),logs);
-}
-
-export async function playSession(id:string, play:(event:StepEvent)=>void) {
-  const indicator = document.getElementById('connection')!;
-  const exit = el('a','재생 종료');
-  exit.title = '재생을 끝내고 실시간 현장으로 돌아가기';
-  const url = new URL(location.href); url.searchParams.delete('replay'); exit.href = url.href;
-  indicator.append(exit);
-  indicator.dataset.state = 'replay';
-  const summary = indicator.querySelector('span')!;
-  try {
-    const {events} = await api<{events:StepEvent[]}>('replay?session=' + encodeURIComponent(id));
-    summary.textContent = '세션 재생';
-    for (const event of events) play(event);
-  } catch {summary.textContent = '재생할 기록이 없습니다.';}
 }

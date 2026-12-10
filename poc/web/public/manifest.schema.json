@@ -43,7 +43,8 @@
                 "properties": {
                   "label": {"type": "string", "minLength": 1},
                   "bounds": {"$ref": "#/definitions/bounds"},
-                  "finish": {"enum": ["carpet", "wood", "tile"]}
+                  "finish": {"enum": ["carpet", "wood", "tile"]},
+                  "scaleTable": {"type": "boolean"}
                 },
                 "required": ["label", "bounds", "finish"],
                 "additionalProperties": false

@@ -16,6 +16,8 @@ interface FabRails {
   dock: Position;
 }
 
+let previousPlan: { key: string; rails: FabRails } | undefined;
+
 export function railObstacles(manifest: Manifest): OfficeNavigation['obstacles'] {
   // Walkers can enter the airlock, so its housing is absent from navigation obstacles.
   const [x,,z] = manifest.airlock.position;
@@ -52,19 +54,33 @@ export function planFabRails(fab: Manifest['cleanroom'], station: Station,
   const pad = obstacles.find(o => o.id === terminalId);
   const approach = pad ? portApproach(dock, Math.sin(yaw), Math.cos(yaw), pad.bounds) : front(3.25);
   const consolePort: OhtPort = { id: terminalId, position: dock, approach };
-  const service = buildOhtNetwork([shelf, consolePort], bounds, obstacles);
-  const path = ohtRoute(service, shelf.id, consolePort.id);
-  if (!path.length) throw new Error('No clear OHT route from stocker to query terminal');
-  const delivery: Position[] = [[start[0], QUERY_RAIL_HEIGHT, start[2]],
-    ...path.map(([x,,z]): Position => [x, QUERY_RAIL_HEIGHT, z])];
 
   // At the two lifts the query carrier passes through the process rail height.
   const lifts: Bounds[] = [[west - .6, north - .6, east + .6, south + .6],
     [dock[0] - .6, dock[2] - .6, dock[0] + .6, dock[2] + .6]];
   const ports = processPorts(fab);
-  const network = buildOhtNetwork(ports, bounds, [
-    ...obstacles, ...lifts.map((bounds, i) => ({ id: 'query-lift-' + i, bounds })),
-  ]);
+  // The routing grid clips padded obstacles against the inset fab floor. After
+  // cancelling that common clearance, only footprints touching the floor remain.
+  const fabObstacles = obstacles.filter(({bounds: [l,t,r,b]}) =>
+    r >= bounds[0] && b >= bounds[1] && l <= bounds[2] && t <= bounds[3]);
+  // Compare geometry by value: editor merges replace objects, and live callers
+  // can also modify the same manifest in place. Retain just the last successful plan.
+  const key = JSON.stringify([bounds, start, shelf, consolePort, ports, fabObstacles]);
+  if (previousPlan?.key === key) return structuredClone(previousPlan.rails);
+  const processObstacles = [...fabObstacles, ...lifts.map((bounds, i) => ({ id: 'query-lift-' + i, bounds }))];
+  // Every route must reach its dock approach. Reject an obstructed approach before
+  // constructing either network, especially while searching nearby placements.
+  for (const {id, approach: [x,,z]} of ports) {
+    if (x < bounds[0] + c || z < bounds[1] + c || x > bounds[2] - c || z > bounds[3] - c ||
+        processObstacles.some(({bounds: [l,t,r,b]}) => x >= l-c && x <= r+c && z >= t-c && z <= b+c))
+      throw new Error('No clear OHT route to ' + id);
+  }
+  const service = buildOhtNetwork([shelf, consolePort], bounds, fabObstacles);
+  const path = ohtRoute(service, shelf.id, consolePort.id);
+  if (!path.length) throw new Error('No clear OHT route from stocker to query terminal');
+  const delivery: Position[] = [[start[0], QUERY_RAIL_HEIGHT, start[2]],
+    ...path.map(([x,,z]): Position => [x, QUERY_RAIL_HEIGHT, z])];
+  const network = buildOhtNetwork(ports, bounds, processObstacles);
   for (const port of ports) {
     if (!ohtRoute(network, ports[0].id, port.id).length) {
       throw new Error('No clear OHT route to ' + port.id);
@@ -73,5 +89,7 @@ export function planFabRails(fab: Manifest['cleanroom'], station: Station,
   if (ports.length && network.links.length !== ports.length - 1) {
     throw new Error('No connected set of neighbouring OHT ports');
   }
-  return { ports, network, delivery, dock };
+  const rails = { ports, network, delivery, dock };
+  previousPlan = { key, rails: structuredClone(rails) };
+  return rails;
 }

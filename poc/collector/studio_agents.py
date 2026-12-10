@@ -118,7 +118,8 @@ def migrate_appearances(files, before, after, roles):
         return
     path = office_config.chosen_path("AGENT_OFFICE_OFFICE_CONFIG", "office-config.json")
     try:
-        choices = office_config.Choices.model_validate_json(path.read_bytes()).model_dump(exclude_none=True)["choices"]
+        saved = office_config.SavedConfig.model_validate_json(path.read_bytes()).model_dump(exclude_none=True)
+        choices = saved["choices"]
     except FileNotFoundError:
         return
     except (OSError, ValueError):
@@ -129,7 +130,7 @@ def migrate_appearances(files, before, after, roles):
     for id_, avatar in looks.items():
         if id_ in after:
             choices.setdefault(after[id_], {"role": roles[id_], "activities": []})["avatar"] = avatar
-    document = json_bytes({"choices": choices})
+    document = json_bytes(saved)
     if len(document) > office_config.MAX_BODY:
         raise HTTPException(413, "오피스 설정은 64 KiB 이하여야 합니다.")
     files[path] = document
@@ -144,7 +145,7 @@ def selected_agents(team, definitions, legacy=None):
     if legacy is None:
         try:
             path = office_config.chosen_path("AGENT_OFFICE_OFFICE_CONFIG", "office-config.json")
-            legacy = office_config.Choices.model_validate_json(path.read_bytes()).model_dump()["choices"]
+            legacy = office_config.SavedConfig.model_validate_json(path.read_bytes()).model_dump()["choices"]
         except FileNotFoundError:
             _, legacy, _ = office_config.catalog_defaults()
         except (OSError, ValidationError):

@@ -5,6 +5,7 @@ import { OfficePaths } from '../src/office-motion.ts';
 
 const base = JSON.parse(readFileSync(new URL('../public/manifest.json', import.meta.url)));
 import * as model from '../src/editor/model.ts';
+import { sceneLabelFields, renameSceneFields } from '../src/editor/scene-labels.ts';
 import { planFabRails, railObstacles } from '../src/fab-rails.ts';
 import { OhtFleet } from '../src/oht-fleet.ts';
 import { hbmEquipment } from '../src/props/catalog.ts';
@@ -98,7 +99,7 @@ test('invalid imports, gate obstruction, overlapping furniture and unsafe deleti
     null,
     {},
     overlay({ bad: { type: 'not-real', x: -5, z: 12 } }),
-    overlay({ bad: { type: 'plant', x: -5.1, z: 12 } }),
+    overlay({ bad: { type: 'plant', x: '-5.1', z: 12 } }),
     overlay({ bad: { type: 'plant', x: -14.5, z: -12.75 } }),
     overlay({ bad: { type: 'meetingTable', x: -2, z: 4 } }),
     overlay({ 'desk-query': null }),
@@ -370,4 +371,104 @@ test('editing below an overhead rail rebuilds docks and keeps the fleet on the r
   assert.deepEqual(served, new Set(next.ports.map(p => p.id)));
   assert.match(model.validateLayout(base, overlay({'new-hbm': {type:'hbm-tc-bonder', x:4.75, z:57.75}})),
     /OHT.*new-hbm/);
+});
+
+test('enlarging the meeting room extends its outside walls, fits the table and preserves reachable seats', async () => {
+  const {resizeRoom} = await import('../src/editor/rooms.ts');
+  const original = base.office.layout.rooms.meeting;
+  const draft = resizeRoom(base, model.emptyOverlay(), 'meeting',
+    {...original, bounds:[-37,-17,...original.bounds.slice(2)], scaleTable:true});
+  const saved = JSON.parse(JSON.stringify(draft));
+  const world = model.mergeLayout(base,saved);
+  const floor = world.office.bounds;
+  const room = world.office.layout.rooms.meeting;
+  assert.ok(floor[0] < room.bounds[0] && floor[1] < room.bounds[1]);
+  const table = world.office.layout.furniture.find(f=>f.id==='meeting-table');
+  assert.ok(table.position[0]<-28 && table.prop.params.scale[0]>1.25);
+  const collision = world.office.navigation.obstacles.find(o=>o.id==='meeting-table');
+  assert.ok(collision && collision.bounds[0]<table.position[0] && collision.bounds[2]>table.position[0]);
+  const screen = world.office.layout.furniture.find(f=>f.id==='wall-screen');
+  assert.ok(Math.abs(screen.position[2]-room.bounds[1]) < 0.8);
+  const wall = world.office.layout.walls.find(w=>w.id==='meeting-front');
+  assert.ok(Math.abs(wall.bounds[0]-room.bounds[0])<0.5);
+  const graph = new OfficePaths(world.office.navigation);
+  for (const member of world.team.members) {
+    const seat = 'meeting-'+member.id;
+    assert.ok(graph.route('home-'+member.id,seat).length);
+    assert.ok(world.office.navigation.nodes[seat][0]<base.office.navigation.nodes[seat][0]);
+  }
+  assert.equal(model.placedItems(base,saved).find(i=>i.id==='meeting-table').x, table.position[0]);
+});
+
+test('a resized meeting room assigns separate reachable chairs to studio members beyond the five authored seats', async()=>{
+  const {meetingSeats} = await import('../src/meeting-seats.ts');
+  const {resizeRoom} = await import('../src/editor/rooms.ts');
+  const room = base.office.layout.rooms.meeting;
+  const m = model.mergeLayout(base,resizeRoom(base,model.emptyOverlay(),'meeting',{...room,bounds:[-38,-18,...room.bounds.slice(2)]}));
+  const ids = [...m.team.members.map(a=>a.id),'agent/extra-a','agent/extra-b','agent/extra-c'];
+  const nav = meetingSeats(m,ids);
+  const graph = new OfficePaths(nav);
+  const seen = new Set();
+  for (const id of ids) {
+    const seat = 'meeting-'+id;
+    assert.ok(graph.route('airlock-entry',seat).length);
+    const key = nav.nodes[seat].join(',');
+    assert.ok(!seen.has(key)); seen.add(key);
+    assert.ok(Number.isFinite(nav.facing[seat]));
+  }
+});
+
+test('each invited reporter reaches their meeting chair after the outer floor grows', async () => {
+  const {Meeting,Walker} = await import('../src/office-motion.ts');
+  const {resizeRoom} = await import('../src/editor/rooms.ts');
+  const authored = base.office.layout.rooms.meeting;
+  const m = model.mergeLayout(base,resizeRoom(base,model.emptyOverlay(),'meeting',{
+    ...authored,bounds:[-37,-17,...authored.bounds.slice(2)],scaleTable:true,
+  }));
+  const graph = new OfficePaths(m.office.navigation);
+  const gathering = new Meeting();
+  const team = m.team.members;
+  gathering.observe('leader',team.filter(member=>member.id!=='leader').map(member=>({member,status:'done'})),
+    {step_type:'verify',status:'started'});
+  assert.equal(gathering.members.size,team.length);
+  for (const id of gathering.members) {
+    const walker = new Walker(graph,'home-'+id);
+    const destination = 'meeting-'+id;
+    for (let i=0;i<200 && !walker.at(destination);i++) walker.advance(destination,.8,false);
+    assert.ok(walker.at(destination),id);
+    assert.deepEqual(walker.position,m.office.navigation.nodes[destination]);
+  }
+});
+
+test('room, station, machine and bay names apply without changing routing; defaults can be restored', () => {
+  const next = overlay({'instrument-histogram':{label:'분포 관찰대'}, 'pkg-wire-bonder':{label:'본더 2'}, 'resource-library':{label:'논문 서가'}},
+    {rooms:{meeting:{...base.office.layout.rooms.meeting,label:'새 회의실'}}, signs:{fab:'공정 현장','bay:0':'새 라인'}});
+  const world = model.mergeLayout(base,next);
+  assert.equal(world.cleanroom.label,'공정 현장');
+  assert.equal(world.cleanroom.bay_signs[0].label,'새 라인');
+  assert.equal(world.office.layout.rooms.meeting.label,'새 회의실');
+  assert.equal(world.cleanroom.equipment.find(it=>it.id==='pkg-wire-bonder').prop.params.label,'본더 2');
+  assert.equal(world.stations.find(it=>it.id==='histogram').label,'분포 관찰대');
+  assert.equal(world.office.zones.library.label,'논문 서가');
+  assert.equal(model.placedItems(base,next).find(it=>it.id==='pkg-wire-bonder').customLabel,'본더 2');
+  const fields = sceneLabelFields(base,world,model.placedItems(base,next));
+  const restore = Object.fromEntries(fields.filter(f=>['room:meeting','item:pkg-wire-bonder','bay:0'].includes(f.key)).map(f=>[f.key,f.fallback]));
+  const reset = renameSceneFields(next,world,fields,restore);
+  assert.equal(reset.items['pkg-wire-bonder'],undefined);
+  assert.deepEqual(reset.signs,{fab:'공정 현장'});
+  assert.equal(reset.rooms.meeting.label,base.office.layout.rooms.meeting.label);
+  assert.equal(reset.items['instrument-histogram'].label,'분포 관찰대');
+  for (const input of [overlay({'pkg-wire-bonder':{label:'a'.repeat(41)}}),overlay({}, {signs:{'bay:88':'missing'}}),
+                       overlay({}, {rooms:{meeting:{...base.office.layout.rooms.meeting,label:'a'.repeat(41)}}})])
+    assert.equal(typeof model.validateLayout(base,input),'string');
+});
+
+test('legacy saved room names survive unrelated changes and cannot be copied into new names', () => {
+  const manifest = structuredClone(base);
+  const label = '이전'.repeat(32);
+  const old = overlay({}, {rooms:{meeting:{...manifest.office.layout.rooms.meeting,label}}});
+  assert.ok(model.validateLayout(manifest,old));
+  model.rememberSavedRoomNames(manifest,old);
+  assert.equal(model.validateLayout(manifest,{...old,signs:{fab:'분석실'}}),null);
+  assert.ok(model.validateLayout(manifest,overlay({}, {rooms:{lounge:{...manifest.office.layout.rooms.lounge,label}}})));
 });

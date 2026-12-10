@@ -131,6 +131,41 @@ class OfficeConfigTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(response.status_code, 403)
         self.assertFalse(self.choices.exists())
 
+    async def test_display_persists_through_casting_and_appearance_updates(self):
+        default = {"mode": "day", "sunrise": 7, "sunset": 19, "cameraPreset": "front"}
+        display = {"mode": "auto", "sunrise": 5, "sunset": 21, "cameraPreset": "iso"}
+        choices = {"alice": {"role": "query", "activities": []}}
+        await self.client.put("/office/config", json={"choices": choices})
+        self.assertEqual((await self.client.get("/office/config")).json().get("display"), default)
+        saved = await self.client.put("/office/config", json={"display": display})
+        self.assertEqual(saved.status_code, 200, saved.text)
+        self.assertEqual(saved.json()["choices"], choices)
+        for update in ({"choices": choices}, {"agent": "alice", "avatar": None}):
+            self.assertEqual((await self.client.put("/office/config", json=update)).json()["display"], display)
+        self.assertEqual(json.loads(self.choices.read_bytes())["display"], display)
+        self.assertEqual((await self.client.get("/office/config")).json()["display"], display)
+        for changes in ({"sunrise": 21}, {"sunrise": -1}, {"sunset": 24}, {"sunset": 20.5},
+                        {"cameraPreset": "pan"}, {"mode": "evening"}, {"sunrise": True}):
+            invalid = await self.client.put("/office/config", json={"display": display | changes})
+            self.assertEqual(invalid.status_code, 422)
+            self.assertEqual(json.loads(self.choices.read_bytes())["display"], display)
+
+    async def test_title_patch_is_sparse_validated_and_resets_one_field(self):
+        async def edit(**titles):
+            return await self.client.put("/office/config", json={"titles": titles})
+        long_title = "🌿" * 40
+        self.assertEqual((await edit(pageTitle=long_title, stage2="준비")).status_code, 200)
+        for bad in ["", " ", long_title + "a", "a\nb", "x\x7f", 12]:
+            self.assertEqual((await edit(stage3=bad)).status_code, 422)
+        self.assertEqual((await edit(unknown="이름")).status_code, 422)
+        self.assertEqual((await edit(countFormat="인원 미상")).status_code, 422)
+        self.assertEqual((await edit(countFormat="현장 {count}명")).status_code, 200)
+        self.assertEqual((await edit(countFormat=None)).status_code, 200)
+        await self.client.put("/office/config", json={"choices": {}})
+        self.assertEqual((await self.client.get("/office/config")).json()["titles"],
+                         {"pageTitle": long_title, "stage2": "준비"})
+        self.assertEqual((await edit(stage2=None)).json()["titles"], {"pageTitle": long_title})
+
     async def test_reset_one_appearance_preserves_the_other_choices(self):
         before = (await self.client.get("/office/config")).json()["choices"]
         res = await self.client.put("/office/config", json={"agent": "query", "avatar": None})

@@ -72,13 +72,19 @@ test('an activity with only disabled places stays at the member’s office desk'
   assert.equal(bound.workSpot, 'home-query');
 });
 
-test('clicking an elevated shelf face picks the shelf beneath that face', async () => {
+test('clicking an elevated shelf through a cutaway wall picks the shelf face', async () => {
   const THREE = await import('three');
   const { ScenePreview } = await import('../src/editor/scene-preview.ts');
   const scene = new THREE.Group();
   const shelf = new THREE.Mesh(new THREE.BoxGeometry(2, 3, 0.6));
   shelf.position.y = 1.5;
   scene.add(shelf);
+  const { cutawayWall } = await import('../src/wall-cutaway.ts');
+  const wall = new THREE.Group();
+  const pane = new THREE.Mesh(new THREE.BoxGeometry(8, 6, .12));
+  pane.position.set(0, 3, 1.2);
+  wall.add(pane);
+  scene.add(cutawayWall(wall).root);
   scene.updateMatrixWorld();
   const camera = new THREE.OrthographicCamera(-6, 6, 6, -6, 0.1, 60);
   camera.position.set(0, 7, 10);

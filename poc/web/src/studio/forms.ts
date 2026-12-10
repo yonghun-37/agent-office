@@ -1,3 +1,4 @@
+import {adminRequest} from '../admin-request.ts';
 export const restartMessage = '저장됨 — scripts/run-opencode.sh serve 재시작 후 적용';
 
 export function el<K extends keyof HTMLElementTagNameMap>(tag: K, text = '', className = '') {
@@ -38,7 +39,7 @@ export function select(values: string[], chosen = '') {
 }
 
 export async function api<T>(path: string, method = 'GET', body?: unknown): Promise<T> {
-  const res = await fetch('/studio/' + path, {method, credentials: 'same-origin', redirect: 'error',
+  const res = await adminRequest('/studio/' + path, {method, credentials: 'same-origin', redirect: 'error',
     cache: 'no-store', headers: body === undefined ? {} : {'Content-Type':'application/json'},
     body: body === undefined ? undefined : JSON.stringify(body)});
   if (!res.headers.get('content-type')?.includes('application/json')) {

@@ -13,6 +13,7 @@ export class PkgEquipment {
   private label: MapLabel;
   private instrument: string;
   private busy?: boolean;
+  private night = 0;
 
   constructor(record: PkgEquipmentSpec, source: Pick<GLTF, 'scene' | 'animations'>, labels: MapLabels) {
     const { prop } = record;
@@ -52,24 +53,26 @@ export class PkgEquipment {
     this.mount.scale.set(...propScale(prop.params?.scale));
     this.mount.add(model);
     this.label = labels.add(prop.params?.label ?? record.label, this.mount.localToWorld(new THREE.Vector3(0, .16, pkgLabelFront)));
+    this.label.editKey = 'item:'+record.id;
     this.mixer = new THREE.AnimationMixer(model);
     this.mixer.clipAction(work).play();
     this.setBusy(false);
   }
 
-  private setBusy(busy: boolean) {
-    if (this.busy === busy) return;
+  private setBusy(busy: boolean, night = 0) {
+    if (this.busy === busy && this.night === night) return;
+    this.night = night;
     this.busy = busy;
     this.label.minPixelsPerUnit = busy ? 0 : 10;
     for (const lamp of this.signals) {
       lamp.color.set(busy ? '#2F9E5F' : '#E0A21B');
       lamp.emissive.copy(lamp.color);
-      lamp.emissiveIntensity = .55;
+      lamp.emissiveIntensity = .55 + .5 * night;
     }
   }
 
-  update(dt: number, active: ReadonlySet<string>, reduced: boolean) {
-    this.setBusy(active.has(this.mount.name) || active.has(this.instrument));
+  update(dt: number, active: ReadonlySet<string>, reduced: boolean, night = 0) {
+    this.setBusy(active.has(this.mount.name) || active.has(this.instrument), night);
     if (this.busy && !reduced) this.mixer.update(dt);
   }
 }

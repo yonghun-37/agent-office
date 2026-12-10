@@ -174,3 +174,53 @@ export function mergeRooms(base: Manifest, overlay: Overlay, m: Manifest, change
   for (const wall of layout.walls)
     if (changed.has(wall.id)) navigation.obstacles.push({ id: wall.id, bounds: [...wall.bounds] });
 }
+
+/** Keep the connector fixed. The office grows west and equally north/south. */
+export function resizeRoom(base: Manifest, overlay: Overlay, id: string, room: Manifest['office']['layout']['rooms'][string]) {
+  let next = structuredClone(overlay);
+  const floor = floorBounds(base, overlay, 'office');
+  const original = base.office.bounds ?? officeFloor;
+  const authored = base.office.layout.rooms[id]?.bounds;
+  const bounds: Bounds = [...room.bounds];
+  const inset = (edge: number) => authored && Math.abs(authored[edge]-original[edge]) < .5
+    ? Math.abs(authored[edge]-original[edge]) : .2;
+  const width = floor[2] - floor[0], depth = floor[3] - floor[1];
+  const growWest = Math.max(0, floor[0] - bounds[0] + inset(0));
+  const growDepth = Math.max(0, floor[1] - bounds[1] + inset(1), bounds[3] - floor[3] + inset(3));
+  if (growWest > 1e-6 || growDepth > 1e-6) {
+    next = resizeFloor(base, next, 'office', {
+      width: growWest > 1e-6 ? Math.ceil((width + growWest)*2)/2 : width,
+      depth: growDepth > 1e-6 ? Math.ceil((depth + 2*growDepth)*2)/2 : depth,
+    });
+    if (authored) {
+      const after = perimeterRoom(authored, original, floorBounds(base,next,'office'));
+      if (growWest > 1e-6 && Math.abs(authored[0]-original[0])<.5) bounds[0] = after[0];
+      if (growDepth > 1e-6 && Math.abs(authored[1]-original[1])<.5 && bounds[1] < floor[1]+inset(1)) bounds[1] = after[1];
+      if (growDepth > 1e-6 && Math.abs(authored[3]-original[3])<.5 && bounds[3] > floor[3]-inset(3)) bounds[3] = after[3];
+    }
+  }
+  (next.rooms ??= {})[id] = {...room,bounds};
+  return next;
+}
+
+/** A connector fixes one side of each floor. Its north and south walls move equally. */
+export function dragBounds(original: Bounds, edges: readonly number[], dx: number, dz: number, zone?: Zone): Bounds {
+  const next: Bounds = [...original];
+  const halfMetre = (value: number) => Math.round(value * 2) / 2;
+  for (const edge of edges) {
+    const delta = edge % 2 ? dz : dx;
+    if (Math.abs(delta) < 0.12) continue;
+    if (!zone) {
+      next[edge] = halfMetre(original[edge] + delta);
+    } else if (edge % 2) {
+      const center = (original[1] + original[3]) / 2;
+      const depth = halfMetre(original[3] - original[1] + (edge === 1 ? -2 : 2) * delta);
+      next[1] = precise(center - depth / 2);
+      next[3] = precise(center + depth / 2);
+    } else if (edge === (zone === 'office' ? 0 : 2)) {
+      const width = halfMetre(original[2] - original[0] + (edge === 0 ? -delta : delta));
+      next[edge] = precise(edge === 0 ? original[2] - width : original[0] + width);
+    }
+  }
+  return next;
+}

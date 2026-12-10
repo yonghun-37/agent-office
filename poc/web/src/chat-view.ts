@@ -102,7 +102,7 @@ export class ChatView {
       this.panel.hidden = !open;
       element('team-shift').hidden = open;
       toggle.setAttribute('aria-expanded', String(open));
-      toggle.title = open ? '팀 대화 접기' : '팀 대화 펼치기';
+      toggle.title = element('chat-title').textContent + (open ? ' 접기' : ' 펼치기');
       if (open) this.panelUnread.hidden = true;
     };
     const restore = () => {

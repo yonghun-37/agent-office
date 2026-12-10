@@ -22,15 +22,15 @@
     <header class="topbar">
       <div class="brand">
         <svg viewBox="0 0 32 32" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" d="m2 10 14-7 14 7-14 7Zm0 6 14 7 14-7M2 22l14 7 14-7"/></svg>
-        <span>Agent Office</span>
+        <span id="product-name">Agent Office</span>
       </div>
       <div class="workspace"><svg class="icon" aria-hidden="true"><use href="#icon-folder"/></svg><span class="sr-only">현재 작업 공간 </span><span id="header-workspace">분석 사무실</span></div>
       <div id="run-state" role="status"></div>
       <div id="connection" class="connection" data-state="connecting" role="status"><i aria-hidden="true"></i><span>연결 중</span></div>
       <nav id="mode-controls" aria-label="현장 화면">
-        <button id="office-open" type="button" aria-haspopup="dialog" aria-controls="office-panel" hidden><svg class="icon" aria-hidden="true"><use href="#icon-settings"/></svg>설정</button>
+        <a id="admin-link" href="/admin"><svg class="icon" aria-hidden="true"><use href="#icon-settings"/></svg>관리</a>
         <button id="sheet-toggle" type="button" aria-expanded="true" aria-controls="messenger">
-          <svg class="icon" aria-hidden="true"><use href="#icon-chat"/></svg>팀 대화<span id="chat-unread" hidden><span class="sr-only">읽지 않은 메시지</span></span>
+          <svg class="icon" aria-hidden="true"><use href="#icon-chat"/></svg><span id="chat-toggle-title">팀 대화</span><span id="chat-unread" hidden><span class="sr-only">읽지 않은 메시지</span></span>
         </button>
       </nav>
     </header>
@@ -42,6 +42,9 @@
               <p id="timing-debug" hidden></p>
               <p id="office-config-error" role="status" hidden></p></div>
             <div class="team-controls">
+              <button id="lighting-mode" type="button" aria-controls="viewport" aria-label="현장 조명 낮, 밤으로 전환" hidden>
+                <span aria-hidden="true">☀</span><span>낮</span>
+              </button>
               <select id="agent-select" aria-label="팀원 정보" aria-controls="agent-card" hidden>
                 <option value="">팀원 정보</option>
               </select>
@@ -58,17 +61,19 @@
               <div id="agent-delegation"><dt>위임 대상</dt><dd id="agent-delegates"></dd></div>
             </dl>
           </section>
-          <div id="viewport" tabindex="0" role="region" aria-label="사무실과 데이터 팹 지도" aria-describedby="camera-help">
+          <div id="viewport" tabindex="0" role="region" aria-label="사무실과 데이터 팹 지도" aria-describedby="camera-help map-rooms">
             <p id="map-message" role="status">현장 지도를 불러오는 중입니다</p>
           </div>
-          <p id="camera-help" class="sr-only">휠 또는 두 손가락으로 확대하고 드래그로 이동합니다. 키보드에서는 더하기와 빼기로 확대를 조절하고 방향키로 이동합니다. Home 키로 전체 보기를 복원합니다.</p>
+          <p id="map-rooms" class="sr-only"></p>
+          <p id="camera-help" class="sr-only">드래그로 이동하고 휠이나 두 손가락 오므리기로 확대·축소합니다. 오른쪽 버튼 또는 Alt와 함께 드래그하면 회전합니다. 두 손가락을 돌리거나 위아래로 밀어 시점을 바꿀 수 있습니다. 방향키로 이동하고 Q·E로 회전, R·F로 기울기, +·−로 배율을 조절합니다. Home 키로 기본 시점을 복원합니다.</p>
           <div class="map-tools">
             <div class="header-question" hidden><svg class="icon" aria-hidden="true"><use href="#icon-question"/></svg><span id="header-question"></span></div>
             <div class="camera-controls" role="group" aria-label="지도 조작">
               <button id="zoom-out" class="zoom-button" aria-label="축소" title="축소">−</button>
               <output id="zoom-level" aria-label="지도 배율">100%</output>
               <button id="zoom-in" class="zoom-button" aria-label="확대" title="확대">+</button>
-              <button id="reset-view"><svg class="icon" aria-hidden="true"><use href="#icon-frame"/></svg>전체 보기</button>
+              <select id="camera-preset" aria-label="카메라 시점"><option value="front">정면</option><option value="iso">아이소</option><option value="top">위에서</option><option value="" disabled hidden>자유 시점</option></select>
+              <button id="reset-view" title="기본 시점 복원"><svg class="icon" aria-hidden="true"><use href="#icon-frame"/></svg>초기화</button>
               <button id="follow-view" aria-pressed="false"><svg class="icon" aria-hidden="true"><use href="#icon-focus"/></svg>따라가기</button>
             </div>
           </div>
@@ -78,7 +83,7 @@
             <summary><svg class="icon" aria-hidden="true"><use href="#icon-log"/></svg>원본 이벤트 <span id="event-count">0</span><svg class="icon chevron" aria-hidden="true"><use href="#icon-chevron"/></svg></summary>
             <ol id="events"></ol><p id="event-empty" class="empty">수신한 이벤트가 없습니다.</p>
           </details>
-          <div class="credits"><a href="./asset-credits.html">3D 에셋 출처</a><a href="./IBM-Plex-LICENSE.txt">글꼴 라이선스</a></div>
+          <div class="credits"><a href="/asset-credits.html">3D 에셋 출처</a><a href="/IBM-Plex-LICENSE.txt">글꼴 라이선스</a></div>
         </footer>
       </div>
 
@@ -125,40 +130,6 @@
         </form>
       </aside>
     </main>
-    <dialog id="office-panel" aria-labelledby="office-title">
-      <header>
-        <h2 id="office-title"><svg class="icon" aria-hidden="true"><use href="#icon-team"/></svg>팀 구성</h2>
-        <button id="office-close" type="button" aria-label="팀 구성 닫기">×</button>
-      </header>
-      <form id="office-form">
-        <div class="office-fields">
-          <label>에이전트<select id="office-agent" autofocus></select></label>
-          <label>캐릭터 역할 <span id="office-role-badge" aria-hidden="true"></span><select id="office-role"></select></label>
-          <button id="office-customize" type="button" aria-haspopup="dialog">외형 꾸미기</button>
-          <div class="office-name-field">
-            <label for="office-name">표시 이름</label>
-            <input id="office-name" type="text" autocomplete="off">
-            <button id="office-name-reset" type="button">기본값으로</button>
-          </div>
-        </div>
-        <fieldset id="office-activities">
-          <legend>수행 활동</legend>
-          <div class="office-activity-list"></div>
-        </fieldset>
-        <details class="office-reference">
-          <summary>도구 매핑</summary>
-          <ul id="office-mapping"></ul>
-        </details>
-        <details class="office-reference">
-          <summary>미매핑 도구 <span id="office-unknown-count"></span></summary>
-          <ul id="office-unmapped"></ul>
-        </details>
-        <footer>
-          <p id="office-status" role="status" aria-atomic="true"></p>
-          <button id="office-save" type="submit">변경 저장</button>
-        </footer>
-      </form>
-    </dialog>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

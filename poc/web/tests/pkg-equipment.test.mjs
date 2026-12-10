@@ -64,6 +64,11 @@ test('two machines loaded from one model retain independent panels, tower lights
   a.update(.25, new Set([record.id]), false);
   assert.equal(color(a.mount, 'pkg-signal'), '2f9e5f');
   assert.ok(travel(a.mount) > .5);
+  const signal = a.mount.getObjectByName('pkg-signal').material;
+  const dayBrightness = signal.emissiveIntensity;
+  a.update(0, new Set([record.id]), true, 1);
+  assert.ok(signal.emissiveIntensity > dayBrightness);
+  assert.equal(color(a.mount, 'pkg-signal'), '2f9e5f');
   const parked = travel(a.mount);
   a.update(.25, new Set(), false);
   assert.equal(travel(a.mount), parked);

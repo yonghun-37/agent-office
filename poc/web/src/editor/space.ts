@@ -2,7 +2,9 @@ import { button, el, field, newId, numberInput, options, snap } from './dom';
 import { floorBounds, type Overlay, type PlacedItem } from './model';
 import type { Bounds } from '../office-layout';
 import type { Manifest } from '../types';
-import { resizeFloor } from './rooms';
+import { resizeFloor, resizeRoom } from './rooms';
+import type { Cleanroom } from '../scene';
+import { roomWallHandles } from './room-wall-handles';
 
 type Room = Manifest['office']['layout']['rooms'][string];
 const ns = 'http://www.w3.org/2000/svg';
@@ -19,6 +21,11 @@ export class SpaceControls {
   private zone: 'office' | 'cleanroom' = 'office';
   private selected = 'meeting';
   private drawing = false;
+  private removeHandles: Array<() => void> = [];
+
+  clearMap() {
+    for (const remove of this.removeHandles.splice(0)) remove();
+  }
 
   render(
     base: Manifest,
@@ -26,9 +33,11 @@ export class SpaceControls {
     overlay: Overlay,
     items: PlacedItem[],
     apply: (next: Overlay, offerMove?: boolean) => boolean,
+    scene: Cleanroom,
   ) {
+    this.clearMap();
     const section = el('section', undefined, 'ed-space');
-    const refresh = () => section.replaceWith(this.render(base, merged, overlay, items, apply));
+    const refresh = () => section.replaceWith(this.render(base, merged, overlay, items, apply, scene));
     const currentBounds = floorBounds(base, overlay, this.zone);
     const width = numberInput(currentBounds[2] - currentBounds[0], 0.5);
     const depth = numberInput(currentBounds[3] - currentBounds[1], 0.5);
@@ -61,27 +70,27 @@ export class SpaceControls {
           this.zone,
           (id) => {
             this.zone = id as typeof this.zone;
+            this.selected = '';
+            this.drawing = false;
             refresh();
           },
         ),
       ),
       size,
     );
-    if (this.zone !== 'office') return section;
-
-    const rooms = merged.office.layout.rooms;
-    if (!rooms[this.selected]) this.selected = Object.keys(rooms)[0] ?? '';
+    const rooms = this.zone === 'office' ? merged.office.layout.rooms : {};
+    if (!rooms[this.selected]) this.selected = '';
     const room = rooms[this.selected];
     const [w, n, e, s] = currentBounds;
     const plan = svg('svg', {
       viewBox: [w - 1, n - 1, e - w + 2, s - n + 2].join(' '),
       class: 'ed-plan',
-      'aria-label': '방 벽 편집 평면도',
+      'aria-label': this.zone === 'office' ? '사무실 평면도' : '팹 평면도',
     });
     const saveRoom = (id: string, value: Room | null) => {
-      const next = structuredClone(overlay);
+      const next = value ? resizeRoom(base, overlay, id, value) : structuredClone(overlay);
       if (value === null && !Object.hasOwn(base.office.layout.rooms, id)) delete next.rooms?.[id];
-      else (next.rooms ??= {})[id] = value;
+      else if (value === null) (next.rooms ??= {})[id] = null;
       return apply(next, !!value && !!rooms[id] && rooms[id].bounds.some((v, i) => v !== value.bounds[i]));
     };
     plan.append(svg('rect', { ...rect(currentBounds), fill: 'var(--steel)' }));
@@ -95,7 +104,7 @@ export class SpaceControls {
       };
       plan.append(area);
     }
-    for (const item of items.filter((i) => i.zone === 'office'))
+    for (const item of items.filter((i) => i.zone === this.zone))
       plan.append(svg('rect', { ...rect(item.bounds), class: 'ed-plan-item' }));
     for (const r of Object.values(rooms)) {
       const [left, top, right, bottom] = r.bounds;
@@ -112,99 +121,122 @@ export class SpaceControls {
       const p = new DOMPoint(ev.clientX, ev.clientY).matrixTransform(plan.getScreenCTM()!.inverse());
       return [snap(p.x, 0.5), snap(p.y, 0.5)];
     };
-    let drag:
-      | { edge: number; origin: number[]; bounds: Bounds; guide: SVGRectElement; pointer: number }
-      | undefined;
-    const begin = (event: PointerEvent, edge: number, bounds: Bounds) => {
-      event.preventDefault();
-      event.stopPropagation();
-      const guide = svg('rect', { ...rect(bounds), class: 'ed-guide' });
-      plan.append(guide);
-      drag = { edge, origin: point(event), bounds: [...bounds], guide, pointer: event.pointerId };
-      plan.setPointerCapture(event.pointerId);
-    };
-    if (room && !this.drawing) {
-      const [x, z, r, b] = room.bounds;
-      const edges = [
-        [x, z, x, b],
-        [x, z, r, z],
-        [r, z, r, b],
-        [x, b, r, b],
-      ];
-      edges.forEach(([x1, y1, x2, y2], i) => {
-        const line = svg('line', { x1, y1, x2, y2, class: 'ed-handle', 'data-edge': i });
-        line.onpointerdown = (ev) => begin(ev, i, room.bounds);
-        plan.append(line);
-      });
+    const planFrame = el('div', undefined, 'ed-plan-frame');
+    planFrame.append(plan);
+    if (!this.drawing) {
+      const selectedBounds = room?.bounds ?? currentBounds;
+      const label = room?.label ?? (this.zone === 'office' ? '사무실 외곽' : '팹 외곽');
+      const target = {
+        label,
+        zone: room ? undefined : this.zone,
+        previewBounds: room ? (bounds: Bounds) =>
+          resizeRoom(base, overlay, this.selected, { ...room, bounds }).rooms![this.selected]!.bounds : undefined,
+        save: (bounds: Bounds) => {
+          if (room) saveRoom(this.selected, { ...room, bounds });
+          else apply(resizeFloor(base, overlay, this.zone, {
+            width: bounds[2] - bounds[0], depth: bounds[3] - bounds[1],
+          }), true);
+        },
+      };
+      const planProjection = {
+        screenPoint(x: number, z: number) {
+          return new DOMPoint(x, z).matrixTransform(plan.getScreenCTM()!);
+        },
+        worldPoint(clientX: number, clientY: number) {
+          const matrix = plan.getScreenCTM();
+          if (!matrix) return null;
+          const p = new DOMPoint(clientX, clientY).matrixTransform(matrix.inverse());
+          return { x: p.x, z: p.y };
+        },
+      };
+      this.removeHandles.push(
+        roomWallHandles(document.getElementById('viewport')!, scene, selectedBounds, { ...target, surface: 'map' }),
+        roomWallHandles(planFrame, planProjection, selectedBounds, { ...target, surface: 'plan' }),
+      );
     }
-    plan.onpointerdown = (ev) => {
-      if (this.drawing) {
-        const [x, z] = point(ev);
-        begin(ev, -1, [x, z, x, z]);
-      }
-    };
-    const moved = (ev: PointerEvent): Bounds => {
-      const d = drag!,
-        [x, z] = point(ev),
-        [ox, oz] = d.origin;
-      if (d.edge === -1) return [Math.min(x, ox), Math.min(z, oz), Math.max(x, ox), Math.max(z, oz)];
-      const bounds: Bounds = [...d.bounds];
-      bounds[d.edge] = d.edge % 2 ? z : x;
-      return bounds;
-    };
-    plan.onpointermove = (ev) => {
-      if (!drag || drag.pointer !== ev.pointerId) return;
-      for (const [key, value] of Object.entries(rect(moved(ev)))) drag.guide.setAttribute(key, String(value));
-    };
-    plan.onpointercancel = () => {
-      drag?.guide.remove();
-      drag = undefined;
-    };
-    plan.onpointerup = (ev) => {
-      if (!drag || drag.pointer !== ev.pointerId) return;
-      const bounds = moved(ev),
-        create = drag.edge === -1;
-      drag.guide.remove();
-      drag = undefined;
-      const previous = this.selected;
-      const id = create ? newId('room') : this.selected;
-      if (create) {
+    if (this.zone === 'office') {
+      section.append(el('h3', '방 편집'), field('방 선택', options([
+        ['', '사무실 외곽'],
+        ...Object.entries(rooms).map(([id, r]): [string, string] => [id, r.label]),
+      ], this.selected, id => {
         this.selected = id;
         this.drawing = false;
-      }
-      const applied = saveRoom(id, create ? { label: '새 방', finish: 'tile', bounds } : { ...room, bounds });
-      if (!applied && create) {
-        this.selected = previous;
-        this.drawing = true;
-      }
-    };
-    section.append(
-      el('h3', '방 편집'),
-      field(
-        '방 선택',
-        options(
-          Object.entries(rooms).map(([id, r]) => [id, r.label]),
-          this.selected,
-          (id) => {
-            this.selected = id;
-            this.drawing = false;
-            refresh();
-          },
-        ),
-      ),
-      plan,
-      el(
-        'p',
-        this.drawing
-          ? '평면도에서 대각선으로 드래그해 새 방을 그리세요.'
-          : '선택한 방의 테두리를 드래그하세요. 벽은 0.5 m 단위로 이동합니다.',
-        'ed-note',
-      ),
-    );
+        refresh();
+      })));
+    }
+    section.append(planFrame);
+    if (this.drawing) {
+      section.append(el('p', '평면도에서 대각선으로 끌거나 경계를 입력하세요.', 'ed-note'));
+      const createRoom = (bounds: Bounds) => {
+        const previous = this.selected;
+        const id = newId('room');
+        this.selected = id;
+        this.drawing = false;
+        if (!saveRoom(id, { label: '새 방', finish: 'tile', bounds })) {
+          this.selected = previous;
+          this.drawing = true;
+        }
+      };
+      let drag: { x: number; z: number; guide: SVGRectElement; pointer: number } | undefined;
+      plan.onpointerdown = ev => {
+        if (ev.button !== 0 || drag) return;
+        ev.preventDefault();
+        const [x, z] = point(ev);
+        const guide = svg('rect', { ...rect([x, z, x, z]), class: 'ed-guide' });
+        plan.append(guide);
+        drag = { x, z, guide, pointer: ev.pointerId };
+        plan.setPointerCapture(ev.pointerId);
+      };
+      const drawn = (ev: PointerEvent): Bounds => {
+        const [x, z] = point(ev);
+        return [Math.min(x, drag!.x), Math.min(z, drag!.z), Math.max(x, drag!.x), Math.max(z, drag!.z)];
+      };
+      plan.onpointermove = ev => {
+        if (ev.pointerId !== drag?.pointer) return;
+        for (const [key, value] of Object.entries(rect(drawn(ev)))) drag.guide.setAttribute(key, String(value));
+      };
+      plan.onpointercancel = () => {
+        drag?.guide.remove();
+        drag = undefined;
+      };
+      plan.onpointerup = ev => {
+        if (ev.pointerId !== drag?.pointer) return;
+        const bounds = drawn(ev);
+        drag.guide.remove();
+        drag = undefined;
+        createRoom(bounds);
+      };
+      const coordinates = el('div', undefined, 'ed-row');
+      const inputs = [w, n, w + 4, n + 4].map(v => numberInput(snap(v, .5), .5));
+      ['서쪽', '북쪽', '동쪽', '남쪽'].forEach((side, i) => coordinates.append(field(side + ' (m)', inputs[i])));
+      section.append(coordinates, button('입력한 경계에 방 만들기', () =>
+        createRoom(inputs.map(input => snap(input.valueAsNumber, .5)) as Bounds)));
+    } else {
+      section.append(el('p', '지도와 평면도의 벽·모서리를 끌거나 Tab으로 선택한 뒤 방향키로 조절하세요.' +
+        (room ? '' : ' 연결 통로 쪽 벽은 고정되며 북쪽과 남쪽 벽은 함께 움직입니다.'), 'ed-note'));
+    }
+    if (this.zone !== 'office') return section;
     if (room) {
+      if (this.selected === 'meeting') {
+        const [left,north,right,south] = room.bounds;
+        const width = numberInput(Math.round((right-left)*100)/100,.5);
+        const depth = numberInput(Math.round((south-north)*100)/100,.5);
+        const scale = el('input'); scale.type = 'checkbox'; scale.checked = !!room.scaleTable;
+        const controls = el('div',undefined,'ed-row');
+        controls.append(field('회의실 폭 (m)',width),field('회의실 깊이 (m)',depth));
+        const applySize = button('회의실 크기 적용',()=>{
+          const edge = (value:number, initial:number, far:number, near:number) =>
+            Math.abs(value-initial)<.01 ? near : snap(far-value,.5);
+          const bounds:Bounds = [edge(width.valueAsNumber,right-left,right,left),
+            edge(depth.valueAsNumber,south-north,south,north),right,south];
+          saveRoom('meeting',{...room,bounds,scaleTable:scale.checked});
+        });
+        const label = el('label',undefined,'ed-check');
+        label.append(scale,'방 크기에 맞춰 테이블 확대');
+        section.append(controls,label,applySize);
+      }
       const name = el('input');
       name.value = room.label;
-      name.maxLength = 64;
       const line = el('div', undefined, 'ed-row');
       line.append(
         field('방 이름', name),

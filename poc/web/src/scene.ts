@@ -9,14 +9,19 @@ import { phaseLabel } from './analyst-passage';
 import { FabTours } from './fab-tours';
 import { FabInstruments } from './fab-instruments';
 import { MapLabels } from './labels';
+import { FloorLighting } from './floor-lighting';
+import { LightingControl } from './lighting-control';
+import type { DisplaySettings } from './display-settings';
 import type { MapLabel } from './labels';
 import { box, teamCharacter } from './models';
 import type { TeamCharacter } from './models';
+import { meetingSeats } from './meeting-seats';
 import { Seat, Stride, workClip, reactionClip, meetingClip, workstationPose } from './character-motion';
 import { at, catalogShelf, configureProp, consoleDesk, evidenceBoard, indicator, libraryShelf, packageModel } from './office-props';
 import { Meeting, OfficePaths, Walker } from './office-motion';
 import { buildFurnitureProp, buildOfficeInterior } from './office-interior';
 import { FloorCamera } from './camera';
+import { updateCutaways, type CutawayWall } from './wall-cutaway';
 import { DataFab } from './fab';
 import { QUERY_RAIL_HEIGHT, railObstacles } from './fab-rails';
 import { buildFabFloor } from './fab-floor';
@@ -93,9 +98,15 @@ function card(element: HTMLElement, header: string, title: string, detail?: stri
 export class Cleanroom {
   private scene = new THREE.Scene();
   private floorBounds: THREE.Box3[] = [];
+  private walls: CutawayWall[] = [];
+  private plates: THREE.Object3D[] = [];
+  private cameraDirection = new THREE.Vector3();
+  private people: THREE.Vector3[] = [];
   private architecture = new THREE.Scene();
   private preview: ScenePreview;
-  private sun = new THREE.DirectionalLight('#fff3e5', 2);
+  private lighting = new FloorLighting(this.scene);
+  private lightControl: LightingControl;
+  private nightMix = 0;
   private activities: readonly PlaceActivity[] = [];
   private sourceTasks: Assignment[] = [];
   private liveAssignments: Assignment[] = [];
@@ -145,6 +156,7 @@ export class Cleanroom {
   private sampleFrames = 0;
   private readonly nativeRatio = Math.min(devicePixelRatio, 1.6);
   private compact = false;
+  private mapVisible = true;
   private debug?: LayoutDebug;
 
   constructor(private viewport: HTMLElement, private manifest: Manifest,
@@ -159,15 +171,15 @@ export class Cleanroom {
     viewport.append(this.renderer.domElement);
     this.labels = new MapLabels(viewport);
     this.view = new FloorCamera(this.camera, viewport);
-    this.scene.add(new THREE.HemisphereLight('#ffffff', '#889294', 1.85));
-    const sun = this.sun;
-    this.scene.add(sun, sun.target, this.preview.root);
+    this.lightControl = new LightingControl(viewport);
+    const sun = this.lighting.sun;
+    this.scene.add(this.preview.root);
     // The architecture is fixed. Render its shadows once and keep live people and carriers independent.
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.shadowMap.autoUpdate = false;
     sun.castShadow = true;
-    this.paths = new OfficePaths(manifest.office.navigation);
+    this.assignMeetingSeats(manifest,team);
     viewport.addEventListener('camerachange', (event) => {
       if (!(event as CustomEvent).detail.follow) this.selected = undefined;
     });
@@ -187,8 +199,10 @@ export class Cleanroom {
 
   private buildLayout() {
     const manifest = this.manifest;
+    const rooms = document.getElementById('map-rooms');
+    if (rooms) rooms.textContent = '방 이름 · '+Object.values(manifest.office.layout.rooms).map(room=>room.label).join(', ');
     this.places = ambientPlaces(this.items.filter(item => Object.hasOwn(this.paths.nodes, item.spot)));
-    const sun = this.sun;
+    const sun = this.lighting.sun;
     this.scene.add(this.architecture);
     this.floorBounds = [roomBox(manifest.office.bounds ?? officeFloor, 3.58), roomBox(manifest.cleanroom.bounds ?? originalFabFloor, QUERY_RAIL_HEIGHT + .7)];
     const extent = this.floorBounds[0].clone().union(this.floorBounds[1]);
@@ -208,12 +222,15 @@ export class Cleanroom {
     sun.shadow.bias = -0.0004;
     sun.shadow.camera.updateProjectionMatrix();
 
-    buildFabFloor(this.architecture, manifest);
-    this.interior = buildOfficeInterior(this.architecture, manifest, this.furnitureModels);
+    const fabFloor = buildFabFloor(this.architecture, manifest);
+    this.interior = buildOfficeInterior(this.architecture, manifest, this.furnitureModels, this.team.members.filter(this.team.isRegular).map(m=>m.id));
+    this.walls = [...fabFloor.walls, ...this.interior.walls];
+    this.plates = [...fabFloor.plates, ...this.interior.plates];
     this.refreshDeskNames();
     for (const [id, spec] of Object.entries(manifest.office.zones)) {
       if (!spec.prop) continue;
       const surface = this.surface(spec.label, at(this.architecture, spec.position), 1.35);
+      surface.label.editKey = 'item:resource-'+id;
       this.office.set(id, surface);
       this.addProp(id, surface, spec.prop, spec.yaw ?? 0);
     }
@@ -229,6 +246,8 @@ export class Cleanroom {
       }
       const surface = this.surface(station.label, at(this.architecture, stationPosition(manifest, station)),
         station.prop.type === 'structureTable' ? 1.59 : 1.35);
+      const placed = this.items.find(item=>item.spot === station.spot);
+      surface.label.editKey = placed ? 'item:'+placed.id : 'station:'+station.id;
       this.office.set(station.id, surface);
       this.addProp(station.id, surface, station.prop, station.yaw ?? 0);
     }
@@ -263,7 +282,19 @@ export class Cleanroom {
         node.receiveShadow = true;
       }
     });
+    this.lighting.bind(this.architecture, this.floorBounds);
     this.renderer.shadowMap.needsUpdate = true;
+  }
+
+  private assignMeetingSeats(manifest:Manifest, team:ReturnType<typeof memberRouter>) {
+    const ids = team.members.filter(team.isRegular).map(member=>member.id);
+    const navigation = meetingSeats(manifest,ids);
+    this.manifest = {...manifest,office:{...manifest.office,navigation}};
+    this.paths = new OfficePaths(navigation);
+  }
+
+  setDisplay(settings?: DisplaySettings) {
+    this.lightControl.configure(settings);
   }
 
   get currentManifest() { return this.manifest; }
@@ -282,12 +313,12 @@ export class Cleanroom {
     this.props.clear();
     this.manifest = manifest;
     this.items = items;
-    this.paths = new OfficePaths(manifest.office.navigation);
+    this.assignMeetingSeats(manifest,team);
     const membershipChanged = team.members.some(member =>
       team.isRegular(member) && !this.actors.has(member.id)) ||
       actors.some(actor => this.team.isRegular(actor.member) && !team.isRegular(actor.member)) ||
       [...team.cards].some(([id, agent]) => agent.name !== this.team.cards.get(id)?.name);
-    if (membershipChanged) this.replaceTeam(team);
+    if (membershipChanged) this.replaceTeam(team,true);
     else this.team = team;
     for (const actor of this.actors.values()) {
       actor.member = team.memberById(actor.member.id) ?? actor.member;
@@ -316,6 +347,8 @@ export class Cleanroom {
       for (const material of [node.material].flat()) {
         materials.add(material);
         if ('map' in material && material.map instanceof THREE.CanvasTexture) textures.add(material.map);
+        if (material instanceof THREE.MeshStandardMaterial && material.emissiveMap instanceof THREE.CanvasTexture)
+          textures.add(material.emissiveMap);
       }
       if (node instanceof THREE.InstancedMesh) node.dispose();
     });
@@ -359,12 +392,32 @@ export class Cleanroom {
     return this.preview.worldPoint(this.camera, this.renderer.domElement.getBoundingClientRect(), clientX, clientY);
   }
 
+  labelScreenPoint(key: string) {
+    return this.labels.editableCenter(key);
+  }
+
+  labelKeyAt(clientX: number, clientY: number) {
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    const x = clientX - rect.left, y = clientY - rect.top;
+    const key = this.labels.editableAt(x, y);
+    if (key?.startsWith('instrument:')) {
+      const item = this.items.find(i => i.instrumentId === key.slice(11));
+      return item ? 'item:'+item.id : undefined;
+    }
+    if (key) return key;
+    const ray = new THREE.Raycaster();
+    ray.setFromCamera(new THREE.Vector2(2*x/rect.width-1,1-2*y/rect.height),this.camera);
+    const plates = this.plates.filter(plate=>plate.userData.editKey);
+    const hit = ray.intersectObjects(plates,true)[0];
+    return hit?.object.parent?.userData.editKey as string | undefined;
+  }
+
   surfacePoint(clientX: number, clientY: number) {
     return this.preview.surfacePoint(this.camera, this.renderer.domElement.getBoundingClientRect(), clientX, clientY, this.architecture);
   }
 
-  screenPoint(x: number, z: number) {
-    return this.preview.screenPoint(this.camera, this.renderer.domElement.getBoundingClientRect(), x, z);
+  screenPoint(x: number, z: number, height = 0) {
+    return this.preview.screenPoint(this.camera, this.renderer.domElement.getBoundingClientRect(), x, z, height);
   }
 
   /** Recompute ceiling rails after editing placements and their navigation footprints. */
@@ -436,7 +489,12 @@ export class Cleanroom {
     return true;
   }
 
-  replaceTeam(team: ReturnType<typeof memberRouter>) {
+  replaceTeam(team: ReturnType<typeof memberRouter>, rebuilding = false) {
+    const memberIds = (t:typeof team)=>t.members.filter(t.isRegular).map(m=>m.id).join(',');
+    if (!rebuilding && memberIds(team)!==memberIds(this.team)) {
+      this.applyLayout(this.manifest,this.items,team);
+      return;
+    }
     this.team = team;
     this.refreshDeskNames();
     this.selected = undefined;
@@ -657,7 +715,7 @@ export class Cleanroom {
       if (visit.worked && !this.worked.has(visit.job.task.id)) this.worked.set(visit.job.task.id, time);
     }
     const active = new Set(working.map(v => v.stop.id));
-    const lit = this.instruments.update(dt, active, reduced);
+    const lit = this.instruments.update(dt, active, reduced, this.nightMix);
     // One physical hoist serves every operator in order, including concurrent
     // requests for the same table. Keep a delivered carrier docked until reuse.
     const eligible = visits.filter(v => !v.leaving && !phaseLabel[v.passage.phase]);
@@ -688,7 +746,8 @@ export class Cleanroom {
 
   private resize() {
     const { clientWidth: width, clientHeight: height } = this.viewport;
-    if (!width || !height) return;
+    this.mapVisible = width > 0 && height > 0;
+    if (!this.mapVisible) return;
     this.view.resize(width, height, this.floorBounds);
     this.renderer.setSize(width, height, false);
     this.compact = width < 620;
@@ -714,11 +773,16 @@ export class Cleanroom {
     this.previous = time;
     this.tuneResolution(time);
     const reduced = motion.matches;
+    const night = this.lightControl.update(dt, reduced);
+    if (night !== this.nightMix) {
+      this.nightMix = night;
+      this.lighting.setNightMix(night);
+    }
     // Incoming replay events keep advancing while the viewer reads a selected speaker.
     const selectedSpeech = this.selected && this.selectedSpeech;
     const speech = selectedSpeech && time < selectedSpeech.until ? selectedSpeech :
       time < this.speechUntil ? this.speech : undefined;
-    this.furnitureModels.update(dt, reduced);
+    this.furnitureModels.update(dt, reduced, this.nightMix);
     for (const actor of this.actors.values()) {
       if (actor.reaction && time > actor.reaction.until) actor.reaction = undefined;
     }
@@ -766,7 +830,7 @@ export class Cleanroom {
     const phase = fabFocus?.passage.phase ?? 'office';
     if (this.viewport.dataset.passage !== phase) this.viewport.dataset.passage = phase;
     this.airlockCard.hidden = !phaseLabel[phase];
-    if (phaseLabel[phase]) card(this.airlockCard, '에어샤워', phaseLabel[phase], undefined,
+    if (phaseLabel[phase]) card(this.airlockCard, this.manifest.airlock.label, phaseLabel[phase], undefined,
       phase === 'shower' || phase === 'gown' ? 'shower' : '');
 
     const loungers: string[] = [];
@@ -799,14 +863,14 @@ export class Cleanroom {
         reportSpot ?? (atOfficeStation ? workNode : ambientSpot ?? homeNode);
       const home = destination === homeNode;
       const kind = frame?.task.station?.chat_kind ?? frame?.task.event.tool_kind;
-      const atDesk = (home && (!actor.member.home || !!actor.member.deskId)) || action?.seated && !home ||
+      const atDesk = reviewing || (home && (!actor.member.home || !!actor.member.deskId)) || action?.seated && !home ||
         !!atOfficeStation && !reviewing && !goingInside &&
         !frame?.task.workSpot && hasStationSeat(frame?.task.station?.prop.type);
       let pose: string;
       if (time < (actor.talkUntil ?? 0) && !actor.reaction) pose = (atDesk ? 'seated:' : '') + 'talk';
       else if (reviewing) {
-        pose = this.gatheredAt === undefined ? 'talk_listen' :
-          meetingClip(actor === leader, (time - this.gatheredAt) / 1000, this.verdict, reduced, actor.slot);
+        pose = 'seated:' + (this.gatheredAt === undefined ? 'talk_listen' :
+          meetingClip(actor === leader, (time - this.gatheredAt) / 1000, this.verdict, reduced, actor.slot));
       } else if (actor.reaction) pose = (atDesk ? 'seated:' : '') + actor.reaction.clip;
       else if (recipient) pose = 'talk';
       else if (frame?.phase === 'report' && frame.task.motions) {
@@ -924,8 +988,14 @@ export class Cleanroom {
     const focus = tracked?.asset.object.position ?? this.actors.get(fabFocus?.job.task.member.id ?? '')?.asset.object.position ??
       this.actors.get((dispatch.at(-1) ?? work.at(-1) ?? reporting.at(-1))?.task.member.id ?? '')?.asset.object.position;
     this.view.update(dt, focus ?? (this.lot?.active ? leader.asset.object.position : undefined));
+    if (!this.mapVisible) return;
+    for (const plate of this.plates) plate.quaternion.copy(this.camera.quaternion);
+    this.camera.getWorldDirection(this.cameraDirection).negate();
+    this.people.length = 0;
+    for (const { asset } of this.actors.values()) if (asset.object.visible) this.people.push(asset.object.position);
+    if (updateCutaways(this.walls, this.people, this.cameraDirection)) this.renderer.shadowMap.needsUpdate = true;
     this.renderer.render(this.scene, this.camera);
-    this.labels.draw(this.camera);
+    this.labels.draw(this.camera, this.nightMix >= .5);
     this.debug?.draw(this.camera);
   }
 
@@ -938,7 +1008,7 @@ export class Cleanroom {
     const detail = artifact?.error ?? [metrics?.rows == null ? '' : `${number.format(metrics.rows)}행`,
       metrics?.ms == null ? '' : `${number.format(metrics.ms)} ms`].filter(Boolean).join(' / ');
     const errorTitle = sql.tool_kind === 'sql' ? 'SQL 오류' : '분석 오류';
-    card(this.sqlCard, failed ? errorTitle : moving ? '캐리어 이송 중' : '조회 장비', table,
+    card(this.sqlCard, failed ? errorTitle : moving ? '캐리어 이송 중' : this.terminal.name, table,
       detail || undefined, failed ? 'error' : '');
   }
 }

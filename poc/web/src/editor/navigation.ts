@@ -2,6 +2,7 @@ import type { Bounds, OfficeNavigation } from '../office-layout';
 import type { Position } from '../types';
 
 export type Block = OfficeNavigation['obstacles'][number];
+export const WALK_CLEARANCE = 0.655;
 export const contains = (outer: Bounds, inner: Bounds) =>
   inner[0] >= outer[0] - 0.00001 &&
   inner[1] >= outer[1] - 0.00001 &&
@@ -86,7 +87,7 @@ export function patchNavigation(
         a,
         b,
         o.bounds,
-        seated.get(endA ?? '')?.has(o.id) || seated.get(endB ?? '')?.has(o.id) ? 0.345 : 0.655,
+        seated.get(endA ?? '')?.has(o.id) || seated.get(endB ?? '')?.has(o.id) ? 0.345 : WALK_CLEARANCE,
       ),
     );
   }

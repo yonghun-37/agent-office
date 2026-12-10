@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>관리자 로그인 | Agent Office</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; background: #eef2f1; color: #172328; font-family: "IBM Plex Sans KR", system-ui, sans-serif; }
+    header { background: #172328; color: #f9fbfa; padding: 16px 20px; font-size: 20px; font-weight: 600; }
+    main { margin: min(14vh, 7rem) auto; padding: 24px; max-width: 27rem; }
+    h1 { font-size: 1.65rem; }
+    label, input, button { display: block; width: 100%; }
+    label { font-size: .9rem; font-weight: 600; }
+    input, button { margin-top: 8px; border: 1px solid #758a85; border-radius: 4px; padding: 12px; font: inherit; }
+    button { margin-top: 18px; background: #f2b01e; color: #172328; font-weight: 650; cursor: pointer; }
+    :focus-visible { outline: 3px solid #915c14; outline-offset: 2px; }
+    a { color: #4f5f64; }
+  </style>
+</head>
+<body>
+  <header>Agent Office</header>
+  <main>
+    <h1>관리자 로그인</h1>
+    <form>
+      <label for="token">관리자 토큰</label>
+      <input id="token" type="password" autocomplete="current-password" required autofocus>
+      <button>관리 화면 열기</button>
+    </form>
+    <p role="status" aria-live="polite"></p>
+    <a href="/">현장으로 돌아가기</a>
+  </main>
+  <script>
+    const form = document.querySelector('form');
+    const input = document.querySelector('#token');
+    const status = document.querySelector('[role=status]');
+    const key = 'agent-office:admin-token';
+    async function login(token) {
+      form.querySelector('button').disabled = true;
+      try {
+        const response = await fetch('/admin', {headers: {'X-Admin-Token': token}, cache: 'no-store', redirect: 'error'});
+        if (response.status === 401) {
+          sessionStorage.removeItem(key);
+          status.textContent = '관리자 토큰을 확인하세요.';
+          input.focus();
+          return;
+        }
+        if (!response.ok) throw new Error();
+        const html = await response.text();
+        sessionStorage.setItem(key, token);
+        document.open();
+        document.write(html);
+        document.close();
+      } catch {
+        status.textContent = '관리 화면을 열 수 없습니다. 다시 시도하세요.';
+      } finally {
+        form.querySelector('button').disabled = false;
+      }
+    }
+    form.addEventListener('submit', event => {
+      event.preventDefault();
+      login(input.value);
+    });
+    const saved = sessionStorage.getItem(key);
+    if (saved) login(saved);
+  </script>
+</body>
+</html>

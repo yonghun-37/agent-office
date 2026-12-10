@@ -1,3 +1,4 @@
+import {adminRequest} from '../admin-request.ts';
 import { equipmentTag, isInstrumentType } from '../props/catalog.ts';
 
 export interface PlaceActivity {
@@ -52,7 +53,7 @@ export async function bindActivity(id: string, place: string, enabled: boolean) 
   const current = await fetchActivities();
   if (!current?.editable || !current.list.some((a) => a.id === id)) throw Error('활동 설정을 수정할 수 없습니다.');
   const list = setPlace(current.list, id, place, enabled);
-  const response = await fetch('/studio/activities', {
+  const response = await adminRequest('/studio/activities', {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ activities: list, revision: current.revision }),

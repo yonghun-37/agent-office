@@ -165,6 +165,8 @@ class StudioAgentTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(res.status_code, 200, res.text)
         self.assertEqual(res.json()["choices"][key]["activities"], ["terminal"])
         self.assertEqual(json.loads((self.root / "office-config.json").read_bytes())["choices"][key]["avatar"], preset)
+        display = {"mode": "night", "sunrise": 6, "sunset": 18, "cameraPreset": "top"}
+        self.assertEqual((await self.client.put("/office/config", json={"display": display})).status_code, 200)
         agents[1]["name"] = "품질팀"
         self.assertEqual((await self.client.put("/studio/agents", json={"agents": agents})).status_code, 200)
         actual = (await self.client.get("/office/config")).json()["choices"][key]
@@ -176,6 +178,7 @@ class StudioAgentTests(unittest.IsolatedAsyncioTestCase):
         swapped = await self.client.put("/studio/agents", json={"agents": agents})
         self.assertEqual(swapped.status_code, 200, swapped.text)
         choices = (await self.client.get("/office/config")).json()["choices"]
+        self.assertEqual((await self.client.get("/office/config")).json()["display"], display)
         self.assertEqual(choices["leader"]["avatar"], preset)
         self.assertNotIn("avatar", choices[agents[0]["id"]])
 

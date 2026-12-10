@@ -174,7 +174,9 @@ export class DataFab {
     box(shelf, '#bbc9cd', [span, 2.86, 0.09], [center, 1.6, -0.78]);
     configureProp(shelf, stocker.prop.params);
     batchHardware(shelf);
-    labels.add(stocker.prop.params?.label ?? stocker.label, shelf.localToWorld(new THREE.Vector3(0, 0.15, 1.40)));
+    const shelfPlate = labels.add(stocker.prop.params?.label ?? stocker.label, shelf.localToWorld(new THREE.Vector3(0, 0.15, 1.40)));
+    const stockerId = spec.instruments?.find(item=>item.prop.type === 'stocker')?.id;
+    if (stockerId) shelfPlate.editKey = 'instrument:'+stockerId;
     this.tableNames = stocker.slots.map((slot) => slot.table);
     const body = carrierBody();
     for (const { table, position } of [...stocker.slots, { table: '공용 캐리어', position: stocker.generic_position }]) {
@@ -240,7 +242,8 @@ export class DataFab {
     }
     configureProp(tool, params);
     batchHardware(tool, false, this.scan);
-    labels.add(station.label, tool.localToWorld(new THREE.Vector3(-0.78, 0.12, 2.35)));
+    const toolPlate = labels.add(station.label, tool.localToWorld(new THREE.Vector3(-0.78, 0.12, 2.35)));
+    toolPlate.editKey = consoleSpec ? 'instrument:'+consoleSpec.id : 'station:'+station.id;
     this.rebuildOhtNetwork(spec, station, obstacles);
     this.signal('대기');
   }

@@ -1,3 +1,4 @@
+import {adminRequest} from '../admin-request.ts';
 import MarkdownIt from 'markdown-it';
 import { agentChoiceKey, agentOptionLabels, loadOfficeConfig, type OfficeConfig } from '../office-config';
 import { loadAvatarCatalog, type AvatarLook } from '../avatar';
@@ -64,7 +65,7 @@ export async function mountAgents(host: HTMLElement, onSaved: () => void, world:
   let original = identities();
   const pendingAvatars = new Map<StudioAgent, AvatarLook | undefined>();
   async function writeAvatar(a: StudioAgent, avatar?: AvatarLook) {
-    const response = await fetch('/office/config', {
+    const response = await adminRequest('/office/config', {
       method:'PUT', headers:{'Content-Type':'application/json'}, redirect:'error',
       body: JSON.stringify({agent:choiceKey(a), role:a.character, avatar:avatar ?? null}),
     });

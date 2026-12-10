@@ -325,7 +325,7 @@ function collectSpeech(events: StepEvent[]) {
   return utterances;
 }
 
-function conversationTurn(events: StepEvent[], team: Team, tables: readonly string[]) {
+function conversationTurn(events: StepEvent[], team: Team, tables: readonly string[], stageNames: readonly (string | undefined)[]) {
   const messages: ChatMessage[] = [];
   const steps = new Map<string, StepEvent>();
   const assignments = new Map<string, string>();
@@ -459,7 +459,8 @@ function conversationTurn(events: StepEvent[], team: Team, tables: readonly stri
       }
       continue;
     }
-    const thinking = event.stage === 6 ? '근거 검토' : stageLabels[(event.stage ?? 0) - 1] ?? '분석';
+    const stageIndex = (event.stage ?? 0) - 1;
+    const thinking = stageNames[stageIndex] ?? (event.stage === 6 ? '근거 검토' : stageLabels[stageIndex]) ?? '분석';
     const subject = { thinking, verify: '검증', answer: '최종 보고', user_input: '질문 확인',
       retrieval: '자료 검색', turn: '분석', handoff: '인계', report: '보고' }[event.step_type];
     if (['waiting', 'failed', 'cancelled'].includes(event.status)) {
@@ -488,7 +489,7 @@ function conversationTurn(events: StepEvent[], team: Team, tables: readonly stri
   return { messages, typing };
 }
 
-export function conversation(events: StepEvent[], team: Team, tables: readonly string[] = []) {
+export function conversation(events: StepEvent[], team: Team, tables: readonly string[] = [], stageNames: readonly (string | undefined)[] = []) {
   const unique = new Map(events.filter(e => !isLegacyEvent(e)).map(e => [idFor(e, 'event'), e]));
   const sorted = [...unique.values()].sort((a, b) => a.seq - b.seq || byTime(a, b));
   const turns = new Map<string, StepEvent[]>();
@@ -509,7 +510,7 @@ export function conversation(events: StepEvent[], team: Team, tables: readonly s
   const messages: ChatMessage[] = [];
   const typing = new Map<string, Typing>();
   for (const turn of turns.values()) {
-    const result = conversationTurn(turn, team, tables);
+    const result = conversationTurn(turn, team, tables, stageNames);
     messages.push(...result.messages);
     for (const row of result.typing) typing.set(JSON.stringify([row.runId, row.memberId]), row);
   }

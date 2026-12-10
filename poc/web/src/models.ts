@@ -140,7 +140,7 @@ function animationLibrary(gltf: GLTF): Motions {
   compose('standing:read_screen', 'idle', 'read_screen', 'read_screen');
   compose('carry_walk', 'walk_fast', 'carry_box', 'walk_fast');
   for (const name of ['talk', 'talk_listen', 'nod_yes', 'shake_no', 'error_shock', 'facepalm', 'sad', 'wait_tap_foot',
-    'wave', 'cheer', 'present', 'look_at_watch', 'neck_stretch', 'sleepy_nod', 'yawn', 'think', 'take_notes', 'phone_call']) {
+    'wave', 'cheer', 'present', 'point', 'point_screen_explain', 'high_five', 'applaud', 'celebrate_jump', 'look_at_watch', 'neck_stretch', 'sleepy_nod', 'yawn', 'think', 'take_notes', 'phone_call']) {
     compose('seated:' + name, 'sit_idle', name, name);
   }
   libraries.set(gltf, library);

@@ -33,7 +33,7 @@ export function options(entries: [string, string][], value: string, change?: (id
 export const snap = (n: number, step: number) => Math.round(n / step) * step;
 
 // getRandomValues also works on an office's HTTP intranet.
-export function newId(prefix: 'item' | 'room') {
+export function newId(prefix: 'item' | 'room' | 'copy') {
   const bytes = crypto.getRandomValues(new Uint8Array(8));
   return prefix + '-' + Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
 }

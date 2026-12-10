@@ -57,3 +57,22 @@ test('a blocked stocker pickup lane identifies the obstruction', () => {
   const blocked = [...obstacles, { id: 'cabinet', bounds: [9,-12.7,10,-11.7] }];
   assert.throws(() => planFabRails(fab, station, blocked), /cabinet/);
 });
+
+test('successive plans isolate caller edits and invalidate changed equipment and obstacles in place', () => {
+  const layout = structuredClone(fab), blocks = structuredClone(obstacles);
+  const office = {id:'office-chair',bounds:[-30,2,-29,3]};
+  blocks.push(office);
+  const first = planFabRails(layout,station,blocks), original = structuredClone(first);
+  first.network.edges.length = 0;
+  first.delivery[0][0] += 20;
+  first.ports[0].position[2] += 10;
+  office.bounds[0] -= 2;
+  const second = planFabRails(layout,station,blocks);
+  assert.deepEqual(second, original);
+  const machine = layout.equipment.find(item=>item.id==='pkg-wire-bonder');
+  machine.oht_port = false;
+  assert.ok(!planFabRails(layout,station,blocks).ports.some(port=>port.id===machine.id));
+  const [x,,z] = second.ports.find(p=>p.id==='pkg-back-grinder').approach;
+  office.bounds = [x-.1,z-.1,x+.1,z+.1];
+  assert.throws(()=>planFabRails(layout,station,blocks),/pkg-back-grinder/);
+});
