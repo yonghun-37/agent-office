@@ -22,6 +22,7 @@ from pydantic import (
 )
 
 from . import office_config, studio_agents, studio_mapping, studio_runtime, studio_sessions
+from .conversations import retention_loop, router as conversations_router
 from .ask import AskService, router as ask_router
 from .office_layout import router as layout_router
 from .team import router as team_router
@@ -392,15 +393,19 @@ async def lifespan(application):
     except OSError:
         # Ingestion and SSE stay available when the display configuration needs repair.
         logging.getLogger(__name__).warning("기본 활동 매핑 파일을 만들 수 없습니다. 경로와 쓰기 권한을 확인하세요.")
+    cleanup_task = asyncio.create_task(retention_loop(application.state.ask))
     try:
         yield
     finally:
+        cleanup_task.cancel()
+        await asyncio.gather(cleanup_task, return_exceptions=True)
         await application.state.ask.shutdown()
 
 
 app = FastAPI(title="Agent Office Collector", lifespan=lifespan)
 app.state.ask = AskService()
 app.include_router(ask_router)
+app.include_router(conversations_router)
 app.include_router(team_router)
 app.include_router(layout_router)
 for studio_router in (studio_agents.router, studio_mapping.router, studio_runtime.router, studio_sessions.router):
@@ -437,7 +442,7 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=origins,
     allow_origin_regex=None if origins else r"http://(localhost|127\.0\.0\.1):\d+",
-    allow_methods=["GET", "POST", "PUT", "DELETE"],
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
     allow_headers=["Content-Type", "Last-Event-ID", "X-Ask-Token", "If-Match"],
     expose_headers=["ETag", "X-Office-Editable"],
 )

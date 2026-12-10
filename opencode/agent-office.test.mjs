@@ -81,6 +81,37 @@ test('the question is shared in plain text when AGENT_OFFICE_SHARE_QUESTION is o
   assert.equal(start.summary, undefined);
 });
 
+test('two questions in a retained root session get separate LOTs across native compaction', async t => {
+  const f = await fixture(t);
+  const questions = ['msg_initial', 'msg_followup'];
+  const lotIDs = questions.map(id => 'opencode-' + createHash('sha256').update(JSON.stringify([root, id])).digest('hex'));
+  for (const id of questions) {
+    await f.prompt(root, id);
+    const assistantMessageID = 'reply_' + id;
+    const lookup = { ...f.invoked('read', { path: '/project/' + id }), messageID: assistantMessageID };
+    await f.hooks['execute.before'](lookup);
+    await f.hooks['execute.after']({ ...lookup, status: 'completed', result: output });
+    await f.event('session.text.ended', { sessionID: root, assistantMessageID, ordinal: 0, text: id });
+    await f.event('session.step.ended', { sessionID: root, assistantMessageID, finish: 'stop' });
+    await f.execution(root, 'succeeded');
+    if (id === questions[0]) {
+      const inboxID = 'msg_compact';
+      await f.event('session.inbox.enqueued', { sessionID: root, inboxID,
+        item: { type: 'compaction', delivery: 'steer', payload: {} } });
+      await f.event('session.inbox.delivered', { sessionID: root, inboxID });
+      await f.execution(root, 'succeeded');
+    }
+  }
+  assert.ok(f.events.every(e => e.session_id === root));
+  assert.deepEqual([...new Set(f.events.map(e => e.run_id))], lotIDs);
+  for (const [i, id] of lotIDs.entries()) {
+    const run = f.events.filter(e => e.run_id === id);
+    assert.deepEqual(run.filter(e => e.step_type === 'turn').map(e => e.status), ['started', 'succeeded']);
+    assert.deepEqual(run.filter(e => e.step_type === 'tool').map(e => e.label), ['read', questions[i]]);
+    assert.deepEqual(run.filter(e => e.speech?.kind === 'answer').map(e => e.speech.text), [questions[i]]);
+  }
+});
+
 test('tool denial, interruption and privacy switch', async t => {
   const f = await fixture(t, { AGENT_OFFICE_SHARE_LABELS: '0' });
   await f.prompt();
