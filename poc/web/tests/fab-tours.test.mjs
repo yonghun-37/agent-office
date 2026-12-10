@@ -375,3 +375,43 @@ test('a waiting operator checks the time and reduced motion settles into a rest 
   assert.equal(actor.clip, 'idle');
   assert.equal(actor.prop, null);
 });
+
+test('moving an active station reuses its visit, suit, and completed work at the edited operator spot', () => {
+  const { tours, tasks, actors, tick } = lab(['terminal']);
+  tick(true);
+  const actor = actors.get('query');
+  const visit = tours.visits.get('query');
+  assert.equal(visit.passage.phase, 'data');
+  const revised = structuredClone(manifest);
+  const point = revised.office.navigation.nodes['fab-terminal'];
+  point[0] += 3;
+  const gate = { root:new Group(), update() {} };
+  tours.configure(revised,new OfficePaths(revised.office.navigation),gate);
+  tours.rebind(tasks,actors,true);
+  assert.equal(tours.visits.get('query'),visit);
+  assert.equal(visit.worked,true);
+  assert.equal(actor.asset.suit,true);
+  assert.deepEqual(actor.asset.object.position.toArray(),point);
+  tick(true);
+  assert.deepEqual(actor.asset.object.position.toArray(),point);
+});
+
+test('rebinding a running activity to the office sends the operator back through the same gate', () => {
+  const { tours, tasks, actors, tick } = lab(['terminal']);
+  tick(true);
+  const actor = actors.get('query');
+  const visit = tours.visits.get('query');
+  const task = { ...tasks[0], station: manifest.stations.find(s => s.id === 'library') };
+  tours.rebind([task], actors);
+  assert.equal(tours.visits.get('query'), visit);
+  assert.equal(visit.leaving, true);
+  assert.equal(actor.asset.suit, true);
+  const phases = new Set();
+  for (let i = 0; i < 1500 && tours.visits.has('query'); i++) {
+    phases.add(visit.passage.phase);
+    tick();
+  }
+  assert.ok(phases.has('exit-shower'));
+  assert.equal(tours.visits.has('query'), false);
+  assert.equal(actor.asset.suit, false);
+});

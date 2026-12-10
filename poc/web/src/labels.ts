@@ -126,6 +126,13 @@ export class MapLabels {
     if (index !== -1) this.lots.splice(index, 1);
   }
 
+  retain(labels: ReadonlySet<MapLabel>, overlays: ReadonlySet<MapOverlay>) {
+    this.stations = this.stations.filter(label => labels.has(label));
+    this.lots = this.lots.filter(label => labels.has(label));
+    for (const overlay of this.overlays) if (!overlays.has(overlay)) overlay.element.remove();
+    this.overlays = this.overlays.filter(overlay => overlays.has(overlay));
+  }
+
   removeOverlay(overlay: MapOverlay) {
     overlay.element.remove();
     this.overlays = this.overlays.filter(entry => entry !== overlay);

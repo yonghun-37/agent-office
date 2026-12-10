@@ -65,6 +65,27 @@ export class AnalystPassage {
     this.begin('data');
   }
 
+  relayout(gate: Airlock, actor: TeamCharacter, fromGate: Position[], type: PropType, yaw: number) {
+    this.airlock = gate;
+    this.aisle = fromGate;
+    this.route = fromGate.map(p => new THREE.Vector3(...p));
+    this.homePath = undefined;
+    this.yaw = Math.PI + yaw;
+    this.seatedStation = hasStationSeat(type);
+    if (this.phase === 'data') {
+      this.point = this.route.length - 1;
+      actor.object.position.copy(this.route[this.point]);
+    } else if (!phaseLabel[this.phase]) {
+      // The edited graph can remove the aisle that the actor was crossing.
+      // Continue from the closest point of the replacement route.
+      const position = actor.object.position;
+      this.point = this.route.reduce((best, point, i, route) =>
+        point.distanceToSquared(position) < route[best].distanceToSquared(position) ? i : best, 0);
+      position.copy(this.route[this.point]);
+      if (this.phase !== 'return') this.begin('to-tool');
+    } else this.point = 0;
+  }
+
   /** Keep the return prefix until the next instrument is reached so a
    * recalled operator can clear the aisle without crossing a machine. */
   visit(leg: Position[], fromGate: Position[], type: PropType, yaw: number, carrying: boolean) {

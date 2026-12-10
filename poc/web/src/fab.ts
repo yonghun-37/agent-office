@@ -79,6 +79,10 @@ export class DataFab {
   private screen: ReturnType<typeof sign>;
   private payload: ReturnType<MapLabels['add']>;
   private dock: THREE.Vector3;
+  private pickupOffset = new THREE.Vector3();
+  private pickupRailLength = 0;
+  private shelfYaw: number;
+  private dockYaw: number;
   private rail: THREE.CurvePath<THREE.Vector3> | undefined;
   private selected?: string;
   private elapsed = 0;
@@ -92,10 +96,12 @@ export class DataFab {
     const { stocker, query_tool, oht_path } = spec;
     this.spine = oht_path.map((p) => new THREE.Vector3(...p));
     const shelf = at(scene, stocker.position);
-    const worldSlots = stocker.slots.map((slot) => new THREE.Vector3(...slot.position));
-    const minX = Math.min(...worldSlots.map((p) => p.x));
-    const maxX = Math.max(...worldSlots.map((p) => p.x));
-    const center = (maxX + minX) / 2 - shelf.position.x;
+    this.shelfYaw = stocker.yaw ?? 0;
+    shelf.rotation.y = this.shelfYaw;
+    const localSlots = stocker.slots.map(slot => shelf.worldToLocal(new THREE.Vector3(...slot.position)));
+    const minX = Math.min(...localSlots.map((p) => p.x));
+    const maxX = Math.max(...localSlots.map((p) => p.x));
+    const center = (maxX + minX) / 2;
     const span = maxX - minX + 1.65;
     for (const y of [0.22, 1.54]) {
       box(shelf, '#adbdc2', [span, 0.19, 1.62], [center, y, 0]);
@@ -115,6 +121,7 @@ export class DataFab {
       const home = new THREE.Vector3(...position);
       const pod = body.clone();
       pod.position.copy(home);
+      pod.rotation.y = this.shelfYaw;
       scene.add(pod);
       sign(pod, 1.01, 0.20, 0, 0.78, 0.51, '#253943', '#ffffff', table);
       const tag = at(pod, [0.34, 0.35, 0.544]);
@@ -136,7 +143,9 @@ export class DataFab {
     }
     for (const p of [this.spine[0], this.spine[1], this.spine[2]]) {
       const outside = p === this.spine[0] ? -0.91 : 0.91;
-      const foot = new THREE.Vector3(p.x + outside, 0.08, p.z - 0.68);
+      const offset = new THREE.Vector3(outside, 0, -.68);
+      if (p !== this.spine[2]) offset.applyAxisAngle(new THREE.Vector3(0, 1, 0), this.shelfYaw);
+      const foot = new THREE.Vector3(p.x + offset.x, .08, p.z + offset.z);
       const joint = new THREE.Vector3(foot.x, p.y + 0.20, foot.z);
       line(rail, foot, joint, '#a3b1b6', 0.09);
       line(rail, joint, p.clone().add(new THREE.Vector3(0, 0.18, 0)), '#97a9af', 0.09);
@@ -160,7 +169,8 @@ export class DataFab {
 
     const consoleSpec = spec.instruments?.find(item => item.spot === station.spot);
     const tool = at(scene, station.position ?? consoleSpec?.position ?? query_tool.position);
-    tool.rotation.y = station.yaw ?? consoleSpec?.yaw ?? 0;
+    this.dockYaw = station.yaw ?? consoleSpec?.yaw ?? 0;
+    tool.rotation.y = this.dockYaw;
     const params = station.prop.params ?? consoleSpec?.prop.params;
     box(tool, '#91a2aa', [4.4, 0.20, 3.18], [-0.65, 0.12, -0.10]);
     enclosure(tool, porcelain, 4.02, 2.78, 2.25, -0.63, 1.58, -0.46);
@@ -194,6 +204,15 @@ export class DataFab {
     this.signal('대기');
   }
 
+  transport() { return { table: this.selected, elapsed: this.elapsed }; }
+
+  restore(state: ReturnType<DataFab['transport']>) {
+    if (state.table && this.slots.has(state.table)) {
+      this.begin(state.table);
+      this.elapsed = state.elapsed;
+    }
+  }
+
   hold(tables: Set<string>) {
     for (const [name, slot] of this.slots) {
       slot.tag.visible = tables.has(name);
@@ -206,6 +225,7 @@ export class DataFab {
       const slot = this.slots.get(this.selected)!;
       this.scene.attach(slot.pod);
       slot.pod.position.copy(slot.home);
+      slot.pod.rotation.y = this.shelfYaw;
       slot.holdLabel.visible = slot.tag.visible;
     }
     this.selected = undefined;
@@ -218,7 +238,12 @@ export class DataFab {
     this.reset();
     this.selected = table ?? '공용 캐리어';
     const slot = this.slots.get(this.selected)!;
-    this.trolley.position.set(slot.home.x, this.spine[0].y, this.spine[0].z);
+    // Project the slot onto the pickup rail, which rotates with the stocker.
+    const railAxis = this.spine[1].clone().sub(this.spine[0]).setY(0).normalize();
+    const along = slot.home.clone().sub(this.spine[0]).dot(railAxis);
+    this.trolley.position.copy(this.spine[0]).addScaledVector(railAxis, along);
+    this.pickupOffset.copy(slot.home).sub(this.trolley.position);
+    this.pickupRailLength = this.trolley.position.distanceTo(this.spine[1]);
     this.rail = new THREE.CurvePath<THREE.Vector3>();
     const points = [this.trolley.position.clone(), ...this.spine.slice(1)];
     for (let i = 1; i < points.length; i++) {
@@ -262,8 +287,9 @@ export class DataFab {
     this.rail!.getPointAt(THREE.MathUtils.smoothstep(t, 0, 1), position);
     const travelY = -1.57;
     const liftY = THREE.MathUtils.lerp(slot.home.y - position.y, travelY, rise);
-    slot.pod.position.set(0, THREE.MathUtils.lerp(liftY, this.dock.y - position.y, lower),
-      (1 - extension) * (slot.home.z - this.spine[0].z));
+    slot.pod.position.set((1 - extension) * this.pickupOffset.x, THREE.MathUtils.lerp(liftY, this.dock.y - position.y, lower),
+      (1 - extension) * this.pickupOffset.z);
+    slot.pod.rotation.y = THREE.MathUtils.lerp(this.shelfYaw, this.dockYaw, t);
     if (!moving && slot.pod.parent === this.trolley) {
       this.scene.attach(slot.pod);
       slot.pod.position.copy(this.dock);
@@ -278,7 +304,8 @@ export class DataFab {
     this.screen(failed ? (event?.tool_kind === 'sql' ? 'SQL 오류' : '분석 오류') : m?.rows != null || m?.ms != null
       ? [m.rows != null ? `${m.rows}행` : '', m.ms != null ? `${m.ms} ms` : ''].filter(Boolean).join('  ')
       : moving ? '캐리어 수신 중' : this.state);
-    return { moving, inAisle: moving && position.z > this.spine[0].z + 1.85 && lower === 0,
+    const travel = this.rail!.getLength() * THREE.MathUtils.smoothstep(t, 0, 1);
+    return { moving, inAisle: moving && travel > this.pickupRailLength + 1.85 && lower === 0,
       state: this.state, table: this.selected! };
   }
 }

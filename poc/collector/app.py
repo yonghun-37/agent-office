@@ -20,6 +20,7 @@ from pydantic import (
 
 from . import office_config
 from .ask import AskService, router as ask_router
+from .office_layout import router as layout_router
 from .team import router as team_router
 
 Identifier = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=128)]
@@ -398,13 +399,15 @@ app = FastAPI(title="Agent Office Collector", lifespan=lifespan)
 app.state.ask = AskService()
 app.include_router(ask_router)
 app.include_router(team_router)
+app.include_router(layout_router)
 origins = [origin.strip() for origin in os.getenv("CORS_ORIGINS", "").split(",") if origin.strip()]
 app.add_middleware(
     CORSMiddleware,
     allow_origins=origins,
     allow_origin_regex=None if origins else r"http://(localhost|127\.0\.0\.1):\d+",
     allow_methods=["GET", "POST", "PUT"],
-    allow_headers=["Content-Type", "Last-Event-ID", "X-Ask-Token"],
+    allow_headers=["Content-Type", "Last-Event-ID", "X-Ask-Token", "If-Match"],
+    expose_headers=["ETag", "X-Office-Editable"],
 )
 replay_size = int(os.getenv("RING_SIZE", "512"))
 if replay_size < 1:

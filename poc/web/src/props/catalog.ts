@@ -26,7 +26,7 @@ export type PropType = InstrumentType | PkgEquipmentType | FurnitureModelType | 
   'structureTable' | 'wallMonitor' | 'desk' | 'glb' | 'stocker' | 'queryTool' | 'oht' | 'existing';
 
 export function hasStationSeat(type: PropType | undefined) {
-  return type === 'queryTool' || type === 'kiosk' || type === 'catalogShelf' || type === 'libraryShelf' || type === 'desk';
+  return type === 'queryTool' || type === 'workstation' || type === 'kiosk' || type === 'catalogShelf' || type === 'libraryShelf' || type === 'desk';
 }
 
 export interface PropParams {

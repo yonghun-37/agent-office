@@ -22,6 +22,8 @@ export class OfficePaths {
     }
   }
 
+  hasEdge(a: string, b: string) { return this.neighbors.get(a)?.includes(b) ?? false; }
+
   /** Meet just short of an occupied seat, on its existing unobstructed approach. */
   reportingSpot(home: string, slot = 0): string {
     const id = 'report-' + home + '-' + slot;
@@ -82,6 +84,22 @@ export class Walker {
     this.paths = paths;
     this.node = this.destination = start;
     this.position = [...paths.nodes[start]];
+  }
+
+  rebind(paths: OfficePaths, fallback: string) {
+    // Palette edits and distant furniture moves usually leave the walk intact.
+    const route = [this.node, ...this.route];
+    if (route.every((id, i) => paths.nodes[id] && distance(paths.nodes[id], this.paths.nodes[id]) < .00001 &&
+        (!i || paths.hasEdge(route[i - 1], id)))) {
+      this.paths = paths;
+      return;
+    }
+    // Keep the last reached waypoint if an edit invalidated the current edge.
+    const node = Object.hasOwn(paths.nodes, this.node) ? this.node : fallback;
+    this.paths = paths;
+    this.node = this.destination = node;
+    this.route = [];
+    Object.assign(this.position, paths.nodes[node]);
   }
 
   at(id: string) { return this.node === id && this.route.length === 0; }

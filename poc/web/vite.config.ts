@@ -11,6 +11,8 @@ export default defineConfig(({ mode }) => {
         '/ask': collector,
         '/team': collector,
         '/office/config': collector,
+        '/office/layout': collector,
+        '/studio/activities': collector,
         '/events': collector,
         '/healthz': collector,
       },

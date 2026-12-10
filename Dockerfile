@@ -42,7 +42,7 @@ FROM ${PYTHON_IMAGE}
 WORKDIR /app/poc
 COPY --from=dependencies /install/ /usr/local/
 COPY --from=frontend /src/dist/ web/dist/
-COPY poc/collector/app.py poc/collector/ask.py poc/collector/team.py poc/collector/office_config.py poc/collector/diagnose.py collector/
+COPY poc/collector/app.py poc/collector/ask.py poc/collector/team.py poc/collector/office_config.py poc/collector/office_layout.py poc/collector/diagnose.py collector/
 COPY opencode/activity-map.example.json /app/opencode/activity-map.example.json
 RUN install -d -o 65532 -g 65532 /app/.agent-office
 ENV PORT=8790 PYTHONDONTWRITEBYTECODE=1

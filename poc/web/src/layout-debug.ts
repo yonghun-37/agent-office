@@ -41,6 +41,8 @@ export class LayoutDebug {
     });
   }
 
+  setManifest(manifest: Manifest) { this.manifest = manifest; }
+
   resize(width: number, height: number, ratio: number) {
     this.width = width;
     this.height = height;
@@ -86,8 +88,9 @@ export class LayoutDebug {
     ctx.font = '11px ui-monospace, monospace';
     ctx.textAlign = 'center';
     const fab = this.manifest.cleanroom.bounds ?? originalFabFloor;
-    const west = officeFloor[0], east = fab[2];
-    const north = Math.min(officeFloor[1], fab[1]), south = Math.max(officeFloor[3], fab[3]);
+    const office = this.manifest.office.bounds ?? officeFloor;
+    const west = office[0], east = fab[2];
+    const north = Math.min(office[1], fab[1]), south = Math.max(office[3], fab[3]);
     for (let x = Math.ceil(west / 2) * 2; x <= east; x += 2) {
       this.polyline([[x, 0, north], [x, 0, south]], grid, 1);
       if (x % 4 === 0) this.tag(`x${x}`, [x, 0, south], '#e6f4f7');

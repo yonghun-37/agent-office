@@ -60,13 +60,10 @@ export function validateManifest(value: unknown, schema: AnySchema): Manifest {
   check(memberIds.has('leader'), '/team/members', "'leader' 팀원이 필요합니다.");
   check(Object.hasOwn(characters, 'default'), '/characters/default', '기본 모델이 필요합니다.');
 
-  for (const id of ['meeting-east-north', 'meeting-east-south']) {
-    check(walls.some(wall => wall.id === id), '/office/layout/walls', `회의실 도어 프레임에 '${id}'가 필요합니다.`);
-  }
   function node(id: string, path: string) {
     check(Object.hasOwn(nodes, id), path, `웨이포인트 '${id}'가 없습니다.`);
   }
-  for (const id of ['airlock-entry', 'meeting-door']) node(id, '/office/navigation/nodes');
+  for (const id of ['airlock-entry']) node(id, '/office/navigation/nodes');
   const spareIds = unique((manifest.spare_members ?? []).map(spare => spare.id), '/spare_members');
   for (const [i, spare] of (manifest.spare_members ?? []).entries()) {
     const path = '/spare_members/' + i;

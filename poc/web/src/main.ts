@@ -1,4 +1,6 @@
 import './style.css';
+import { connectLayoutEditor } from './editor';
+import { initialViewerLayout, loadLayout } from './editor/store';
 import { ChatHistory, conversation, lotLabel, speechPartId } from './chat';
 import type { ChatMessage } from './chat';
 import { ChatView, element, node, timeFormat } from './chat-view';
@@ -108,7 +110,10 @@ async function start() {
   const [config, schema, roster, initialOffice] = await Promise.all([
     loadConfig('./manifest.json'), loadConfig('./manifest.schema.json'), loadRoster(), loadOfficeConfig().catch(reportConfigError),
   ]);
-  const manifest = validateManifest(config, schema);
+  const base = validateManifest(config, schema);
+  const layout = await loadLayout(base);
+  const viewer = initialViewerLayout(base, layout);
+  const manifest = viewer.manifest;
   const state = new OfficeState(manifest, roster, initialOffice);
   const teamCard = new TeamCard(state.team.cards, state.team.members);
   const history = new ChatHistory();
@@ -122,7 +127,8 @@ async function start() {
   const memberCount = element('member-count');
   memberCount.textContent = '분석팀 ' + regulars().length + '명';
   try {
-    room = new Cleanroom(viewport, manifest, state.team, teamCard);
+    room = new Cleanroom(viewport, manifest, state.team, teamCard, viewer.items);
+    connectLayoutEditor(base, room, layout, viewer);
     connectCamera(room, () => {
       if (selectedRun) { selectedRun = undefined; showOffice(); }
     });

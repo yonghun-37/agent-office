@@ -11,8 +11,10 @@ export class FloorCamera {
   private pose = { ...initial };
   private origin = new Vector3();
   private relative = new Vector3();
+  private distance = 65;
   private pointers = new Map<number, Vector2>();
   private follow = false;
+  editing = false;
   private defaultFraming = true;
   private motion = matchMedia('(prefers-reduced-motion: reduce)');
 
@@ -29,7 +31,7 @@ export class FloorCamera {
     }, { passive: false });
 
     element.addEventListener('pointerdown', (event) => {
-      if (event.button !== 0 || (event.target as Element).closest('button, a, summary')) return;
+      if (this.editing || event.button !== 0 || (event.target as Element).closest('button, a, summary')) return;
       element.setPointerCapture(event.pointerId);
       this.pointers.set(event.pointerId, this.local(event));
       element.dataset.dragging = 'true';
@@ -75,7 +77,11 @@ export class FloorCamera {
     };
     const horizontal = projected(right);
     const vertical = projected(up);
-    this.origin.copy(right).multiplyScalar(horizontal.center).addScaledVector(up, vertical.center);
+    const depth = projected(sight);
+    this.distance = depth.half + 12;
+    this.camera.far = this.distance + depth.half + 12;
+    this.origin.copy(right).multiplyScalar(horizontal.center).addScaledVector(up, vertical.center)
+      .addScaledVector(sight, depth.center);
     this.frame = fitCamera(width / height, horizontal.half, vertical.half);
     if (this.defaultFraming) {
       // Keep people readable at the desks and instrument banks when chat occupies a column.
@@ -136,7 +142,7 @@ export class FloorCamera {
     this.pose = clampCamera(pose, this.frame);
     const { x, y, zoom } = this.pose;
     const camera = this.camera;
-    camera.position.copy(this.origin).addScaledVector(sight, 65).addScaledVector(right, x).addScaledVector(up, y);
+    camera.position.copy(this.origin).addScaledVector(sight, this.distance).addScaledVector(right, x).addScaledVector(up, y);
     camera.left = -this.frame.width / (2 * zoom);
     camera.right = -camera.left;
     camera.top = this.frame.height / (2 * zoom);
