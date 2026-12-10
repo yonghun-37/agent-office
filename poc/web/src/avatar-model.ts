@@ -1,6 +1,46 @@
 import * as THREE from 'three';
 import { loadModel } from './gltf.ts';
-import { avatarColorSlots, avatarPartPaths, type AvatarLook, type AvatarColors, type AvatarSuit } from './avatar.ts';
+import { avatarColorSlots, avatarPartPaths, copyAvatar, type AvatarCatalog, type AvatarLook, type AvatarColors, type HairColorPreset } from './avatar.ts';
+
+const hairShapes = new WeakMap<THREE.BufferGeometry, {bare: THREE.BufferGeometry; fitted: THREE.BufferGeometry}>();
+
+function hairWithHat(geometry: THREE.BufferGeometry, hat: NonNullable<AvatarCatalog['hairUnderHat']>, worn: boolean) {
+  const shapes = hairShapes.get(geometry);
+  if (shapes) return worn ? shapes.fitted : shapes.bare;
+  if (!worn || (geometry.boundingBox && geometry.boundingBox.max.y <= hat.brim)) return geometry;
+
+  const fitted = geometry.clone();
+  const positions = fitted.getAttribute('position');
+  for (let i = 0; i < positions.count; i++) {
+    const y = positions.getY(i);
+    if (y <= hat.brim) continue;
+    const x = positions.getX(i), z = positions.getZ(i);
+    const scale = Math.min(1, 1 / Math.hypot(x / hat.width, z / hat.depth));
+    positions.setXYZ(i, x * scale, hat.brim + Math.min(y - hat.brim, hat.rise), z * scale);
+  }
+  fitted.computeBoundingBox();
+  fitted.computeBoundingSphere();
+  const pair = {bare:geometry, fitted};
+  hairShapes.set(geometry, pair);
+  hairShapes.set(fitted, pair);
+  return fitted;
+}
+
+function dyeGradient(texture: THREE.DataTexture, colors: AvatarColors, presets: HairColorPreset[]) {
+  const preset = presets.find(p => p.hair.toLowerCase() === colors.hair.toLowerCase()
+    && p.hairAccent.toLowerCase() === colors.hairAccent.toLowerCase());
+  const stops = [colors.hair, ...(preset?.stops ?? []), colors.hairAccent].map(hex => new THREE.Color(hex));
+  const {width} = texture.image;
+  const pixels = texture.image.data as Uint8Array;
+  const mixed = new THREE.Color();
+  for (let i = 0; i < width; i++) {
+    const position = i / (width - 1) * (stops.length - 1);
+    const lower = Math.min(Math.floor(position), stops.length - 2);
+    const rgb = mixed.lerpColors(stops[lower], stops[lower + 1], position - lower).getHex();
+    pixels.set([rgb >> 16, (rgb >> 8) & 255, rgb & 255, 255], i * 4);
+  }
+  texture.needsUpdate = true;
+}
 
 // Geometry and source GLTFs are cached globally. Each performer owns only its
 // rig, colored materials and lightweight mesh instances.
@@ -10,6 +50,7 @@ export class AvatarAssembly {
   private skeleton?: THREE.Skeleton;
   private parts = new Map<string, THREE.Group>();
   private slots = new Map<keyof AvatarColors | 'shell', THREE.MeshStandardMaterial>();
+  private gradient?: THREE.MeshStandardMaterial;
   private fitted = new THREE.Group();
   private revision = 0;
   private directory: string;
@@ -35,6 +76,17 @@ export class AvatarAssembly {
   }
 
   private material(source: THREE.Material) {
+    if (source.name === 'hairGradient' && source instanceof THREE.MeshStandardMaterial) {
+      if (!this.gradient) {
+        const texture = new THREE.DataTexture(new Uint8Array(64 * 4), 64, 1);
+        texture.colorSpace = THREE.SRGBColorSpace;
+        texture.minFilter = texture.magFilter = THREE.LinearFilter;
+        this.gradient = source.clone();
+        this.gradient.color.set('#ffffff');
+        this.gradient.map = texture;
+      }
+      return this.gradient;
+    }
     const slot = source.name === 'shell' ? 'shell' : avatarColorSlots.find(name => name === source.name);
     if (!slot || !(source instanceof THREE.MeshStandardMaterial)) return source;
     let material = this.slots.get(slot);
@@ -60,7 +112,9 @@ export class AvatarAssembly {
     return group;
   }
 
-  async update(look: AvatarLook, suited: boolean, uniform: AvatarSuit) {
+  async update(saved: AvatarLook, suited: boolean, catalog: AvatarCatalog) {
+    const look = copyAvatar(saved);
+    const uniform = catalog.suits[look.top];
     const revision = ++this.revision;
     const paths = avatarPartPaths(look, suited, uniform.overlay);
     const retained = new Set([...paths, ...avatarPartPaths(look, !suited, uniform.overlay)]);
@@ -75,7 +129,20 @@ export class AvatarAssembly {
       }
     }
     missing.forEach((path, index) => this.parts.set(path, this.fit(sources[index].scene, path)));
+    const hat = catalog.hairUnderHat;
+    const hair = this.parts.get('hair/' + look.hair);
+    if (!suited && hat && hair) {
+      const worn = look.accessories.some(id => hat.accessories.includes(id));
+      for (const mesh of hair.children) {
+        if (mesh instanceof THREE.Mesh) mesh.geometry = hairWithHat(mesh.geometry, hat, worn);
+      }
+    }
     for (const [slot, material] of this.slots) material.color.set(slot === 'shell' ? uniform.shell : look.colors[slot]);
+    const map = this.gradient?.map;
+    if (map instanceof THREE.DataTexture && (!map.version || this.look?.colors.hair !== look.colors.hair
+        || this.look?.colors.hairAccent !== look.colors.hairAccent)) {
+      dyeGradient(map, look.colors, catalog.hairColorPresets);
+    }
     this.model.scale.x = look.body === 'slim' ? .94 : look.body === 'broad' ? 1.08 : 1;
     this.look = look;
     this.fitted.clear();
@@ -87,5 +154,7 @@ export class AvatarAssembly {
     this.revision++;
     this.skeleton?.dispose();
     for (const material of this.slots.values()) material.dispose();
+    this.gradient?.map?.dispose();
+    this.gradient?.dispose();
   }
 }

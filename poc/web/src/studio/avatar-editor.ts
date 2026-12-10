@@ -1,20 +1,20 @@
 import './avatar-editor.css';
-import { loadAvatarCatalog, presetAvatar, type AvatarLook, type AvatarColors } from '../avatar';
+import { copyAvatar, loadAvatarCatalog, presetAvatar, type AvatarLook, type AvatarColors } from '../avatar';
 import { button, el, input } from './forms';
 import { mountAvatarPreview } from './avatar-preview';
 import type { TeamMember } from '../types';
 
 const categoryNames = {
-  hair: '머리', top: '상의', bottom: '하의', shoes: '신발', accessories: '액세서리',
+  hair: '머리', facialHair: '수염', top: '상의', bottom: '하의', shoes: '신발', accessories: '액세서리',
   body: '체형', eyes: '눈', brows: '눈썹', mouth: '입',
 };
 type Category = keyof typeof categoryNames;
 type Slot = keyof AvatarColors;
 const slotNames: Record<Slot, string> = {
-  skin: '피부', hair: '머리', top: '상의', topAccent: '포인트', bottom: '하의', shoes: '신발', accessory: '액세서리',
+  skin: '피부', hair: '머리', hairAccent: '머리 끝', top: '상의', topAccent: '포인트', bottom: '하의', shoes: '신발', accessory: '액세서리',
 };
 const categorySlots: Record<Category, Slot[]> = {
-  hair: ['hair'], top: ['top', 'topAccent'], bottom: ['bottom'], shoes: ['shoes'],
+  hair: ['hair'], facialHair: ['hair'], top: ['top', 'topAccent'], bottom: ['bottom'], shoes: ['shoes'],
   accessories: ['accessory'], body: ['skin'], eyes: ['skin'], brows: ['hair'], mouth: ['skin'],
 };
 const skin = ['#F7DEC9','#EFCAAF','#E4B699','#D29F7C','#B58060','#966748','#79503C','#593A2C'];
@@ -24,6 +24,11 @@ const partNames: Record<string, string> = {
   bright:'또렷한', narrow:'가는 눈', low:'낮은 눈썹', raised:'올라간 눈썹', gentle:'완만한', grin:'활짝 웃기',
   pixie:'픽시 컷', combed:'빗어 넘김', swept:'웨이브', 'low-ties':'로우 트윈', fringe:'앞머리',
   cropped:'크롭 컷', 'blunt-bob':'일자 단발', pigtails:'양 갈래', 'crew-cut':'크루 컷', 'silver-part':'실버 가르마',
+  mohawk:'모히칸', 'punk-spikes':'펑크 스파이크', 'long-dreads':'롱 드레드', 'dread-bun':'드레드 번',
+  afro:'아프로', cornrows:'콘로우', 'box-braids':'박스 브레이드', 'space-buns':'스페이스 번',
+  'high-pigtails':'하이 트윈테일', 'two-tone-pony':'투톤 포니테일', pompadour:'퐁파두르', 'man-bun':'맨번',
+  hime:'히메 컷', 'wolf-cut':'울프 컷', 'shaved-lines':'라인 스크래치',
+  none:'없음', moustache:'콧수염', beard:'풍성한 수염', sideburns:'구레나룻', goatee:'턱수염',
   overshirt:'오버셔츠', knit:'니트', 'v-neck':'브이넥', 'work-shirt':'워크 셔츠', 'zip-hoodie':'집업 후드',
   'button-cardigan':'버튼 카디건', mockneck:'모크넥', jacket:'재킷', 'rolled-shirt':'롤업 셔츠',
   'scarf-blazer':'스카프 재킷', crewneck:'크루넥', 'suit-jacket':'수트 재킷', tapered:'테이퍼드',
@@ -34,11 +39,15 @@ const partNames: Record<string, string> = {
   slacks:'슬랙스', sneakers:'스니커즈', loafers:'로퍼', boots:'부츠',
   'square-glasses':'사각 안경', 'round-glasses':'둥근 안경', 'safety-glasses':'보안경',
   headset:'헤드셋', headphones:'헤드폰', cap:'볼캡', 'clean-cap':'작업모', beanie:'비니',
+  'pom-beanie':'방울 비니', 'bucket-hat':'버킷 햇', bandana:'반다나', earrings:'귀걸이',
+  'oversize-headphones':'오버사이즈 헤드폰', 'round-sunglasses':'원형 선글라스',
   lanyard:'사원증', 'tool-belt':'공구 벨트', 'tablet-holster':'태블릿 홀스터', backpack:'백팩',
   soft:'부드러운', straight:'일자', round:'동그란', arched:'아치형', smile:'미소', calm:'차분한',
 };
 const accessoryGroups = [
-  ['square-glasses', 'round-glasses', 'safety-glasses'], ['cap', 'clean-cap', 'beanie'], ['headset', 'headphones'],
+  ['square-glasses', 'round-glasses', 'safety-glasses', 'round-sunglasses'],
+  ['cap', 'clean-cap', 'beanie', 'pom-beanie', 'bucket-hat', 'bandana'],
+  ['headset', 'headphones', 'oversize-headphones'],
 ];
 const pick = <T>(list: T[]): T => list[Math.floor(Math.random() * list.length)];
 
@@ -87,7 +96,7 @@ export async function editAvatar(options: EditorOptions) {
     const catalog = await loadAvatarCatalog();
     if (!dialog.open) return;
     const baseline = () => presetAvatar(catalog, options.role, options.recolor);
-    let draft: AvatarLook = options.saved ? structuredClone(options.saved) : baseline();
+    let draft: AvatarLook = options.saved ? copyAvatar(options.saved) : baseline();
     let useDefault = !options.saved;
     let category: Category = 'hair';
     let suit = false;
@@ -202,6 +211,7 @@ export async function editAvatar(options: EditorOptions) {
           } else draft[category] = id;
           useDefault = false;
           markSelection();
+          if (category === 'hair' || category === 'facialHair') renderColors();
           updatePreview();
         });
         tile.dataset.part = id;
@@ -229,10 +239,16 @@ export async function editAvatar(options: EditorOptions) {
       }
     }
     function palette(slot: Slot) {
-      return slot === 'skin' ? skin : slot === 'hair' ? hair : fabrics;
+      return slot === 'skin' ? skin : slot === 'hair' || slot === 'hairAccent' ? hair : fabrics;
     }
     function renderColors() {
-      dyes.replaceChildren(...categorySlots[category].map(slot => {
+      const twoTone = category === 'hair' && catalog.twoToneHair.includes(draft.hair);
+      const slots: Slot[] = twoTone ? ['hair', 'hairAccent'] : categorySlots[category];
+      const visible = (category === 'hair' && draft.hair === 'bald') || (category === 'facialHair' && draft.facialHair === 'none')
+        ? [] : slots;
+      const syncRows = new Map<Slot, () => void>();
+      const syncPresets: (() => void)[] = [];
+      dyes.replaceChildren(...visible.map(slot => {
         const group = el('fieldset');
         group.append(el('legend', slotNames[slot] + ' 색상'));
         const row = el('div', '', 'avatar-color-row');
@@ -244,14 +260,19 @@ export async function editAvatar(options: EditorOptions) {
         hex.setAttribute('aria-label', slotNames[slot] + ' HEX');
         hex.maxLength = 7;
         hex.pattern = '#[0-9A-Fa-f]{6}';
-        const setColor = (value: string) => {
-          draft.colors[slot] = value;
-          color.value = value;
-          hex.value = value.toUpperCase();
+        const syncRow = () => {
+          color.value = draft.colors[slot];
+          hex.value = draft.colors[slot].toUpperCase();
           hex.setCustomValidity('');
           for (const swatch of swatches.querySelectorAll('button')) {
             swatch.setAttribute('aria-pressed', String(swatch.dataset.value === hex.value));
           }
+        };
+        syncRows.set(slot, syncRow);
+        const setColor = (value: string) => {
+          draft.colors[slot] = value;
+          syncRow();
+          for (const sync of syncPresets) sync();
           useDefault = false;
           updatePreview();
         };
@@ -276,6 +297,32 @@ export async function editAvatar(options: EditorOptions) {
         group.append(row);
         return group;
       }));
+      if (category !== 'hair' || !visible.length) return;
+      const group = el('fieldset');
+      group.append(el('legend', '염색 프리셋'));
+      const row = el('div', '', 'avatar-dye-presets');
+      for (const preset of catalog.hairColorPresets) {
+        if (preset.stops && !twoTone) continue;
+        const swatch = button(preset.label, () => {
+          draft.colors.hair = preset.hair;
+          draft.colors.hairAccent = preset.hairAccent;
+          for (const sync of syncRows.values()) sync();
+          for (const sync of syncPresets) sync();
+          useDefault = false;
+          updatePreview();
+        });
+        const colors = [preset.hair, ...(preset.stops ?? []), preset.hairAccent];
+        swatch.style.setProperty('--swatch', twoTone ? 'linear-gradient(110deg,' + colors.join(',') + ')' : preset.hair);
+        swatch.dataset.hairPreset = preset.id;
+        const sync = () => swatch.setAttribute('aria-pressed', String(
+          draft.colors.hair.toLowerCase() === preset.hair.toLowerCase() &&
+          draft.colors.hairAccent.toLowerCase() === preset.hairAccent.toLowerCase()));
+        syncPresets.push(sync);
+        sync();
+        row.append(swatch);
+      }
+      group.append(row);
+      dyes.prepend(group);
     }
 
     function changeMode(on: boolean) {

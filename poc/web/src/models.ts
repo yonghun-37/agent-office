@@ -277,7 +277,7 @@ export class TeamCharacter {
     if (this.disposed || suited !== this.suited || look !== this.desiredLook) return;
     const [bank, fitted] = await Promise.all([
       loadModel(this.officeSpec.animationBank ?? this.characterDirectory + 'animations.glb'),
-      this.assembled.update(look, suited, this.catalog.suits[look.top]),
+      this.assembled.update(look, suited, this.catalog),
     ]);
     if (this.disposed || !fitted || suited !== this.suited || look !== this.desiredLook) return;
     const model = this.assembled.model;

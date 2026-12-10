@@ -1,19 +1,29 @@
 import type { TeamMember } from './types';
 
-export const avatarColorSlots = ['skin', 'hair', 'top', 'topAccent', 'bottom', 'shoes', 'accessory'] as const;
+export const avatarColorSlots = ['skin', 'hair', 'hairAccent', 'top', 'topAccent', 'bottom', 'shoes', 'accessory'] as const;
 export type AvatarColors = Record<typeof avatarColorSlots[number], string>;
-export const avatarPartSlots = ['body', 'eyes', 'brows', 'mouth', 'hair', 'top', 'bottom', 'shoes'] as const;
+export const avatarPartSlots = ['body', 'eyes', 'brows', 'mouth', 'hair', 'facialHair', 'top', 'bottom', 'shoes'] as const;
 export type AvatarLook = Record<typeof avatarPartSlots[number], string> & {
   accessories: string[];
   colors: AvatarColors;
 };
 
 export interface AvatarSuit {shell: string; overlay: string}
+export interface HairColorPreset {
+  id: string;
+  label: string;
+  hair: string;
+  hairAccent: string;
+  stops?: string[];
+}
 
 export interface AvatarCatalog {
   suits: Record<string, AvatarSuit>;
   parts: Record<typeof avatarPartSlots[number] | 'accessories', string[]>;
   presets: Record<string, AvatarLook>;
+  hairColorPresets: HairColorPreset[];
+  twoToneHair: string[];
+  hairUnderHat?: {accessories: string[]; brim: number; width: number; depth: number; rise: number};
   thumbnails: {columns: number; rows: number; order: string[]};
 }
 
@@ -32,8 +42,14 @@ export function loadAvatarCatalog(path = '/assets/characters/avatar-catalog.json
   return result;
 }
 
+export function copyAvatar(look: AvatarLook): AvatarLook {
+  // Older custom looks and role presets predate facial hair and secondary dye.
+  return {...look, facialHair: look.facialHair ?? 'none', accessories: [...look.accessories],
+    colors: {...look.colors, hairAccent: look.colors.hairAccent ?? look.colors.hair}};
+}
+
 export function presetAvatar(catalog: AvatarCatalog, role: string, recolor?: TeamMember['recolor']): AvatarLook {
-  const look = structuredClone(catalog.presets[role] ?? catalog.presets.generic);
+  const look = copyAvatar(catalog.presets[role] ?? catalog.presets.generic);
   if (role === 'generic' && recolor?.primary) look.colors.top = recolor.primary;
   if (role === 'generic' && recolor?.secondary) look.colors.shoes = look.colors.bottom = recolor.secondary;
   if (recolor?.accent) look.colors.topAccent = recolor.accent;
@@ -44,7 +60,10 @@ export function avatarPartPaths(look: AvatarLook, suit: boolean, uniform = look.
   if (suit) return ['body/' + look.body + '-suit', 'uniform/' + uniform, 'eyes/' + look.eyes, 'brows/' + look.brows,
     ...look.accessories.filter(id => id === 'round-glasses' || id === 'square-glasses').map(id => 'accessories/' + id)];
   return [
-    ...avatarPartSlots.filter(slot => slot !== 'hair' || look.hair !== 'bald').map(slot => slot + '/' + look[slot]),
+    ...avatarPartSlots
+      .filter(slot => slot !== 'hair' || look.hair !== 'bald')
+      .filter(slot => slot !== 'facialHair' || (look.facialHair && look.facialHair !== 'none'))
+      .map(slot => slot + '/' + look[slot]),
     ...look.accessories.map(id => 'accessories/' + id),
   ];
 }

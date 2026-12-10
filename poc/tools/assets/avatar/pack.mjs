@@ -18,7 +18,7 @@ if (!raw) throw new Error('Usage: node avatar/pack.mjs RAW_DIRECTORY [DECODED_RE
 const tools = fileURLToPath(new URL('../', import.meta.url));
 const out = join(tools, '../../web/public/assets/characters');
 const catalog = JSON.parse(await readFile(join(exportGeometry ? raw : out, 'avatar-catalog.json'), 'utf8'));
-const parts = catalog.thumbnails.order.filter(id => id !== 'hair/bald');
+const parts = catalog.thumbnails.order.filter(id => !['hair/bald','facialHair/none'].includes(id));
 parts.push(...Object.values(catalog.suits).map(suit => 'uniform/'+suit.overlay));
 parts.push(...catalog.parts.body.map(id => 'body/' + id + '-suit'));
 await Promise.all([MeshoptEncoder.ready, MeshoptDecoder.ready, MeshoptSimplifier.ready]);
@@ -32,7 +32,7 @@ const bindLocal = canonical.listJoints().map(joint => joint.getMatrix());
 const joints = canonical.listJoints().map(joint => joint.getName());
 const inverseBind = canonical.getInverseBindMatrices().getArray();
 assert.equal(joints.length, 19);
-const slots = ['skin','hair','top','topAccent','bottom','shoes','accessory','shell'];
+const slots = ['skin','hair','hairAccent','hairGradient','top','topAccent','bottom','shoes','accessory','shell'];
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 for (const id of parts.sort()) {
   const file = 'parts/' + id + '.glb';
@@ -60,6 +60,19 @@ for (const id of parts.sort()) {
     for (const prim of root.listMeshes().flatMap(m => m.listPrimitives())) {
       const values = prim.getAttribute('POSITION').getArray();
       for (let i=0; i<values.length; i++) values[i] = Math.round(values[i]*8192)/8192;
+      if (prim.getMaterial().getName() === 'hairGradient') {
+        // Root-to-tip UVs stay attached to the pony during animation. Each
+        // performer supplies a small 1D texture for its current dye palette.
+        const positions = prim.getAttribute('POSITION');
+        const top = positions.getMax([])[1], bottom = positions.getMin([])[1];
+        const uv = new Uint8Array(positions.getCount() * 2);
+        for (let i = 0; i < positions.getCount(); i++) {
+          uv[i * 2] = Math.round(255 * (top - values[i * 3 + 1]) / (top - bottom));
+          uv[i * 2 + 1] = 128;
+        }
+        prim.setAttribute('TEXCOORD_0', doc.createAccessor('root-to-tip', positions.getBuffer())
+          .setType('VEC2').setArray(uv).setNormalized(true));
+      }
       const indices = prim.getIndices();
       if (indices.getArray() instanceof Uint8Array) indices.setArray(Uint16Array.from(indices.getArray()));
     }
@@ -78,19 +91,24 @@ for (const id of parts.sort()) {
   for (const prim of root.listMeshes().flatMap(m => m.listPrimitives())) {
     const name = prim.getMaterial().getName();
     assert(name==='trim' || slots.includes(name), id+' material '+name);
+    if (name==='hairGradient') assert(prim.getAttribute('TEXCOORD_0'),id+' missing root-to-tip UVs');
     if (name!=='trim') assert(!prim.getAttribute('COLOR_0'),id+' should use a plain material slot');
     assert(prim.getAttribute('JOINTS_0') && prim.getAttribute('WEIGHTS_0'), id);
   }
   const category = id.split('/')[0];
-  const requiredSlots = {hair:['hair'],brows:['hair'],top:['top','topAccent'],body:['skin'],
+  const requiredSlots = {hair:['hair'],facialHair:['hair'],brows:['hair'],top:['top','topAccent'],body:['skin'],
     accessories:['accessory'],bottom:['bottom'],shoes:['shoes']};
   const materials = new Set(root.listMaterials().map(m => m.getName()));
   for (const slot of requiredSlots[category] ?? []) assert(materials.has(slot),id+' missing '+slot);
+  if (category === 'hair' && catalog.twoToneHair.includes(id.split('/')[1])) {
+    assert(materials.has('hairAccent') && materials.has('hairGradient'), id+' missing two-tone materials');
+  }
   if (id.endsWith('-suit')) assert(materials.has('shell') && materials.has('topAccent'),id);
   if (review) await writeReview(decoded, join(review, file));
   files[file] = hash(bytes);
   sizes[id] = bytes.length;
-  assert(bytes.length < 120000,id);
+  const limit = ['hair', 'facialHair', 'accessories'].includes(category) ? 40000 : 120000;
+  assert(bytes.length < limit, id+' exceeds '+limit+' bytes');
 }
 const budget = {office: [], suit: []};
 for (const look of Object.values(catalog.presets)) {

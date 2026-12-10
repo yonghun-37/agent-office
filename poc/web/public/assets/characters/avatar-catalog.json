@@ -46,7 +46,29 @@
       "crew-cut",
       "silver-part",
       "braids",
-      "bald"
+      "bald",
+      "mohawk",
+      "punk-spikes",
+      "long-dreads",
+      "dread-bun",
+      "afro",
+      "cornrows",
+      "box-braids",
+      "space-buns",
+      "high-pigtails",
+      "two-tone-pony",
+      "pompadour",
+      "man-bun",
+      "hime",
+      "wolf-cut",
+      "shaved-lines"
+    ],
+    "facialHair": [
+      "none",
+      "moustache",
+      "beard",
+      "sideburns",
+      "goatee"
     ],
     "top": [
       "blazer",
@@ -93,7 +115,13 @@
       "tool-belt",
       "cap",
       "beanie",
-      "lanyard"
+      "lanyard",
+      "pom-beanie",
+      "bucket-hat",
+      "bandana",
+      "earrings",
+      "oversize-headphones",
+      "round-sunglasses"
     ]
   },
   "presets": {
@@ -103,6 +131,7 @@
       "brows": "arched",
       "mouth": "smile",
       "hair": "bob",
+      "facialHair": "none",
       "top": "blazer",
       "bottom": "slacks",
       "shoes": "loafers",
@@ -112,6 +141,7 @@
       "colors": {
         "skin": "#EDB99B",
         "hair": "#302A2D",
+        "hairAccent": "#2E6FD0",
         "top": "#29394E",
         "topAccent": "#2E6FD0",
         "bottom": "#BCAF98",
@@ -125,6 +155,7 @@
       "brows": "low",
       "mouth": "smile",
       "hair": "side-part",
+      "facialHair": "none",
       "top": "overshirt",
       "bottom": "straight",
       "shoes": "loafers",
@@ -135,6 +166,7 @@
       "colors": {
         "skin": "#D6A482",
         "hair": "#797975",
+        "hairAccent": "#368367",
         "top": "#879584",
         "topAccent": "#368367",
         "bottom": "#45494B",
@@ -148,6 +180,7 @@
       "brows": "raised",
       "mouth": "smile",
       "hair": "pixie",
+      "facialHair": "none",
       "top": "shirt",
       "bottom": "wide",
       "shoes": "sneakers",
@@ -157,6 +190,7 @@
       "colors": {
         "skin": "#EDB599",
         "hair": "#262831",
+        "hairAccent": "#477E9D",
         "top": "#8396AC",
         "topAccent": "#477E9D",
         "bottom": "#343F53",
@@ -170,6 +204,7 @@
       "brows": "gentle",
       "mouth": "smile",
       "hair": "combed",
+      "facialHair": "none",
       "top": "cardigan",
       "bottom": "straight",
       "shoes": "loafers",
@@ -180,6 +215,7 @@
       "colors": {
         "skin": "#E5B196",
         "hair": "#3B2E2D",
+        "hairAccent": "#A66F58",
         "top": "#917961",
         "topAccent": "#A66F58",
         "bottom": "#818189",
@@ -193,6 +229,7 @@
       "brows": "straight",
       "mouth": "smile",
       "hair": "ponytail",
+      "facialHair": "none",
       "top": "knit",
       "bottom": "wide",
       "shoes": "loafers",
@@ -202,6 +239,7 @@
       "colors": {
         "skin": "#E7AE91",
         "hair": "#403335",
+        "hairAccent": "#816BAB",
         "top": "#B7A4C7",
         "topAccent": "#816BAB",
         "bottom": "#72765D",
@@ -215,6 +253,7 @@
       "brows": "gentle",
       "mouth": "smile",
       "hair": "swept",
+      "facialHair": "none",
       "top": "v-neck",
       "bottom": "straight",
       "shoes": "loafers",
@@ -225,6 +264,7 @@
       "colors": {
         "skin": "#CE9B79",
         "hair": "#372A29",
+        "hairAccent": "#E4A95B",
         "top": "#537D79",
         "topAccent": "#E4A95B",
         "bottom": "#53565F",
@@ -238,6 +278,7 @@
       "brows": "low",
       "mouth": "smile",
       "hair": "buzz",
+      "facialHair": "none",
       "top": "vest",
       "bottom": "straight",
       "shoes": "loafers",
@@ -248,6 +289,7 @@
       "colors": {
         "skin": "#CB987C",
         "hair": "#392E2B",
+        "hairAccent": "#CC7049",
         "top": "#817863",
         "topAccent": "#CC7049",
         "bottom": "#414B50",
@@ -261,6 +303,7 @@
       "brows": "straight",
       "mouth": "smile",
       "hair": "low-ties",
+      "facialHair": "none",
       "top": "work-shirt",
       "bottom": "straight",
       "shoes": "loafers",
@@ -271,6 +314,7 @@
       "colors": {
         "skin": "#F0BEA4",
         "hair": "#473235",
+        "hairAccent": "#4C88AC",
         "top": "#A9C6D9",
         "topAccent": "#4C88AC",
         "bottom": "#626B78",
@@ -284,6 +328,7 @@
       "brows": "raised",
       "mouth": "smile",
       "hair": "fringe",
+      "facialHair": "none",
       "top": "zip-hoodie",
       "bottom": "straight",
       "shoes": "loafers",
@@ -293,6 +338,7 @@
       "colors": {
         "skin": "#E2B097",
         "hair": "#4B3833",
+        "hairAccent": "#D99260",
         "top": "#82978E",
         "topAccent": "#D99260",
         "bottom": "#687587",
@@ -306,6 +352,7 @@
       "brows": "gentle",
       "mouth": "smile",
       "hair": "grey-bun",
+      "facialHair": "none",
       "top": "button-cardigan",
       "bottom": "straight",
       "shoes": "loafers",
@@ -316,6 +363,7 @@
       "colors": {
         "skin": "#DFB299",
         "hair": "#817A78",
+        "hairAccent": "#765880",
         "top": "#AA8179",
         "topAccent": "#765880",
         "bottom": "#5B5963",
@@ -329,6 +377,7 @@
       "brows": "raised",
       "mouth": "smile",
       "hair": "undercut",
+      "facialHair": "none",
       "top": "mockneck",
       "bottom": "straight",
       "shoes": "loafers",
@@ -339,6 +388,7 @@
       "colors": {
         "skin": "#D7A381",
         "hair": "#292831",
+        "hairAccent": "#6CB5A8",
         "top": "#3D4857",
         "topAccent": "#6CB5A8",
         "bottom": "#58655F",
@@ -352,6 +402,7 @@
       "brows": "straight",
       "mouth": "smile",
       "hair": "short",
+      "facialHair": "none",
       "top": "jacket",
       "bottom": "straight",
       "shoes": "loafers",
@@ -361,6 +412,7 @@
       "colors": {
         "skin": "#E4B294",
         "hair": "#403534",
+        "hairAccent": "#AD7557",
         "top": "#8D999E",
         "topAccent": "#AD7557",
         "bottom": "#4B5462",
@@ -374,6 +426,7 @@
       "brows": "raised",
       "mouth": "smile",
       "hair": "cropped",
+      "facialHair": "none",
       "top": "rolled-shirt",
       "bottom": "wide",
       "shoes": "sneakers",
@@ -384,6 +437,7 @@
       "colors": {
         "skin": "#AF7656",
         "hair": "#332C29",
+        "hairAccent": "#CC803F",
         "top": "#BC754E",
         "topAccent": "#CC803F",
         "bottom": "#455866",
@@ -397,6 +451,7 @@
       "brows": "straight",
       "mouth": "smile",
       "hair": "blunt-bob",
+      "facialHair": "none",
       "top": "esd-smock",
       "bottom": "straight",
       "shoes": "loafers",
@@ -407,6 +462,7 @@
       "colors": {
         "skin": "#EAC4AA",
         "hair": "#352C37",
+        "hairAccent": "#438C89",
         "top": "#82B6AF",
         "topAccent": "#438C89",
         "bottom": "#596D79",
@@ -420,6 +476,7 @@
       "brows": "raised",
       "mouth": "smile",
       "hair": "curly",
+      "facialHair": "none",
       "top": "hoodie",
       "bottom": "straight",
       "shoes": "loafers",
@@ -429,6 +486,7 @@
       "colors": {
         "skin": "#845840",
         "hair": "#342A2C",
+        "hairAccent": "#BF849E",
         "top": "#9A758D",
         "topAccent": "#BF849E",
         "bottom": "#424B60",
@@ -442,6 +500,7 @@
       "brows": "arched",
       "mouth": "smile",
       "hair": "bun",
+      "facialHair": "none",
       "top": "scarf-blazer",
       "bottom": "straight",
       "shoes": "loafers",
@@ -451,6 +510,7 @@
       "colors": {
         "skin": "#C28A6B",
         "hair": "#4C3D3D",
+        "hairAccent": "#AF904E",
         "top": "#693F53",
         "topAccent": "#AF904E",
         "bottom": "#B9A992",
@@ -464,6 +524,7 @@
       "brows": "raised",
       "mouth": "smile",
       "hair": "pigtails",
+      "facialHair": "none",
       "top": "crewneck",
       "bottom": "straight",
       "shoes": "loafers",
@@ -474,6 +535,7 @@
       "colors": {
         "skin": "#EDC29F",
         "hair": "#724533",
+        "hairAccent": "#D68A56",
         "top": "#E0AF66",
         "topAccent": "#D68A56",
         "bottom": "#687F91",
@@ -487,6 +549,7 @@
       "brows": "gentle",
       "mouth": "smile",
       "hair": "long-straight",
+      "facialHair": "none",
       "top": "lab-coat",
       "bottom": "straight",
       "shoes": "loafers",
@@ -497,6 +560,7 @@
       "colors": {
         "skin": "#AF846A",
         "hair": "#342F37",
+        "hairAccent": "#4F88A5",
         "top": "#E0E3DD",
         "topAccent": "#4F88A5",
         "bottom": "#50737C",
@@ -510,6 +574,7 @@
       "brows": "arched",
       "mouth": "smile",
       "hair": "crew-cut",
+      "facialHair": "none",
       "top": "coveralls",
       "bottom": "straight",
       "shoes": "boots",
@@ -521,6 +586,7 @@
       "colors": {
         "skin": "#C99B74",
         "hair": "#4B4540",
+        "hairAccent": "#C5944C",
         "top": "#61745D",
         "topAccent": "#C5944C",
         "bottom": "#61745D",
@@ -534,6 +600,7 @@
       "brows": "low",
       "mouth": "smile",
       "hair": "silver-part",
+      "facialHair": "none",
       "top": "suit-jacket",
       "bottom": "straight",
       "shoes": "loafers",
@@ -543,6 +610,7 @@
       "colors": {
         "skin": "#DCB29B",
         "hair": "#898079",
+        "hairAccent": "#9D596D",
         "top": "#3E4D65",
         "topAccent": "#9D596D",
         "bottom": "#454F61",
@@ -551,9 +619,65 @@
       }
     }
   },
+  "twoToneHair": [
+    "two-tone-pony"
+  ],
+  "hairColorPresets": [
+    {
+      "id": "neon-green",
+      "label": "\ud615\uad11 \ucd08\ub85d",
+      "hair": "#83EF32",
+      "hairAccent": "#138B68"
+    },
+    {
+      "id": "pink",
+      "label": "\ud551\ud06c",
+      "hair": "#F55F9A",
+      "hairAccent": "#902965"
+    },
+    {
+      "id": "blue",
+      "label": "\ud30c\ub791",
+      "hair": "#397EE8",
+      "hairAccent": "#63D4EE"
+    },
+    {
+      "id": "bleached-blond",
+      "label": "\ud0c8\uc0c9 \uae08\ubc1c",
+      "hair": "#F3DBA5",
+      "hairAccent": "#C39665"
+    },
+    {
+      "id": "silver",
+      "label": "\uc740\ubc1c",
+      "hair": "#C5CBD8",
+      "hairAccent": "#7B85A0"
+    },
+    {
+      "id": "rainbow",
+      "label": "\ubb34\uc9c0\uac1c \uadf8\ub77c\ub370\uc774\uc158",
+      "hair": "#FF4D9D",
+      "hairAccent": "#45D9F5",
+      "stops": [
+        "#FF9040",
+        "#FFE15A",
+        "#65DF7F"
+      ]
+    }
+  ],
+  "hairUnderHat": {
+    "accessories": [
+      "pom-beanie",
+      "bucket-hat"
+    ],
+    "brim": 1.77,
+    "width": 0.355,
+    "depth": 0.305,
+    "rise": 0.035
+  },
   "thumbnails": {
     "columns": 9,
-    "rows": 9,
+    "rows": 12,
     "order": [
       "body/slim",
       "body/regular",
@@ -593,6 +717,26 @@
       "hair/silver-part",
       "hair/braids",
       "hair/bald",
+      "hair/mohawk",
+      "hair/punk-spikes",
+      "hair/long-dreads",
+      "hair/dread-bun",
+      "hair/afro",
+      "hair/cornrows",
+      "hair/box-braids",
+      "hair/space-buns",
+      "hair/high-pigtails",
+      "hair/two-tone-pony",
+      "hair/pompadour",
+      "hair/man-bun",
+      "hair/hime",
+      "hair/wolf-cut",
+      "hair/shaved-lines",
+      "facialHair/none",
+      "facialHair/moustache",
+      "facialHair/beard",
+      "facialHair/sideburns",
+      "facialHair/goatee",
       "top/blazer",
       "top/overshirt",
       "top/shirt",
@@ -631,7 +775,13 @@
       "accessories/tool-belt",
       "accessories/cap",
       "accessories/beanie",
-      "accessories/lanyard"
+      "accessories/lanyard",
+      "accessories/pom-beanie",
+      "accessories/bucket-hat",
+      "accessories/bandana",
+      "accessories/earrings",
+      "accessories/oversize-headphones",
+      "accessories/round-sunglasses"
     ]
   },
   "suits": {

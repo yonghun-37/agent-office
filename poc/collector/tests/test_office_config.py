@@ -158,6 +158,9 @@ class OfficeConfigTests(unittest.IsolatedAsyncioTestCase):
         for invalid in [
             dict(avatar, hair="../query"), dict(avatar, top="unlisted"),
             dict(avatar, colors=dict(avatar["colors"], top="#abcd")),
+            dict(avatar, facialHair="unlisted"), dict(avatar, facialHair=None),
+            dict(avatar, colors=dict(avatar["colors"], hairAccent="#abc")),
+            dict(avatar, colors=dict(avatar["colors"], hairAccent=None)),
             dict(avatar, accessories=["unlisted"]), dict(avatar, accessories=["cap", "cap"]),
             dict(avatar, hint="x" * 3000),
         ]:
@@ -169,6 +172,27 @@ class OfficeConfigTests(unittest.IsolatedAsyncioTestCase):
             res = await self.client.put("/office/config", json={"agent": "query", "avatar": None})
             self.assertEqual(res.status_code, 403)
         self.assertEqual(self.choices.read_bytes(), saved)
+
+    async def test_legacy_avatar_can_be_opened_and_saved_with_two_dyes_and_facial_hair(self):
+        catalog = json.loads((office_config.ROOT / "poc/web/public/assets/characters/avatar-catalog.json").read_bytes())
+        legacy = catalog["presets"]["query"]
+        legacy.pop("facialHair", None)
+        legacy["colors"].pop("hairAccent", None)
+        self.choices.parent.mkdir()
+        self.choices.write_text(json.dumps({"choices": {
+            "query": {"role": "query", "activities": [], "avatar": legacy},
+        }}))
+        response = await self.client.get("/office/config")
+        self.assertEqual(response.status_code, 200, response.text)
+        saved = response.json()["choices"]["query"]["avatar"]
+        self.assertEqual(saved, dict(legacy, facialHair="none", colors=dict(legacy["colors"], hairAccent=legacy["colors"]["hair"])))
+        for hair, facial_hair in [("man-bun", "beard"), ("two-tone-pony", "goatee"), ("high-pigtails", "none")]:
+            with self.subTest(hair=hair, facial_hair=facial_hair):
+                look = dict(saved, hair=hair, facialHair=facial_hair, accessories=["earrings", "round-sunglasses"],
+                            colors=dict(saved["colors"], hair="#ff2299", hairAccent="#22ffbb"))
+                res = await self.client.put("/office/config", json={"agent": "query", "avatar": look})
+                self.assertEqual(res.status_code, 200, res.text)
+                self.assertEqual((await self.client.get("/office/config")).json()["choices"]["query"]["avatar"], look)
 
     async def test_unmapped_tools_are_normalized_recent_unique_and_public(self):
         for index, (server, name) in enumerate([

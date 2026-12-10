@@ -50,13 +50,14 @@ test('a clean-room hood covers hair and office wear while keeping the face and b
   assert.deepEqual(avatarPartPaths(look, false), ['body/broad','eyes/soft','brows/arched','mouth/smile',
     'hair/bun','top/hoodie','bottom/jeans','shoes/boots','accessories/cap']);
   assert.ok(!avatarPartPaths({...look,hair:'bald'},false).some(path => path.startsWith('hair/')));
+  const bearded = {...look, hair:'man-bun', facialHair:'beard', accessories:['earrings','round-sunglasses']};
+  assert.ok(avatarPartPaths(bearded, false).includes('facialHair/beard'));
+  assert.ok(!avatarPartPaths({...bearded, facialHair:'none'}, false).includes('facialHair/none'));
+  assert.deepEqual(avatarPartPaths(bearded, true), ['body/broad-suit','uniform/hoodie','eyes/soft','brows/arched']);
 });
 
-test('eight avatars reuse downloaded parts, retain their own rig and palette, and swap in place', async t => {
+async function loadCast(t, look, count, origin) {
   const { TeamCharacter } = await import('../src/models.ts');
-  const { Vector3 } = await import('three');
-  const catalog = JSON.parse(readFileSync(new URL('../public/assets/characters/avatar-catalog.json', import.meta.url)));
-  const origin = 'https://avatar.invalid';
   const characters = structuredClone(manifest.characters);
   for (const spec of Object.values(characters)) {
     spec.asset = origin + spec.asset;
@@ -71,12 +72,21 @@ test('eight avatars reuse downloaded parts, retain their own rig and palette, an
     return new Response(readFileSync(new URL('../public' + path, import.meta.url)));
   };
   t.after(() => {globalThis.fetch = original;});
-  const look = catalog.presets.leader;
-  const members = Array.from({length:8}, (_,i) => new TeamCharacter(characters, {
+  const members = Array.from({length:count}, (_,i) => new TeamCharacter(characters, {
     ...manifest.team.members[0], id:'member-' + i, avatar:structuredClone(look),
   }));
   t.after(() => members.forEach(a => a.dispose()));
   await Promise.all(members.map(a => a.ready));
+  return {members, requests};
+}
+
+test('eight avatars reuse downloaded parts, retain their own rig and palette, and swap in place', async t => {
+  const { Vector3 } = await import('three');
+  const catalog = JSON.parse(readFileSync(new URL('../public/assets/characters/avatar-catalog.json', import.meta.url)));
+  const look = structuredClone(catalog.presets.leader);
+  delete look.facialHair;
+  delete look.colors.hairAccent;
+  const {members, requests} = await loadCast(t, look, 8, 'https://avatar.invalid');
   assert.ok([...requests.keys()].every(path => !path.includes('-suit.glb')));
   assert.ok([...requests.keys()].every(path => path.includes('/parts/') || path.endsWith('animations.glb') || path.endsWith('avatar-catalog.json')));
   assert.ok([...requests.values()].every(count => count === 1));
@@ -89,6 +99,8 @@ test('eight avatars reuse downloaded parts, retain their own rig and palette, an
   }
   assert.equal(new Set(skeletons).size, 8);
   const actor = members[0];
+  assert.equal(actor.appearance.facialHair, 'none');
+  assert.equal(actor.appearance.colors.hairAccent, look.colors.hair);
   actor.setState('walk');
   actor.tick(.27);
   const hand = actor.object.getObjectByName('hand_R_prop');
@@ -117,9 +129,75 @@ test('eight avatars reuse downloaded parts, retain their own rig and palette, an
   assert.equal(actor.appearance.hair, 'braids');
   await actor.setSuit(false);
   assert.ok(actor.object.getObjectByName('hair/braids'));
+  const rainbow = catalog.hairColorPresets.find(preset => preset.id === 'rainbow');
+  const dyed = {...changed, hair:'two-tone-pony', facialHair:'goatee',
+    colors:{...changed.colors, hair:rainbow.hair, hairAccent:rainbow.hairAccent}};
+  await actor.setAvatar(dyed);
+  await members[1].setAvatar({...dyed, colors:{...dyed.colors, hair:'#0a1020', hairAccent:'#80eaf0'}});
+  const pony = actor.object.getObjectByName('hair/two-tone-pony');
+  let gradient, other;
+  pony.traverse(node => {if (node.material?.name === 'hairGradient') gradient = node;});
+  members[1].object.traverse(node => {if (node.material?.name === 'hairGradient') other = node;});
+  assert.ok(gradient.geometry.hasAttribute('uv'));
+  assert.equal(gradient.geometry, other.geometry);
+  assert.notEqual(gradient.material.map, other.material.map);
+  const pixels = gradient.material.map.image.data;
+  const rgb = hex => hex.slice(1).match(/../g).map(n => parseInt(n, 16));
+  assert.deepEqual([...pixels.slice(0, 3)], rgb(rainbow.hair));
+  assert.deepEqual([...pixels.slice(-4, -1)], rgb(rainbow.hairAccent));
+  assert.ok([...pixels].some((_, i) => i % 4 === 0 && pixels[i] > 235 && pixels[i+1] > 190 && pixels[i+2] < 140), 'rainbow includes warm intermediate hues');
+  assert.deepEqual([...other.material.map.image.data.slice(0, 3)], [10,16,32]);
+  assert.equal(color(actor, 'hairAccent'), rainbow.hairAccent.toLowerCase());
+  assert.ok(actor.object.getObjectByName('facialHair/goatee'));
+  await actor.setSuit(true);
+  assert.equal(actor.object.getObjectByName('facialHair/goatee'), undefined);
+  await actor.setSuit(false);
+  assert.ok(actor.object.getObjectByName('facialHair/goatee'));
   await Promise.all([actor.setAvatar({...changed,hair:'pixie'}), actor.setAvatar({...changed,hair:'bald'})]);
   assert.equal(actor.appearance.hair, 'bald', 'the last request wins if a previous hair is loading');
   await actor.resetAvatar(manifest.team.members[0]);
   assert.equal(actor.appearance.hair, look.hair);
   assert.equal(actor.object.getObjectByName('hand_R_prop'), hand);
+});
+
+test('full hats fit the crown only and share fitted hair without changing bare heads', async t => {
+  const catalog = JSON.parse(readFileSync(new URL('../public/assets/characters/avatar-catalog.json', import.meta.url)));
+  const look = {...catalog.presets.leader, facialHair:'beard', accessories:[]};
+  const {members} = await loadCast(t, look, 3, 'https://hats.invalid');
+  for (const hair of ['mohawk', 'afro', 'long-dreads']) {
+    const bare = {...look, hair};
+    await Promise.all(members.map(actor => actor.setAvatar(bare)));
+    const meshes = actor => actor.object.getObjectByName('hair/' + hair).children;
+    const original = meshes(members[2]).map(mesh => mesh.geometry);
+    const positions = original.map(geometry => {
+      const p = geometry.getAttribute('position');
+      return Array.from({length:p.count}, (_, i) => [p.getX(i), p.getY(i), p.getZ(i)]);
+    });
+    const beard = members[0].object.getObjectByName('facialHair/beard');
+    await Promise.all([members[0].setAvatar({...bare, accessories:['bucket-hat']}),
+      members[1].setAvatar({...bare, accessories:['pom-beanie']})]);
+    let upper = 0, lower = 0;
+    for (const [index, mesh] of meshes(members[0]).entries()) {
+      const fitted = mesh.geometry.getAttribute('position');
+      const source = original[index].getAttribute('position');
+      assert.equal(meshes(members[2])[index].geometry, original[index]);
+      assert.equal(mesh.geometry, meshes(members[1])[index].geometry);
+      for (let i = 0; i < fitted.count; i++) {
+        const x = fitted.getX(i), y = fitted.getY(i), z = fitted.getZ(i);
+        assert.deepEqual([source.getX(i), source.getY(i), source.getZ(i)], positions[index][i]);
+        if (source.getY(i) <= 1.77) {
+          assert.deepEqual([x, y, z], positions[index][i]);
+          lower++;
+        } else {
+          assert.ok(y <= 1.80501 && Math.hypot(x / .355, z / .305) <= 1.00001, hair + ' crown protrudes');
+          upper++;
+        }
+      }
+    }
+    assert.ok(upper > 0);
+    if (hair === 'long-dreads') assert.ok(lower > 0);
+    assert.equal(members[0].object.getObjectByName('facialHair/beard'), beard);
+    await members[0].setAvatar(bare);
+    meshes(members[0]).forEach((mesh, i) => assert.equal(mesh.geometry, original[i]));
+  }
 });

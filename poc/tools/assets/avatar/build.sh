@@ -15,6 +15,6 @@ export BLENDER_USER_RESOURCES="$work/blender-config"
 options=(-b --factory-startup -t "${BLENDER_THREADS:-6}" --python-exit-code 1)
 "$blender" "${options[@]}" --python "$scripts/export.py" -- "$work/raw" --kit "$kit"
 node "$scripts/pack.mjs" "$work/raw" "$work/review"
-"$blender" "${options[@]}" --python "$scripts/sheets.py" -- "$work/review" "$public" "$screens"
+"$blender" "${options[@]}" --python "$scripts/sheets.py" -- "$work/review" "$public" "$screens" "$@"
 node "$scripts/pack.mjs" --record
 node "$scripts/pack.mjs" --check
