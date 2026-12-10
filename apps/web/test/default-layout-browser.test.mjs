@@ -6,7 +6,7 @@ import { chromium } from 'playwright'
 import { startDemo } from './demo.mjs'
 
 test('a fresh project shows both production lines and sends an HBM question to the S.PKG lead', { timeout: 120000 }, async t => {
-  const demo = await startDemo('default-layout-browser')
+  const demo = await startDemo('default-layout-browser', { partTeams: true, finalText: '조회 결과를 확인했습니다.' })
   t.after(() => demo.close())
   const browser = await chromium.launch({ args: ['--enable-unsafe-swiftshader'] })
   t.after(() => browser.close())
@@ -37,7 +37,14 @@ test('a fresh project shows both production lines and sends an HBM question to t
   await reply.waitFor({ timeout: 60000 })
   const [session] = (await (await page.request.get(demo.url + '/api/conversations')).json()).data
   assert.deepEqual([session.routing.partId, session.routing.source, session.routing.pattern], ['spkg', 'rule', 'HBM'])
-  assert.equal((await demo.client.session(session.id)).agent, 'office-researcher')
+  assert.equal((await demo.client.session(session.id)).agent, 'spkg-lead')
+  const children = await demo.client.sessions({ parentID: session.id })
+  assert.deepEqual(children.data.map(child => child.agent).sort(), ['spkg-data', 'spkg-equipment', 'spkg-process', 'spkg-quality'])
+  const snapshot = await (await page.request.get(demo.url + '/api/snapshot')).json()
+  for (const { id, agent } of children.data) {
+    assert.ok(snapshot.scene.timeline.some(step => step.sessionID === id && step.agent === agent &&
+      step.rootSessionID === session.id && step.partId === 'spkg' && step.kind === 'tool.end' && step.status === 'succeeded'))
+  }
   if (process.env.AGENT_OFFICE_R19_SCREENSHOTS) {
     const folder = process.env.AGENT_OFFICE_R19_SCREENSHOTS
     await mkdir(folder, { recursive: true })

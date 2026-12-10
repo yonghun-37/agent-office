@@ -602,3 +602,64 @@ test('opening an existing v4 floor repairs showers once and backs up its origina
   assert.equal((await request('/api/office')).headers.get('etag'), response.headers.get('etag'))
   assert.equal(copies().length, 1)
 })
+
+test('confirmed team save installs a native primary with four scoped delegates, preserving occupied parts', async t => {
+  const { root, request } = await setup(t)
+  const current = await request('/api/office')
+  const expected = current.headers.get('etag')
+  const office = await current.json()
+  const route = '/api/projects/default/native/part-teams'
+  const save = (partIds, etag = expected, confirmed = true, admin = true) => request(route, {
+    method: 'POST', value: { office, partIds, confirmed }, admin, headers: { 'if-match': etag },
+  })
+  assert.equal((await save(['spkg'], expected, true, false)).status, 401)
+  assert.equal((await save(['spkg'], expected, false)).status, 422)
+  assert.equal((await save(['cpkg'])).status, 409)
+  assert.equal((await save(['spkg'], '"stale"')).status, 412)
+  assert.deepEqual((await (await request('/api/native/agents')).json()).ids, ['worker'])
+
+  const result = await save(['spkg'])
+  assert.equal(result.status, 200, await result.clone().text())
+  const next = await result.json()
+  assert.deepEqual(next.parts[0], office.parts[0])
+  const part = next.parts.find(p => p.id === 'spkg')
+  assert.equal(part.leadAgent, 'agent/spkg-lead')
+  assert.equal(part.memberIds.length, 5)
+  const appearances = new Set()
+  for (const key of part.memberIds) {
+    const id = key.slice(6)
+    const { metadata, prompt } = await (await request('/api/native/agents/' + id, { admin: true })).json()
+    assert.match(prompt, /HBM/)
+    assert.equal(metadata.mode, key === part.leadAgent ? 'primary' : 'subagent')
+    assert.ok(metadata.permissions.some(r => r.action === 'shell' && r.resource === 'rm *' && r.effect === 'deny'))
+    assert.ok(metadata.permissions.some(r => r.action === 'edit' && r.effect === 'allow'))
+    const delegates = metadata.permissions.filter(r => r.action === 'subagent' && r.effect === 'allow')
+    assert.deepEqual(delegates.map(r => r.resource), key === part.leadAgent ? part.memberIds.slice(1).map(id => id.slice(6)) : [])
+    assert.equal(Object.values(next.world.items).filter(item => item.room === part.areaId && item.deskOwner === key).length, 1)
+    const { colors, parts } = next.avatars[key]
+    assert.ok(colors.hair && parts.hair)
+    appearances.add(JSON.stringify([colors, parts]))
+  }
+  assert.equal(appearances.size, 5)
+  assert.equal((await save(['spkg'])).status, 412)
+  assert.equal((await save(['spkg'], result.headers.get('etag'))).status, 409)
+  assert.deepEqual(JSON.parse(readFileSync(join(root, '.agent-office/office.json'), 'utf8')), next)
+})
+
+test('native team names reserved by disabled config or singular-directory Markdown abort the complete save', async t => {
+  const { root, request } = await setup(t)
+  const reserved = join(root, '.opencode/agent')
+  mkdirSync(reserved, { recursive: true })
+  writeFileSync(join(reserved, 'spkg-quality.md'), '---\ndisabled: true\n---\nmanual\n')
+  const current = await request('/api/office')
+  const office = await current.json()
+  const save = () => request('/api/native/part-teams', { method: 'POST', admin: true,
+    value: { office, partIds: ['spkg'], confirmed: true }, headers: { 'if-match': current.headers.get('etag') } })
+  assert.equal((await save()).status, 409)
+  assert.equal(readFileSync(join(reserved, 'spkg-quality.md'), 'utf8'), '---\ndisabled: true\n---\nmanual\n')
+  rmSync(join(reserved, 'spkg-quality.md'))
+  writeFileSync(join(root, 'opencode.json'), JSON.stringify({ agents: { 'spkg-data': { disabled: true } } }))
+  assert.equal((await save()).status, 409)
+  assert.deepEqual((await (await request('/api/native/agents')).json()).ids, ['worker'])
+  assert.equal((await request('/api/office')).headers.get('etag'), current.headers.get('etag'))
+})

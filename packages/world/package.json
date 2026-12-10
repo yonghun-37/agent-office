@@ -6,6 +6,8 @@
   "exports": {
     ".": "./dist/index.js",
     "./routing": "./dist/routing.js",
+    "./part-team": "./dist/part-team.js",
+    "./avatar-random": "./dist/avatar-random.js",
     "./layout": "./dist/layout.js",
     "./scene": "./dist/scene.js",
     "./decor": "./dist/decor.js",

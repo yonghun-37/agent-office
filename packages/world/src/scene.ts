@@ -34,4 +34,4 @@ export function previewTool(office: Office, tool: Tool, agent?: string) {
 }
 
 export { siteAccess } from './access.js'
-export { createInterpreter, sceneHash, defaultActorId, eventActorId, motionCardAvailable, motionPreviewActor } from './projection.js'
+export { createInterpreter, sceneHash, defaultActorId, eventActorId, motionCardAvailable, motionCardPlaces, motionPreviewActor } from './projection.js'

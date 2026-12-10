@@ -24,6 +24,8 @@ import {
 } from '@agent-office/opencode-adapter/files'
 import { openBridge, type BridgeOptions } from './http.js'
 import { migrateProject } from './migration.js'
+import { installDemoTeams } from './demo-teams.js'
+import { fileURLToPath } from 'node:url'
 
 const sourceNames = [
   'team.json',
@@ -160,6 +162,8 @@ export async function startBridge(options: BridgeOptions, host: string, port: nu
     if (legacyDir && options.project) {
       const directory = options.directory ?? canonicalPath(options.project)
       await migrateOnFirstRun(options.project, new OpenCodeClient({ ...options, directory }), legacyDir)
+      const bundledDemo = fileURLToPath(new URL('../../../opencode/demo/project', import.meta.url))
+      if (canonicalPath(options.project) === canonicalPath(bundledDemo)) installDemoTeams(options.project)
     }
     await new Promise<void>((done, fail) => {
       bridge.server.once('error', fail).listen(port, host, () => {

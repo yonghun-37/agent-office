@@ -11,6 +11,8 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { OpenCodeClient } from '@agent-office/opencode-adapter'
 import { isolatedChildEnv, opencodeBinary, spawnOpenCode, stopChild } from './opencode-process.mjs'
 import { startBridge } from '../apps/bridge/dist/startup.js'
+import { demoTeamReply } from './demo-team-model.mjs'
+import { installDemoTeams } from '../apps/bridge/dist/demo-teams.js'
 
 const root = fileURLToPath(new URL('../', import.meta.url))
 const host = '127.0.0.1'
@@ -68,8 +70,7 @@ async function ready(check, label, child, signal) {
   throw new Error(label + ' 준비 시간 초과')
 }
 
-// The fixture makes one read-only demo MCP call per user turn. OpenCode owns
-// tool discovery, execution, session storage, compaction and SSE delivery.
+// OpenCode owns discovery, execution, sessions, compaction and SSE delivery.
 async function respond(req, res, selectTool, finalText) {
   if (req.method === 'GET') {
     res.setHeader('content-type', 'application/json')
@@ -110,8 +111,10 @@ async function respond(req, res, selectTool, finalText) {
         : { query: 'yield' }
   }
   let calls = name ? [{ name, args }] : []
+  const team = demoTeamReply(messages, names, finalText)
+  if (team) calls = team.calls ?? []
   if (selectTool && needsTool) {
-    const call = selectTool(prompt, names)
+    const call = await selectTool(prompt, names)
     if (call) calls = Array.isArray(call) ? call : [call]
   }
   const result = calls.length
@@ -123,7 +126,7 @@ async function respond(req, res, selectTool, finalText) {
           function: { name, arguments: JSON.stringify(args) },
         })),
       }
-    : { content: finalText ?? '조회 결과를 확인했습니다.' }
+    : { content: team?.content ?? finalText ?? '조회 결과를 확인했습니다.' }
   const reason = calls.length ? 'tool_calls' : 'stop'
   const common = { id: 'chatcmpl-demo', created: 1, model: 'fixture' },
     usage = { prompt_tokens: 24, completion_tokens: 4, total_tokens: 28 }
@@ -158,7 +161,7 @@ async function respond(req, res, selectTool, finalText) {
 }
 export async function startDemo(
   adminPassword = process.env.AGENT_OFFICE_ADMIN_PASSWORD,
-  { settings = false, signal, selectTool, finalText, testPorts, upstreamOnly = false } = {},
+  { settings = false, signal, selectTool, finalText, testPorts, upstreamOnly = false, partTeams = true } = {},
 ) {
   const ports = testPorts ?? (await choosePorts())
   const url = 'http://' + host + ':' + ports.upstream
@@ -227,7 +230,7 @@ export async function startDemo(
       (settings ? '// hand-edited fixture\n' : '') +
         JSON.stringify({
           model,
-          default_agent: 'office-analyst',
+          default_agent: partTeams ? 'cpkg-lead' : 'office-analyst',
           update: 'disable',
           share: 'disabled',
           providers: {
@@ -242,32 +245,39 @@ export async function startDemo(
           mcp: {
             servers: {
               plant_clickhouse: { type: 'remote', oauth: false, url: mcpUrl + '/clickhouse/mcp' },
+              ...(partTeams && {
+                plant_catalog: { type: 'remote', oauth: false, url: mcpUrl + '/catalog/mcp' },
+                plant_docs: { type: 'remote', oauth: false, url: mcpUrl + '/docs/mcp' },
+              }),
             },
           },
         }),
     )
-    await writeFile(
-      join(project, '.opencode/agents/office-analyst.md'),
-      [
-        '---',
-        'mode: primary',
-        'description: 현장 데이터 조회',
-        'model: ' + model,
-        'permissions:',
-        ...[
-          '{"action":"*","resource":"*","effect":"deny"}',
-          '{"action":"execute","resource":"*","effect":"allow"}',
-          ...(settings ? ['{"action":"subagent","resource":"r3-worker","effect":"allow"}'] : []),
-          '{"action":"plant_clickhouse_*","resource":"*","effect":"allow"}',
-        ].map((v) => '  - ' + v),
-        '---',
-        '조회 도구로 확인하세요.',
-      ].join('\n'),
-    )
-    await writeFile(
-      join(project, '.opencode/agents/office-researcher.md'),
-      '---\nmode: subagent\ndescription: 현장 자료 조사\nmodel: ' + model + '\n---\n현장 자료를 조사하세요.\n',
-    )
+    if (partTeams) installDemoTeams(project)
+    else {
+      await writeFile(
+        join(project, '.opencode/agents/office-analyst.md'),
+        [
+          '---',
+          'mode: primary',
+          'description: 현장 데이터 조회',
+          'model: ' + model,
+          'permissions:',
+          ...[
+            '{"action":"*","resource":"*","effect":"deny"}',
+            '{"action":"execute","resource":"*","effect":"allow"}',
+            ...(settings ? ['{"action":"subagent","resource":"r3-worker","effect":"allow"}'] : []),
+            '{"action":"plant_clickhouse_*","resource":"*","effect":"allow"}',
+          ].map((v) => '  - ' + v),
+          '---',
+          '조회 도구로 확인하세요.',
+        ].join('\n'),
+      )
+      await writeFile(
+        join(project, '.opencode/agents/office-researcher.md'),
+        '---\nmode: subagent\ndescription: 현장 자료 조사\nmodel: ' + model + '\n---\n현장 자료를 조사하세요.\n',
+      )
+    }
     await new Promise((ok, fail) => local.once('error', fail).listen(ports.model, host, ok))
     async function launch(bin, args, start = spawn) {
       const proc = start(bin, args, { cwd: project, env: isolatedChildEnv(env), stdio: 'ignore' })

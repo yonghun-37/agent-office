@@ -1,7 +1,8 @@
 <script lang="ts">
   import { apiUrl } from "./operations/routes"
   import { onMount, untrack } from 'svelte'
-  import { catalogOffice } from '@agent-office/world/layout'
+  import { assignPartDesks, catalogOffice } from '@agent-office/world/layout'
+  import { partTeamMembers } from '@agent-office/world/part-team'
   import LayoutWizard from './LayoutWizard.svelte'
   import BayLayoutPreview from './BayLayoutPreview.svelte'
   import {
@@ -43,12 +44,21 @@
     office,
     writable,
     saveOffice,
+    saveTeams,
     openWizard = false,
-  }: { openWizard?: boolean; office: Office; writable: boolean; saveOffice: (value: Office) => Promise<unknown> } = $props()
+  }: {
+    openWizard?: boolean
+    office: Office
+    writable: boolean
+    saveOffice: (value: Office) => Promise<unknown>
+    saveTeams: (value: Office, partIds: string[]) => Promise<Office>
+  } = $props()
   const initial = untrack(() => office)
   let base = $state.raw(initial)
   let history = new LayoutHistory(initial)
   let draft = $state.raw(initial)
+  const pendingTeams = new WeakMap<Office, string[]>()
+  let createTeam = $state(true)
   let selected = $state<string[]>([])
   let group = $state('사무 가구'),
     query = $state(''),
@@ -296,10 +306,13 @@
     hover = undefined
     error = ''
   }
-  function change(fn: () => Office) {
+  function change(fn: () => Office, teamParts?: string[]) {
     if (!editEnabled) return
     try {
-      history.apply(fn())
+      const next = fn()
+      const teams = teamParts ?? pendingTeams.get(draft) ?? []
+      pendingTeams.set(next, teams.filter(id => next.parts.some(p => p.id === id)))
+      history.apply(next)
       sync()
     } catch (e) {
       error = e instanceof Error ? e.message : String(e)
@@ -318,14 +331,22 @@
     }
   }
   function createSpace(duplicate = false) {
+    const teams = [...(pendingTeams.get(draft) ?? [])]
     change(() => {
       const result = duplicate ? duplicateSpace(draft, room) : addSpace(draft, kind, room, templates)
       room = result.id
       mode = 'walls'
       armed = ''
       selected = []
+      if (!duplicate && kind === 'work' && createTeam) {
+        const part = result.office.parts.find(p => p.areaId === result.id)!
+        part.memberIds = partTeamMembers(part).map(member => 'agent/' + member.id)
+        part.leadAgent = part.memberIds[0]
+        teams.push(part.id)
+        return assignPartDesks(result.office, 'reconcile')
+      }
       return result.office
-    })
+    }, teams)
     focus()
   }
   function deleteSpace() {
@@ -405,8 +426,16 @@
     error = ''
     try {
       const next = draft
-      await saveOffice(next)
-      reset(next)
+      const teamIds = pendingTeams.get(next) ?? []
+      if (teamIds.length) {
+        const names = next.parts.filter(p => teamIds.includes(p.id)).map(p => p.name)
+        if (!confirm(names.join(', ') + '에 리더를 포함한 기본 팀을 만드시겠습니까? 에이전트 파일 ' +
+          teamIds.length * 5 + '개와 배치를 함께 저장합니다.')) return
+        reset(await saveTeams(next, teamIds))
+      } else {
+        await saveOffice(next)
+        reset(next)
+      }
       saved = true
     } catch (e) {
       error = e instanceof Error ? e.message : String(e)
@@ -703,8 +732,8 @@
   </div>
 </header>
 {#if layoutTool === 'wizard'}
-  <LayoutWizard office={draft} oncancel={()=>layoutTool=undefined} onapply={(next)=>{
-    change(()=>next)
+  <LayoutWizard office={draft} oncancel={()=>layoutTool=undefined} onapply={(next, teams)=>{
+    change(()=>next, teams)
     room='office'
     mode='items'
     armed=''
@@ -788,7 +817,10 @@
             {#each Object.entries(spaceKinds) as [value, name]}<option {value}>{name}</option>{/each}
           </select></label
         >
-        <button disabled={!editEnabled} onclick={() => createSpace()}>공간 추가</button>
+        {#if kind === 'work'}<label class="team-option">
+          <input type="checkbox" bind:checked={createTeam} disabled={!editEnabled} />기본 팀 구성 (5명)
+        </label>{/if}
+        <button disabled={!editEnabled} onclick={() => createSpace()}>{kind === 'work' ? '새 파트 추가' : '공간 추가'}</button>
       </div>
       <label
         ><span class="small">분류</span><select
@@ -1039,6 +1071,8 @@
 </section>
 
 <style>
+  .team-option { display: flex; align-items: center; gap: .35rem; font-size: .85rem; }
+  .team-option input { width: auto; }
   .space-tools {
     display: grid;
     gap: 5px;

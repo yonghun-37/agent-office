@@ -2,6 +2,7 @@
   import { untrack } from 'svelte'
   import type { Office } from '@agent-office/world/scene'
   import type { Bubble, LightMode, SceneStatus, SiteView } from '@agent-office/scene'
+  import { teamQuestion } from './team-question'
   import type { Display } from './api'
   let {
     office,
@@ -12,6 +13,7 @@
     bubbles = [],
     bubbleClick,
     warnings = [],
+    playbackRate = 0,
     at,
   }: {
     office: Office
@@ -22,6 +24,7 @@
     bubbles?: Bubble[]
     bubbleClick?: (b: Bubble) => void
     warnings?: Parameters<SiteView['setWarnings']>[0]
+    playbackRate?: number
     at?: number
   } = $props()
   let partId = $state('')
@@ -63,6 +66,9 @@
     }
   })
   $effect(() => view?.setState(scene, at))
+  let question = $derived(teamQuestion(scene.timeline, office))
+  $effect(() => view?.setTeamQuestion(question))
+  $effect(() => view?.setPlaybackRate(playbackRate))
   $effect(() => view?.setBubbles(bubbles))
   $effect(() => view?.setWarnings(warnings))
   $effect(() => view?.select(selected))
@@ -123,6 +129,11 @@
                 <span>{entry.lineIds.length
                   ? office.lines.filter((line) => entry.lineIds.includes(line.id)).map((line) => line.name).join(' · ')
                   : office.lines.length ? '전체 라인' : '생산 라인 없음'}</span>
+                {#each (status.teamActivity ?? []).filter(activity => entry.memberIds.includes(activity.actor)) as activity (activity.actor)}
+                  <span data-actor={activity.actor} data-kind={activity.kind} data-place={activity.place} data-motion={activity.motion}>
+                    {office.avatars[activity.actor]?.displayName ?? activity.actor.slice(6)} · {activity.kind === 'ambient' ? '준비 중' : '작업 중'}
+                  </span>
+                {/each}
               </li>
             {/each}
           </ul>
@@ -138,7 +149,7 @@
     {#if selected && (!part || !selected.startsWith('agent/') || part.memberIds.includes(selected))}<div class="callout">
         <b>{label}</b>{#if visitor} · 방문자{/if}{#if phase}<small
             >{phase.includes('에어샤워') ? '' : (office.world.items[status.place ?? '']?.label ?? '')}
-            {phase}</small
+            {status.workLabel ?? ''} {phase}</small
           >{/if}
       </div>{/if}
     <div class="scene-footer">

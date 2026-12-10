@@ -103,10 +103,12 @@
       etag = response.headers.get('etag')!
     }
   }
-  async function saveOffice(next: Office, expected = etag) {
+  async function saveOffice(next: Office, expected = etag, teamIds?: string[]) {
     const opened = generation
     try {
-      const res = await request('office', 'PUT', next, password, expected)
+      const res = teamIds?.length
+        ? await request('native/part-teams', 'POST', { office: next, partIds: teamIds, confirmed: true }, password, expected)
+        : await request('office', 'PUT', next, password, expected)
       const saved = await res.json()
       const revision = res.headers.get('etag')!
       if (opened === generation) {
@@ -192,6 +194,7 @@
       {:else if active[0] === 'space'}{#await import('./Decorator.svelte') then module}<module.default
             {office}
             writable={access.writable}
+            saveTeams={async (value, ids) => { await saveOffice(value, etag, ids); return office! }}
             openWizard={new URL(path, location.origin).searchParams.has('wizard')}
             {saveOffice}
           />{/await}

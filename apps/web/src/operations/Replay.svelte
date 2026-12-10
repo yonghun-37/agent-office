@@ -11,6 +11,7 @@
     cursor = $state(1),
     playing = $state(false),
     speed = $state(1),
+    pausedAt = $state<number>(),
     selected = $state(''),
     draft = $state(''),
     error = $state(''),
@@ -25,6 +26,7 @@
     void office.display.shareText
     let current = true
     steps = []
+    pausedAt = undefined
     playing = false
     error = ''
     loading = true
@@ -70,21 +72,35 @@
   let rows = $derived(records(scene, office, session, [])),
     bubbles = $derived(recordBubbles(rows, office.display.bubbles)),
     current = $derived(steps[cursor - 1])
+  let at = $derived(pausedAt ?? current?.created ?? steps[0]?.created ?? 0)
+  let nextTime = $derived(steps[cursor]?.created ?? (steps.at(-1)?.created ?? 0) + 1200)
+  let wallStart = 0
+  function position() {
+    return Math.min(nextTime, at + (performance.now() - wallStart) * speed)
+  }
   $effect(() => {
-    if (!playing || cursor >= steps.length) return
-    const delay = Math.max(0, (steps[cursor].created - (current?.created ?? steps[cursor].created)) / speed)
-    const timer = setTimeout(
-      () => {
+    if (!playing) return
+    wallStart = performance.now()
+    const delay = Math.max(0, (nextTime - at) / speed)
+    const timer = setTimeout(() => {
+      if (cursor < steps.length) {
+        pausedAt = undefined
         cursor++
-        if (cursor >= steps.length) playing = false
-      },
-      Math.min(delay, 2147483647),
-    )
+      } else {
+        pausedAt = nextTime
+        playing = false
+      }
+    }, Math.min(delay, 2147483647))
     return () => clearTimeout(timer)
   })
   function toggle() {
-    if (!playing && cursor >= steps.length) cursor = 0
+    if (playing) pausedAt = position()
+    else if (cursor >= steps.length) { cursor = 0; pausedAt = undefined }
     playing = !playing
+  }
+  function setSpeed(next: number) {
+    if (playing) pausedAt = position()
+    speed = next
   }
 </script>
 
@@ -93,7 +109,7 @@
     >{playing ? '일시 정지' : '재생'}</button
   >
   <label
-    >속도 <select aria-label="재생 속도" bind:value={speed}
+    >속도 <select aria-label="재생 속도" value={speed} onchange={(e) => setSpeed(Number(e.currentTarget.value))}
       >{#each [1, 4, 16] as n}<option value={n}>{n}×</option>{/each}</select
     ></label
   >
@@ -103,7 +119,7 @@
     min="0"
     max={steps.length}
     bind:value={cursor}
-    oninput={() => (playing = false)}
+    oninput={() => { playing = false; pausedAt = undefined }}
   />
   <output>{cursor} / {steps.length}단계</output>
   {#if current}<time>{new Date(current.created).toLocaleTimeString('ko-KR', { hour12: false })}</time>{/if}
@@ -132,7 +148,8 @@
         tab = 'record'
         void recordPanel?.reveal(bubble.row)
       }}
-      at={current?.created ?? steps[0].created}
+      playbackRate={playing ? speed : 0}
+      {at}
       pick={(id) => (selected = id)}
     />
     <RecordPanel
