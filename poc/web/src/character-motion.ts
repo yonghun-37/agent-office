@@ -1,3 +1,4 @@
+import type { PropType } from './props/catalog';
 import type { StepEvent } from './types';
 
 /** The costume changes halfway through the turn, while both rigs have the same pose. */
@@ -8,8 +9,15 @@ export function showerPose(phase: 'badge' | 'shower' | 'gown', progress: number,
   };
 }
 
-export function workClip(kind: string | null | undefined, status: string, seconds: number) {
-  if (status === 'waiting' || (status === 'progress' && seconds > 12 && seconds % 10 < 9)) return 'wait_tap_foot';
+function waitingClip(seconds: number, reduced: boolean) {
+  if (reduced) return 'idle';
+  return seconds % 10 < 2.6 ? 'look_at_watch' : 'wait_tap_foot';
+}
+
+export function workClip(kind: string | null | undefined, status: string, seconds: number, reduced = false) {
+  if (status === 'waiting' || (status === 'progress' && seconds > 12 && seconds % 10 < 9)) {
+    return waitingClip(seconds, reduced);
+  }
   switch (kind) {
     case 'sql': return 'typing_fast';
     case 'catalog':
@@ -21,15 +29,41 @@ export function workClip(kind: string | null | undefined, status: string, second
 }
 
 export function workstationPose(clip: string, seated: boolean) {
-  if (clip === 'wait_tap_foot' && seated) return 'seated:' + clip;
-  if (!seated && ['typing', 'typing_fast', 'read_screen', 'mouse_click', 'sit_idle'].includes(clip)) return 'think';
+  if (seated && clip === 'idle') return 'sit_idle';
+  if (seated && (clip === 'look_at_watch' || clip === 'wait_tap_foot')) return 'seated:' + clip;
+  if (!seated && ['typing', 'typing_fast', 'typing_frustrated', 'read_screen', 'mouse_click', 'sit_idle'].includes(clip)) return 'think';
   return clip;
 }
 
-export function meetingClip(leader: boolean, seconds: number, verdict: string | undefined, reduced: boolean) {
+export function instrumentPose(type: PropType, seconds: number, waiting: boolean, reduced: boolean) {
+  if (waiting) return waitingClip(seconds, reduced);
+  if (type === 'stocker' || type === 'sampler' && seconds < 1) return 'carry_box';
+  if (reduced) return type === 'queryTool' ? 'read_screen' : 'idle';
+  if (type === 'visualization') return seconds % 8 < 4 ? 'write_whiteboard' : 'point_screen_explain';
+  const cycle = seconds % 8;
+  if (cycle >= 6) return waitingClip(seconds - 6, false);
+  switch (type) {
+    case 'queryTool':
+      if (cycle < 2) return 'typing_fast';
+      return cycle < 4 ? 'typing_frustrated' : 'read_screen';
+    case 'sampler':
+    case 'anomaly': return cycle < 3.2 ? 'inspect_crouch' : 'think';
+    case 'validation':
+    case 'correlation': return cycle < 3.2 ? 'clipboard_check' : 'take_notes';
+    case 'timeseries': return cycle < 3.2 ? 'operate_panel' : 'point';
+    case 'histogram': return cycle < 3.2 ? 'point_screen_explain' : 'think';
+    default: return cycle < 2 ? 'point' : 'think';
+  }
+}
+
+export function meetingClip(leader: boolean, seconds: number, verdict: string | undefined, reduced: boolean, slot = 0) {
   if (seconds < 2.83) return leader ? 'present' : 'talk_listen';
-  if (seconds < 4.58) return leader ? 'point' : 'nod_yes';
-  if (verdict === '이상 없음' || verdict === '이상 확인') return leader || reduced ? 'cheer' : 'celebrate_jump';
+  if (seconds < 4.58) return leader ? (reduced ? 'point' : 'point_screen_explain') : 'nod_yes';
+  if (verdict === '이상 없음' || verdict === '이상 확인') {
+    if (reduced) return 'cheer';
+    if (leader) return 'high_five';
+    return slot % 2 === 1 ? 'applaud' : 'celebrate_jump';
+  }
   if (verdict === '데이터 이상') return 'think';
   return leader ? 'talk' : 'talk_listen';
 }
@@ -45,13 +79,30 @@ export function reactionClip(event: StepEvent, assignmentTitle?: string) {
   }
 }
 
+// Slot offsets keep colleagues on different beats without per-frame randomness.
+function idleGesture(cycle: number) {
+  if (cycle >= 13 && cycle < 17) return 'neck_stretch';
+  if (cycle >= 29 && cycle < 33) return 'yawn';
+  if (cycle >= 43 && cycle < 46.5) return 'sleepy_nod';
+}
+
 export function loungeClip(seconds: number, slot: number, reduced: boolean) {
   if (reduced) return 'idle';
-  const cycle = (seconds + slot * 5) % 26;
+  const cycle = (seconds + slot * 7) % 51;
   if (cycle < 3) return 'coffee_drink';
-  if (cycle < 9 && cycle >= 5) return 'idle_look_around';
-  if (cycle >= 17 && cycle < 20.5) return 'idle_stretch';
-  return 'idle';
+  if (cycle >= 5 && cycle < 9) return 'idle_look_around';
+  if (cycle >= 20 && cycle < 23.5) return 'idle_stretch';
+  return idleGesture(cycle) ?? 'idle';
+}
+
+export function deskIdleClip(seconds: number, slot: number, reduced: boolean, typing: boolean) {
+  if (reduced) return 'sit_idle';
+  if (seconds >= 4) {
+    const gesture = idleGesture((seconds + slot * 7) % 51);
+    if (gesture) return 'seated:' + gesture;
+  }
+  if (seconds > 65) return 'sleep_doze';
+  return typing ? 'typing' : 'sit_idle';
 }
 
 export type Gait = 'walk' | 'walk_fast';

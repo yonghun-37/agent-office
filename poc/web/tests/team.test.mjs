@@ -393,3 +393,18 @@ test('a roster agent named query has its own casting slot alongside the query en
   assert.equal(state.team.resolve(child).character,'query');
   assert.equal(state.team.delegator(child).character,'qa');
 });
+
+test('a wardrobe role changes both outfits without allocating a desk or changing routing', () => {
+  const defaults = memberRouter(manifest);
+  const configured = memberRouter(manifest, undefined, {
+    choices: { query: { role: 'process', activities: ['terminal'] } },
+    catalog: [], mapping: [],
+  });
+  assert.equal(defaults.roles.get('process').label, '공정 엔지니어');
+  assert.equal(defaults.roles.has('process-suit'), false);
+  assert.equal(configured.memberById('process'), undefined);
+  assert.equal(configured.members.length, defaults.members.length);
+  const actor = configured.memberById('query');
+  assert.deepEqual(actor.desk, defaults.memberById('query').desk);
+  assert.deepEqual([actor.character, actor.suit, actor.label], ['process', 'process-suit', '공정 엔지니어']);
+});

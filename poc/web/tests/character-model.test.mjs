@@ -2,9 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import * as THREE from 'three';
-import { teamCharacter } from '../src/models.ts';
+import { teamCharacter, loadModel } from '../src/models.ts';
 
-test('authored performers share a bank, preserve pose across suit swaps and carry props at their sockets', async () => {
+async function officeAssets() {
   const requests = new Map();
   const { fetch } = globalThis;
   globalThis.ProgressEvent ??= class ProgressEvent {};
@@ -13,13 +13,18 @@ test('authored performers share a bank, preserve pose across suit swaps and carr
     requests.set(path, (requests.get(path) ?? 0) + 1);
     return new Response(await readFile(new URL('../public' + path, import.meta.url)));
   };
+  const manifest = JSON.parse(await readFile(new URL('../public/manifest.json', import.meta.url)));
+  const characters = structuredClone(manifest.characters);
+  for (const spec of Object.values(characters)) {
+    spec.asset = 'https://office.invalid' + spec.asset;
+    if (spec.animationBank) spec.animationBank = 'https://office.invalid' + spec.animationBank;
+  }
+  return { manifest, characters, requests, restore() { globalThis.fetch = fetch; } };
+}
+
+test('authored performers share a bank, preserve pose across suit swaps and carry props at their sockets', async () => {
+  const { manifest, characters, requests, restore } = await officeAssets();
   try {
-    const manifest = JSON.parse(await readFile(new URL('../public/manifest.json', import.meta.url)));
-    const characters = structuredClone(manifest.characters);
-    for (const spec of Object.values(characters)) {
-      spec.asset = 'https://office.invalid' + spec.asset;
-      if (spec.animationBank) spec.animationBank = 'https://office.invalid' + spec.animationBank;
-    }
     const member = { ...manifest.team.members[0], character: 'generic', suit: 'generic-suit',
       recolor: { primary: '#224466', secondary: '#806040', accent: '#556677' } };
     const a = teamCharacter(characters, member);
@@ -118,5 +123,59 @@ test('authored performers share a bank, preserve pose across suit swaps and carr
     }
     await a.setProp(null);
     assert.equal(a.object.getObjectByName('held-stylus'), undefined);
-  } finally { globalThis.fetch = fetch; }
+  } finally { restore(); }
+});
+
+test('a suited operator reaches the visualization wall and both physical scope controls', async t => {
+  const { manifest, characters, restore } = await officeAssets();
+  t.after(restore);
+  const actor = teamCharacter(characters, manifest.team.members.find(m => m.id === 'structure'));
+  await actor.ready;
+  actor.setSuit(true);
+  const glove = [];
+  actor.object.traverse(mesh => {
+    if (!mesh.isSkinnedMesh) return;
+    const joints = mesh.geometry.getAttribute('skinIndex');
+    for (let i = 0; i < joints.count; i++) {
+      if (mesh.skeleton.bones[joints.getX(i)].name === 'HandR') glove.push([mesh, i]);
+    }
+  });
+  assert.ok(glove.length);
+  const point = new THREE.Vector3(), tip = new THREE.Vector3();
+  const ahead = new THREE.Vector3(0, 0, -1);
+  const ray = new THREE.Raycaster();
+  for (const [station, clip] of [['visualization', 'write_whiteboard'], ['timeseries', 'operate_panel']]) {
+    const instrument = manifest.cleanroom.instruments.find(item => item.id === station);
+    const panel = (await loadModel('https://office.invalid/assets/instruments/' + station + '.glb')).scene.clone(true);
+    panel.position.fromArray(instrument.position);
+    panel.updateMatrixWorld(true);
+    actor.object.position.fromArray(manifest.office.navigation.nodes[instrument.spot]);
+    actor.object.rotation.y = Math.PI;
+    actor.setState(clip);
+    actor.tick(.25);
+    const gaps = [], touches = new Set();
+    for (let frame = 0; frame < 48; frame++) {
+      actor.tick(1 / 12);
+      actor.object.updateMatrixWorld(true);
+      tip.z = Infinity;
+      for (const [mesh, index] of glove) {
+        mesh.localToWorld(mesh.getVertexPosition(index, point));
+        if (point.z < tip.z) tip.copy(point);
+      }
+      ray.set(point.set(tip.x, tip.y, actor.object.position.z), ahead);
+      const hit = ray.intersectObject(panel)[0];
+      if (!hit) continue;
+      const gap = tip.z - hit.point.z;
+      gaps.push(gap);
+      // The scope's two front controls sit on the right-hand column.
+      for (const height of [1.52, 1.265]) {
+        if (Math.hypot(tip.x - (panel.position.x + 1.01), tip.y - height) < .10 && Math.abs(gap) < .06) {
+          touches.add(height);
+        }
+      }
+    }
+    assert.ok(Math.min(...gaps) < .08, station + ' is within reach');
+    assert.ok(Math.min(...gaps) > -.05, station + ' surface is clear of the glove');
+    if (station === 'timeseries') assert.equal(touches.size, 2, 'both rows of controls are used');
+  }
 });

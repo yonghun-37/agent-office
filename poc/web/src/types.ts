@@ -68,6 +68,7 @@ export interface AssetSpec {
 }
 
 export interface CharacterSpec extends AssetSpec {
+  label?: string;
   animationBank?: string;
   scale?: number;
   labelHeight?: number;

@@ -139,6 +139,9 @@ def catalog_defaults():
         members = manifest["team"]["members"]
         choices = {member["id"]: {"role": member["id"], "activities": []} for member in members}
         roles = set(choices) | {spare["id"] for spare in manifest.get("spare_members", [])}
+        costumes = manifest.get("characters", {})
+        roles.update(key for key, spec in costumes.items() if spec.get("label") and key != "default"
+                     and not key.endswith("-suit") and key + "-suit" in costumes)
         station_motions = {}
         for server in manifest.get("mcp_servers", []):
             if "motions" in server:

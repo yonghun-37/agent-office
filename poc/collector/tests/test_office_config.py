@@ -62,6 +62,13 @@ class OfficeConfigTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(json.loads(self.choices.read_text()), payload)
         self.assertEqual(json.loads(self.mapping.read_text()), {"rules": [self.rule]})
 
+    async def test_wardrobe_role_can_be_saved_but_suit_is_not_a_role(self):
+        for role, status in [("data-scientist", 200), ("data-scientist-suit", 422)]:
+            response = await self.client.put("/office/config", json={
+                "choices": {"query": {"role": role, "activities": []}}
+            })
+            self.assertEqual(response.status_code, status)
+
     async def test_bad_edits_preserve_last_save(self):
         valid = {"choices": {"alice": {"role": "query", "activities": ["terminal"]}}}
         self.assertEqual((await self.client.put("/office/config", json=valid)).status_code, 200)

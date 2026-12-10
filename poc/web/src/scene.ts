@@ -7,7 +7,7 @@ import { MapLabels } from './labels';
 import type { MapLabel } from './labels';
 import { box, teamCharacter } from './models';
 import type { TeamCharacter } from './models';
-import { Seat, Stride, workClip, reactionClip, loungeClip, meetingClip, workstationPose } from './character-motion';
+import { Seat, Stride, workClip, reactionClip, loungeClip, deskIdleClip, meetingClip, workstationPose } from './character-motion';
 import { at, catalogShelf, configureProp, consoleDesk, evidenceBoard, indicator, libraryShelf, packageModel } from './office-props';
 import { Meeting, OfficePaths, Walker } from './office-motion';
 import { buildFurnitureProp, buildOfficeInterior } from './office-interior';
@@ -586,7 +586,7 @@ export class Cleanroom {
       if (time < (actor.talkUntil ?? 0) && !actor.reaction) pose = (atDesk ? 'seated:' : '') + 'talk';
       else if (reviewing) {
         pose = this.gatheredAt === undefined ? 'talk_listen' :
-          meetingClip(actor === leader, (time - this.gatheredAt) / 1000, this.verdict, reduced);
+          meetingClip(actor === leader, (time - this.gatheredAt) / 1000, this.verdict, reduced, actor.slot);
       } else if (actor.reaction) pose = (atDesk ? 'seated:' : '') + actor.reaction.clip;
       else if (recipient) pose = 'talk';
       else if (frame?.phase === 'report' && frame.task.motions) {
@@ -602,11 +602,12 @@ export class Cleanroom {
       else if (frame?.phase === 'dispatch') pose = (atDesk ? 'seated:' : '') + (frame.elapsed > 550 ? 'nod_yes' : 'talk_listen');
       else if (atOfficeStation) {
         const start = this.worked.get(frame!.task.id) ?? time;
-        const work = frame!.task.motions?.working ?? workClip(kind, frame!.task.status, (time - start) / 1000);
+        const task = frame!.task;
+        const configured = task.status === 'waiting' ? undefined : task.motions?.working;
+        const work = configured ?? workClip(kind, task.status, (time - start) / 1000, reduced);
         pose = workstationPose(work, atDesk);
       } else if (relax) pose = loungeClip(seconds, actor.slot, reduced);
-      else if (home && atDesk) pose = !reduced && idleSeconds > 65 ? 'sleep_doze' :
-        (this.lot?.active || actor.slot % 2 === 0) ? 'typing' : 'sit_idle';
+      else if (home && atDesk) pose = deskIdleClip(idleSeconds, actor.slot, reduced, !!this.lot?.active || actor.slot % 2 === 0);
       else pose = 'idle';
       const played = !atFab && this.advance(actor, destination, dt, time, reduced, pose, atDesk,
         Boolean(frame?.queued || frame?.compressed || invited && !reviewing));

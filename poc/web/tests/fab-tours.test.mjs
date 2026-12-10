@@ -7,18 +7,18 @@ import { validateManifest } from '../src/manifest.ts';
 import { FabTours } from '../src/fab-tours.ts';
 
 const manifest = JSON.parse(readFileSync(new URL('../public/manifest.json', import.meta.url)));
-function lab(stations, config = manifest) {
+function lab(stations, config = manifest, suffix = '') {
   const gate = { root: new Group(), update() {} };
   gate.root.position.set(...manifest.airlock.position);
   const tours = new FabTours(config, new OfficePaths(config.office.navigation), gate);
   const actors = new Map();
   const tasks = stations.map(id => {
     const station = config.stations.find(s => s.spot === 'fab-' + id);
-    const asset = { object: new Group(), setProp() {}, setSuit(suit) { this.suit = suit; }, setState(clip) { this.clip = clip; }, tick() {} };
+    const asset = { object: new Group(), setProp(prop) { this.prop = prop; }, setSuit(suit) { this.suit = suit; }, setState(clip) { this.clip = clip; }, tick() {} };
     asset.object.scale.setScalar(1.35);
     asset.object.position.set(...manifest.office.navigation.nodes['airlock-entry']);
     actors.set(station.member, { asset, walker: { at: () => true } });
-    return { id, station, member: { id: station.member }, event: {run_id: 'lot-a', tool_kind: 'sql'}, status: 'progress' };
+    return { id: id + suffix, station, member: { id: station.member }, event: {run_id: 'lot-a', tool_kind: 'sql'}, status: 'progress' };
   });
   let time = 0;
   const tick = (reduced = false, compressed = false) => tours.tick(actors, time += 50, .05, reduced, compressed);
@@ -328,4 +328,43 @@ test('cancelling on an inter-instrument leg turns back before the next stop', ()
     tick();
   }
   assert.equal(tours.visits.size, 0);
+});
+
+test('real fab tours use gestures and hand props that match the instrument', () => {
+  const observed = new Map();
+  // Tours are seeded per task, so several tasks cover the whole instrument pool.
+  for (const station of ['terminal', 'validation', 'anomaly', 'histogram']) for (let k = 0; k < 6; k++) {
+    const { tours, tasks, actors, tick } = lab([station], manifest, k ? '-' + k : '');
+    const id = tasks[0].member.id;
+    for (let i = 0; i < 2200; i++) {
+      tick();
+      const visit = tours.visits.get(id);
+      if (visit?.passage.phase !== 'data') continue;
+      const asset = actors.get(id).asset;
+      const clips = observed.get(visit.stop.id) ?? new Set();
+      observed.set(visit.stop.id, clips.add(asset.clip));
+      if (asset.clip === 'clipboard_check') assert.equal(asset.prop, 'clipboard');
+    }
+  }
+  for (const [station, clip] of [
+    ['terminal', 'typing_frustrated'], ['validation', 'clipboard_check'],
+    ['anomaly', 'inspect_crouch'], ['timeseries', 'operate_panel'],
+    ['visualization', 'write_whiteboard'],
+  ]) assert.ok(observed.get(station)?.has(clip), station + ' should play ' + clip);
+});
+
+test('a waiting operator checks the time and reduced motion settles into a rest pose', () => {
+  const { tasks, actors, tick, sync } = lab(['validation']);
+  tasks[0].status = 'waiting';
+  sync();
+  const actor = actors.get(tasks[0].member.id).asset;
+  const observed = new Set();
+  for (let i = 0; i < 1500; i++) {
+    tick();
+    observed.add(actor.clip);
+  }
+  assert.ok(observed.has('look_at_watch'));
+  tick(true);
+  assert.equal(actor.clip, 'idle');
+  assert.equal(actor.prop, null);
 });

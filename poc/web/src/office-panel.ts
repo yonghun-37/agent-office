@@ -1,4 +1,5 @@
 import { agentChoiceKey, agentOptionLabels, type AgentChoice, type OfficeConfig } from './office-config.ts';
+import type { WardrobeRole } from './team.ts';
 import type { StepEvent, TeamMember, TeamRoster } from './types';
 
 const defaultAgents = ['leader', 'query', 'steward', 'research', 'structure'];
@@ -107,21 +108,24 @@ export class OfficePanel {
   private choices: PanelChoices;
   private config: OfficeConfig;
   private members: Map<string, TeamMember>;
+  private roles: Map<string, WardrobeRole>;
   private roster?: TeamRoster;
   private onSaved: (config: OfficeConfig) => void;
   private saving = false;
 
-  constructor(config: OfficeConfig, members: TeamMember[], roster: TeamRoster | undefined,
+  constructor(config: OfficeConfig, catalog: { members: TeamMember[]; roles: Map<string, WardrobeRole> }, roster: TeamRoster | undefined,
     roleForAgent: (name: string) => string, onSaved: (config: OfficeConfig) => void) {
     this.config = config;
+    const { members, roles } = catalog;
+    this.roles = roles;
     this.members = new Map(members.map(member => [member.id, member]));
     this.roster = roster;
     this.onSaved = onSaved;
     this.choices = new PanelChoices(config, roster, name => {
       const role = roleForAgent(name);
-      return this.members.has(role) ? role : 'generic';
+      return roles.has(role) ? role : 'generic';
     }, new Set(members.filter(member => !member.home).map(member => member.id)));
-    this.role.replaceChildren(...members.map(member =>
+    this.role.replaceChildren(...Array.from(roles.values(), member =>
       new Option(member.label === member.badge ? member.label : member.label + ' · ' + member.badge, member.id)));
     const open = element<HTMLButtonElement>('office-open');
     open.hidden = false;
@@ -233,7 +237,7 @@ export class OfficePanel {
   private renderChoice(updateName = false) {
     const choice = this.choices.get(this.agent.value);
     this.role.value = choice.role;
-    const member = this.members.get(choice.role);
+    const member = this.roles.get(choice.role);
     const defaultName = member?.label ?? this.agent.value.replace(/^agent:/, '');
     if (updateName || (!choice.name && this.nameField.value === this.nameField.placeholder)) {
       this.nameField.value = choice.name ?? defaultName;

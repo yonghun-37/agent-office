@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { showerPose, workClip, loungeClip, meetingClip, gaitStep, reactionClip, Seat } from '../src/character-motion.ts';
+import { showerPose, workClip, workstationPose, loungeClip, deskIdleClip, meetingClip, gaitStep, reactionClip, Seat } from '../src/character-motion.ts';
 
 test('badge scan, rinse and the middle of the gown turn are distinct, reversible states', () => {
   for (const entering of [true, false]) {
@@ -16,18 +16,42 @@ test('work clips use actual tool kind, with deliberate reading, pointing and lon
   assert.deepEqual(['sql','catalog','rag','glossary','structure','spc'].map(k => workClip(k, 'progress', 0)),
     ['typing_fast','read_screen','read_screen','mouse_click','think','typing']);
   assert.equal(workClip('structure','progress',3), 'point');
-  assert.equal(workClip('sql','waiting',0), 'wait_tap_foot');
+  assert.equal(workClip('sql','waiting',0), 'look_at_watch');
+  assert.equal(workClip('sql','waiting',5), 'wait_tap_foot');
+  assert.equal(workClip('sql','waiting',0,true), 'idle');
+  assert.equal(workstationPose('look_at_watch', true), 'seated:look_at_watch');
+  assert.equal(workstationPose('idle', true), 'sit_idle');
+  assert.equal(workstationPose('typing_frustrated', false), 'think');
   assert.equal(workClip('sql','progress',18), 'wait_tap_foot');
 });
 
 test('review includes a presentation before responding to the actual verdict', () => {
   assert.equal(meetingClip(true, 1, '이상 없음', false), 'present');
-  assert.equal(meetingClip(true, 3, '이상 확인', false), 'point');
-  assert.equal(meetingClip(false, 5, '이상 확인', false), 'celebrate_jump');
+  assert.equal(meetingClip(true, 3, '이상 확인', false), 'point_screen_explain');
+  assert.equal(meetingClip(false, 5, '이상 확인', false, 1), 'applaud');
+  assert.equal(meetingClip(true, 5, '이상 없음', false, 0), 'high_five');
+  assert.equal(meetingClip(false, 5, '이상 확인', false, 2), 'celebrate_jump');
   assert.equal(meetingClip(false, 5, '이상 확인', true), 'cheer');
   assert.equal(meetingClip(false, 5, '데이터 이상', false), 'think');
   assert.equal(meetingClip(false, 5, undefined, false), 'talk_listen');
   assert.equal(loungeClip(6, 0, true), 'idle');
+});
+
+test('idle gestures are staggered per member and return to an appropriate rest pose', () => {
+  const sample = (slot, reduced) => Array.from({length: 65}, (_, t) => loungeClip(t, slot, reduced));
+  const first = sample(0, false);
+  assert.deepEqual(sample(0, false), first);
+  assert.notDeepEqual(sample(1, false), first);
+  assert.deepEqual(new Set(sample(1, true)), new Set(['idle']));
+  for (const clip of ['idle', 'coffee_drink', 'neck_stretch', 'yawn', 'sleepy_nod']) {
+    assert.ok(first.includes(clip), clip);
+  }
+  const desk = Array.from({length: 65}, (_, t) => deskIdleClip(t, 1, false, false));
+  for (const clip of ['sit_idle', 'seated:neck_stretch', 'seated:yawn', 'seated:sleepy_nod']) {
+    assert.ok(desk.includes(clip), clip);
+  }
+  assert.equal(deskIdleClip(30, 0, true, false), 'sit_idle');
+  assert.equal(deskIdleClip(0, 2, false, true), 'typing', 'an active assignment resets the idle clock');
 });
 
 test('tool failure, rejected retry and failed investigation remain distinct', () => {

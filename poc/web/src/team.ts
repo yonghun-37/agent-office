@@ -1,7 +1,7 @@
 import type { CastRule, Manifest, RosterAgent, ServerRule, Station, StepEvent, TeamMember, TeamRoster } from './types';
 import { agentChoiceKey, type OfficeConfig } from './office-config.ts';
 
-type TeamConfig = Pick<Partial<Manifest>, 'team' | 'office' | 'spare_members' | 'mcp_servers' | 'subagents' | 'stations' | 'default_station' | 'tool_routing' | 'legacy_tool_routing'>;
+type TeamConfig = Pick<Partial<Manifest>, 'team' | 'office' | 'spare_members' | 'characters' | 'mcp_servers' | 'subagents' | 'stations' | 'default_station' | 'tool_routing' | 'legacy_tool_routing'>;
 
 const defaultLeader: TeamMember = {
   id: 'leader', label: '리더', badge: '리더', color: '#f3bb69', desk: [-7, 0, -0.5],
@@ -55,6 +55,8 @@ export function hash(text: string) {
   return value >>> 0;
 }
 
+export type WardrobeRole = Pick<TeamMember, 'id' | 'label' | 'badge' | 'color' | 'character' | 'suit' | 'recolor'>;
+
 interface Cast {
   member: TeamMember;
   parent?: string;
@@ -73,7 +75,14 @@ export function memberRouter(manifest: TeamConfig, roster?: TeamRoster, config?:
   const ids = new Map(members.map((member) => [member.id, member]));
   // Physical desks and actor IDs belong to the agent. Only the costume and
   // presentation fields come from its selected role, which other agents may share.
-  const roles = new Map(members.map(member => [member.id, { ...member }]));
+  const roles = new Map<string, WardrobeRole>(members.map(member => [member.id, { ...member }]));
+  const genericBase = { ...(ids.get('generic') ?? leader) };
+  for (const [id, spec] of Object.entries(manifest.characters ?? {})) {
+    if (!spec.label || roles.has(id) || id === 'default' || id.endsWith('-suit')) continue;
+    const suit = id + '-suit';
+    if (!manifest.characters?.[suit]) continue;
+    roles.set(id, { id, character: id, suit, label: spec.label, badge: spec.label, color: spec.color ?? genericBase.color });
+  }
   const stations = manifest.stations ?? [];
   const byId = new Map(stations.map(station => [station.id, station]));
   const explicitNames = nameRouter(Object.fromEntries(stations.flatMap(station =>
@@ -128,7 +137,7 @@ export function memberRouter(manifest: TeamConfig, roster?: TeamRoster, config?:
     let member = preferred && !claimed.has(preferred.id) ? preferred :
       discovered ? undefined : pool.find(slot => !claimed.has(slot.id));
     if (!member) {
-      const spare = roles.get('generic') ?? leader;
+      const spare = genericBase;
       member = { ...spare, id: 'agent/' + key, label: name, home: spare.home ?? 'home-' + spare.id };
       members.push(member);
       ids.set(member.id, member);
@@ -275,7 +284,7 @@ export function memberRouter(manifest: TeamConfig, roster?: TeamRoster, config?:
     return activityFor(event) ? memberForAgent(event.agent_id === 'opencode' ? 'leader' : keyForName(event.agent_id), true) : leader;
   }
   return {
-    leader, members, cards, stationFor, serverFor, indexRuns, activityFor, delegator,
+    leader, members, roles, cards, stationFor, serverFor, indexRuns, activityFor, delegator,
     memberById(id: string) { return ids.get(id); },
     roleForAgent(key: string) {
       return choices.get(key)?.role ?? agentMembers.get(key)?.character ??

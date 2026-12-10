@@ -240,6 +240,7 @@
         "type": "object",
         "properties": {
           "asset": {"type": "string", "minLength": 1},
+          "label": {"type": "string", "minLength": 1},
           "animationBank": {"type": "string", "minLength": 1},
           "anim": {
             "type": "object",

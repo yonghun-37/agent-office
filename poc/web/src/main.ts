@@ -232,7 +232,7 @@ async function start() {
     element('office-config-error').hidden = true;
     if (panel) panel.refresh(config);
     else {
-      panel = new OfficePanel(config, memberRouter(manifest).members, roster, name => state.team.roleForAgent(name), applyConfig);
+      panel = new OfficePanel(config, memberRouter(manifest), roster, name => state.team.roleForAgent(name), applyConfig);
       for (const event of history.events()) panel.observe(event);
     }
   }
