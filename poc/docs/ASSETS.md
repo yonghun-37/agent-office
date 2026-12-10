@@ -7,6 +7,7 @@
 | `poc/tools/assets/sources.json` | 출처 URL, 배포 파일과 사용 파일별 SHA-256 |
 | `poc/tools/assets/fab-instruments.py` | 자체 제작 분석 설비 7종의 형태, 색상, 동작 원본 |
 | `poc/tools/assets/pkg-equipment.py` | 반도체 후공정 장비 12종의 외장, 공구, 신호탑과 가동부 원본 |
+| `poc/tools/assets/hbm-equipment.py` | HBM 웨이퍼 가공·적층·검사 장비 11종과 공정 동작 원본 |
 | `poc/tools/assets/office-furniture.py` | 분석팀 사무실 가구 GLB 16종의 형태, 재질과 반복 동작 |
 | `poc/tools/assets/recipes.mjs` | 부품 조합, 위치, 치수와 색상 |
 | `poc/web/public/assets/` | 웹에 배포되는 GLB와 회사에서 추가하는 GLB |
@@ -64,6 +65,21 @@ npm --prefix poc/tools/assets run fetch-sources -- pkg
 팹 바닥은 50 × 51.55 m다. 백그라인더는 조회 장비 건너편, 샘플링 소터는 분석 장비 열의 동쪽 끝에 있다. 후공정은 백그라인더에서 남쪽 두 줄로 이어진다. 후공정 장비와 인접 설비의 장애물 경계 사이는 최소 3.30 m를 확보한다. `cleanroom.equipment`의 순서가 바닥 화살표 방향이다. 레이저 마킹처럼 한 공정에서 갈라지는 경우 후속 장비의 `process_from`에 앞선 장비 ID를 지정한다. 장비의 위치·방향·배율을 변경할 때는 같은 ID의 `office.navigation.obstacles` 경계와 정면 접근 노드 `fab-service-<장비 ID>`도 조정한다.
 
 `linked_instrument`에는 작업자가 방문하는 `cleanroom.instruments[].id`를 넣는다. 작업자가 해당 분석 설비 또는 후공정 장비 자체에서 일하는 동안 후공정 장비는 녹색으로 점등하고 공구가 움직인다. 기본 후공정 장비 12대는 각각 정면 접근 노드를 `spot`으로 지정해 분석 설비와 같은 방문 후보에 포함된다. `spot`을 생략하거나 `visitable: false`를 지정하면 연결된 분석 설비의 작업에만 반응한다. 대기 중에는 황색으로 점등하고 멈춘다. 모션 감소 설정에서는 신호만 바뀐다.
+
+## HBM 적층 장비
+
+HBM 장비 11종은 배치용 카탈로그에 들어 있다. 기본 manifest에는 배치하지 않았다. 아래 명령으로 배포 GLB를 다시 만들고 등록된 SHA-256을 검증한다. Blender 명령의 마지막에 PNG 경로를 추가하면 장비 비교 이미지도 렌더링한다.
+
+```bash
+raw=$(mktemp -d)
+poc/.tools/blender/blender-4.5.9-linux-x64/blender -b --factory-startup --python-exit-code 1 --python poc/tools/assets/hbm-equipment.py -- "$raw"
+node poc/tools/assets/pack-instruments.mjs "$raw" hbm
+npm --prefix poc/tools/assets run fetch-sources -- hbm
+```
+
+`cleanroom.equipment`에 `hbm-*` 타입을 지정한다. 배율 1의 가동 범위는 폭 4.21 × 깊이 3.90 m, 높이 3.60–4.20 m다. 모든 장비가 후공정 장비의 상태등과 `Work` 재생기를 공유한다. TC 본더는 다이 8개를 차례로 옮겨 적층한다. 카탈로그의 `oht` 값은 3D X-ray/SAT 검사기만 `false`다.
+
+정면 접근 노드를 `spot`으로 지정하면 팹 스테이션의 `"fab_pool": ["tag:hbm"]`으로 HBM 장비를 방문할 수 있다. 기본 동작은 `operate_panel`과 `inspect_crouch`다. 공정 화살표는 PKG와 HBM의 경계에서 새로 시작하며, 두 장비를 명시적으로 연결하려면 `process_from`을 사용한다.
 
 ## 사무실 가구 재생성
 
@@ -123,7 +139,7 @@ npm --prefix poc/tools/assets run fetch-sources -- furniture
 | `team.members[].desk_prop` | `workstation` | `scale`, `colors`, `accent`(기본 팀원 색), `label`(기본 배지) |
 | `office.zones.<id>.prop` 또는 스테이션 | `kiosk`, `catalogShelf`, `libraryShelf`, `structureTable`, `evidenceBoard` | `scale`, `colors`. `kiosk`는 화면 강조색 `accent`도 지원한다. 지도 이름은 구역 또는 스테이션의 `label`을 쓴다. |
 | `cleanroom.instruments[].prop` | `histogram`, `correlation`, `timeseries`, `anomaly`, `validation`, `sampler`, `visualization` | `scale`, 지도에 표시할 `label`, 가동부 빛의 `accent`. 설비 정면은 로컬 +Z다. |
-| `cleanroom.equipment[].prop` | `pkg-*` 후공정 장비 12종 | `scale`, 지도 `label`, `colors`(예: 외장 `#e8f0eb`), 띠·공구 강조색 `accent`(기본 `#559b97`). |
+| `cleanroom.equipment[].prop` | `pkg-*` 후공정 장비 12종, `hbm-*` 적층 공정 장비 11종 | `scale`, 지도 `label`, `colors`(예: 외장 `#e8f0eb`), 띠·공구 강조색 `accent`(기본 `#559b97`). |
 | 팹의 기본 SQL 스테이션 | `queryTool` | `scale`, `colors`, 스캔선 `accent`, 대기 화면 `label` |
 | `cleanroom.stocker.prop` | `stocker` | `scale`, `colors`, `label`. 선반 자체를 편집하며 캐리어 위치는 `slots`와 `generic_position`에서 이동한다. |
 | `cleanroom.oht_prop` | `oht` | 차체 `scale`, 레일과 차체 `colors`, 차체 표시등 `accent`, 운반 라벨 접두사 `label`. 레일 경로는 `oht_path`에서 편집한다. |

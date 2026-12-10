@@ -3,7 +3,7 @@ import type { MapLabel, MapLabels } from './labels';
 import { loadModel } from './models';
 import { at } from './office-props';
 import { PkgEquipment } from './pkg-equipment';
-import { isInstrumentType, propScale } from './props/catalog';
+import { equipmentAsset, isInstrumentType, propScale } from './props/catalog';
 import type { FabInstrument, PkgEquipmentSpec } from './types';
 
 interface Cycle {
@@ -53,7 +53,7 @@ export class FabInstruments {
       this.cycles.push({ id, label: nameplate, mixer, carriage: movingMaterial, accent: new THREE.Color(prop.params?.accent ?? '#72e9c5') });
     });
     const machines = equipment.map(async record => {
-      const gltf = await loadModel('/assets/pkg/' + record.prop.type.slice(4) + '.glb');
+      const gltf = await loadModel(equipmentAsset(record.prop.type));
       const machine = new PkgEquipment(record, gltf, labels);
       scene.add(machine.mount);
       this.machines.push(machine);

@@ -189,7 +189,10 @@
                   "type": {"enum": [
                     "pkg-back-grinder", "pkg-wafer-mounter", "pkg-dicing-saw", "pkg-die-bonder",
                     "pkg-wire-bonder", "pkg-reflow-oven", "pkg-mold-press", "pkg-laser-marker",
-                    "pkg-trim-form", "pkg-ball-attach", "pkg-xray-aoi", "pkg-final-test-handler"
+                    "pkg-trim-form", "pkg-ball-attach", "pkg-xray-aoi", "pkg-final-test-handler",
+                    "hbm-tsv-etcher", "hbm-tsv-ecp", "hbm-cmp", "hbm-temporary-bonder",
+                    "hbm-backside-reveal", "hbm-micro-bump", "hbm-tc-bonder", "hbm-hybrid-bonder",
+                    "hbm-mr-muf", "hbm-kgd-prober", "hbm-xray-sat"
                   ]},
                   "params": {
                     "$ref": "#/definitions/propParams",

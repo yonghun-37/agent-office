@@ -2,7 +2,7 @@ import Ajv from 'ajv';
 import type { AnySchema, ValidateFunction } from 'ajv';
 import type { Manifest } from './types';
 import type { PropSpec } from './props/catalog';
-import { isInstrumentType } from './props/catalog.ts';
+import { hbmEquipment, isHbmEquipment, isInstrumentType } from './props/catalog.ts';
 
 export class ManifestError extends Error {
   constructor(issues: string[]) {
@@ -96,6 +96,7 @@ export function validateManifest(value: unknown, schema: AnySchema): Manifest {
   const instruments = cleanroom.instruments ?? [];
   const instrumentIds = unique(instruments.map(item => item.id), '/cleanroom/instruments');
   const spots = unique(instruments.flatMap(item => item.spot ? [item.spot] : []), '/cleanroom/instruments/spot');
+  const equipmentTags = new Set<string>();
   const previousEquipment = new Set<string>();
   for (const [i, item] of (cleanroom.equipment ?? []).entries()) {
     const path = '/cleanroom/equipment/' + i;
@@ -110,6 +111,7 @@ export function validateManifest(value: unknown, schema: AnySchema): Manifest {
     }
     check(instrumentIds.has(item.linked_instrument), path + '/linked_instrument',
       `설비 '${item.linked_instrument}'이 없습니다.`);
+    if (isHbmEquipment(item.prop.type)) equipmentTags.add(hbmEquipment[item.prop.type].tag);
     previousEquipment.add(item.id);
   }
   const tourIds = new Set([...instrumentIds, ...previousEquipment]);
@@ -164,7 +166,9 @@ export function validateManifest(value: unknown, schema: AnySchema): Manifest {
       }
       check(!!primary || station.prop.type === 'queryTool' || !!station.position, path + '/position', '팹 에셋 좌표가 필요합니다.');
       for (const field of ['fab_route', 'fab_pool'] as const) {
-        for (const id of station[field] ?? []) check(tourIds.has(id), path + '/' + field, `설비 '${id}'가 없습니다.`);
+        for (const id of station[field] ?? []) {
+          check(tourIds.has(id) || (field === 'fab_pool' && equipmentTags.has(id)), path + '/' + field, `설비 '${id}'가 없습니다.`);
+        }
       }
       if (station.fab_route) {
         check(!!primary && station.fab_route.includes(primary.id), path + '/fab_route', '주 설비를 경로에 포함하세요.');

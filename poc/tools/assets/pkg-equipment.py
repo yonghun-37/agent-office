@@ -567,9 +567,9 @@ MODELS = {
 }
 
 
-def export(directory):
+def export(directory, models=MODELS):
     directory.mkdir(parents=True, exist_ok=True)
-    for name, build in MODELS.items():
+    for name, build in models.items():
         bpy.ops.wm.read_factory_settings(use_empty=True)
         scene = bpy.context.scene
         scene.frame_start, scene.frame_end = 1, 49
@@ -583,7 +583,7 @@ def export(directory):
             export_texcoords=False, export_cameras=False, export_lights=False)
 
 
-def contact_sheet(directory, path):
+def contact_sheet(directory, path, models=MODELS, title='PKG  /  Back-end process equipment', frame=1):
     """Render the exported GLBs together through an orthographic product camera."""
     bpy.ops.wm.read_factory_settings(use_empty=True)
     scene = bpy.context.scene
@@ -636,9 +636,9 @@ def contact_sheet(directory, path):
         obj.location = right*x + up*y + toward*2.5
         curve.materials.append(mat)
 
-    label('PKG  /  Back-end process equipment', -7.35, 4.43, .37, navy)
-    label('EQUIPMENT CATALOG     01 — 12', 7.32, 4.45, .17, label_color, 'RIGHT')
-    for i, name in enumerate(MODELS):
+    label(title, -7.35, 4.43, .37, navy)
+    label(f'EQUIPMENT CATALOG     01 — {len(models):02d}', 7.32, 4.45, .17, label_color, 'RIGHT')
+    for i, name in enumerate(models):
         col, row = i % 4, i // 4
         x, y = (col-1.5)*3.78, 2.60-row*3.02
         before = set(scene.objects)
@@ -664,7 +664,7 @@ def contact_sheet(directory, path):
         obj = bpy.data.objects.new(name, lamp)
         scene.collection.objects.link(obj)
         obj.rotation_euler = (-Vector(direction)).to_track_quat('-Z','Y').to_euler()
-    scene.frame_set(1)
+    scene.frame_set(frame)
     path.parent.mkdir(parents=True, exist_ok=True)
     scene.render.filepath = str(path)
     bpy.ops.render.render(write_still=True)

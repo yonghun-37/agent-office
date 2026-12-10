@@ -207,5 +207,25 @@
       "wallClock.glb": "04ddae0f31218cdce44c311970ff7a68bfcef84fa68c9885aa04d35be7b22882",
       "waterPurifier.glb": "585a44917d83d65db6ca3d0fc135e149159301da281f8ac0713322b6812a7e77"
     }
+  },
+  "hbm": {
+    "title": "HBM 적층 공정 장비 11종",
+    "author": "Agent Office",
+    "credit": "Agent Office original, our own work",
+    "generator": "poc/tools/assets/hbm-equipment.py",
+    "repositoryDirectory": "poc/web/public/assets/hbm",
+    "files": {
+      "backside-reveal.glb": "7bbb4da580c4a59f0756bab28a43f2872290b2f04319bbcbcbc4f7613fed8e9a",
+      "cmp.glb": "105368a253d24a7a194ca805f5d8ffb9028facc465738fffd07ca3dd85f5afe2",
+      "hybrid-bonder.glb": "d23a28ec575d119015220cfafce744bbcee095a760810612a0314660849673a7",
+      "kgd-prober.glb": "5c538a8de3d1b13a80017c49b469e04213fa840483cb5c458aa48db5cef63def",
+      "micro-bump.glb": "452523cfd058cf640f9f0ddf714a32e9030aa27bf15a4f9f0f1bc350c27da94d",
+      "mr-muf.glb": "d3d656466653e9f3d27f5db0cb3b97bfcd477d19c41f817c260cbf9d8f4e8742",
+      "tc-bonder.glb": "8fa68575e1b9757934bc1bb546703da9c2034cab3e5b93e814b12c17a56716c4",
+      "temporary-bonder.glb": "944ae7c051b3b9bcf4fd52cb9aa3cea69e43737f4f5f9d2921761d44ae31981d",
+      "tsv-ecp.glb": "c0dc3253de9cedfad9f0164fbf04f4c8e783795299e93925201317b401e1499b",
+      "tsv-etcher.glb": "19c46724e15c1e84c778a88f17b0487d7cb7892e7e308f33f701173e076d33a9",
+      "xray-sat.glb": "8ea2b814f7437cb505c778209e7f0c047e158697c3cb93bd5f28e9d5bc94bd58"
+    }
   }
 }

@@ -1,4 +1,4 @@
-// Pack the raw exports from fab-instruments.py or pkg-equipment.py.
+// Pack the raw exports from the fab, PKG and HBM Blender generators.
 import { mkdir, readdir, stat } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
@@ -14,15 +14,16 @@ await Promise.all([MeshoptDecoder.ready, MeshoptEncoder.ready]);
 const io = new NodeIO().registerExtensions(ALL_EXTENSIONS).registerDependencies({
   'meshopt.encoder': MeshoptEncoder, 'meshopt.decoder': MeshoptDecoder,
 });
+const counts = { instruments: 7, pkg: 12, hbm: 11 };
 const raw = process.argv[2];
 const pack = process.argv[3] ?? 'instruments';
-if (!raw || !['instruments', 'pkg'].includes(pack)) {
-  throw new Error('Usage: node pack-instruments.mjs RAW_DIRECTORY [instruments|pkg]');
+if (!raw || !Object.hasOwn(counts, pack)) {
+  throw new Error('Usage: node pack-instruments.mjs RAW_DIRECTORY [instruments|pkg|hbm]');
 }
 const output = fileURLToPath(new URL(`../../web/public/assets/${pack}/`, import.meta.url));
 await mkdir(output, { recursive: true });
 const files = (await readdir(raw)).filter(file => file.endsWith('.glb')).sort();
-assert.equal(files.length, pack === 'pkg' ? 12 : 7, `Incomplete ${pack} exports`);
+assert.equal(files.length, counts[pack], `Incomplete ${pack} exports`);
 let size = 0;
 for (const file of files) {
   const doc = await io.read(join(raw, file));
@@ -33,7 +34,7 @@ for (const file of files) {
   assert(check.listExtensionsRequired().some(ext => ext.extensionName === 'EXT_meshopt_compression'));
   assert.equal(check.listAnimations().length, 1);
   assert(check.listAnimations()[0].listChannels().length > 0);
-  if (pack === 'pkg') {
+  if (pack !== 'instruments') {
     const [clip] = check.listAnimations();
     assert.equal(clip.getName(), 'Work', file);
     const body = check.listNodes().find(node => node.getName() === 'Body');
@@ -48,16 +49,16 @@ for (const file of files) {
     assert.equal(check.listMeshes().flatMap(mesh => mesh.listPrimitives()).length, 2);
   }
   const { min, max } = getBounds(check.listScenes()[0]);
-  if (pack === 'pkg') {
+  if (pack !== 'instruments') {
     // Full query station, including its keyboard shelf: width, height, depth in metres.
     for (const [axis, target] of [4.4, 3.8, 3.845].entries()) {
-      assert(Math.abs((max[axis] - min[axis]) / target - 1) <= .15, `${file}: PKG axis ${axis} vs queryTool`);
+      assert(Math.abs((max[axis] - min[axis]) / target - 1) <= .15, `${file}: equipment axis ${axis} vs queryTool`);
     }
   } else {
     assert(max[0] - min[0] <= 4.4 && max[2] - min[2] <= 3.2, file);
   }
   const bytes = (await stat(path)).size;
-  if (pack === 'pkg') assert(bytes <= 250000, `${file}: exceeds 250 KB`);
+  if (pack !== 'instruments') assert(bytes <= 250000, `${file}: exceeds 250 KB`);
   size += bytes;
   console.log(file, bytes, 'bytes');
 }

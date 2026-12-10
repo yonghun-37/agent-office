@@ -1,5 +1,5 @@
 import type { PkgEquipmentSpec, Position } from './types';
-import type { PropSpec } from './props/catalog';
+import { isHbmEquipment, type PropSpec } from './props/catalog.ts';
 
 /** Floor coordinates in metres, ordered west, north, east, south. */
 export type Bounds = [number, number, number, number];
@@ -11,7 +11,9 @@ export function* packagingLinks(cells: readonly PkgEquipmentSpec[]) {
   for (let i = 1; i < cells.length; i++) {
     const cell = cells[i];
     const upstream = cell.process_from ? cells.find(other => other.id === cell.process_from) : cells[i - 1];
-    if (upstream) yield [upstream, cell] as const;
+    if (!upstream) continue;
+    const sameFamily = isHbmEquipment(cell.prop.type) === isHbmEquipment(upstream.prop.type);
+    if (sameFamily || cell.process_from) yield [upstream, cell] as const;
   }
 }
 
