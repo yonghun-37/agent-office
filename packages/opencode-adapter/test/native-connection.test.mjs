@@ -141,3 +141,33 @@ test('attaching mid-run primes live tool names from the active session log', asy
     ['tool.end', 'read'],
   ])
 })
+
+test('bridge shutdown cancels a silent open event reader', async () => {
+  const stop = new AbortController()
+  let cancelled = false
+  const fetcher = async (input) => {
+    switch (new URL(input).pathname) {
+      case '/mount/openapi.json':
+        return json({ openapi: '3.1.0', paths: { '/api/event': { get: {} } } })
+      case '/mount/api/info':
+        return json({ version: '2.3.2' })
+      case '/mount/api/event':
+        return new Response(
+          new ReadableStream({
+            cancel() {
+              cancelled = true
+            },
+          }),
+          {
+            headers: { 'content-type': 'text/event-stream' },
+          },
+        )
+      default:
+        throw new Error('unexpected route')
+    }
+  }
+  const client = new OpenCodeClient({ url, fetch: fetcher })
+  const stream = client.steps(stop.signal, () => setImmediate(() => stop.abort()))
+  assert.equal((await stream.next()).done, true)
+  assert.equal(cancelled, true)
+})

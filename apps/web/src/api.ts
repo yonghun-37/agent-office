@@ -19,6 +19,7 @@ export interface Step {
   tool?: string
   server?: string
   timelineKind?: string
+  status?: string
   phase?: string
   text?: string
   created: number
@@ -53,21 +54,29 @@ export interface Details extends Session {
   cursor: { next?: string }
 }
 export class ApiError extends Error {
-  constructor(readonly status: number) {
+  constructor(
+    readonly status: number,
+    detail?: string,
+    readonly field?: string,
+  ) {
     super(
-      (
-        {
-          401: '관리자 비밀번호를 확인하세요.',
-          403: '이 대화는 비공개입니다.',
-          404: '대화를 찾을 수 없습니다.',
-          409: '작업이 끝난 뒤 다시 시도하세요.',
-          501: '이 서버에서 지원하지 않는 기능입니다.',
-        } as Record<number, string>
-      )[status] ?? '브리지에 연결하지 못했습니다. 다시 시도하세요.',
+      detail ??
+        (
+          {
+            401: '관리자 비밀번호를 확인하세요.',
+            403: '이 대화는 비공개입니다.',
+            404: '대화를 찾을 수 없습니다.',
+            409: '작업이 끝난 뒤 다시 시도하세요.',
+            412: '원본 파일이 변경됐습니다. 초안을 확인한 뒤 최신 원본을 다시 불러오세요.',
+            422: '저장할 수 없는 값이 있습니다. 입력값과 장소 연결을 확인하세요.',
+            501: '이 서버에서 지원하지 않는 기능입니다.',
+          } as Record<number, string>
+        )[status] ??
+        '브리지에 연결하지 못했습니다. 다시 시도하세요.',
     )
   }
 }
-export async function api<T>(path: string, method = 'GET', data?: unknown, password = ''): Promise<T> {
+export async function request(path: string, method = 'GET', data?: unknown, password = '', etag?: string) {
   const r = await fetch('/api/' + path, {
     method,
     headers: {
@@ -81,11 +90,26 @@ export async function api<T>(path: string, method = 'GET', data?: unknown, passw
               ),
           }
         : {}),
+      ...(etag ? { 'if-match': etag } : {}),
       ...(data !== undefined ? { 'content-type': 'application/json' } : {}),
     },
     body: data === undefined ? undefined : JSON.stringify(data),
   })
-  if (!r.ok) throw new ApiError(r.status)
+  if (!r.ok) {
+    if (r.status === 422) {
+      const body = await r.json().catch(() => ({}))
+      throw new ApiError(
+        r.status,
+        typeof body.error === 'string' ? body.error : undefined,
+        typeof body.field === 'string' ? body.field : undefined,
+      )
+    }
+    throw new ApiError(r.status)
+  }
+  return r
+}
+export async function api<T>(path: string, method = 'GET', data?: unknown, password = ''): Promise<T> {
+  const r = await request(path, method, data, password)
   return r.status === 204 ? (undefined as T) : await r.json()
 }
 export interface Change {

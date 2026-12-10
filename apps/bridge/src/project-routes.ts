@@ -1,58 +1,11 @@
-import { createRequire } from 'node:module'
-import { editJson, ProjectFiles, parseConfig } from '@agent-office/opencode-adapter/files'
+import { randomUUID } from 'node:crypto'
+import { dirname, relative } from 'node:path'
+import { agentMarkdown } from './agent-markdown.js'
+import { editsOf, fieldValue, updateJsonText } from './native-edits.js'
+import { editJson, FileConflict, ProjectFiles, parseConfig } from '@agent-office/opencode-adapter/files'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { HttpError, isObject, object, body, json } from './transport.js'
-const yaml = createRequire(import.meta.url)('js-yaml') as {
-  safeLoad(text: string, options: unknown): unknown
-  JSON_SCHEMA: unknown
-}
-const secret = /(?:password|passwd|api[-_]?key|token|credential|authorization|secret|cookie|signature)/i
-const reference = /^(?:Bearer |Basic )?\{(?:env:[A-Za-z_][A-Za-z_0-9]*|file:[^{}]+)\}$/
-function sensitive(path: (string | number)[]) {
-  return path.some((k) => secret.test(String(k)) || ['headers', 'environment'].includes(String(k)))
-}
-function masked(value: unknown, path: (string | number)[] = [], reading = true): unknown {
-  if (Array.isArray(value))
-    return value.map((v, i) => {
-      if (path.at(-1) === 'command' && i > 0 && typeof v === 'string' && !reference.test(v)) {
-        // The executable may interpret any positional argument as a secret.
-        if (
-          reading ||
-          secret.test(String(value[i - 1])) ||
-          (/^--?[^=]+=/.test(v) && secret.test(v.split('=')[0]))
-        )
-          return '[redacted]'
-      }
-      return masked(v, [...path, i], reading)
-    })
-  if (isObject(value))
-    return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, masked(v, [...path, k], reading)]))
-  if (typeof value === 'string' && !reference.test(value)) {
-    if (sensitive(path)) return '[redacted]'
-    if (/^https?:/i.test(value) && URL.canParse(value)) {
-      const url = new URL(value)
-      if (
-        url.username ||
-        url.password ||
-        [...url.searchParams.keys()].some((k) => k === 'key' || secret.test(k))
-      )
-        return '[redacted]'
-    }
-  }
-  return value
-}
-function agentMetadata(text: string) {
-  const match = /^---[ \t]*\r?\n([\s\S]*?)^---[ \t]*(?:\r?\n|$)/m.exec(text)
-  if (!match || match.index !== 0) {
-    if (text.startsWith('---')) throw new HttpError(422, 'Incomplete agent frontmatter')
-    return {}
-  }
-  try {
-    return object(yaml.safeLoad(match[1], { schema: yaml.JSON_SCHEMA }))
-  } catch {
-    throw new HttpError(422, 'Invalid agent frontmatter')
-  }
-}
+import { agentSettings, masked, settingsConfig } from './config-view.js'
 function checkMaskedFields(value: unknown, path: (string | number)[] = []) {
   if (
     JSON.stringify(masked(value, path, false)) !== JSON.stringify(value) ||
@@ -61,12 +14,69 @@ function checkMaskedFields(value: unknown, path: (string | number)[] = []) {
     throw new HttpError(422, 'Use a native credential reference')
   }
 }
+export function configSource(files: ProjectFiles, selected?: unknown) {
+  const path = selected || files.configs()[0] || 'opencode.json'
+  if (typeof path !== 'string' || !/^(?:\.opencode\/)?opencode\.jsonc?$/.test(path))
+    throw new HttpError(400, 'Invalid configuration source')
+  return path
+}
+const fields = (value: unknown) => (isObject(value) ? value : {})
+function assertCredentialChanges(
+  before: Record<string, unknown>,
+  after: Record<string, unknown>,
+  secret: unknown,
+) {
+  // File references are native interpolation directives. Preserve pre-existing references at
+  // their exact field, and only create new ones through the write-only secret operation below.
+  const checkRefs = (previous: unknown, value: unknown) => {
+    if (value === previous) return
+    if (
+      typeof value === 'string' &&
+      (value.includes('{file:') ||
+        /\{env:(?:AGENT_OFFICE_ADMIN_PASSWORD|AGENT_OFFICE_OPENCODE_PASSWORD|OPENCODE_PASSWORD)\}/i.test(
+          value,
+        ))
+    )
+      throw new HttpError(422, 'API 키는 공급자 환경 참조 또는 쓰기 전용 입력으로 지정하세요.')
+    if (Array.isArray(value))
+      value.forEach((v, i) => checkRefs(Array.isArray(previous) ? previous[i] : undefined, v))
+    else if (isObject(value)) for (const [k, v] of Object.entries(value)) checkRefs(fields(previous)[k], v)
+  }
+  checkRefs(before, after)
+  const retains = (old: unknown, next: unknown) =>
+    Object.entries(fields(old)).some(([field, val]) => val && fields(next)[field] === val)
+  for (const [id, row] of Object.entries(fields(after.providers))) {
+    const prior = fields(fields(before.providers)[id]),
+      next = fields(row)
+    const oldSettings = fields(prior.settings),
+      settings = fields(next.settings)
+    if (oldSettings.baseURL === settings.baseURL) continue
+    if (
+      (oldSettings.apiKey && oldSettings.apiKey === settings.apiKey && fields(secret).provider !== id) ||
+      retains(prior.headers, next.headers)
+    )
+      throw new HttpError(422, 'apiKey · 주소 변경 시 새 키를 입력하거나 기존 인증 설정을 지우세요.')
+  }
+  const oldServers = fields(fields(before.mcp).servers)
+  for (const [id, row] of Object.entries(fields(fields(after.mcp).servers))) {
+    const old = fields(oldServers[id]),
+      next = fields(row)
+    if (old.url !== next.url && retains(old.headers, next.headers))
+      throw new HttpError(422, 'MCP URL 변경 시 기존 인증 헤더를 지우거나 새 참조를 입력하세요.')
+  }
+}
 export function ifMatch(req: IncomingMessage) {
   const etag = req.headers['if-match']
   if (typeof etag !== 'string') throw new HttpError(428, 'If-Match required')
   return etag
 }
-export async function projectRoute(req: IncomingMessage, res: ServerResponse, url: URL, files: ProjectFiles) {
+export async function projectRoute(
+  req: IncomingMessage,
+  res: ServerResponse,
+  url: URL,
+  files: ProjectFiles,
+  admin: boolean,
+) {
   const route = decodeURIComponent(url.pathname)
   if (route === '/api/native/agents' && req.method === 'GET') return json(res, 200, { files: files.agents() })
   if (route === '/api/native/configs' && req.method === 'GET')
@@ -74,9 +84,7 @@ export async function projectRoute(req: IncomingMessage, res: ServerResponse, ur
   const config = route === '/api/native/config'
   let path: string
   if (config) {
-    path = url.searchParams.get('file') || files.configs()[0] || 'opencode.json'
-    if (!/^(?:\.opencode\/)?opencode\.jsonc?$/.test(path))
-      throw new HttpError(400, 'Invalid configuration source')
+    path = configSource(files, url.searchParams.get('file'))
   } else {
     const match = /^\/api\/native\/agents\/(.+)$/.exec(route)
     if (!match || !match[1].split('/').every((s) => /^[\w-][\w.-]*$/.test(s)))
@@ -91,37 +99,76 @@ export async function projectRoute(req: IncomingMessage, res: ServerResponse, ur
       return json(
         res,
         200,
-        { path, config: old.text === null ? null : masked(parseConfig(old.text)) },
+        { path, config: old.text === null ? null : (admin ? masked : settingsConfig)(parseConfig(old.text)) },
         old.etag,
       )
     // A raw Markdown editor cannot round-trip masked frontmatter without
     // losing the literal. Keep that file local until the operator uses refs.
-    if (old.text) checkMaskedFields(agentMetadata(old.text))
-    return json(res, 200, { path, text: old.text }, old.etag)
+    const { metadata, prompt, template } = agentMarkdown(old.text ?? '')
+    if (!admin)
+      return json(
+        res,
+        200,
+        { path, text: null, metadata: agentSettings(metadata), prompt, template },
+        old.etag,
+      )
+    checkMaskedFields(metadata)
+    return json(res, 200, { path, text: old.text, metadata, prompt, template }, old.etag)
+  }
+  const expected = ifMatch(req)
+  if (old.etag !== expected) throw new FileConflict(old.etag)
+  if (req.method === 'DELETE' && !config) {
+    if (old.text === null) throw new HttpError(404, '에이전트 파일을 찾을 수 없습니다.')
+    const saved = files.remove(path, expected)
+    return json(res, 200, { path, etag: saved.etag }, saved.etag)
   }
   if (req.method !== 'PUT') throw new HttpError(405, 'Unsupported method')
-  const expected = ifMatch(req)
   const input = await body(req)
   let text = old.text ?? '{}\n'
+  let newSecret: { path: string; etag: string } | undefined
   if (config) {
-    if (!Array.isArray(input.edits) || !input.edits.length) throw new HttpError(422, 'Expected config edits')
-    for (const raw of input.edits) {
-      const edit = object(raw)
-      if (
-        !Array.isArray(edit.path) ||
-        !edit.path.length ||
-        edit.path.some((k) => typeof k !== 'string' && !Number.isSafeInteger(k)) ||
-        (!Object.hasOwn(edit, 'value') && edit.remove !== true)
+    const edits = editsOf(input.edits)
+    if (!edits.length && !input.secret) throw new HttpError(422, '변경할 설정 필드가 필요합니다.')
+    for (const edit of edits) {
+      if (!edit.remove) checkMaskedFields(edit.value, edit.path)
+      text = updateJsonText(
+        text,
+        fieldValue(parseConfig(text), edit.path),
+        edit.remove ? undefined : edit.value,
+        edit.path,
       )
-        throw new HttpError(422, 'Invalid config edit')
-      if (edit.remove !== true) checkMaskedFields(edit.value, edit.path)
-      text = editJson(text, edit.path, edit.remove === true ? undefined : edit.value)
+    }
+    assertCredentialChanges(parseConfig(old.text ?? '{}'), parseConfig(text), input.secret)
+    if (input.secret !== undefined) {
+      const { provider, value } = object(input.secret)
+      if (
+        typeof provider !== 'string' ||
+        !/^[a-zA-Z0-9_-]+$/.test(provider) ||
+        typeof value !== 'string' ||
+        !value.trim() ||
+        value.length > 16384 ||
+        /[\r\n]/.test(value)
+      )
+        throw new HttpError(422, '공급자 ID와 API 키를 확인하세요.')
+      const secretPath = '.agent-office/secrets/' + randomUUID()
+      text = editJson(
+        text,
+        ['providers', provider, 'settings', 'apiKey'],
+        '{file:' + relative(dirname(path), secretPath) + '}',
+      )
+      const saved = files.write(secretPath, '"missing"', value)
+      newSecret = { path: secretPath, etag: saved.etag }
     }
   } else {
-    if (typeof input.text !== 'string') throw new HttpError(422, 'Expected Markdown text')
-    text = input.text
-    checkMaskedFields(agentMetadata(text))
+    if (typeof input.text === 'string') text = input.text
+    else text = agentMarkdown(old.text ?? '').update(editsOf(input.edits ?? []), input.prompt, input.template)
+    checkMaskedFields(agentMarkdown(text).metadata)
   }
-  const saved = files.write(path, expected, text)
-  json(res, 200, { path, etag: saved.etag }, saved.etag)
+  try {
+    const saved = files.write(path, expected, text)
+    json(res, 200, { path, etag: saved.etag }, saved.etag)
+  } catch (err) {
+    if (newSecret) files.remove(newSecret.path, newSecret.etag)
+    throw err
+  }
 }

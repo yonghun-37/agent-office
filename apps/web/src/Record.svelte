@@ -5,6 +5,7 @@
     rows,
     selected,
     question,
+    questionLabel = '질문',
     draft = $bindable(),
     busy,
     usage,
@@ -18,6 +19,7 @@
   }: {
     rows: Row[]
     selected: string
+    questionLabel?: string
     question: string
     draft: string
     busy: boolean
@@ -70,7 +72,7 @@
 
 <aside class="record" aria-label="조사 기록">
   <div class="question">
-    <small>질문</small>
+    <small>{questionLabel}</small>
     <p>{question || '무엇을 조사할까요?'}</p>
   </div>
   <ol bind:this={list} onscroll={scroll}>

@@ -105,3 +105,19 @@ export function avatarPartPaths(look: AvatarLook, suit: boolean, uniform = look.
     ...look.accessories.map((id) => 'accessories/' + id),
   ]
 }
+
+export function savedLook(
+  catalog: AvatarCatalog,
+  avatar: import('@agent-office/world/scene').Avatar,
+): AvatarLook {
+  const look = presetAvatar(catalog, avatar.preset ?? 'generic', avatar.recolor)
+  for (const key of avatarPartSlots) {
+    const value = avatar.parts?.[key]
+    if (typeof value === 'string' && catalog.parts[key].includes(value)) look[key] = value
+  }
+  const accessories = avatar.parts?.accessories
+  if (Array.isArray(accessories))
+    look.accessories = accessories.filter((id) => catalog.parts.accessories.includes(id))
+  Object.assign(look.colors, avatar.colors)
+  return look
+}

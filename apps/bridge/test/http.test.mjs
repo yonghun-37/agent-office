@@ -4,10 +4,11 @@ import { mkdtempSync, mkdirSync, rmSync, writeFileSync, readFileSync } from 'nod
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { EventEmitter, on, once } from 'node:events'
+import { createServer } from 'node:http'
 import { openBridge } from '../dist/http.js'
 
-const port = 8968
-async function setup(t, remote = false) {
+const port = 8966
+async function setup(t, remote = false, password = 'test-password') {
   const root = mkdtempSync(join(tmpdir(), 'bridge-r1-'))
   t.after(() => rmSync(root, { recursive: true, force: true }))
   const location = { directory: root, project: { id: 'work' } }
@@ -29,6 +30,13 @@ async function setup(t, remote = false) {
   const calls = []
   let subscribers = 0
   const stub = {
+    config: async () => [{ type: 'document', info: { model: 'remote/test' } }],
+    agents: async () => [{ id: 'worker', mode: 'subagent' }],
+    models: async () => [{ providerID: 'p', id: 'model' }],
+    mcp: async () => [{ name: 'catalog', status: { status: 'connected' } }],
+    inventory: async () => ({
+      tools: [{ server: 'catalog', tool: 'search', description: 'Search catalog' }],
+    }),
     location: async () => location,
     detect: async () => ({ eventPath: '/api/event' }),
     async *steps(signal) {
@@ -70,7 +78,7 @@ async function setup(t, remote = false) {
     {
       url: remote ? 'https://remote.invalid' : 'http://127.0.0.1:8967',
       project: root,
-      adminPassword: 'test-password',
+      adminPassword: password,
       staticDir: join(root, 'static'),
     },
     stub,
@@ -188,7 +196,10 @@ test('admin native config partial edits preserve comments and hide credentials; 
     join(root, 'opencode.jsonc'),
     '{\n  // kept\n  "model":"a",\n  "providers":{"p":{"settings":{"apiKey":"secret-value","baseURL":"https://test.invalid/v1?access_token=query-secret"}}},\n  "mcp":{"servers":{"p":{"command":["node","script.mjs","--token","arg-secret"]}}}\n}\n',
   )
-  assert.equal((await request('/api/native/config')).status, 401)
+  assert.doesNotMatch(
+    await (await request('/api/native/config')).text(),
+    /secret-value|query-secret|arg-secret/,
+  )
   const r = await request('/api/native/config', { admin: true })
   assert.doesNotMatch(await r.text(), /secret-value|query-secret|arg-secret/)
   const save = await request('/api/native/config', {
@@ -215,24 +226,172 @@ test('admin native config partial edits preserve comments and hide credentials; 
   assert.equal((await (await request(agent, { admin: true })).json()).text, 'Review work.')
   assert.equal(await (await request('/')).text(), 'future web')
 })
-test('remote observation respects local office privacy while native project files stay locked', async (t) => {
+test('external settings show the remote view and reject all writes', async (t) => {
   const { request } = await setup(t, true)
-  assert.equal((await request('/api/native/config', { admin: true })).status, 403)
-  assert.equal((await request('/api/snapshot')).status, 200)
-  const before = await request('/api/office'),
-    office = await before.json()
-  office.display.shareText = false
-  assert.ok(
-    (
-      await request('/api/office', {
-        method: 'PUT',
-        admin: true,
-        headers: { 'if-match': before.headers.get('etag') },
-        value: office,
-      })
-    ).ok,
+  const config = await request('/api/native/config')
+  assert.equal((await config.json()).config.model, 'remote/test')
+  assert.equal((await (await request('/api/settings/access', { admin: true })).json()).writable, false)
+  for (const path of ['/api/native/config', '/api/office']) {
+    assert.equal((await request(path, { method: 'PUT', admin: true, value: {} })).status, 403)
+  }
+})
+
+test('unset administrator password permits public settings with an explicit read-only capability', async (t) => {
+  const { request } = await setup(t, false, '')
+  assert.deepEqual(await (await request('/api/settings/access')).json(), {
+    local: true,
+    passwordConfigured: false,
+    authenticated: false,
+    writable: false,
+  })
+  assert.equal((await request('/api/login', { method: 'POST', admin: true })).status, 401)
+  assert.equal((await request('/api/native/config')).status, 200)
+  assert.equal((await request('/api/office', { method: 'PUT', value: {} })).status, 401)
+})
+
+test('agent field edits preserve comments and user metadata through update and conditional delete', async (t) => {
+  const { request, root } = await setup(t)
+  mkdirSync(join(root, '.opencode/agents'), { recursive: true })
+  writeFileSync(
+    join(root, '.opencode/agents/a.md'),
+    '---\n# kept\nmode: subagent # keep mode\nextra: custom\nrequest:\n  temperature: 0.1 # keep temperature\n---\nOriginal',
   )
-  assert.equal((await request('/api/conversations')).status, 403)
+  const route = '/api/native/agents/a'
+  const first = await request(route)
+  assert.equal((await first.json()).prompt, 'Original')
+  const headers = { 'if-match': first.headers.get('etag') }
+  const save = await request(route, {
+    method: 'PUT',
+    admin: true,
+    headers,
+    value: { edits: [{ path: ['request', 'temperature'], value: 0.3 }], prompt: 'Next' },
+  })
+  assert.equal(save.status, 200)
+  const file = readFileSync(join(root, '.opencode/agents/a.md'), 'utf8')
+  for (const str of ['# kept', 'extra: custom', '# keep mode', '# keep temperature', '0.3', 'Next'])
+    assert.ok(file.includes(str))
+  assert.equal((await request(route, { method: 'DELETE', admin: true, headers })).status, 412)
+  assert.equal(
+    (
+      await request(route, {
+        method: 'DELETE',
+        admin: true,
+        headers: { 'if-match': save.headers.get('etag') },
+      })
+    ).status,
+    200,
+  )
+  assert.equal((await (await request(route)).json()).text, null)
+})
+
+test('write-only provider key is stored as an opencode file reference and retained on stale edits', async (t) => {
+  const { root, request } = await setup(t)
+  const route = '/api/native/config'
+  const first = await request(route)
+  const headers = { 'if-match': first.headers.get('etag') }
+  const update = (value) => request(route, { method: 'PUT', admin: true, headers, value })
+  const result = await update({
+    edits: [{ path: ['providers', 'demo', 'name'], value: 'Demo' }],
+    secret: { provider: 'demo', value: 'first-fixture-value' },
+  })
+  assert.equal(result.status, 200)
+  assert.doesNotMatch(await result.text(), /first-fixture-value/)
+  const path = join(root, 'opencode.json')
+  const native = JSON.parse(readFileSync(path, 'utf8'))
+  const ref = native.providers.demo.settings.apiKey
+  assert.match(ref, /^\{file:/)
+  const file = join(root, ref.slice(6, -1))
+  assert.equal(readFileSync(join(root, '.agent-office/secrets/.gitignore'), 'utf8'), '*\n')
+  assert.equal(readFileSync(file, 'utf8'), 'first-fixture-value')
+  assert.equal((await update({ edits: [], secret: { provider: 'demo', value: 'stale-value' } })).status, 412)
+  assert.equal(readFileSync(file, 'utf8'), 'first-fixture-value')
+  assert.doesNotMatch(await (await request(route)).text(), /first-fixture-value/)
+})
+
+test('provider probes bind the stored credential to its origin and config source', async (t) => {
+  const { request, root } = await setup(t)
+  const requests = []
+  const server = createServer((req, res) => {
+    requests.push([req.url, req.headers.authorization])
+    if (req.url === '/redirect/models') {
+      res.writeHead(302, { location: '/unexpected' })
+      return res.end()
+    }
+    res.setHeader('content-type', 'application/json')
+    res.end(JSON.stringify({ data: [{ id: 'fixture' }, { id: 'fixture' }] }))
+  })
+  server.listen(8965, '127.0.0.1')
+  await once(server, 'listening')
+  t.after(async () => {
+    server.closeAllConnections()
+    await new Promise((resolve) => server.close(resolve))
+  })
+  const address = 'http://127.0.0.1:8965'
+  const config = 'opencode.jsonc',
+    file = join(root, config),
+    route = '/api/native/config?file=' + config
+  writeFileSync(
+    file,
+    JSON.stringify({
+      providers: {
+        fixture: { settings: { baseURL: address + '/v1', apiKey: '{env:R3_PROBE_FIXTURE_KEY}' } },
+      },
+    }),
+  )
+  process.env.R3_PROBE_FIXTURE_KEY = 'probe-test-only'
+  t.after(() => {
+    delete process.env.R3_PROBE_FIXTURE_KEY
+  })
+  const probe = (params, admin = true) =>
+    request('/api/native/provider-test', {
+      method: 'POST',
+      admin,
+      value: { id: 'fixture', baseURL: address + '/v1', file: config, ...params },
+    })
+  assert.equal((await probe({}, false)).status, 401)
+  const good = await probe({})
+  assert.deepEqual(await good.json(), { models: ['fixture'] })
+  assert.equal(requests.at(-1)[1], 'Bearer probe-test-only')
+  assert.equal((await probe({ baseURL: address + '/other', env: 'R3_PROBE_FIXTURE_KEY' })).status, 422)
+  assert.equal((await probe({ env: 'AGENT_OFFICE_ADMIN_PASSWORD' })).status, 422)
+  assert.equal((await probe({ apiKey: '{file:../anything}' })).status, 422)
+  assert.equal((await probe({ file: '../out-of-scope' })).status, 400)
+  assert.equal((await probe({ baseURL: address + '/other' })).status, 200)
+  assert.equal(requests.at(-1)[1], undefined)
+  assert.equal((await probe({ baseURL: address + '/redirect', apiKey: 'explicit-fixture' })).status, 422)
+  assert.ok(!requests.some(([url]) => url === '/unexpected'))
+  const original = await request(route)
+  const badRef = await request(route, {
+    method: 'PUT',
+    admin: true,
+    headers: { 'if-match': original.headers.get('etag') },
+    value: {
+      edits: [{ path: ['providers', 'another', 'settings', 'apiKey'], value: '{file:../outside-project}' }],
+    },
+  })
+  assert.equal(badRef.status, 422)
+  const move = await request(route, {
+    method: 'PUT',
+    admin: true,
+    headers: { 'if-match': original.headers.get('etag') },
+    value: { edits: [{ path: ['providers', 'fixture', 'settings', 'baseURL'], value: address + '/moved' }] },
+  })
+  assert.equal(move.status, 422)
+  assert.match(readFileSync(file, 'utf8'), /v1/)
+})
+
+test('read-only agent views expose form values without raw YAML comments or extension data', async (t) => {
+  const { request, root } = await setup(t)
+  mkdirSync(join(root, '.opencode/agents'), { recursive: true })
+  writeFileSync(
+    join(root, '.opencode/agents/a.md'),
+    '---\n# private comment\nmode: subagent\ncustom: private metadata\n---\nReview.',
+  )
+  const r = await request('/api/native/agents/a')
+  const value = await r.json()
+  assert.equal(value.metadata.mode, 'subagent')
+  assert.equal(value.text, null)
+  assert.doesNotMatch(JSON.stringify(value), /private metadata|private comment/)
 })
 
 test('private chat cannot be replayed or resurrected when the office reopens', async () => {

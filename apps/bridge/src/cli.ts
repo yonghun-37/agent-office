@@ -7,7 +7,8 @@ import { openBridge } from './http.js'
 const usage = `agent-office migrate <project> [--apply] [--url URL]
 agent-office serve --url URL [--project DIR] [--directory UPSTREAM_DIR] [--static DIR] [--port N] [--host HOST] [--plugin]
 
-AGENT_OFFICE_ADMIN_PASSWORD is required to serve. AGENT_OFFICE_OPENCODE_URL,
+Set AGENT_OFFICE_ADMIN_PASSWORD to enable administrative writes. Without it the bridge is read-only.
+AGENT_OFFICE_OPENCODE_URL,
 AGENT_OFFICE_PROJECT, AGENT_OFFICE_DIRECTORY, AGENT_OFFICE_STATIC_DIR,
 AGENT_OFFICE_PORT, AGENT_OFFICE_HOST, AGENT_OFFICE_OPENCODE_USERNAME and
 AGENT_OFFICE_OPENCODE_PASSWORD can be set in the service environment.`

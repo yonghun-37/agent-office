@@ -45,7 +45,12 @@ export interface Document {
 }
 
 function permitted(path: string) {
-  if (configNames.includes(path) || path === '.agent-office/office.json') return
+  if (
+    configNames.includes(path) ||
+    path === '.agent-office/office.json' ||
+    /^\.agent-office\/secrets\/[a-f0-9-]{36}$/.test(path)
+  )
+    return
   const [parent, dir, ...parts] = path.split('/')
   if (
     parent === '.opencode' &&
@@ -111,6 +116,14 @@ function createFile(path: string, text: string) {
   }
 }
 
+function ignorePrivateDirectory(fd: number) {
+  try {
+    createFile(at(fd, '.gitignore'), '*\n')
+  } catch (e) {
+    if (!errno(e, 'EEXIST')) throw e
+  }
+}
+
 export class ProjectFiles {
   readonly root: string
   private readonly identity: Stats
@@ -168,9 +181,15 @@ export class ProjectFiles {
     return names.sort()
   }
   write(path: string, expected: string, text: string): Document {
+    return this.replace(path, expected, text)
+  }
+  remove(path: string, expected: string): Document {
+    return this.replace(path, expected, null)
+  }
+  private replace(path: string, expected: string, text: string | null): Document {
     permitted(path)
-    if (configNames.includes(path)) parseConfig(text)
-    if (Buffer.byteLength(text) > limit) throw new Error('Document too large')
+    if (text !== null && configNames.includes(path)) parseConfig(text)
+    if (text !== null && Buffer.byteLength(text) > limit) throw new Error('Document too large')
     const name = basename(path)
     const fd = openDir(this.root, this.identity, dirname(path), true)
     const staged = at(fd, '.office-' + randomUUID())
@@ -183,12 +202,16 @@ export class ProjectFiles {
       const before = readAt(fd, name)
       if (before.etag !== expected) throw new FileConflict(before.etag)
       if (before.text === text) return before
-      createFile(staged, text)
+      if (text !== null) {
+        if (path.startsWith('.agent-office/secrets/')) ignorePrivateDirectory(fd)
+        createFile(staged, text)
+      }
       let backup
-      if (before.text !== null) {
+      if (before.text !== null && !path.startsWith('.agent-office/secrets/')) {
         const dir = '.agent-office/backups'
         const backupFd = openDir(this.root, this.identity, dir, true)
         try {
+          ignorePrivateDirectory(backupFd)
           const filename = randomUUID() + '-' + name + '.bak'
           createFile(at(backupFd, filename), before.text)
           fsyncSync(backupFd)
@@ -199,7 +222,8 @@ export class ProjectFiles {
       }
       const latest = readAt(fd, name)
       if (latest.etag !== expected) throw new FileConflict(latest.etag)
-      if (before.text === null) {
+      if (text === null) unlinkSync(at(fd, name))
+      else if (before.text === null) {
         try {
           linkSync(staged, at(fd, name))
         } catch (e) {

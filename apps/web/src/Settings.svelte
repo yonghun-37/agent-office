@@ -1,13 +1,40 @@
 <script lang="ts">
   import Icon from './Icon.svelte'
+  import RuntimeSettings from './RuntimeSettings.svelte'
+  import OfficeForm from './OfficeForm.svelte'
+  import { api, request, ApiError } from './api'
+  import type { Office } from '@agent-office/world/scene'
   let {
     path,
-    logged,
+    password,
     navigate,
     login,
     logout,
-  }: { path: string; logged: boolean; navigate: (p: string) => void; login: () => void; logout: () => void } =
-    $props()
+    toggle,
+    dark,
+  }: {
+    path: string
+    password: string
+    navigate: (p: string) => void
+    login: () => void
+    logout: () => void
+    toggle: () => void
+    dark: boolean
+  } = $props()
+  let office = $state.raw<Office>(),
+    etag = '',
+    error = $state(''),
+    reload = $state(0),
+    conflict = $state(false)
+  let access = $state<{
+    local: boolean
+    passwordConfigured: boolean
+    authenticated: boolean
+    writable: boolean
+  }>()
+  let actor = $state('')
+  let generation = 0,
+    content: HTMLElement
   const groups = [
     {
       title: '실행 환경 · opencode',
@@ -32,6 +59,54 @@
   let active = $derived(
     groups.flatMap((g) => g.items).find(([slug]) => path.split('/')[2] === slug) ?? groups[0].items[2],
   )
+  $effect(() => {
+    // Each page edits the source revision it opened, even when another viewer saves.
+    void active
+    content?.scrollTo(0, 0)
+    void reload
+    const pass = password
+    generation++
+    let stopped = false
+    office = undefined
+    error = ''
+    conflict = false
+    access = undefined
+    Promise.all([
+      request('office'),
+      api<NonNullable<typeof access>>('settings/access', 'GET', undefined, pass),
+    ])
+      .then(async ([res, auth]) => {
+        const data = await res.json()
+        if (stopped) return
+        office = data
+        etag = res.headers.get('etag')!
+        access = auth
+      })
+      .catch((e) => {
+        if (!stopped) error = e.message
+      })
+    return () => {
+      stopped = true
+    }
+  })
+  async function saveOffice(next: Office) {
+    const opened = generation
+    try {
+      const res = await request('office', 'PUT', next, password, etag)
+      const saved = await res.json()
+      if (opened === generation) {
+        etag = res.headers.get('etag')!
+        office = saved
+      }
+    } catch (e) {
+      if (opened === generation && e instanceof ApiError && e.status === 412) conflict = true
+      throw e
+    }
+  }
+  function onAppearance(id: string) {
+    actor = id.startsWith('agent/') ? id : 'agent/' + id
+    navigate('/settings/avatars')
+  }
 </script>
 
 <div class="settings-shell">
@@ -56,10 +131,53 @@
           >{/each}
       </div>{/each}
     <footer>
-      {#if logged}<small>관리자로 로그인됨</small><button onclick={logout}>로그아웃</button>{:else}<button
+      {#if password}<small>관리자로 로그인됨</small><button onclick={logout}>로그아웃</button>{:else}<button
+          disabled={!access?.passwordConfigured}
           onclick={login}>관리자 로그인</button
         >{/if}
+      <button class="quiet" onclick={toggle}
+        ><Icon name={dark ? 'sun' : 'moon'} />{dark ? '밝은 화면' : '어두운 화면'}</button
+      >
     </footer>
   </nav>
-  <main><h1>{active[1]}</h1></main>
+  <main class="settings-content" bind:this={content}>
+    {#if access && !access.writable}<div class="read-only" role="status">
+        <b>읽기 전용</b><span
+          >{!access.local
+            ? '외부 URL로 연결된 현장입니다. 설정은 로컬 프로젝트에서 편집할 수 있습니다.'
+            : !access.passwordConfigured
+              ? 'AGENT_OFFICE_ADMIN_PASSWORD가 설정되지 않았습니다. 브리지 실행 환경에 관리자 비밀번호를 지정하면 편집할 수 있습니다.'
+              : '설정을 편집하려면 관리자로 로그인하세요.'}</span
+        >
+      </div>{/if}
+    {#if conflict}<div class="read-only" role="alert">
+        저장한 뒤 원본 파일이 변경됐습니다.<button onclick={() => reload++}
+          >초안 버리고 원본 다시 불러오기</button
+        >
+      </div>{/if}
+    {#if error}<p role="alert">{error} <button onclick={() => reload++}>다시 불러오기</button></p>
+    {:else if office && access}
+      {#if ['connections', 'mcp', 'agents', 'permissions'].includes(active[0])}<RuntimeSettings
+          page={active[0] as 'connections' | 'mcp' | 'agents' | 'permissions'}
+          writable={access.writable}
+          {password}
+          {office}
+          {saveOffice}
+          {onAppearance}
+        />
+      {:else if active[0] === 'space'}{#await import('./Decorator.svelte') then module}<module.default
+            {office}
+            writable={access.writable}
+            {saveOffice}
+          />{/await}
+      {:else}<OfficeForm
+          page={active[0]}
+          heading={active[1]}
+          {office}
+          writable={access.writable}
+          {saveOffice}
+          initialActor={actor}
+        />{/if}
+    {:else}<p class="loading" role="status">설정을 불러오는 중…</p>{/if}
+  </main>
 </div>

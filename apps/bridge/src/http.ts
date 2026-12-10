@@ -3,28 +3,31 @@ import { basename, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { OpenCodeClient, OpenCodeError, type ConnectionOptions } from '@agent-office/opencode-adapter'
-import { FileConflict, ProjectFiles } from '@agent-office/opencode-adapter/files'
+import { FileConflict, ProjectFiles, parseConfig } from '@agent-office/opencode-adapter/files'
 import { createDefaultOffice, assertOffice, type Office } from '@agent-office/world'
 import { Feed } from './feed.js'
 import { ifMatch, projectRoute } from './project-routes.js'
+import { runtime, remoteView, testProvider, testMcp } from './settings-routes.js'
+import { updateJsonText } from './native-edits.js'
 import { conversationRoute } from './conversation-routes.js'
 import { HttpError, authenticated, body, json, serveStatic } from './transport.js'
 
 export interface BridgeOptions extends ConnectionOptions {
   project?: string
   staticDir?: string
-  adminPassword: string
+  adminPassword?: string
 }
 const officePath = '.agent-office/office.json'
 function officeDocument(files?: ProjectFiles): { office: Office; etag: string } {
   const stored = files?.read(officePath)
   if (stored?.text == null) return { office: createDefaultOffice(), etag: '"missing"' }
-  const value: unknown = JSON.parse(stored.text)
+  const value: unknown = parseConfig(stored.text)
   assertOffice(value)
   return { office: value, etag: stored.etag }
 }
 export async function openBridge(options: BridgeOptions, upstream?: OpenCodeClient) {
-  if (!options.adminPassword?.trim()) throw new Error('AGENT_OFFICE_ADMIN_PASSWORD is required')
+  const password = options.adminPassword ?? ''
+  const passwordConfigured = !!password.trim()
   const directory = options.directory ?? (options.project && resolve(options.project))
   const initial = upstream ?? new OpenCodeClient({ ...options, directory })
   const location = await initial.location()
@@ -86,7 +89,7 @@ export async function openBridge(options: BridgeOptions, upstream?: OpenCodeClie
           method === 'HEAD',
         )
       }
-      const admin = authenticated(req, options.adminPassword)
+      const admin = passwordConfigured && authenticated(req, password)
       const requireAdmin = () => {
         if (!admin) throw new HttpError(401, 'Administrator password required')
       }
@@ -95,12 +98,23 @@ export async function openBridge(options: BridgeOptions, upstream?: OpenCodeClie
           throw new HttpError(403, 'Cross-origin request denied')
       }
       refresh()
+      if (url.pathname === '/api/settings/access' && method === 'GET')
+        return json(res, 200, {
+          local: !!nativeFiles,
+          passwordConfigured,
+          authenticated: admin,
+          writable: !!nativeFiles && admin,
+        })
+      if (url.pathname === '/api/settings/runtime' && method === 'GET')
+        return json(res, 200, await runtime(client, feed.tools()))
+      if (url.pathname === '/api/office/defaults' && method === 'GET')
+        return json(res, 200, createDefaultOffice())
       if (url.pathname === '/api/snapshot' && method === 'GET')
         return json(res, 200, {
           ...feed.snapshot(),
           capabilities,
           project: basename(location.directory),
-          local: localHost,
+          local: !!nativeFiles,
         })
       if (url.pathname === '/api/stream' && method === 'GET') {
         const cursor = req.headers['last-event-id'] ?? url.searchParams.get('since') ?? undefined
@@ -114,23 +128,36 @@ export async function openBridge(options: BridgeOptions, upstream?: OpenCodeClie
         if (method === 'GET') return json(res, 200, state.office, state.etag)
         requireAdmin()
         if (method !== 'PUT') throw new HttpError(405, 'Unsupported method')
-        if (!files) throw new HttpError(403, 'A local project is required')
+        if (!nativeFiles) throw new HttpError(403, 'A matching local project is required')
         const expected = ifMatch(req),
           value: unknown = await body(req)
         try {
           assertOffice(value)
-        } catch {
-          throw new HttpError(422, 'Invalid office document')
+        } catch (error) {
+          throw new HttpError(422, error instanceof Error ? error.message : 'Invalid office document')
         }
-        const saved = files.write(officePath, expected, JSON.stringify(value, null, 2) + '\n')
+        const old = nativeFiles.read(officePath)
+        if (old.etag !== expected) throw new FileConflict(old.etag)
+        const text =
+          old.text === null
+            ? JSON.stringify(value, null, 2) + '\n'
+            : updateJsonText(old.text, state.office, value)
+        const saved = nativeFiles.write(officePath, expected, text)
         state = { office: value, etag: saved.etag }
         feed.update(value)
         return json(res, 200, value, saved.etag)
       }
       if (url.pathname.startsWith('/api/native/')) {
-        requireAdmin()
-        if (!nativeFiles) throw new HttpError(403, 'Native files require the local upstream project')
-        return await projectRoute(req, res, url, nativeFiles)
+        if (method !== 'GET') requireAdmin()
+        if (!nativeFiles) {
+          if (method !== 'GET') throw new HttpError(403, 'Native writes require the local upstream project')
+          return await remoteView(url, client, res, location.directory)
+        }
+        if (method === 'POST' && url.pathname === '/api/native/provider-test')
+          return await testProvider(req, res, nativeFiles)
+        if (method === 'POST' && url.pathname === '/api/native/mcp-test')
+          return await testMcp(req, res, client, nativeFiles, feed.tools())
+        return await projectRoute(req, res, url, nativeFiles, admin)
       }
       if (url.pathname === '/api/conversations' || url.pathname.startsWith('/api/conversations/')) {
         return await conversationRoute(req, res, url, client, location, admin, () => {

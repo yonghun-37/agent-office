@@ -203,7 +203,10 @@
     if (settings && !Settings) void import('./Settings.svelte').then((m) => (Settings = m.default))
   })
   $effect(() => {
-    document.title = settings ? '관리자 설정 · Agent Office' : title + ' · Agent Office'
+    document.title =
+      (settings ? '관리자 설정' : title) +
+      ' · ' +
+      (office?.display.titles.browserTitle ?? office?.display.titles.product ?? 'Agent Office')
   })
   function navigate(p: string) {
     history.pushState(null, '', p)
@@ -389,12 +392,21 @@
 </script>
 
 {#if settings}
-  {#if Settings}<Settings {path} logged={!!password} {navigate} login={() => guard(() => {})} {logout} />{/if}
+  {#if Settings}<Settings
+      {path}
+      {password}
+      {dark}
+      {toggle}
+      {navigate}
+      login={() => guard(() => {})}
+      {logout}
+    />{/if}
 {:else}
   <div class="app">
     {#if side}
       <button class="scrim" aria-label="대화 메뉴 닫기" onclick={() => (side = false)}></button>
       <Sidebar
+        brand={office?.display.titles.product ?? 'Agent Office'}
         {sessions}
         {active}
         project={info?.project ?? ''}
@@ -417,7 +429,11 @@
           >{/if}
         <div class="heading">
           <small
-            >{info?.project || '조사 기록'} · 질문 {Math.max(
+            >{office?.display.titles.pageTitle ?? info?.project ?? '조사 기록'}{office?.display.titles
+              .teamName
+              ? ' · ' + office.display.titles.teamName
+              : ''} · {office?.display.titles.stage1 ?? '질문'}
+            {Math.max(
               steps.filter((s) => s.timelineKind === 'prompt' && !s.parentSessionID).length,
               detail?.messages.filter((m) => m.type === 'user').length ?? 0,
             )}개</small
@@ -431,7 +447,10 @@
                 Object.keys(office?.world.rooms ?? {}).find(
                   (k) => office?.world.rooms[k].kind === 'office',
                 ) ?? 'office',
-              )}>사무실</button
+              )}
+            >{office?.world.rooms.office?.label === '분석 사무실'
+              ? '사무실'
+              : (office?.world.rooms.office?.label ?? '사무실')}</button
           >
           <button
             onclick={() =>
@@ -439,7 +458,10 @@
                 Object.keys(office?.world.rooms ?? {}).find(
                   (k) => office?.world.rooms[k].kind === 'cleanroom',
                 ) ?? 'cleanroom',
-              )}>팹</button
+              )}
+            >{office?.world.rooms.cleanroom?.label === '데이터 팹'
+              ? '팹'
+              : (office?.world.rooms.cleanroom?.label ?? '팹')}</button
           >
           <button class="primary" onclick={locationButton}>위치 보기</button><button
             class="places"
@@ -462,6 +484,7 @@
             {rows}
             {selected}
             {question}
+            questionLabel={office?.display.titles.stage1}
             bind:draft
             {busy}
             {usage}

@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os'
 import { once } from 'node:events'
 import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
+import { OpenCodeClient } from '@agent-office/opencode-adapter'
 import { openBridge } from '../dist/http.js'
 
 const bin = fileURLToPath(
@@ -68,10 +69,11 @@ test(
     const url = 'http://127.0.0.1:8967',
       adminPassword = 'test-bridge',
       password = 'test-upstream'
+    const client = new OpenCodeClient({ url, directory: project, password })
     let ready = false
     for (let i = 0; i < 160 && !ready; i++) {
       try {
-        ready = (await fetch(url + '/api/info')).status === 401
+        ready = (await client.location()).directory === project
       } catch {}
       if (!ready) await delay(100)
     }

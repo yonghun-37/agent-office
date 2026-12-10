@@ -1,13 +1,17 @@
 // Split on lines so CRLF and UTF-8 can cross transport chunk boundaries.
-export async function* frames(response: Response): AsyncGenerator<unknown> {
+export async function* frames(response: Response, signal?: AbortSignal): AsyncGenerator<unknown> {
   if (!response.body || !/^text\/event-stream(?:;|$)/i.test(response.headers.get('content-type') ?? ''))
     throw new Error('Expected an OpenCode event stream')
   const reader = response.body.getReader()
+  const cancel = () => {
+    void reader.cancel().catch(() => {})
+  }
+  signal?.addEventListener('abort', cancel, { once: true })
   const decoder = new TextDecoder()
   let rest = ''
   let data = ''
   try {
-    while (true) {
+    while (!signal?.aborted) {
       const chunk = await reader.read()
       if (chunk.done) break
       rest += decoder.decode(chunk.value, { stream: true })
@@ -25,6 +29,7 @@ export async function* frames(response: Response): AsyncGenerator<unknown> {
       if (rest.length + data.length > 16 * 1024 * 1024) throw new Error('OpenCode event exceeds limit')
     }
   } finally {
+    signal?.removeEventListener('abort', cancel)
     await reader.cancel().catch(() => {})
     reader.releaseLock()
   }

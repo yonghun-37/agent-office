@@ -27,7 +27,7 @@ async function login(page, password) {
   await d.waitFor({ state: 'hidden' })
 }
 test('real OpenCode 2.3.2 viewer', { timeout: 240000 }, async (t) => {
-  const demo = await startDemo()
+  const demo = await startDemo('viewer-test-password')
   t.after(() => demo.close())
   const status = await (await fetch(demo.url + '/api/snapshot')).json()
   assert.equal(status.capabilities.version, '2.3.2')
@@ -184,12 +184,12 @@ test('real OpenCode 2.3.2 viewer', { timeout: 240000 }, async (t) => {
     await page.mouse.wheel(0, -200)
     assert.ok(!still.equals(await canvas.screenshot()), 'wheel zoom changes the scene in reduced motion')
     await page.getByRole('button', { name: '관리자 설정' }).click()
-    await page.getByRole('heading', { name: '에이전트' }).waitFor()
+    await page.getByRole('heading', { name: '에이전트', level: 1, exact: true }).waitFor()
     await page.getByRole('link', { name: '외형', exact: true }).click()
     assert.ok(page.url().endsWith('/settings/avatars'))
     await page.reload()
     await page.getByRole('heading', { name: '외형' }).waitFor()
-    assert.equal(await page.locator('canvas').count(), 0)
+    assert.equal(await page.getByRole('button', { name: '변경 저장' }).isDisabled(), true)
     assert.ok(page.url().endsWith('/settings/avatars'))
   })
   await page.close()

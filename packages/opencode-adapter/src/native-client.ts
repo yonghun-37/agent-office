@@ -49,8 +49,7 @@ export interface Message extends Fields {
   time: { created: number }
 }
 export type ConfigEntry =
-  | { type: 'directory'; path: string }
-  | { type: 'document'; path?: string; info: Fields }
+  { type: 'directory'; path: string } | { type: 'document'; path?: string; info: Fields }
 export interface Page<T> {
   data: T[]
   cursor: { next?: string; previous?: string }
@@ -102,6 +101,7 @@ export class OpenCodeClient {
   private readonly base: URL
   private readonly headers: Headers
   private capabilities?: Promise<Capabilities>
+  private descriptions = new Map<string, string>()
   constructor(private readonly options: ConnectionOptions) {
     const base = new URL(options.url)
     if (
@@ -286,6 +286,9 @@ export class OpenCodeClient {
   mcp() {
     return this.list<McpServer>('mcp')
   }
+  connectMcp(id: string) {
+    return this.json<void>('/api/experimental/mcp/' + encodeURIComponent(id) + '/connect', 'POST', this.loc())
+  }
   config() {
     return this.operation<ConfigEntry[]>('config', undefined, this.loc())
   }
@@ -331,6 +334,9 @@ export class OpenCodeClient {
     const result = await this.json<{
       output: { tools: { server: string | null; tool: string; description: string }[] }
     }>('/api/rpc/agent-office-observer/list', 'POST', this.loc(), { input: {} })
+    this.descriptions = new Map(
+      result.output.tools.map((t) => [JSON.stringify([t.server, t.tool]), t.description]),
+    )
     return result.output
   }
   async *steps(signal: AbortSignal, onReady?: () => void): AsyncGenerator<Step> {
@@ -362,7 +368,13 @@ export class OpenCodeClient {
         if (seq <= (positions.get(id) ?? -1)) return []
         positions.set(id, seq)
       }
-      return normalizer.normalize({ ...event, location: { directory } })
+      const normalized = normalizer.normalize({ ...event, location: { directory } })
+      for (const step of normalized) {
+        if (!step.tool) continue
+        const description = this.descriptions.get(JSON.stringify([step.server ?? null, step.tool]))
+        if (description) step.description = description
+      }
+      return normalized
     }
     while (!signal.aborted) {
       try {
@@ -370,6 +382,7 @@ export class OpenCodeClient {
         const live = await this.request(caps.eventPath, 'GET', {}, undefined, signal, true)
         try {
           connection++
+          if (reconnect && this.options.plugin) await this.inventory().catch(() => this.descriptions.clear())
           if (caps.sessions) {
             const active = caps.active
               ? (await this.operation<{ data: Record<string, unknown> }>('active')).data
@@ -420,12 +433,20 @@ export class OpenCodeClient {
                 if (error instanceof OpenCodeError && error.status === 404) continue
                 throw error
               }
-              for await (const frame of frames(log)) yield* accept(frame, session)
+              for await (const frame of frames(log, signal)) yield* accept(frame, session)
             }
           }
           onReady?.()
-          for await (const frame of frames(live)) {
+          for await (const frame of frames(live, signal)) {
             delay = 200
+            if (
+              caps.mcp &&
+              ['config.updated', 'mcp.tools.changed'].includes(String(record(frame).type)) &&
+              (!this.options.directory || record(record(frame).location).directory === this.options.directory)
+            ) {
+              normalizer.setServers((await this.mcp()).map((s) => s.name))
+              if (this.options.plugin) await this.inventory().catch(() => this.descriptions.clear())
+            }
             yield* accept(frame)
           }
         } finally {

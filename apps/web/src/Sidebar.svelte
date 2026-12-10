@@ -2,6 +2,7 @@
   import Icon from './Icon.svelte'
   import type { Session } from './api'
   let {
+    brand,
     sessions,
     active,
     project,
@@ -16,6 +17,7 @@
     rename,
     remove,
   }: {
+    brand: string
     sessions: Session[]
     active: string
     project: string
@@ -55,7 +57,7 @@
         stroke="#155D91"
         stroke-width="2"
       /></svg
-    ><strong>Agent Office</strong><button class="icon quiet" aria-label="사이드바 접기" onclick={close}
+    ><strong>{brand}</strong><button class="icon quiet" aria-label="사이드바 접기" onclick={close}
       ><Icon name="panel" /></button
     >
   </div>

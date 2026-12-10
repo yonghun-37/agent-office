@@ -8,7 +8,7 @@ import {
 } from '@agent-office/world/scene'
 import { hasStationSeat } from './props/catalog.js'
 import { TeamCharacter } from './models.js'
-import { avatarPartSlots, loadAvatarCatalog, presetAvatar } from './avatar.js'
+import { loadAvatarCatalog, savedLook } from './avatar.js'
 import { suitAt, workAnimation } from './logic.js'
 
 type Action = {
@@ -63,17 +63,7 @@ export class People {
     )
     if (avatar.parts || avatar.colors)
       void loadAvatarCatalog()
-        .then((catalog) => {
-          const look = presetAvatar(catalog, role, avatar.recolor)
-          for (const slot of avatarPartSlots) {
-            const p = avatar.parts?.[slot]
-            if (typeof p === 'string' && catalog.parts[slot].includes(p)) look[slot] = p
-          }
-          if (Array.isArray(avatar.parts?.accessories))
-            look.accessories = avatar.parts.accessories.filter((p) => catalog.parts.accessories.includes(p))
-          Object.assign(look.colors, avatar.colors)
-          return model.setAvatar(look)
-        })
+        .then((catalog) => model.setAvatar(savedLook(catalog, avatar)))
         .catch(console.warn)
     const desks = Object.entries(this.office.world.items)
     const homeOf = ([key, item]: (typeof desks)[number]) => key + '/' + (item.workSpots[0]?.id ?? 'work')

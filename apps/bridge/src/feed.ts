@@ -113,6 +113,18 @@ export class Feed {
       timeline: this.history.map(timeline),
     })
   }
+  tools() {
+    const seen = new Map<string, { server: string | null; tool: string; description: string }>()
+    for (const { tool, server, description } of this.history) {
+      if (tool)
+        seen.set(JSON.stringify([server, tool]), {
+          tool,
+          server: server ?? null,
+          description: description ?? '',
+        })
+    }
+    return [...seen.values()]
+  }
   snapshot() {
     return { sequence: this.sequence, scene: this.visible }
   }

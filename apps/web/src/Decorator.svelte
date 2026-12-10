@@ -1,0 +1,1071 @@
+<script lang="ts">
+  import { onMount, untrack } from 'svelte'
+  import {
+    itemBounds,
+    zoneOf,
+    type Bounds,
+    type Item,
+    type Office,
+    type Point,
+  } from '@agent-office/world/scene'
+  import {
+    LayoutHistory,
+    duplicateItems,
+    moveItems,
+    placeItems,
+    removeItems,
+    resizeRoom,
+    rotateItems,
+    snap,
+  } from '@agent-office/world/decor'
+  import type { EditorView } from '@agent-office/scene/editor'
+
+  let {
+    office,
+    writable,
+    saveOffice,
+  }: { office: Office; writable: boolean; saveOffice: (value: Office) => Promise<unknown> } = $props()
+  const initial = untrack(() => office)
+  let base = $state.raw(initial)
+  let history = new LayoutHistory(initial)
+  let draft = $state.raw(initial)
+  let selected = $state<string[]>([])
+  let group = $state('사무 가구'),
+    query = $state(''),
+    armed = $state('')
+  let room = $state(
+      Object.hasOwn(initial.world.rooms, 'office') ? 'office' : (Object.keys(initial.world.rooms)[0] ?? ''),
+    ),
+    mode = $state<'items' | 'walls'>('items'),
+    plan = $state(false)
+  let renaming = $state(''),
+    label = $state('')
+  let siteHost: HTMLDivElement, stage: HTMLDivElement
+  let nameField = $state<HTMLInputElement>()
+  let view = $state.raw<EditorView>(),
+    cameraVersion = $state(0)
+  let failed = $state(false),
+    error = $state(''),
+    saved = $state(false),
+    saving = $state(false)
+  let templates = $state.raw<Office>(initial),
+    thumbnails = $state<Record<string, string>>({})
+  let hover = $state<{ point: Point; client: Point; error?: string; boxes: Bounds[] }>(),
+    boundsPreview = $state<Bounds>()
+  let roomBounds = $derived(boundsPreview ?? draft.world.rooms[room]?.bounds)
+  const groups = ['사무 가구', 'PKG', 'HBM', '테스트·신뢰성', '분석']
+  const names: Record<string, string> = {
+    meetingTable: '회의 테이블',
+    screen: '회의용 화면',
+    sofa: '소파',
+    tea: '티 바',
+    coffeeTable: '커피 테이블',
+    chartBoard: '차트 보드',
+    wallClock: '벽시계',
+    waferPrint: '웨이퍼 포스터',
+    binderBookcase: '바인더 책장',
+    fileCabinet: '서류함',
+    serverRack: '서버 랙',
+    pinPartition: '게시판 파티션',
+    officeCopier: '복합기',
+    recycleBins: '분리수거함',
+    vendingMachine: '자판기',
+    floorLamp: '플로어 램프',
+    loungeChair: '라운지 의자',
+    staffLockers: '사물함',
+    waterPurifier: '정수기',
+    coatRack: '옷걸이',
+    umbrellaStand: '우산꽂이',
+    tallPalm: '야자 화분',
+    plant: '화분',
+    workstation: '워크스테이션',
+    officeChair: '사무용 의자',
+    desk: '책상',
+  }
+  function category(i: Item) {
+    if (i.type.startsWith('pkg-')) return 'PKG'
+    if (i.type.startsWith('hbm-')) return 'HBM'
+    if (i.type.startsWith('rt-')) return '테스트·신뢰성'
+    return i.tags.includes('analysis') || i.type === 'stocker' ? '분석' : '사무 가구'
+  }
+  let catalog = $derived.by(() => {
+    const entries = new Map<string, Item>()
+    for (const source of [templates, draft]) {
+      for (const i of Object.values(source.world.items)) {
+        if (
+          entries.has(i.type) ||
+          i.capabilities.includes('gown') ||
+          i.type === 'stocker' ||
+          i.type === 'queryTool'
+        )
+          continue
+        const zone = zoneOf(source, i.room)
+        const roomId =
+          draft.world.rooms[i.room] && zoneOf(draft, i.room) === zone
+            ? i.room
+            : Object.keys(draft.world.rooms).find((key) => zoneOf(draft, key) === zone)
+        if (roomId) entries.set(i.type, { ...i, room: roomId, label: names[i.type] ?? i.label })
+      }
+    }
+    return entries
+  })
+  let visible = $derived(
+    [...catalog.values()].filter(
+      (i) =>
+        category(i) === group && (i.label + ' ' + i.type).toLowerCase().includes(query.trim().toLowerCase()),
+    ),
+  )
+  let selectedItem = $derived(selected.length === 1 && draft.world.items[selected[0]])
+  let dirty = $derived(draft !== base)
+  let canUndo = $derived.by(() => {
+    void draft
+    return history.canUndo
+  })
+  let canRedo = $derived.by(() => {
+    void draft
+    return history.canRedo
+  })
+  let editEnabled = $derived(writable && !saving)
+
+  $effect(() => {
+    const next = office
+    if (untrack(() => next !== base && draft === base)) reset(next)
+  })
+  function reset(next: Office) {
+    base = next
+    history = new LayoutHistory(next)
+    draft = next
+    selected = selected.filter((id) => next.world.items[id])
+  }
+  onMount(() => {
+    const abort = new AbortController()
+    fetch('/api/office/defaults', { signal: abort.signal })
+      .then(async (r) => {
+        if (r.ok) templates = await r.json()
+      })
+      .catch(() => {})
+    import('@agent-office/scene/editor')
+      .then(({ createEditorView }) => {
+        if (abort.signal.aborted) return
+        view = createEditorView(
+          siteHost,
+          () => cameraVersion++,
+          () => (failed = true),
+        )
+        view.setWorld(draft)
+        focus()
+      })
+      .catch(() => {
+        if (!abort.signal.aborted) failed = true
+      })
+    const theme = new MutationObserver(() => view?.invalidate())
+    theme.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] })
+    return () => {
+      abort.abort()
+      theme.disconnect()
+      view?.dispose()
+    }
+  })
+  $effect(() => {
+    view?.setWorld(draft)
+  })
+  $effect(() => view?.highlight(selected, hover?.boxes, !!hover?.error))
+  $effect(() => {
+    const v = view,
+      rows = visible
+    if (!v) return
+    let cancelled = false,
+      timer: ReturnType<typeof setTimeout>
+    // Capture catalog images from the authored objects after their GLBs attach.
+    let index = 0
+    function tick() {
+      if (cancelled || index >= rows.length) return
+      const i = rows[index++]
+      if (!untrack(() => thumbnails[i.type])) {
+        const image = v!.thumbnail(i.type)
+        if (image) thumbnails[i.type] = image
+      }
+      timer = setTimeout(tick, 40)
+    }
+    timer = setTimeout(tick, 450)
+    return () => {
+      cancelled = true
+      clearTimeout(timer)
+    }
+  })
+  function focus(region = room) {
+    const b = draft.world.rooms[region]?.bounds ?? draft.world.bays[region]?.bounds
+    if (b) view?.frame(b, plan)
+  }
+  function setGroup(g: string) {
+    group = g
+    armed = ''
+    query = ''
+    mode = 'items'
+    const zone = g === groups[0] ? 'office' : 'cleanroom'
+    room =
+      Object.keys(draft.world.rooms).find(
+        (id) => !draft.world.rooms[id].parent && zoneOf(draft, id) === zone,
+      ) ?? room
+    const bay = ({ PKG: 'pkg', HBM: 'hbm', '테스트·신뢰성': 'reltest' } as Record<string, string>)[g]
+    focus(draft.world.bays[bay] ? bay : room)
+  }
+  function sync() {
+    draft = history.current
+    selected = selected.filter((id) => draft.world.items[id])
+    saved = false
+    hover = undefined
+    error = ''
+  }
+  function change(fn: () => Office) {
+    if (!editEnabled) return
+    try {
+      history.apply(fn())
+      sync()
+    } catch (e) {
+      error = e instanceof Error ? e.message : String(e)
+    }
+  }
+  function undo() {
+    if (editEnabled) {
+      history.undo()
+      sync()
+    }
+  }
+  function redo() {
+    if (editEnabled) {
+      history.redo()
+      sync()
+    }
+  }
+  function rotate(deg: number) {
+    if (selected.length) change(() => rotateItems(draft, selected, deg))
+  }
+  function remove() {
+    if (selected.length) change(() => removeItems(draft, selected))
+  }
+  function copy() {
+    if (selected.length)
+      change(() => {
+        const result = duplicateItems(draft, selected)
+        selected = result.ids
+        return result.office
+      })
+  }
+  function keys(e: KeyboardEvent) {
+    if (
+      e.target instanceof HTMLInputElement ||
+      e.target instanceof HTMLSelectElement ||
+      e.target instanceof HTMLTextAreaElement
+    )
+      return
+    if (e.key === 'Escape') {
+      armed = ''
+      hover = undefined
+      cancelDrag()
+      return
+    }
+    if (!editEnabled) return
+    const mod = e.metaKey || e.ctrlKey,
+      key = e.key.toLowerCase()
+    if (mod && key === 'z') e.shiftKey ? redo() : undo()
+    else if (mod && key === 'y') redo()
+    else if (mod && key === 'd') copy()
+    else if (!mod && key === 'r') rotate(e.shiftKey ? -90 : 90)
+    else if (key === 'delete' || key === 'backspace') remove()
+    else return
+    e.preventDefault()
+  }
+  async function save() {
+    if (!editEnabled || !dirty) return
+    saving = true
+    error = ''
+    try {
+      const next = draft
+      await saveOffice(next)
+      reset(next)
+      saved = true
+    } catch (e) {
+      error = e instanceof Error ? e.message : String(e)
+    } finally {
+      saving = false
+    }
+  }
+  function choose(id: string, multi: boolean) {
+    if (!id || !draft.world.items[id]) {
+      if (!multi) selected = []
+      return
+    }
+    selected = multi ? (selected.includes(id) ? selected.filter((v) => v !== id) : [...selected, id]) : [id]
+    error = ''
+    saved = false
+  }
+  function place(type: string, p: Point, free: boolean) {
+    const t = catalog.get(type)
+    if (!t) return
+    change(() => {
+      const result = placeItems(draft, t, ...p, free)
+      selected = result.ids
+      armed = ''
+      return result.office
+    })
+  }
+  type Drag = {
+    id: number
+    start: Point
+    pixel: Point
+    moving: boolean
+    kind: 'place' | 'move' | 'resize'
+    ids: string[]
+    edges: number[]
+  }
+  let drag: Drag | undefined
+  function cancelDrag() {
+    if (drag && stage.hasPointerCapture(drag.id)) stage.releasePointerCapture(drag.id)
+    drag = undefined
+    boundsPreview = undefined
+    hover = undefined
+  }
+  function pointerDown(e: PointerEvent) {
+    if (e.button || !view || !editEnabled || (e.target as HTMLElement).closest('input') || renaming) return
+    const button = (e.target as HTMLElement).closest('button')
+    if (button && !button.dataset.edges) return
+    const start = view.ground(e.clientX, e.clientY)
+    if (!start) return
+    const id = mode === 'items' ? view.pick(e.clientX, e.clientY) : ''
+    const edges = (e.target as Element)
+      .closest('[data-edges]')
+      ?.getAttribute('data-edges')
+      ?.split(',')
+      .map(Number)
+    if (!edges && !armed && (!id || !draft.world.items[id])) return
+    if (!edges && !armed && id && (e.shiftKey || !selected.includes(id))) choose(id, e.shiftKey)
+    const kind = edges ? 'resize' : armed ? 'place' : 'move'
+    drag = {
+      id: e.pointerId,
+      start,
+      pixel: [e.clientX, e.clientY],
+      moving: false,
+      kind,
+      edges: edges ?? [],
+      ids: [...selected],
+    }
+    stage.setPointerCapture(e.pointerId)
+    stage.focus({ preventScroll: true })
+    e.preventDefault()
+    e.stopPropagation()
+  }
+  function proposed(d: Drag, p: Point, free: boolean) {
+    const b: Bounds = [...draft.world.rooms[room].bounds]
+    for (const edge of d.edges) b[edge] = snap(b[edge] + p[edge % 2] - d.start[edge % 2], free)
+    return b
+  }
+  function preview(e: MouseEvent, type = armed) {
+    const p = view?.ground(e.clientX, e.clientY)
+    if (!p) return
+    const d = drag,
+      rect = stage.getBoundingClientRect()
+    let point: Point = [snap(p[0], e.altKey), snap(p[1], e.altKey)]
+    let boxes: Bounds[] = [],
+      reason = ''
+    try {
+      if (d?.kind === 'resize') {
+        boundsPreview = proposed(d, p, e.altKey)
+        resizeRoom(draft, room, boundsPreview)
+      } else if (d?.kind === 'move' && d.ids.length) {
+        const item = draft.world.items[d.ids[0]],
+          dx = p[0] - d.start[0],
+          dz = p[1] - d.start[1]
+        const sx = snap(item.pose[0] + dx, e.altKey) - item.pose[0],
+          sz = snap(item.pose[2] + dz, e.altKey) - item.pose[2]
+        point = [item.pose[0] + sx, item.pose[2] + sz]
+        boxes = d.ids.map((id) => {
+          const b = itemBounds(draft.world.items[id])
+          return [b[0] + sx, b[1] + sz, b[2] + sx, b[3] + sz]
+        })
+        moveItems(draft, d.ids, dx, dz, e.altKey)
+      } else {
+        const item = catalog.get(type)
+        if (!item) return
+        boxes = [itemBounds({ ...item, pose: [point[0], item.pose[1], point[1], 0] })]
+        placeItems(draft, item, ...p, e.altKey)
+      }
+    } catch (e) {
+      reason = e instanceof Error ? e.message : String(e)
+    }
+    hover = {
+      point,
+      boxes,
+      client: [
+        Math.max(4, Math.min(rect.width - 175, e.clientX - rect.left + 10)),
+        Math.max(4, Math.min(rect.height - 52, e.clientY - rect.top + 12)),
+      ],
+      error: reason,
+    }
+  }
+  function pointerMove(e: PointerEvent) {
+    if (!drag && !armed) return
+    if (drag && drag.id !== e.pointerId) return
+    if (drag && Math.hypot(e.clientX - drag.pixel[0], e.clientY - drag.pixel[1]) > 3) drag.moving = true
+    if (drag?.moving || armed) preview(e)
+  }
+  function pointerUp(e: PointerEvent) {
+    const d = drag,
+      p = view?.ground(e.clientX, e.clientY)
+    if (!p || !d || e.pointerId !== d.id) return
+    cancelDrag()
+    if (d.kind === 'place') place(armed, p, e.altKey)
+    if (d.moving && d.kind === 'move' && d.ids.length)
+      change(() => moveItems(draft, d.ids, p[0] - d.start[0], p[1] - d.start[1], e.altKey))
+    if (d.moving && d.kind === 'resize') change(() => resizeRoom(draft, room, proposed(d, p, e.altKey)))
+    e.stopPropagation()
+  }
+  const mime = 'application/x-agent-office-item'
+  function dragStart(e: DragEvent, i: Item) {
+    if (!editEnabled || !e.dataTransfer) return
+    armed = i.type
+    mode = 'items'
+    error = ''
+    e.dataTransfer.setData(mime, i.type)
+    e.dataTransfer.effectAllowed = 'copy'
+  }
+  function dragOver(e: DragEvent) {
+    if (editEnabled && e.dataTransfer?.types.includes(mime)) {
+      e.preventDefault()
+      preview(e)
+    }
+  }
+  function drop(e: DragEvent) {
+    const type = e.dataTransfer?.getData(mime),
+      p = view?.ground(e.clientX, e.clientY)
+    if (!editEnabled || !type || !p) return
+    e.preventDefault()
+    hover = undefined
+    place(type, p, e.altKey)
+    stage.focus()
+  }
+  function target(id: string) {
+    return draft.world.items[id] ?? draft.world.rooms[id] ?? draft.world.bays[id]
+  }
+  function rename(id: string) {
+    if (!editEnabled || !target(id)) return
+    renaming = id
+    label = target(id).label
+    requestAnimationFrame(() => {
+      nameField?.focus()
+      nameField?.select()
+    })
+  }
+  function finishName(e: SubmitEvent) {
+    e.preventDefault()
+    const value = label.trim(),
+      id = renaming
+    if (!value) {
+      error = '이름을 입력하세요.'
+      return
+    }
+    change(() => {
+      const key = draft.world.items[id] ? 'items' : draft.world.rooms[id] ? 'rooms' : 'bays'
+      return {
+        ...draft,
+        world: { ...draft.world, [key]: { ...draft.world[key], [id]: { ...target(id), label: value } } },
+      }
+    })
+    renaming = ''
+  }
+  function openName(e: MouseEvent) {
+    if ((e.target as HTMLElement).closest('button,input')) return
+    const id = view?.pick(e.clientX, e.clientY)
+    if (id) rename(id)
+  }
+  const edgeNames = [
+    '서쪽 벽',
+    '북쪽 벽',
+    '동쪽 벽',
+    '남쪽 벽',
+    '북서 모서리',
+    '북동 모서리',
+    '남동 모서리',
+    '남서 모서리',
+  ]
+  const edgeGroups = [[0], [1], [2], [3], [0, 1], [2, 1], [2, 3], [0, 3]]
+  let handles = $derived.by(() => {
+    void cameraVersion
+    if (!view || !roomBounds || mode !== 'walls') return []
+    const [l, n, r, s] = roomBounds
+    return [
+      [l, (n + s) / 2],
+      [(l + r) / 2, n],
+      [r, (n + s) / 2],
+      [(l + r) / 2, s],
+      [l, n],
+      [r, n],
+      [r, s],
+      [l, s],
+    ].map(([x, z]) => view!.screen(x, z, 0.08))
+  })
+  let namePoint = $derived.by(() => {
+    void cameraVersion
+    if (!view) return
+    if (mode === 'walls' && roomBounds)
+      return view.screen((roomBounds[0] + roomBounds[2]) / 2, roomBounds[1], 0)
+    if (selectedItem) return view.screen(selectedItem.pose[0], selectedItem.pose[2], 2)
+  })
+  function keyboardResize(e: KeyboardEvent, edges: number[]) {
+    if (!editEnabled) return
+    const dx = e.key === 'ArrowLeft' ? -1 : e.key === 'ArrowRight' ? 1 : 0
+    const dz = e.key === 'ArrowUp' ? -1 : e.key === 'ArrowDown' ? 1 : 0
+    if (!dx && !dz) return
+    e.preventDefault()
+    const b: Bounds = [...draft.world.rooms[room].bounds]
+    for (const edge of edges) b[edge] = snap(b[edge] + (edge % 2 ? dz : dx) * (e.shiftKey ? 1 : 0.25), false)
+    change(() => resizeRoom(draft, room, b))
+  }
+  const metres = (n: number) => Number(n.toFixed(2)).toLocaleString('ko-KR')
+</script>
+
+<svelte:window onkeydown={keys} />
+<header class="decor-heading"><h1>공간 꾸미기</h1></header>
+<section class="decor" aria-label="공간 배치 초안">
+  <div class="bar">
+    <label
+      >편집 구역 <select
+        bind:value={room}
+        onchange={() => {
+          armed = ''
+          focus()
+        }}
+      >
+        {#each Object.entries(draft.world.rooms) as [id, r]}<option value={id}>{r.label}</option>{/each}
+      </select></label
+    >
+    <div class="seg">
+      <button class:current={mode === 'items'} onclick={() => (mode = 'items')}>가구·설비</button><button
+        class:current={mode === 'walls'}
+        onclick={() => {
+          mode = 'walls'
+          armed = ''
+          focus()
+        }}>벽·모서리</button
+      >
+    </div>
+    <div class="seg">
+      <button
+        class:current={!plan}
+        onclick={() => {
+          plan = false
+          focus()
+        }}>입체</button
+      ><button
+        class:current={plan}
+        onclick={() => {
+          plan = true
+          focus()
+        }}>평면</button
+      >
+    </div>
+  </div>
+  <div class="editor-layout">
+    <aside aria-label="배치 카탈로그">
+      <h2>카탈로그</h2>
+      <label
+        ><span class="small">분류</span><select
+          aria-label="카탈로그 분류"
+          value={group}
+          onchange={(e) => setGroup(e.currentTarget.value)}
+        >
+          {#each groups as g}<option>{g}</option>{/each}
+        </select></label
+      >
+      <input placeholder="이름으로 찾기" aria-label="설비 찾기" bind:value={query} />
+      <div class="tiles">
+        {#each visible as i (i.type)}
+          <button
+            class:active={armed === i.type}
+            disabled={!editEnabled}
+            draggable={editEnabled}
+            data-type={i.type}
+            ondragstart={(e) => dragStart(e, i)}
+            ondragend={() => {
+              hover = undefined
+              armed = ''
+            }}
+            onclick={() => {
+              armed = armed === i.type ? '' : i.type
+              mode = 'items'
+              error = ''
+            }}
+            title={i.label + ' · 끌어서 배치'}
+            >{#if thumbnails[i.type]}<img src={thumbnails[i.type]} alt="" draggable="false" />{/if}
+            <span>{i.label}</span>
+          </button>
+        {:else}<p>검색 결과가 없습니다.</p>{/each}
+      </div>
+    </aside>
+    <div class="mapcol">
+      <!-- svelte-ignore a11y_no_noninteractive_tabindex a11y_no_static_element_interactions -->
+      <div
+        class="stage"
+        bind:this={stage}
+        role="group"
+        aria-label="배치 지도"
+        tabindex="0"
+        onpointerdowncapture={pointerDown}
+        onpointermove={pointerMove}
+        onpointerup={pointerUp}
+        onpointercancel={cancelDrag}
+        ondragover={dragOver}
+        ondrop={drop}
+        ondblclick={openName}
+        onpointerleave={() => {
+          if (!drag) hover = undefined
+        }}
+      >
+        <div class="surface" bind:this={siteHost}></div>
+        {#if failed}<p class="loaderror">
+            3D 보기를 열 수 없습니다. 브라우저의 WebGL 설정을 확인하세요.
+          </p>{/if}
+        {#if mode === 'walls' && handles.length}
+          <svg aria-hidden="true" class="guides">
+            <polygon
+              points={handles
+                .slice(4)
+                .map((p) => p.join(','))
+                .join(' ')}
+            />
+            {#each [[7, 4], [4, 5], [5, 6], [6, 7]] as [a, b], edge}
+              <line
+                data-edges={edge}
+                x1={handles[a][0]}
+                y1={handles[a][1]}
+                x2={handles[b][0]}
+                y2={handles[b][1]}
+              />
+            {/each}
+          </svg>
+          {#each handles as p, i}<button
+              aria-label={draft.world.rooms[room].label + ' ' + edgeNames[i]}
+              title={edgeNames[i] + ' 드래그'}
+              class="handle"
+              class:corner={i >= 4}
+              data-edges={edgeGroups[i].join(',')}
+              disabled={!editEnabled}
+              style:left={p[0] + 'px'}
+              style:top={p[1] + 'px'}
+              onkeydown={(e) => keyboardResize(e, edgeGroups[i])}
+            ></button>{/each}
+        {/if}
+        {#if namePoint && !renaming}
+          <button
+            class="nametag"
+            style:left={namePoint[0] + 'px'}
+            style:top={namePoint[1] + 'px'}
+            title="두 번 눌러 이름 변경"
+            ondblclick={() => rename(mode === 'walls' ? room : selected[0])}
+          >
+            {mode === 'walls' ? draft.world.rooms[room].label : selectedItem && selectedItem.label}
+          </button>
+        {/if}
+        {#if renaming}<form class="rename" onsubmit={finishName}>
+            <input
+              bind:this={nameField}
+              bind:value={label}
+              aria-label="지도 이름"
+              required
+              maxlength="120"
+              onkeydown={(e) => {
+                if (e.key === 'Escape') renaming = ''
+              }}
+            />
+            <button class="primary" disabled={!editEnabled}>적용</button><button
+              type="button"
+              onclick={() => (renaming = '')}>취소</button
+            >
+          </form>{/if}
+        {#if hover}<div
+            class="cursor"
+            class:invalid={!!hover.error}
+            style:left={hover.client[0] + 'px'}
+            style:top={hover.client[1] + 'px'}
+          >
+            {#if mode === 'walls' && roomBounds}{metres(roomBounds[2] - roomBounds[0])} × {metres(
+                roomBounds[3] - roomBounds[1],
+              )} m
+            {:else}X {metres(hover.point[0])} · Z {metres(hover.point[1])} m{/if}
+            {#if hover.error}<small>{hover.error}</small>{/if}
+          </div>{/if}
+        <div class="zoom">
+          <button aria-label="지도 확대" onclick={() => view?.zoom(1.3)}>+</button><button
+            aria-label="지도 축소"
+            onclick={() => view?.zoom(1 / 1.3)}>−</button
+          >
+        </div>
+      </div>
+      <div class="inspector">
+        {#if mode === 'walls' && roomBounds}
+          <strong>{draft.world.rooms[room].label}</strong><span
+            >{metres(roomBounds[2] - roomBounds[0])} × {metres(roomBounds[3] - roomBounds[1])} m</span
+          >
+          {#if draft.world.rooms[room].kind === 'meeting'}<label
+              ><input
+                type="checkbox"
+                disabled={!editEnabled}
+                checked={draft.world.rooms[room].scaleTable ?? false}
+                onchange={(e) =>
+                  change(() => ({
+                    ...draft,
+                    world: {
+                      ...draft.world,
+                      rooms: {
+                        ...draft.world.rooms,
+                        [room]: { ...draft.world.rooms[room], scaleTable: e.currentTarget.checked },
+                      },
+                    },
+                  }))}
+              />테이블 함께 조절</label
+            >{/if}
+          <button disabled={!editEnabled} onclick={() => rename(room)}>이름 변경</button>
+        {:else}
+          <select
+            aria-label="배치 항목 선택"
+            value={selected.length === 1 ? selected[0] : ''}
+            onchange={(e) => {
+              choose(e.currentTarget.value, false)
+              armed = ''
+            }}
+          >
+            <option value="">{selected.length ? selected.length + '개 선택' : '배치 항목 선택'}</option>
+            {#each Object.entries(draft.world.items) as [id, i]}<option value={id}>{i.label}</option>{/each}
+          </select>
+          {#if selectedItem}<span class="meters"
+              >X {metres(selectedItem.pose[0])} · Z {metres(selectedItem.pose[2])} m · {metres(
+                selectedItem.pose[3],
+              )}°</span
+            >{/if}
+          <button title="R / Shift+R" disabled={!editEnabled || !selected.length} onclick={() => rotate(90)}
+            >회전</button
+          >
+          <button disabled={!editEnabled || !selected.length} onclick={copy}>복제</button>
+          <button disabled={!editEnabled || !selected.length} onclick={remove}>삭제</button>
+        {/if}
+      </div>
+      <p class="hint">
+        {mode === 'walls'
+          ? '벽 중앙이나 모서리를 끌어 방 크기를 바꾸세요.'
+          : '카탈로그에서 끌어 놓으세요. Shift로 다중 선택, Alt로 자유 배치합니다.'}
+      </p>
+    </div>
+  </div>
+  <footer>
+    <span role="status" class:bad={!!error}
+      >{error || (dirty ? '저장하지 않은 배치' : saved ? '배치를 저장했습니다.' : '0.25 m 격자')}</span
+    >
+    {#if dirty && office !== base}<button
+        onclick={() => {
+          reset(office)
+          error = ''
+        }}>최신 배치 열기</button
+      >{/if}
+    <button disabled={!editEnabled || !canUndo} onclick={undo}>실행 취소</button><button
+      disabled={!editEnabled || !canRedo}
+      onclick={redo}>다시 실행</button
+    >
+    <button class="primary" disabled={!editEnabled || !dirty} onclick={save}
+      >{saving ? '저장 중…' : '배치 저장'}</button
+    >
+  </footer>
+</section>
+
+<style>
+  .decor-heading {
+    padding: 22px 24px 14px;
+  }
+  .decor {
+    margin: 0 24px 24px;
+  }
+  @media (max-width: 750px) {
+    .decor {
+      margin: 0 8px 10px;
+    }
+    .decor-heading {
+      padding: 12px;
+    }
+  }
+  .decor {
+    border: 1px solid var(--line);
+    border-radius: 9px;
+    overflow: hidden;
+    background: var(--paper);
+    max-width: 100%;
+    color: var(--ink);
+  }
+  .bar,
+  .inspector,
+  footer {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    flex-wrap: wrap;
+    padding: 12px 15px;
+  }
+  .bar {
+    border-bottom: 1px solid var(--line);
+    justify-content: space-between;
+  }
+  .bar label,
+  .inspector label {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  select,
+  input {
+    background: var(--paper);
+    border: 1px solid var(--line);
+    border-radius: 5px;
+    min-height: 34px;
+    padding: 5px 8px;
+    min-width: 0;
+  }
+  .seg {
+    display: flex;
+  }
+  .seg button {
+    border-radius: 0;
+  }
+  .seg button:first-child {
+    border-radius: 5px 0 0 5px;
+  }
+  .seg button:last-child {
+    border-radius: 0 5px 5px 0;
+    border-left: 0;
+  }
+  .current,
+  .active {
+    background: var(--sel);
+    color: var(--ink);
+    font-weight: 600;
+    box-shadow: inset 0 -2px #b46640;
+  }
+  .editor-layout {
+    display: grid;
+    grid-template-columns: minmax(140px, 184px) minmax(0, 1fr);
+  }
+  aside {
+    padding: 14px 12px;
+    border-right: 1px solid var(--line);
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  aside h2 {
+    font-size: 15px;
+  }
+  aside label {
+    display: grid;
+    gap: 4px;
+  }
+  .small,
+  .hint,
+  .meters {
+    font-size: 12px;
+    color: var(--soft);
+  }
+  .tiles {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 5px;
+    align-content: start;
+    overflow: auto;
+    max-height: clamp(260px, 46vh, 520px);
+  }
+  .tiles button {
+    padding: 3px;
+    min-height: 64px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 1px;
+    font-size: 12px;
+    line-height: 1.3;
+    word-break: keep-all;
+  }
+  .tiles button:disabled {
+    opacity: 0.85;
+  }
+  .tiles img {
+    width: 100%;
+    height: 40px;
+    object-fit: contain;
+  }
+  .mapcol {
+    min-width: 0;
+    background: var(--ground);
+  }
+  .stage {
+    height: clamp(300px, 54vh, 600px);
+    position: relative;
+    overflow: hidden;
+    touch-action: none;
+    background: var(--scene);
+  }
+  .surface,
+  .guides {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+  }
+  .surface :global(canvas) {
+    display: block;
+    width: 100%;
+    height: 100%;
+  }
+  .guides {
+    pointer-events: none;
+  }
+  .guides line {
+    pointer-events: stroke;
+    stroke: transparent;
+    stroke-width: 10px;
+    cursor: grab;
+  }
+  .guides polygon {
+    fill: #b07b4520;
+    stroke: #a66034;
+    stroke-width: 2;
+  }
+  .handle,
+  .nametag {
+    position: absolute;
+    transform: translate(-50%, -50%);
+    z-index: 1;
+  }
+  .handle {
+    border-radius: 50%;
+    min-height: 0;
+    width: 15px;
+    height: 15px;
+    padding: 0;
+    background: #fff;
+    border: 2px solid #a66034;
+    touch-action: none;
+    cursor: grab;
+  }
+  .handle.corner {
+    width: 17px;
+    height: 17px;
+    border-radius: 4px;
+  }
+  .handle:active {
+    cursor: grabbing;
+  }
+  .nametag {
+    min-height: 24px;
+    font-size: 12px;
+    white-space: nowrap;
+    transform: translate(-50%, -115%);
+    padding: 2px 6px;
+    max-width: 160px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .rename {
+    position: absolute;
+    top: 8px;
+    left: 8px;
+    right: 8px;
+    display: flex;
+    justify-content: center;
+    gap: 4px;
+    z-index: 2;
+  }
+  .cursor,
+  .loaderror {
+    position: absolute;
+    background: var(--paper);
+    color: var(--ink);
+    border: 1px solid var(--line);
+    border-radius: 5px;
+    padding: 4px 8px;
+    pointer-events: none;
+  }
+  .cursor {
+    font-size: 12px;
+    z-index: 3;
+  }
+  .cursor small {
+    display: block;
+  }
+  .invalid,
+  .bad {
+    color: #a64131;
+  }
+  .cursor.invalid {
+    border-color: #ad4935;
+  }
+  :global(:root[data-theme='dark']) .bad,
+  :global(:root[data-theme='dark']) .invalid {
+    color: #ffb7a1;
+  }
+  .zoom {
+    position: absolute;
+    bottom: 10px;
+    right: 10px;
+    display: flex;
+    gap: 4px;
+  }
+  .zoom button {
+    font-size: 18px;
+    width: 34px;
+    padding: 2px;
+  }
+  .inspector {
+    background: var(--paper);
+    border-top: 1px solid var(--line);
+    padding: 8px;
+    gap: 6px;
+  }
+  .inspector select {
+    max-width: 170px;
+  }
+  .hint {
+    padding: 5px 10px 8px;
+    background: var(--paper);
+  }
+  footer {
+    border-top: 1px solid var(--line);
+  }
+  footer span {
+    margin-right: auto;
+  }
+  @media (max-width: 750px) {
+    .editor-layout {
+      grid-template-columns: 1fr;
+    }
+    aside {
+      border: 0;
+      border-bottom: 1px solid var(--line);
+      display: grid;
+      grid-template-columns: auto 1fr;
+    }
+    aside h2,
+    .small {
+      display: none;
+    }
+    .tiles {
+      grid-column: 1/-1;
+      grid-auto-flow: column;
+      grid-auto-columns: 72px;
+      grid-template-columns: none;
+      max-height: 85px;
+    }
+    .bar {
+      padding: 8px;
+    }
+    .stage {
+      height: 360px;
+    }
+  }
+</style>

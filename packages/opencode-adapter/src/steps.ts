@@ -30,6 +30,7 @@ export interface Step {
   parentCallID?: string
   tool?: string
   server?: string
+  description?: string
   text?: string
   status?: string
   stepId?: string
@@ -105,7 +106,7 @@ export class StepNormalizer {
   private readonly seen = new Set<string>()
   private readonly maxSeen = 16384
   private readonly scope: string
-  private readonly servers: readonly string[]
+  private servers: readonly string[] = []
   private readonly publicText: boolean
   private readonly plugin: boolean
   constructor(servers?: string[], plugin?: boolean)
@@ -118,9 +119,12 @@ export class StepNormalizer {
     this.scope = typeof scopeOrServers === 'string' ? scopeOrServers : 'opencode'
     const servers =
       typeof scopeOrServers === 'string' ? (Array.isArray(config) ? config : []) : scopeOrServers
-    this.servers = [...servers].sort((a, b) => b.length - a.length)
+    this.setServers(servers)
     this.publicText = typeof scopeOrServers === 'string' ? publicText : true
     this.plugin = config === true
+  }
+  setServers(servers: readonly string[]) {
+    this.servers = [...servers].sort((a, b) => b.length - a.length)
   }
   seedSession(id: string, agent?: string, parentID?: string) {
     const prior = this.sessions.get(id)

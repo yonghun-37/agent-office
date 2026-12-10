@@ -6,3 +6,20 @@ export { deriveOht, equipmentDock, dockApproach } from './oht.js'
 export { transform, zoneOf, itemBounds } from './geometry.js'
 export { OHT_HEIGHT, buildOhtNetwork, type OhtNetwork } from './rail-network.js'
 export { isInstrumentType, equipmentTag } from './equipment.js'
+
+import { createInterpreter, tourPool } from './projection.js'
+import { compileRule, toolKey, type Tool } from './rules.js'
+import type { Office } from './types.js'
+export { compileRule, globMatcher, toolKey, type Tool } from './rules.js'
+
+/** Simulate the first call in a fresh session, using the same dispatch and place selection as live work. */
+export function previewTool(office: Office, tool: Tool, agent?: string) {
+  const key = toolKey(tool.server, tool.tool)
+  const matched = office.rules.some(rule => compileRule(rule.match)(key, tool.description))
+  const assignment = createInterpreter(office).apply({
+    ...tool, server: tool.server ?? undefined, agent, id: 'preview', kind: 'tool.start',
+    sessionID: 'preview', created: 0,
+  }).assignments[0]
+  const {activity, actor, place} = assignment
+  return {matched, activity, actor, place, places: matched ? tourPool(office,activity) : place ? [place] : []}
+}
