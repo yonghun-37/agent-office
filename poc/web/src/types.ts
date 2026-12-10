@@ -1,4 +1,5 @@
 import type { AvatarLook } from './avatar';
+import type { GowningChoice } from './gowning';
 import type { Bounds, OfficeLayout, OfficeNavigation } from './office-layout';
 import type { ProcessEquipmentType, PropParams, PropSpec } from './props/catalog';
 export type StepType = 'turn' | 'thinking' | 'retrieval' | 'tool' | 'answer' | 'verify' |
@@ -131,6 +132,7 @@ export interface TeamMember {
   suit?: string;
   recolor?: Partial<Record<'primary' | 'secondary' | 'accent', string>>;
   avatar?: AvatarLook;
+  gowning?: GowningChoice;
   tool_kinds?: string[];
   tool_name_patterns?: string[];
 }

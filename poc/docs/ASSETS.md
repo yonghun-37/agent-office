@@ -130,7 +130,7 @@ npm --prefix poc/tools/assets run fetch-sources -- furniture
 
 `web/public/assets/characters/avatar-catalog.json`은 파츠 ID와 20개 역할의 기본 조합을 정의한다. `parts/`에는 세 가지 체형의 사무복·방진복 본체, 얼굴과 머리, 상·하의, 신발, 액세서리의 Meshopt GLB가 있다. 피부·머리·상의·포인트·하의·신발·액세서리는 인물별 재질 색으로 바뀐다. 방진복은 같은 체형과 눈·눈썹을 유지하고 후드 안의 머리를 가리며, 가슴 패치에 포인트 색을 쓴다.
 
-파츠는 기존 19개 조인트와 소품 부착점을 공유한다. 캐릭터별로 스켈레톤 한 개를 사용하며 공용 `animations.glb`의 46개 동작을 재생한다. `characters` 빌드는 기존 의상 40벌과 동작·소품을 Git의 `poc/assets/sources/characters/meshopt/`에서 복사한다. 이전 설정의 별도 방진복과 공통 멤버 색상 지정도 계속 지원한다. 배포 파일의 SHA-256은 `poc/tools/assets/sources.json`에 있다.
+파츠는 기존 19개 조인트와 소품 부착점을 공유한다. 캐릭터별로 스켈레톤 한 개를 사용하며 공용 `animations.glb`의 59개 동작을 재생한다. `characters` 빌드는 기존 의상 40벌과 동작·소품을 Git의 `poc/assets/sources/characters/meshopt/`에서 복사한다. 이전 설정의 별도 방진복과 공통 멤버 색상 지정도 계속 지원한다. 배포 파일의 SHA-256은 `poc/tools/assets/sources.json`에 있다.
 
 저장소 루트에서 `node poc/tools/assets/avatar/pack.mjs --check`를 실행하면 배포 파츠의 해시, 본 순서·바인드 행렬, 색상 슬롯과 용량을 검사한다. 로컬 제작 키트와 Blender 4.5가 있을 때 `bash poc/tools/assets/avatar/build.sh`로 GLB·썸네일·비교 시트를 재생성한다. 기본 역할 한 명의 사무복은 캐시 없이 약 114~142 KB이며 공용 동작 파일은 별도로 한 번 받는다.
 
@@ -153,6 +153,35 @@ npm --prefix poc/tools/assets run fetch-sources -- furniture
 | 휴식·이동·착석 | `idle`, `idle_look_around`, `idle_stretch`, `walk`, `walk_fast`, `run`, `sit_down`, `sit_idle`, `stand_up`, `coffee_drink`, `wait_tap_foot`, `sleep_doze`, `neck_stretch`, `sleepy_nod`, `yawn`, `look_at_watch` |
 | 업무·설비·출입 | `typing`, `typing_fast`, `mouse_click`, `read_screen`, `think`, `carry_box`, `push_cart`, `scan_badge`, `air_shower_spin`, `gown_up`, `operate_panel`, `inspect_crouch`, `clipboard_check`, `typing_frustrated`, `write_whiteboard` |
 | 대화·발표·판정 | `talk`, `talk_listen`, `nod_yes`, `shake_no`, `wave`, `point`, `present`, `cheer`, `celebrate_jump`, `sad`, `error_shock`, `facepalm`, `high_five`, `applaud`, `point_screen_explain` |
+
+### 에어록 착용·탈의 동작
+
+외형 꾸미기와 팀 구성에서 **방진복 착용 동작**을 선택한다. `/office/config`의 `choices[agent].gowning`에는 착용 클립 ID 또는 `random`을 저장한다. 생략한 기존 설정도 무작위로 동작한다. 무작위 선택은 에이전트, 실행, 방문 ID로 정해져 재생할 때 같은 동작이 나오며, 퇴실하면 해당 방문의 짝 탈의 클립을 쓴다. 에어샤워는 입실·퇴실별로 추첨한다. 동작 줄이기를 사용하면 즉시 환복한다.
+
+| 동작 | 착용 / 탈의 클립 ID | 재생 길이 (24 fps) | 교체 프레임 (착용 / 탈의) |
+| --- | --- | ---: | ---: |
+| 정석 착용 | `gown_classic` / `degown_classic` | 102프레임 · 4.25초 | 44 / 58 |
+| 서두르는 착용 | `gown_hop` / `degown_hop` | 74프레임 · 3.08초 | 31 / 43 |
+| 꼼꼼한 점검 | `gown_check` / `degown_check` | 94프레임 · 3.92초 | 56 / 38 |
+| 부츠 먼저 | `gown_boots` / `degown_boots` | 100프레임 · 4.17초 | 64 / 36 |
+| 손 흔들며 착용 | `gown_wave` / `degown_wave` | 84프레임 · 3.50초 | 50 / 34 |
+
+샤워 클립은 양팔을 들고 한 바퀴 도는 `air_shower_turn`(4.00초), 제자리에서 뛰는 `air_shower_jog`(3.00초), 팔을 터는 `air_shower_shake`(3.50초)다.
+
+환복 시각은 GLB 각 animation의 `extras.suitSwapFrame`을 24로 나눈 값이다. 시작 프레임은 0이며 마커에서 새 의상이 보인다. 미리보기는 실제 클립에서 추출한 8프레임 WebP 스트립이다. 웹 의존성과 Playwright Chromium이 설치된 환경에서 `node poc/tools/assets/gowning/preview.mjs`로 재생성한다. 스크립트 인자로 PNG 출력 경로를 주면 전체 클립의 프레임 시트도 저장한다.
+
+로컬 제작 키트의 경로를 `CHARACTER_KIT`로 지정하면 다음 명령으로 새 뱅크를 임시 디렉터리에 재생성하고 특정 역할의 손 접촉을 검사할 수 있다. `--python-exit-code 1`은 삼각형 교차가 발견되면 실패를 반환한다.
+
+```sh
+export CHARACTER_KIT="$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")/.dev-archive/characters-authoring"
+work=$(mktemp -d)
+blender_bin=${BLENDER:-poc/.tools/blender/blender-4.5.9-linux-x64/blender}
+"$blender_bin" -b --python-exit-code 1 -P poc/tools/assets/gowning/motion.py -- "$work"
+node poc/tools/assets/gowning/pack.mjs "$work" "$work/review.glb"
+"$blender_bin" -b --python-exit-code 1 -P poc/tools/assets/gowning/contacts.py -- leader qa
+node poc/tools/assets/avatar/pack.mjs --check "$work/parts-review"
+"$blender_bin" -b --python-exit-code 1 -P poc/tools/assets/gowning/contacts.py -- --parts "$work/parts-review" leader qa
+```
 
 동작과 스킨 원본은 URL별로 공유하고, 믹서·재생 시각과 재색상 재질은 인물별로 둔다. 의상을 교체할 때 현재 클립과 시각을 복원한다. 휴대 소품은 손잡이를 기준으로 잔을 `hand_R_prop`, 태블릿을 `hand_L_prop`에 붙인다. 노트북과 FOUP은 양손의 중점을 따르고 이름표의 월드 좌표는 `head_top`에서 구한다.
 

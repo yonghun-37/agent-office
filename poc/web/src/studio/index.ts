@@ -9,7 +9,7 @@ import {sessionsPage} from './sessions';
 import {mountAgents} from './agents';
 import {mountMapping, mountActivities} from './mapping';
 
-export async function installStudio(onSaved:()=>void, world:()=>Manifest, office:()=>OfficeConfig | undefined, agentStatus: (id: string) => 'run'|'idle'|'down' = () => 'idle') {
+export async function installStudio(onSaved:(updated?: OfficeConfig)=>Promise<void>, world:()=>Manifest, office:()=>OfficeConfig | undefined, agentStatus: (id: string) => 'run'|'idle'|'down' = () => 'idle') {
   const dialog = document.getElementById('office-panel') as HTMLDialogElement;
   const open = document.getElementById('office-open') as HTMLButtonElement;
   const legacy = document.getElementById('office-form')!;

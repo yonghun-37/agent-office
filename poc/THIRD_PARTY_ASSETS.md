@@ -2,7 +2,7 @@
 
 외부 에셋의 출처와 변경 내역은 아래 표에서 확인할 수 있습니다. 배포 GLB는 Meshopt 압축을 사용합니다.
 
-assets/characters/의 사무복·방진복 40벌, parts/의 외형 파츠와 썸네일, animations.glb 공용 동작 46개, props/ 소품 5개는 Agent Office가 직접 제작했습니다. Agent Office original, our own work.
+assets/characters/의 사무복·방진복 40벌, parts/의 외형 파츠와 썸네일, animations.glb 공용 동작 59개, props/ 소품 5개는 Agent Office가 직접 제작했습니다. Agent Office original, our own work.
 
 assets/instruments/의 분포 분석기, 상관 분석 스테이션, 시계열 스코프, 이상 탐지 챔버, 검증 벤치, 샘플링 로봇과 시각화 월은 자체 제작한 Blender 메시와 동작입니다. Agent Office original, our own work.
 

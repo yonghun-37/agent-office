@@ -428,8 +428,10 @@ export class Cleanroom {
     });
     if (changes.some(({actor, member}) => !member.avatar && !actor.asset.usesPresetByDefault)) return false;
     this.team = team;
+    for (const actor of this.actors.values()) {
+      actor.member = team.memberById(actor.member.id) ?? actor.member;
+    }
     for (const {actor, member} of changes) {
-      actor.member = member;
       const update = member.avatar ? actor.asset.setAvatar(member.avatar) : actor.asset.resetAvatar(member);
       void update.catch(error => console.warn('캐릭터 파츠 로드 실패', member.id, error));
     }
@@ -760,7 +762,7 @@ export class Cleanroom {
     const ambient = ambientSchedule(seconds, members, this.places, busy, occupied, reduced);
     const tour = [...ambient].find(([, action]) => action.kind === 'fab');
     this.tours.tickAmbient(this.actors, tour && { member: tour[0], spot: tour[1].spot, ticket: tour[1].ticket! },
-      busy, occupied, time, dt, reduced);
+      busy, occupied, time, dt, reduced, this.activeRun);
     this.interior.setOccupiedScreens(occupied);
     const fabFocus = this.movePassage(time, dt, reduced);
     const phase = fabFocus?.passage.phase ?? 'office';

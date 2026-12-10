@@ -93,3 +93,18 @@ test('appearance edits survive polling while external name changes are merged, a
   model.refresh(config({explore:{...old, name:'민지', avatar}}));
   assert.deepEqual(model.payload().explore, {...old, name:'민지'});
 });
+
+test('a gowning edit survives polling and restoring random matches an older choice', () => {
+  const original = choice('research', 'library');
+  const model = new PanelChoices(config({research: original}), roster, roleForAgent);
+  model.set('research', {...original, gowning:'gown_boots'});
+  assert.equal(model.dirty, true);
+  model.refresh(config({research:{...original, name:'지민'}}));
+  assert.deepEqual(model.payload().research, {...original, name:'지민', gowning:'gown_boots'});
+  model.set('research', {...model.get('research'), gowning:'random'});
+  assert.equal(model.dirty, false);
+  model.set('research', {...model.get('research'), role:'junior', gowning:'random'});
+  model.refresh(config({research:{...original, name:'지민', gowning:'gown_check'}}));
+  assert.equal(model.get('research').role, 'junior');
+  assert.equal(model.get('research').gowning, 'gown_check');
+});

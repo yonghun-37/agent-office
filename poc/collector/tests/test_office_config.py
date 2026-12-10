@@ -70,6 +70,26 @@ class OfficeConfigTests(unittest.IsolatedAsyncioTestCase):
             })
             self.assertEqual(response.status_code, status)
 
+    async def test_gowning_choices_round_trip_and_invalid_edits_are_atomic(self):
+        base = {"role": "query", "activities": []}
+        for clip in ("random", "gown_classic", "gown_hop", "gown_check", "gown_boots", "gown_wave"):
+            choices = {"query": dict(base, gowning=clip)}
+            response = await self.client.put("/office/config", json={"choices": choices})
+            self.assertEqual(response.status_code, 200, response.text)
+            self.assertEqual((await self.client.get("/office/config")).json()["choices"], choices)
+
+        # Older appearance clients omit the field, including when resetting a look.
+        response = await self.client.put("/office/config", json={"agent": "query", "avatar": None})
+        self.assertEqual(response.json()["choices"]["query"]["gowning"], "gown_wave")
+        before = self.choices.read_bytes()
+        for bad in (None, "gown_up", "degown_wave", "unknown", 3):
+            for payload in ({"choices": {"query": dict(base, gowning=bad)}},
+                            {"agent": "query", "avatar": None, "gowning": bad}):
+                with self.subTest(payload=payload):
+                    response = await self.client.put("/office/config", json=payload)
+                    self.assertEqual(response.status_code, 422)
+                    self.assertEqual(self.choices.read_bytes(), before)
+
     async def test_bad_edits_preserve_last_save(self):
         valid = {"choices": {"alice": {"role": "query", "activities": ["terminal"]}}}
         self.assertEqual((await self.client.put("/office/config", json=valid)).status_code, 200)
@@ -153,6 +173,9 @@ class OfficeConfigTests(unittest.IsolatedAsyncioTestCase):
         avatar = catalog["presets"]["query"]
         res = await self.client.put("/office/config", json={"agent": "query", "avatar": avatar})
         self.assertEqual(res.status_code, 200, res.text)
+        res = await self.client.put("/office/config", json={"agent": "query", "gowning": "gown_hop"})
+        self.assertEqual(res.status_code, 200, res.text)
+        self.assertEqual(res.json()["choices"]["query"]["avatar"], avatar)
         saved = self.choices.read_bytes()
         self.assertEqual(json.loads(saved)["choices"]["query"]["avatar"], avatar)
         for invalid in [

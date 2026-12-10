@@ -4,7 +4,7 @@ import type { TeamCharacter } from './models';
 import type { Position } from './types';
 import { hasStationSeat } from './props/catalog.ts';
 import type { PropType } from './props/catalog';
-import { Seat, Stride, showerPose, workstationPose } from './character-motion.ts';
+import { Seat, Stride, workstationPose } from './character-motion.ts';
 
 export type PassagePhase = 'office' | 'badge' | 'outer-in' | 'shower' | 'gown' | 'inner-in' |
   'depart' | 'stocker' | 'pickup' | 'carry' | 'to-tool' | 'data' | 'return' | 'exit-badge' | 'inner-out' | 'exit-shower' | 'ungown' | 'outer-out';
@@ -14,6 +14,13 @@ export const phaseLabel: Partial<Record<PassagePhase, string>> = {
   'exit-badge': '퇴실 태그', 'exit-shower': '퇴실 에어샤워',
   'inner-in': '내부 문 열림', 'inner-out': '퇴실 중', ungown: '사무복 환복', 'outer-out': '외부 문 열림',
 };
+
+interface PassageClips {
+  gown: string;
+  ungown: string;
+  entryShower: string;
+  exitShower: string;
+}
 
 /** The operator remains the actual team member. Reverse the visited aisle on recall. */
 export class AnalystPassage {
@@ -34,7 +41,10 @@ export class AnalystPassage {
   private airlock: Airlock;
   private aisle: Position[];
 
-  constructor(airlock: Airlock, aisle: Position[]) {
+  private clips: PassageClips;
+
+  constructor(airlock: Airlock, aisle: Position[], clips: PassageClips) {
+    this.clips = clips;
     this.airlock = airlock;
     this.aisle = aisle;
   }
@@ -122,6 +132,7 @@ export class AnalystPassage {
     let clip: string = 'idle';
     let playback = 1;
     let progress = 1;
+    let clipTime: number | undefined;
     let next: PassagePhase | undefined;
     const transition = this.seat.pose(inside && this.phase === 'data' && this.seatedStation, time / 1000, reduced);
     if (!inside && !transition) {
@@ -162,14 +173,38 @@ export class AnalystPassage {
       case 'ungown': {
         const phase = this.phase === 'exit-badge' ? 'badge' : this.phase === 'exit-shower' ? 'shower' :
           this.phase === 'ungown' ? 'gown' : this.phase;
-        const duration = { badge: 50 / 24, shower: 4, gown: 64 / 24 }[phase];
         const entering = this.phase !== 'ungown' && !this.phase.startsWith('exit-');
+        const legacy = {badge: 'scan_badge', shower: 'air_shower_spin', gown: 'gown_up'}[phase];
+        clip = legacy;
+        if (phase === 'gown') clip = entering ? this.clips.gown : this.clips.ungown;
+        if (phase === 'shower') clip = entering ? this.clips.entryShower : this.clips.exitShower;
+        let motion = actor.getMotion(clip);
+        if (!motion && clip !== legacy) {
+          clip = legacy;
+          motion = actor.getMotion(clip);
+        }
+        if (phase === 'gown' && this.suit !== entering && motion?.suitSwapFrame !== undefined) {
+          const outfit = actor.prepareSuit(entering);
+          if (outfit !== 'ready') {
+            clip = 'idle';
+            progress = 0;
+            if (outfit === 'failed') {
+              // Skip the marked gesture and let the normal outfit switch retry.
+              this.suit = entering;
+              next = entering ? 'inner-in' : 'outer-out';
+            }
+            break;
+          }
+        }
+        // A primitive or older custom character may lack the authored bank.
+        const duration = motion?.clip.duration || {badge: 50 / 24, shower: 4, gown: 64 / 24}[phase];
         playback = catchingUp && !entering ? 3 : fast ? 1.5 : 1;
         this.elapsed += dt * playback;
-        progress = Math.min(1, this.elapsed / duration);
-        const pose = showerPose(phase, progress, entering);
-        clip = pose.clip;
-        this.suit = pose.suit;
+        clipTime = Math.min(duration, this.elapsed);
+        progress = clipTime / duration;
+        const swapTime = motion?.suitSwapFrame !== undefined ? motion.suitSwapFrame / 24 : duration / 2;
+        // Accumulated frame deltas can land a few ulps below the marker.
+        this.suit = phase === 'gown' && clipTime + 1e-9 >= swapTime ? entering : !entering;
         root.rotation.y = .45;
         if (progress === 1) {
           if (phase === 'badge') next = entering ? 'outer-in' : 'inner-out';
@@ -224,11 +259,11 @@ export class AnalystPassage {
       case 'outer-out': if (move(this.entry)) next = 'office'; break;
     }
     if (clip !== 'carry_walk' && clip !== 'walk_fast' && clip !== 'walk') this.stride.reset();
-    actor.setSuit(this.suit);
     actor.setState(clip, playback);
     actor.setProp(clip === 'carry_box' || clip === 'carry_walk' ? 'foup' :
       clip === 'think' ? 'tablet' : (clip === 'take_notes' || clip === 'clipboard_check') ? 'clipboard' : null);
-    actor.tick(dt);
+    actor.tick(dt, clipTime);
+    actor.setSuit(this.suit);
     // Door crossings follow the actual walk, including slow frames and reduced motion.
     if (this.phase.startsWith('inner') || this.phase.startsWith('outer')) progress = .5;
     if (phaseLabel[this.phase]) this.airlock.update(this.phase, progress, time, reduced);

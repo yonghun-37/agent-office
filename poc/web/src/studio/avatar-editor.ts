@@ -3,6 +3,8 @@ import { loadAvatarCatalog, presetAvatar, type AvatarLook, type AvatarColors } f
 import { button, el, input } from './forms';
 import { mountAvatarPreview } from './avatar-preview';
 import type { TeamMember } from '../types';
+import type { GowningChoice } from '../gowning';
+import { gowningPicker } from '../gowning-picker';
 
 const categoryNames = {
   hair: '머리', top: '상의', bottom: '하의', shoes: '신발', accessories: '액세서리',
@@ -47,9 +49,10 @@ interface EditorOptions {
   name: string;
   roles: {id: string; label: string}[];
   saved?: AvatarLook;
+  gowning?: GowningChoice;
   recolor?: TeamMember['recolor'];
   actionLabel: string;
-  onApply: (avatar: AvatarLook | undefined) => Promise<void> | void;
+  onApply: (avatar: AvatarLook | undefined, gowning: GowningChoice) => Promise<void> | void;
 }
 
 export async function editAvatar(options: EditorOptions) {
@@ -88,6 +91,9 @@ export async function editAvatar(options: EditorOptions) {
     if (!dialog.open) return;
     const baseline = () => presetAvatar(catalog, options.role, options.recolor);
     let draft: AvatarLook = options.saved ? structuredClone(options.saved) : baseline();
+    let gowning = options.gowning ?? 'random';
+    const picker = gowningPicker('avatar-gowning', gowning, choice => { gowning = choice; });
+    footer.before(picker.group);
     let useDefault = !options.saved;
     let category: Category = 'hair';
     let suit = false;
@@ -317,14 +323,16 @@ export async function editAvatar(options: EditorOptions) {
       saving = true;
       apply.disabled = close.disabled = true;
       content.inert = reset.disabled = true;
+      picker.group.disabled = true;
       try {
-        await options.onApply(useDefault ? undefined : structuredClone(draft));
+        await options.onApply(useDefault ? undefined : structuredClone(draft), gowning);
         dialog.close();
       } catch (error) {
         status.textContent = error instanceof Error ? error.message : '외형을 저장하지 못했습니다.';
       } finally {
         saving = false;
         content.inert = reset.disabled = apply.disabled = close.disabled = false;
+        picker.group.disabled = false;
       }
     });
     apply.id = 'avatar-apply';

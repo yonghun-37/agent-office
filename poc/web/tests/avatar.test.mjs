@@ -106,7 +106,16 @@ test('eight avatars reuse downloaded parts, retain their own rig and palette, an
   };
   assert.equal(color(actor, 'top'), '#235694');
   assert.equal(color(members[1], 'top'), look.colors.top.toLowerCase());
-  await actor.setSuit(true);
+  actor.setState('scan_badge');
+  const {avatarPartPaths} = await import('../src/avatar.ts');
+  const {loadModel} = await import('../src/gltf.ts');
+  await Promise.all(avatarPartPaths(changed, true, catalog.suits[look.top].overlay)
+    .map(path => loadModel(origin + '/assets/characters/parts/' + path + '.glb')));
+  actor.setState('walk');
+  actor.tick(.27);
+  const change = actor.setSuit(true);
+  assert.equal(actor.object.userData.suit, true, 'a prepared suit is visible in the marker render');
+  await change;
   assert.equal(actor.object.getObjectByName('hair/braids'), undefined);
   assert.equal(color(actor, 'topAccent'), '#de765e');
   assert.equal(color(actor, 'shell'), catalog.suits[look.top].shell.toLowerCase());
@@ -115,7 +124,9 @@ test('eight avatars reuse downloaded parts, retain their own rig and palette, an
   assert.ok(pose.distanceTo(hand.getWorldPosition(new Vector3())) < .00001);
   assert.equal(actor.object.userData.clip, 'walk');
   assert.equal(actor.appearance.hair, 'braids');
-  await actor.setSuit(false);
+  const remove = actor.setSuit(false);
+  assert.equal(actor.object.userData.suit, false, 'the office clothes are visible in the exit marker render');
+  await remove;
   assert.ok(actor.object.getObjectByName('hair/braids'));
   await Promise.all([actor.setAvatar({...changed,hair:'pixie'}), actor.setAvatar({...changed,hair:'bald'})]);
   assert.equal(actor.appearance.hair, 'bald', 'the last request wins if a previous hair is loading');

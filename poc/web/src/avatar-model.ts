@@ -60,27 +60,38 @@ export class AvatarAssembly {
     return group;
   }
 
-  async update(look: AvatarLook, suited: boolean, uniform: AvatarSuit) {
+  prepare(paths: string[]) {
+    const revision = this.revision;
+    const missing = paths.filter(path => !this.parts.has(path));
+    if (!missing.length) return;
+    return Promise.all(missing.map(path => loadModel(this.directory + path + '.glb'))).then(sources => {
+      if (revision !== this.revision) return;
+      if (!this.skeleton) this.bindRig(sources[0].scene);
+      missing.forEach((path, index) => this.parts.set(path, this.fit(sources[index].scene, path)));
+    });
+  }
+
+  update(look: AvatarLook, suited: boolean, uniform: AvatarSuit) {
     const revision = ++this.revision;
     const paths = avatarPartPaths(look, suited, uniform.overlay);
-    const retained = new Set([...paths, ...avatarPartPaths(look, !suited, uniform.overlay)]);
-    const missing = paths.filter(path => !this.parts.has(path));
-    const sources = await Promise.all(missing.map(path => loadModel(this.directory + path + '.glb')));
-    if (revision !== this.revision) return false;
-    if (!this.skeleton) this.bindRig(sources[0].scene);
-    for (const [path, group] of this.parts) {
-      if (!retained.has(path)) {
-        group.removeFromParent();
-        this.parts.delete(path);
+    const fit = () => {
+      if (revision !== this.revision) return false;
+      const retained = new Set([...paths, ...avatarPartPaths(look, !suited, uniform.overlay)]);
+      for (const [path, group] of this.parts) {
+        if (!retained.has(path)) {
+          group.removeFromParent();
+          this.parts.delete(path);
+        }
       }
-    }
-    missing.forEach((path, index) => this.parts.set(path, this.fit(sources[index].scene, path)));
-    for (const [slot, material] of this.slots) material.color.set(slot === 'shell' ? uniform.shell : look.colors[slot]);
-    this.model.scale.x = look.body === 'slim' ? .94 : look.body === 'broad' ? 1.08 : 1;
-    this.look = look;
-    this.fitted.clear();
-    for (const path of paths) this.fitted.add(this.parts.get(path)!);
-    return true;
+      for (const [slot, material] of this.slots) material.color.set(slot === 'shell' ? uniform.shell : look.colors[slot]);
+      this.model.scale.x = look.body === 'slim' ? .94 : look.body === 'broad' ? 1.08 : 1;
+      this.look = look;
+      this.fitted.clear();
+      for (const path of paths) this.fitted.add(this.parts.get(path)!);
+      return true;
+    };
+    const loading = this.prepare(paths);
+    return loading ? loading.then(fit) : fit();
   }
 
   dispose() {

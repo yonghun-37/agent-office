@@ -4,10 +4,24 @@ import type { TeamCharacter } from './models';
 import type { OfficePaths, Walker } from './office-motion';
 import { hash, isFinished, requiresCleanroom } from './team.ts';
 import type { Assignment } from './team';
-import type { Manifest, Position, Station } from './types';
+import type { Manifest, Position, Station, TeamMember } from './types';
 import { tableFor } from './data-tables.ts';
 import { equipmentTag } from './props/catalog.ts';
+import { GOWNING_VARIANTS } from './gowning.ts';
 import { instrumentPose } from './character-motion.ts';
+
+const showerClips = ['air_shower_turn', 'air_shower_jog', 'air_shower_shake'];
+
+export function selectPassageClips(member: Pick<TeamMember, 'id' | 'gowning'>, run: string, visit: string) {
+  const seed = JSON.stringify([member.id, run, visit]);
+  const gown = member.gowning && member.gowning !== 'random' ? member.gowning :
+    GOWNING_VARIANTS[hash(seed + '/gown') % GOWNING_VARIANTS.length].id;
+  return {
+    gown, ungown: 'de' + gown,
+    entryShower: showerClips[hash(seed + '/entry') % showerClips.length],
+    exitShower: showerClips[hash(seed + '/exit') % showerClips.length],
+  };
+}
 
 interface Stop {
   id: string;
@@ -27,7 +41,7 @@ interface Job {
 }
 
 type AmbientRequest = { member: string; spot: string; ticket: string };
-type TourActor = { asset: TeamCharacter; walker: Walker };
+type TourActor = { asset: TeamCharacter; walker: Walker; member: TeamMember };
 
 interface Visit {
   job: Job;
@@ -173,7 +187,7 @@ export class FabTours {
   get ambientAvailable() { return !this.jobs.size && !this.visits.size; }
 
   tickAmbient(actors: ReadonlyMap<string, TourActor>, request: AmbientRequest | undefined,
-    busy: ReadonlySet<string>, occupied: ReadonlySet<string>, time: number, dt: number, reduced: boolean) {
+    busy: ReadonlySet<string>, occupied: ReadonlySet<string>, time: number, dt: number, reduced: boolean, run = '') {
     const current = this.ambient ?? request;
     if (!current) return;
     if (reduced || !this.ambientAvailable || busy.has(current.member) || occupied.has(current.spot)) {
@@ -185,7 +199,8 @@ export class FabTours {
       const stop = [...this.instruments.values()].find(s => s.spot === request.spot &&
         s.visitable !== false && equipmentTag(s.prop.type));
       if (!stop || !actor?.walker.at('airlock-entry')) return;
-      const passage = new AnalystPassage(this.gate, this.fromGate(stop));
+      const passage = new AnalystPassage(this.gate, this.fromGate(stop),
+        selectPassageClips(actor.member, run, request.ticket));
       passage.place(actor.asset, false, stop.prop.type, undefined, stop.yaw, false);
       this.ambient = { ...request, passage, asset: actor.asset, dwell: 0 };
       this.lastAmbientTicket.set(request.member, request.ticket);
@@ -269,7 +284,7 @@ export class FabTours {
     return this.appointment?.stop.id === stop.id || [...this.visits.values()].some(visit => visit.stop.id === stop.id);
   }
 
-  tick(actors: ReadonlyMap<string, { asset: TeamCharacter; walker: Walker }>, time: number, dt: number,
+  tick(actors: ReadonlyMap<string, TourActor>, time: number, dt: number,
     reduced: boolean, compressed: boolean) {
     // Admission gets priority at the next free aisle. A second worker waits at
     // their desk while the single shower is occupied.
@@ -292,7 +307,8 @@ export class FabTours {
             plan.stop = plan.main;
             plan.remaining = [];
           }
-          const passage = new AnalystPassage(this.gate, this.fromGate(plan.stop));
+          const passage = new AnalystPassage(this.gate, this.fromGate(plan.stop),
+            selectPassageClips(actor.member, plan.job.task.event.run_id, plan.job.task.id));
           passage.place(actor.asset, reduced, plan.stop.prop.type, undefined, plan.stop.yaw,
             !plan.job.task.station?.fab_route && Array.isArray(plan.stop.spot));
           this.visits.set(id, { ...plan, passage, worked: false, dwell: 0, wrap: 0, leaving: false, delivered: false });

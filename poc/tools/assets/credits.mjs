@@ -32,7 +32,7 @@ export async function writeCredits(root, sources, recipes) {
 
   const original = sources.authored;
   const intro = '외부 에셋의 출처와 변경 내역은 아래 표에서 확인할 수 있습니다. 배포 GLB는 Meshopt 압축을 사용합니다.';
-  const characterCredit = `assets/characters/의 사무복·방진복 40벌, parts/의 외형 파츠와 썸네일, animations.glb 공용 동작 46개, props/ 소품 5개는 Agent Office가 직접 제작했습니다. ${original.credit}.`;
+  const characterCredit = `assets/characters/의 사무복·방진복 40벌, parts/의 외형 파츠와 썸네일, animations.glb 공용 동작 59개, props/ 소품 5개는 Agent Office가 직접 제작했습니다. ${original.credit}.`;
   const fabCredit = `assets/instruments/의 분포 분석기, 상관 분석 스테이션, 시계열 스코프, 이상 탐지 챔버, 검증 벤치, 샘플링 로봇과 시각화 월은 자체 제작한 Blender 메시와 동작입니다. ${sources.instruments.credit}.`;
   const pkgCredit = `assets/pkg/의 반도체 후공정 장비 12종과 공정별 동작, 기판·리드프레임 매거진 및 웨이퍼 프레임 카세트는 Agent Office가 Blender로 직접 제작했습니다. ${sources.pkg.credit}.`;
   const hbmCredit = `assets/hbm/의 HBM 적층 공정 장비 11종과 가동 동작은 Agent Office가 Blender로 직접 제작했습니다. ${sources.hbm.credit}.`;

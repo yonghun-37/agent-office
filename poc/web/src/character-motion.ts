@@ -1,14 +1,6 @@
 import { hbmEquipment, isHbmEquipment, type PropType } from './props/catalog.ts';
 import type { StepEvent } from './types';
 
-/** The costume changes halfway through the turn, while both rigs have the same pose. */
-export function showerPose(phase: 'badge' | 'shower' | 'gown', progress: number, entering: boolean) {
-  return {
-    clip: { badge: 'scan_badge', shower: 'air_shower_spin', gown: 'gown_up' }[phase],
-    suit: phase === 'gown' && progress >= .5 ? entering : !entering,
-  };
-}
-
 function waitingClip(seconds: number, reduced: boolean) {
   if (reduced) return 'idle';
   return seconds % 10 < 2.6 ? 'look_at_watch' : 'wait_tap_foot';
