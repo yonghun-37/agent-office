@@ -105,10 +105,34 @@ def wardrobe():
     return roles, len(slots), {m["id"] for m in manifest["team"]["members"]}
 
 
-def choice_key(agent, permanent):
-    if agent["role"] == "leader":
+def choice_key(id_, primary, permanent):
+    if id_ == primary:
         return "leader"
-    return ("agent:" if agent["id"] in permanent else "") + agent["id"]
+    return ("agent:" if id_ in permanent else "") + id_
+
+
+def migrate_appearances(files, before, after, roles):
+    """The office's leader slot is stable even when two people exchange roles."""
+    moved = {id_: key for id_, key in before.items() if key != after.get(id_)}
+    if not moved:
+        return
+    path = office_config.chosen_path("AGENT_OFFICE_OFFICE_CONFIG", "office-config.json")
+    try:
+        choices = office_config.Choices.model_validate_json(path.read_bytes()).model_dump(exclude_none=True)["choices"]
+    except FileNotFoundError:
+        return
+    except (OSError, ValueError):
+        raise HTTPException(503, "저장된 오피스 설정을 확인하세요.") from None
+    looks = {id_: choices[key].pop("avatar") for id_, key in moved.items() if "avatar" in choices.get(key, {})}
+    if not looks:
+        return
+    for id_, avatar in looks.items():
+        if id_ in after:
+            choices.setdefault(after[id_], {"role": roles[id_], "activities": []})["avatar"] = avatar
+    document = json_bytes({"choices": choices})
+    if len(document) > office_config.MAX_BODY:
+        raise HTTPException(413, "오피스 설정은 64 KiB 이하여야 합니다.")
+    files[path] = document
 
 
 def selected_agents(team, definitions, legacy=None):
@@ -128,7 +152,7 @@ def selected_agents(team, definitions, legacy=None):
     for a in agents:
         source = team["agents"][a["id"]]
         if isinstance(source, dict):
-            choice = legacy.get(choice_key(a, permanent), {})
+            choice = legacy.get(choice_key(a["id"], team["default_agent"], permanent), {})
             if "name" not in source and choice.get("name"):
                 a["name"] = choice["name"]
             if "character" not in source and choice.get("role"):
@@ -168,13 +192,19 @@ def office_team(choices):
         team = load_team()
         agents = selected_agents(team, read_activities(), choices)
         _, _, permanent = wardrobe()
-        choices = {choice_key(a, permanent): {"role": a["character"], "suit": a["suit"],
-                   "activities": a["activities"], "name": a["name"] or a["id"]} for a in agents}
+        projected = {}
+        for a in agents:
+            key = choice_key(a["id"], team["default_agent"], permanent)
+            projected[key] = {"role": a["character"], "suit": a["suit"],
+                              "activities": a["activities"], "name": a["name"] or a["id"]}
+            for field in ("avatar", "recolor"):
+                if field in choices.get(key, {}):
+                    projected[key][field] = choices[key][field]
         roster = {"default_agent": team["default_agent"], "agents": [{
             "name": a["id"], "role": a["role"], "model_alias": a["model"],
             "model_id": team["models"][a["model"]], "tools": a["tools"], "delegates_to": a["delegates_to"]
         } for a in agents]}
-        return choices, roster
+        return projected, roster
 
 
 def agent_prompts():
@@ -212,10 +242,11 @@ def save(agents, definitions, preview=None):
     from .studio_mapping import activities_path
     team = load_team()
     original = team["agents"]
+    original_leader = team["default_agent"]
     team["agents"] = {}
     bodies = {}
     owners = {}
-    roles, _, _ = wardrobe()
+    roles, _, permanent = wardrobe()
     costumes = {c["id"] for c in roles}
     suits = {c["suit"] for c in roles}
     activity_ids = {d["id"] for d in definitions}
@@ -267,6 +298,9 @@ def save(agents, definitions, preview=None):
             d["owner"] = owners[d["id"]]
     files[activities_path()] = json_bytes({"activities": normalized})
     files[base / "team.json"] = json_bytes(team)
+    old_keys = {id_: choice_key(id_, original_leader, permanent) for id_ in original}
+    new_keys = {a.id: choice_key(a.id, team["default_agent"], permanent) for a in parsed}
+    migrate_appearances(files, old_keys, new_keys, {a.id: a.character for a in parsed})
     publish(files)
 
 

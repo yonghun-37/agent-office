@@ -2,6 +2,12 @@ import * as THREE from 'three';
 import type { GLTF } from 'three/addons/loaders/GLTFLoader.js';
 import type { AssetSpec, CharacterSpec, TeamMember } from './types';
 
+import { getGltfTools, loadModel } from './gltf.ts';
+import { AvatarAssembly } from './avatar-model.ts';
+import { loadAvatarCatalog, presetAvatar, type AvatarLook, type AvatarCatalog } from './avatar.ts';
+
+export { loadModel };
+
 const dark = '#354e63';
 const glass = '#22475c';
 
@@ -34,29 +40,6 @@ function capsule(hoodColor = '#f7f9f4') {
   return group;
 }
 
-const models = new Map<string, Promise<GLTF>>();
-let gltfTools: ReturnType<typeof loadGltfTools> | undefined;
-
-async function loadGltfTools() {
-  const [{ GLTFLoader }, { MeshoptDecoder }, { clone }] = await Promise.all([
-    import('three/addons/loaders/GLTFLoader.js'),
-    import('three/addons/libs/meshopt_decoder.module.js'),
-    import('three/addons/utils/SkeletonUtils.js'),
-  ]);
-  return { loader: new GLTFLoader().setMeshoptDecoder(MeshoptDecoder), clone };
-}
-
-export function loadModel(path: string) {
-  let pending = models.get(path);
-  if (!pending) {
-    gltfTools ??= loadGltfTools();
-    pending = gltfTools.then(({ loader }) => loader.loadAsync(path));
-    models.set(path, pending);
-    pending.catch(() => models.delete(path));
-  }
-  return pending;
-}
-
 export class Asset {
   readonly object = new THREE.Group();
 
@@ -64,7 +47,7 @@ export class Asset {
     this.object.add(fallback);
     if (!spec.asset || !/\.glb(?:[?#].*)?$/i.test(spec.asset)) return;
     void loadModel(spec.asset).then(async gltf => {
-      const { clone } = await gltfTools!;
+      const { clone } = await getGltfTools();
       const model = clone(gltf.scene);
       onLoad?.(model);
       this.object.remove(fallback).add(model);
@@ -163,7 +146,14 @@ interface Outfit {
 export class TeamCharacter {
   readonly object = new THREE.Group();
   readonly ready: Promise<void>;
+  private presetRole?: string;
+  private catalog?: AvatarCatalog;
   private outfits = new Map<boolean, Outfit>();
+  private assembled?: AvatarAssembly;
+  private desiredLook?: AvatarLook;
+  private lookRevision = 0;
+  private officeSpec: CharacterSpec;
+  private characterDirectory: string;
   private props = new Map<CharacterProp, THREE.Object3D>();
   private prop: CharacterProp | null = null;
   private propDirectory: string;
@@ -185,6 +175,7 @@ export class TeamCharacter {
   constructor(characters: Record<string, CharacterSpec>, member: TeamMember) {
     const defaults = characters.default;
     const office = { ...defaults, ...characters[member.character ?? 'default'] };
+    this.officeSpec = office;
     const suitId = member.suit ?? ((member.character ?? 'generic') + '-suit');
     const suit = { ...defaults, ...(characters[suitId] ?? characters['generic-suit'] ?? office) };
     this.object.scale.setScalar(office.scale ?? 1.35);
@@ -197,7 +188,16 @@ export class TeamCharacter {
       }
     });
     const bankPath = office.animationBank ?? '/assets/characters/animations.glb';
-    this.propDirectory = bankPath.slice(0, bankPath.lastIndexOf('/') + 1) + 'props/';
+    this.characterDirectory = bankPath.slice(0, bankPath.lastIndexOf('/') + 1);
+    this.propDirectory = this.characterDirectory + 'props/';
+    const role = member.character ?? 'generic';
+    // Legacy manifests may supply their own geometry, independently chosen PPE,
+    // or assign generic's three materials dynamically when an MCP task arrives.
+    const standardPair = office.asset === this.characterDirectory + role + '.glb' &&
+      suit.asset === this.characterDirectory + role + '-suit.glb' &&
+      bankPath.endsWith('/assets/characters/animations.glb');
+    const usePreset = standardPair && !(role === 'generic' && (member.recolor || member.id === 'generic'));
+    if (usePreset) this.presetRole = role;
     const colors: Record<string, string | undefined> = {
       Accent: member.recolor?.accent ?? member.color,
       Primary: member.recolor?.primary ?? (member.id === 'generic' ? member.color : undefined), Secondary: member.recolor?.secondary,
@@ -205,7 +205,7 @@ export class TeamCharacter {
     const load = async (spec: CharacterSpec, suited: boolean) => {
       if (!spec.asset) return;
       const [gltf, bank] = await Promise.all([loadModel(spec.asset), spec.animationBank && loadModel(spec.animationBank)]);
-      const { clone } = await gltfTools!;
+      const { clone } = await getGltfTools();
       if (this.disposed) return;
       const model = clone(gltf.scene);
       const materials = new Map<THREE.Material, THREE.Material>();
@@ -235,12 +235,67 @@ export class TeamCharacter {
         left: model.getObjectByName('hand_L_prop') });
       if (this.suited === suited) this.showOutfit();
     };
-    this.ready = Promise.all([load(office, false), load(suit, true)]).then(() => {});
+    this.ready = (async () => {
+      if ((member.avatar || usePreset) && await this.loadAvatar(member)) return;
+      await Promise.all([load(office, false), load(suit, true)]);
+    })();
     void this.ready.catch(error => console.warn('캐릭터 GLB 로드 실패', member.id, error));
+  }
+
+  private async loadAvatar(member: TeamMember, revision = this.lookRevision) {
+    let look = member.avatar;
+    if (!look) {
+      // Deployments with an external legacy character library have no part catalog.
+      const catalog = await loadAvatarCatalog(this.characterDirectory + 'avatar-catalog.json').catch(() => undefined);
+      const role = member.character ?? 'generic';
+      if (!catalog || !Object.hasOwn(catalog.presets, role)) return false;
+      look = presetAvatar(catalog, role, {accent: member.color, ...member.recolor});
+    }
+    if (!this.disposed && revision === this.lookRevision) await this.mountAvatar(look);
+    return true;
+  }
+
+  private async mountAvatar(look: AvatarLook) {
+    this.desiredLook = look;
+    const suited = this.suited;
+    this.assembled ??= new AvatarAssembly(this.characterDirectory + 'parts/');
+    this.catalog ??= await loadAvatarCatalog(this.characterDirectory + 'avatar-catalog.json');
+    if (this.disposed || suited !== this.suited || look !== this.desiredLook) return;
+    const [bank, fitted] = await Promise.all([
+      loadModel(this.officeSpec.animationBank ?? this.characterDirectory + 'animations.glb'),
+      this.assembled.update(look, suited, this.catalog.suits[look.top]),
+    ]);
+    if (this.disposed || !fitted || suited !== this.suited || look !== this.desiredLook) return;
+    const model = this.assembled.model;
+    if (this.current?.model !== model) {
+      const outfit = {spec: this.officeSpec, model, clips: animationLibrary(bank),
+        head: model.getObjectByName('head_top'), right: model.getObjectByName('hand_R_prop'),
+        left: model.getObjectByName('hand_L_prop')};
+      this.outfits.set(false, outfit);
+      this.outfits.set(true, outfit);
+      this.showOutfit();
+    }
+    this.object.userData.suit = suited;
+  }
+
+  get appearance() { return this.assembled?.look; }
+  get usesPresetByDefault() { return !!this.presetRole && !!this.catalog?.presets[this.presetRole]; }
+
+  async resetAvatar(member: TeamMember) {
+    const revision = ++this.lookRevision;
+    await this.ready;
+    if (!this.disposed && revision === this.lookRevision) await this.loadAvatar(member, revision);
+  }
+
+  async setAvatar(look: AvatarLook) {
+    const revision = ++this.lookRevision;
+    await this.ready;
+    if (!this.disposed && revision === this.lookRevision) await this.mountAvatar(look);
   }
 
   dispose() {
     this.disposed = true;
+    this.assembled?.dispose();
     this.mixer?.stopAllAction();
     for (const resource of this.ownedResources) resource.dispose();
     this.ownedResources.clear();
@@ -254,6 +309,11 @@ export class TeamCharacter {
   setSuit(suited: boolean) {
     if (this.suited === suited) return;
     this.suited = suited;
+    if (this.desiredLook) {
+      const pending = this.mountAvatar(this.desiredLook);
+      void pending.catch(error => console.warn('방진복 전환 실패', error));
+      return pending;
+    }
     this.showOutfit();
   }
 
@@ -283,6 +343,10 @@ export class TeamCharacter {
       return;
     }
     this.request = name;
+    if (name === 'scan_badge' && !this.suited && this.desiredLook) {
+      // Fetch PPE during badge scanning, ahead of the air-shower costume change.
+      void loadModel(this.characterDirectory + 'parts/body/' + this.desiredLook.body + '-suit.glb').catch(() => {});
+    }
     this.play(name);
   }
 

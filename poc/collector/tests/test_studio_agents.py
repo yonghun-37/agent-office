@@ -154,3 +154,36 @@ class StudioAgentTests(unittest.IsolatedAsyncioTestCase):
             changed = await self.editor()
             self.assertIn("검토된 자료만",changed["agents"][0]["prompt"])
             self.assertEqual(generate.call_count, 1)
+
+    async def test_scene_appearance_survives_studio_team_edits(self):
+        agents = (await self.editor())["agents"]
+        agents[1]["activities"] = ["terminal"]
+        self.assertEqual((await self.client.put("/studio/agents", json={"agents": agents})).status_code, 200)
+        key = agents[1]["id"]
+        preset = json.loads((ROOT / "poc/web/public/assets/characters/avatar-catalog.json").read_bytes())["presets"]["qa"]
+        res = await self.client.put("/office/config", json={"agent": key, "avatar": preset})
+        self.assertEqual(res.status_code, 200, res.text)
+        self.assertEqual(res.json()["choices"][key]["activities"], ["terminal"])
+        self.assertEqual(json.loads((self.root / "office-config.json").read_bytes())["choices"][key]["avatar"], preset)
+        agents[1]["name"] = "품질팀"
+        self.assertEqual((await self.client.put("/studio/agents", json={"agents": agents})).status_code, 200)
+        actual = (await self.client.get("/office/config")).json()["choices"][key]
+        self.assertEqual((actual["name"], actual["avatar"]), ("품질팀", preset))
+        self.assertEqual((await self.client.put("/office/config", json={"agent": "missing", "avatar": preset})).status_code, 422)
+        # The physical leader seat changes owners, but the appearance belongs to the person.
+        agents[0].update(role="subagent", delegates_to=[])
+        agents[1].update(role="leader", delegates_to=[agents[0]["id"]])
+        swapped = await self.client.put("/studio/agents", json={"agents": agents})
+        self.assertEqual(swapped.status_code, 200, swapped.text)
+        choices = (await self.client.get("/office/config")).json()["choices"]
+        self.assertEqual(choices["leader"]["avatar"], preset)
+        self.assertNotIn("avatar", choices[agents[0]["id"]])
+
+        # Legacy casting records are still on disk after the studio retires an activity.
+        path = self.root / "office-config.json"
+        old_panel = json.loads(path.read_bytes())
+        old_panel["choices"][key]["activities"] = ["retired-activity"]
+        path.write_text(json.dumps(old_panel))
+        reset = await self.client.put("/office/config", json={"agent": "leader", "avatar": None})
+        self.assertEqual(reset.status_code, 200, reset.text)
+        self.assertNotIn("avatar", reset.json()["choices"]["leader"])

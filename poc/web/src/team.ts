@@ -146,6 +146,8 @@ export function memberRouter(manifest: TeamConfig, roster?: TeamRoster, config?:
       Object.assign(member, { label, badge, color, character, suit, recolor });
     }
     if (choice.suit) member.suit = choice.suit;
+    if (choice.avatar) member.avatar = choice.avatar;
+    if (choice.recolor) member.recolor = choice.recolor;
     if (choice.name) {
       member.displayName = choice.name;
       member.label = choice.name;

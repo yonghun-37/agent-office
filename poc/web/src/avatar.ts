@@ -1,0 +1,50 @@
+import type { TeamMember } from './types';
+
+export const avatarColorSlots = ['skin', 'hair', 'top', 'topAccent', 'bottom', 'shoes', 'accessory'] as const;
+export type AvatarColors = Record<typeof avatarColorSlots[number], string>;
+export const avatarPartSlots = ['body', 'eyes', 'brows', 'mouth', 'hair', 'top', 'bottom', 'shoes'] as const;
+export type AvatarLook = Record<typeof avatarPartSlots[number], string> & {
+  accessories: string[];
+  colors: AvatarColors;
+};
+
+export interface AvatarSuit {shell: string; overlay: string}
+
+export interface AvatarCatalog {
+  suits: Record<string, AvatarSuit>;
+  parts: Record<typeof avatarPartSlots[number] | 'accessories', string[]>;
+  presets: Record<string, AvatarLook>;
+  thumbnails: {columns: number; rows: number; order: string[]};
+}
+
+const catalogs = new Map<string, Promise<AvatarCatalog>>();
+
+export function loadAvatarCatalog(path = '/assets/characters/avatar-catalog.json') {
+  let result = catalogs.get(path);
+  if (!result) {
+    result = fetch(new Request(path)).then(response => {
+      if (!response.ok) throw new Error('캐릭터 파츠 목록을 읽을 수 없습니다.');
+      return response.json() as Promise<AvatarCatalog>;
+    });
+    catalogs.set(path, result);
+    result.catch(() => catalogs.delete(path));
+  }
+  return result;
+}
+
+export function presetAvatar(catalog: AvatarCatalog, role: string, recolor?: TeamMember['recolor']): AvatarLook {
+  const look = structuredClone(catalog.presets[role] ?? catalog.presets.generic);
+  if (role === 'generic' && recolor?.primary) look.colors.top = recolor.primary;
+  if (role === 'generic' && recolor?.secondary) look.colors.shoes = look.colors.bottom = recolor.secondary;
+  if (recolor?.accent) look.colors.topAccent = recolor.accent;
+  return look;
+}
+
+export function avatarPartPaths(look: AvatarLook, suit: boolean, uniform = look.top) {
+  if (suit) return ['body/' + look.body + '-suit', 'uniform/' + uniform, 'eyes/' + look.eyes, 'brows/' + look.brows,
+    ...look.accessories.filter(id => id === 'round-glasses' || id === 'square-glasses').map(id => 'accessories/' + id)];
+  return [
+    ...avatarPartSlots.filter(slot => slot !== 'hair' || look.hair !== 'bald').map(slot => slot + '/' + look[slot]),
+    ...look.accessories.map(id => 'accessories/' + id),
+  ];
+}

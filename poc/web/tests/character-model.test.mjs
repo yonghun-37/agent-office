@@ -131,7 +131,7 @@ test('a suited operator reaches the visualization wall and both physical scope c
   t.after(restore);
   const actor = teamCharacter(characters, manifest.team.members.find(m => m.id === 'structure'));
   await actor.ready;
-  actor.setSuit(true);
+  await actor.setSuit(true);
   const glove = [];
   actor.object.traverse(mesh => {
     if (!mesh.isSkinnedMesh) return;

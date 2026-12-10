@@ -78,3 +78,18 @@ test('refresh preserves changes to the other settings while a name or role is be
   model.refresh(config({ research: remoteRename }));
   assert.deepEqual(model.payload().research, { ...choice('junior', 'library'), name: '민지' });
 });
+
+test('appearance edits survive polling while external name changes are merged, and reset clears only the avatar', () => {
+  const old = {...choice('generic'), suit:'spc-suit', recolor:{accent:'#123456'}};
+  const model = new PanelChoices(config({explore:old}), roster, roleForAgent);
+  const avatar = {hair:'braids', colors:{top:'#685188'}};
+  model.set('explore', {...old, avatar});
+  model.refresh(config({explore:{...old, name:'지민'}}));
+  assert.deepEqual(model.payload().explore, {...old, name:'지민', avatar});
+  model.refresh(config(model.payload()));
+  assert.equal(model.dirty, false);
+  model.set('explore', {...old, name:'지민'});
+  assert.equal(model.dirty, true);
+  model.refresh(config({explore:{...old, name:'민지', avatar}}));
+  assert.deepEqual(model.payload().explore, {...old, name:'민지'});
+});

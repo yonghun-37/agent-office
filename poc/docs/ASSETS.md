@@ -117,7 +117,11 @@ npm --prefix poc/tools/assets run fetch-sources -- furniture
 
 ## 캐릭터 의상과 공용 동작
 
-`characters` 빌드는 Git의 `poc/assets/sources/characters/meshopt/`에서 SHA-256을 확인한 뒤 `web/public/assets/characters/`에 파일을 그대로 복사한다. 40벌의 GLB에는 의상과 골격만 들어 있고 `animations.glb`에 24 fps로 베이크한 46개 동작과 클립별 반복 여부가 들어 있다. GLB를 교체하면 `sources.json`의 해당 체크섬을 갱신한다. 캐릭터 제작용 Blender 스크립트는 배포 저장소에 포함하지 않는다.
+`web/public/assets/characters/avatar-catalog.json`은 파츠 ID와 20개 역할의 기본 조합을 정의한다. `parts/`에는 세 가지 체형의 사무복·방진복 본체, 얼굴과 머리, 상·하의, 신발, 액세서리의 Meshopt GLB가 있다. 피부·머리·상의·포인트·하의·신발·액세서리는 인물별 재질 색으로 바뀐다. 방진복은 같은 체형과 눈·눈썹을 유지하고 후드 안의 머리를 가리며, 가슴 패치에 포인트 색을 쓴다.
+
+파츠는 기존 19개 조인트와 소품 부착점을 공유한다. 캐릭터별로 스켈레톤 한 개를 사용하며 공용 `animations.glb`의 46개 동작을 재생한다. `characters` 빌드는 기존 의상 40벌과 동작·소품을 Git의 `poc/assets/sources/characters/meshopt/`에서 복사한다. 이전 설정의 별도 방진복과 공통 멤버 색상 지정도 계속 지원한다. 배포 파일의 SHA-256은 `poc/tools/assets/sources.json`에 있다.
+
+저장소 루트에서 `node poc/tools/assets/avatar/pack.mjs --check`를 실행하면 배포 파츠의 해시, 본 순서·바인드 행렬, 색상 슬롯과 용량을 검사한다. 로컬 제작 키트와 Blender 4.5가 있을 때 `bash poc/tools/assets/avatar/build.sh`로 GLB·썸네일·비교 시트를 재생성한다. 기본 역할 한 명의 사무복은 캐시 없이 약 114~142 KB이며 공용 동작 파일은 별도로 한 번 받는다.
 
 `team.members[].character`와 `suit`는 `characters`에 등록한 사무복·방진복 ID다. 공통 설정은 `characters.default`에서 상속한다. 배역을 생략한 멤버는 기본 모델과 공통 방진복을 사용한다. 이전 설정의 `/assets/operator.glb`는 배포 manifest의 `characters`와 팀원별 의상 ID로 교체한다. 기본 배율은 1.35이며 `animationBank`는 공유 GLB 경로다. 팀원의 `color`는 양복의 목걸이줄·방진복 패치에 적용한다. `generic`과 `generic-suit`에는 `recolor`로 상의·하의·강조색을 개별 지정할 수 있다.
 

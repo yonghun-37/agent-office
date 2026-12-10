@@ -1,5 +1,6 @@
 import './studio.css';
 import type {Manifest} from '../types';
+import type {OfficeConfig} from '../office-config';
 import {api, button, el, message, status} from './forms';
 import type {Runtime} from './forms';
 import {connections} from './connections';
@@ -8,7 +9,7 @@ import {sessionsPage} from './sessions';
 import {mountAgents} from './agents';
 import {mountMapping, mountActivities} from './mapping';
 
-export async function installStudio(onSaved:()=>void, world:()=>Manifest) {
+export async function installStudio(onSaved:()=>void, world:()=>Manifest, office:()=>OfficeConfig | undefined) {
   const dialog = document.getElementById('office-panel') as HTMLDialogElement;
   const open = document.getElementById('office-open') as HTMLButtonElement;
   const legacy = document.getElementById('office-form')!;
@@ -48,7 +49,7 @@ export async function installStudio(onSaved:()=>void, world:()=>Manifest) {
   if (banner.children.length) dialog.querySelector('header')!.insertBefore(banner, document.getElementById('office-close'));
   const sections = [
     ['워크스페이스',workspacePage], ['LLM 공급자·모델',(h:HTMLElement)=>connections(h,'providers')],
-    ['MCP 서버',(h:HTMLElement)=>connections(h,'mcp')], ['에이전트',(h:HTMLElement)=>mountAgents(h,onSaved)],
+    ['MCP 서버',(h:HTMLElement)=>connections(h,'mcp')], ['에이전트',(h:HTMLElement)=>mountAgents(h,onSaved,world(),office)],
     ['도구 매핑',(h:HTMLElement)=>mountMapping(h,onSaved,world())], ['활동·장소',(h:HTMLElement)=>mountActivities(h,onSaved,world())],
     ['세션/로그',sessionsPage],
   ] as const;
