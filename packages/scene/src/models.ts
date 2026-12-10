@@ -237,14 +237,23 @@ export class TeamCharacter {
   private tintMaterials: THREE.MeshStandardMaterial[] = []
   private otherHand = new THREE.Vector3()
   private stylus?: THREE.Mesh
+  private badge?: THREE.Mesh
 
-  constructor(characters: Record<string, CharacterSpec>, member: TeamMember) {
+  constructor(characters: Record<string, CharacterSpec>, member: TeamMember, badgeMaterial?: THREE.Material) {
     const defaults = characters.default
     const office = { ...defaults, ...characters[member.character ?? 'default'] }
     this.officeSpec = office
     const suitId = member.suit ?? (member.character ?? 'generic') + '-suit'
     const suit = { ...defaults, ...(characters[suitId] ?? characters['generic-suit'] ?? office) }
     this.object.scale.setScalar(office.scale ?? 1.35)
+    if (badgeMaterial) {
+      const face = new THREE.PlaneGeometry(0.096, 0.042)
+      this.ownedResources.add(face)
+      this.badge = new THREE.Mesh(face, badgeMaterial)
+      this.badge.name = 'company-badge'
+      // The lanyard is rigidly weighted to Spine, whose rest height is 0.846 m.
+      this.badge.position.set(0, 0.093, 0.238)
+    }
     this.skin = capsule(member.color)
     this.object.add(this.skin)
     this.skin.traverse((part) => {
@@ -343,6 +352,7 @@ export class TeamCharacter {
     const fit = this.assembled.update(look, suited, this.catalog)
     if (fit === true && this.current?.model === this.assembled.model) {
       this.object.userData.suit = suited
+      this.mountBadge()
       return
     }
     const [bank, fitted] = await Promise.all([
@@ -365,6 +375,7 @@ export class TeamCharacter {
       this.showOutfit()
     }
     this.object.userData.suit = suited
+    this.mountBadge()
   }
 
   get appearance() {
@@ -427,6 +438,14 @@ export class TeamCharacter {
     this.play(name, time)
     this.mixer.update(0)
     this.mountProp()
+    this.mountBadge()
+  }
+
+  private mountBadge() {
+    if (!this.badge) return
+    this.badge.removeFromParent()
+    if (this.suited || (this.desiredLook && !this.desiredLook.accessories.includes('lanyard'))) return
+    this.current?.model.getObjectByName('Spine')?.add(this.badge)
   }
 
   getMotion(name: string) {

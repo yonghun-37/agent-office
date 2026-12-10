@@ -5,6 +5,8 @@
   "type": "module",
   "exports": {
     ".": "./dist/index.js",
+    "./routing": "./dist/routing.js",
+    "./layout": "./dist/layout.js",
     "./scene": "./dist/scene.js",
     "./decor": "./dist/decor.js",
     "./presets": "./dist/presets/index.js",

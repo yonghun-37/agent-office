@@ -43,7 +43,7 @@ export class WorkBubbles {
       h = this.host.clientHeight
     const candidates: Bubble[] = []
     for (const [id, actor] of people.actors) {
-      if (!actor.model.object.visible) continue
+      if (!actor.model.object.parent || !actor.model.object.visible) continue
       const latest = this.recent.get(id)
       const job = this.jobs.get(actor.current)
       const b =

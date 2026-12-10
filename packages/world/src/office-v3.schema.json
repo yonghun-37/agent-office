@@ -1,10 +1,32 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "title": "Agent Office v2",
+  "title": "Agent Office v3",
   "type": "object",
   "properties": {
     "schemaVersion": {
-      "const": 2
+      "const": 3
+    },
+    "parts": { "type": "array", "items": { "$ref": "#/definitions/part" } },
+    "lines": { "type": "array", "items": { "$ref": "#/definitions/line" } },
+    "routing": {
+      "type": "object",
+      "properties": {
+        "rules": { "type": "array", "items": { "$ref": "#/definitions/routingRule" } },
+        "defaultPartId": { "type": "string" },
+        "llmFallback": { "type": "boolean" }
+      },
+      "required": ["rules", "defaultPartId", "llmFallback"],
+      "additionalProperties": false
+    },
+    "brand": {
+      "type": "object",
+      "properties": {
+        "companyName": { "$ref": "#/definitions/projectText" },
+        "accent": { "$ref": "#/definitions/projectColor" },
+        "logo": { "type": "string", "maxLength": 350000, "pattern": "^data:image/png;base64," }
+      },
+      "required": ["companyName", "accent"],
+      "additionalProperties": false
     },
     "assetSet": {
       "type": "string",
@@ -229,6 +251,7 @@
     }
   },
   "required": [
+    "parts", "lines", "routing", "brand",
     "schemaVersion",
     "assetSet",
     "world",
@@ -239,6 +262,46 @@
   ],
   "additionalProperties": false,
   "definitions": {
+    "projectText": { "type": "string", "minLength": 1, "maxLength": 256, "pattern": "[^\\s]" },
+    "projectId": { "type": "string", "minLength": 1, "maxLength": 256, "pattern": "^(?!__proto__$|constructor$|prototype$)[^\\u0000-\\u001f\\u007f]+$" },
+    "projectColor": { "type": "string", "pattern": "^#[0-9a-fA-F]{6}$" },
+    "idList": { "type": "array", "uniqueItems": true, "items": { "$ref": "#/definitions/projectId" } },
+    "part": {
+      "type": "object",
+      "properties": {
+        "id": { "$ref": "#/definitions/projectId" },
+        "name": { "$ref": "#/definitions/projectText" },
+        "color": { "$ref": "#/definitions/projectColor" },
+        "description": { "type": "string", "maxLength": 2000 },
+        "memberIds": { "$ref": "#/definitions/idList" },
+        "leadAgent": { "$ref": "#/definitions/projectId" },
+        "lineIds": { "$ref": "#/definitions/idList" },
+        "areaId": { "$ref": "#/definitions/projectId" }
+      },
+      "required": ["id", "name", "color", "description", "memberIds", "lineIds", "areaId"],
+      "additionalProperties": false
+    },
+    "line": {
+      "type": "object",
+      "properties": {
+        "id": { "$ref": "#/definitions/projectId" },
+        "name": { "$ref": "#/definitions/projectText" },
+        "bayIds": { "$ref": "#/definitions/idList" }
+      },
+      "required": ["id", "name", "bayIds"],
+      "additionalProperties": false
+    },
+    "routingRule": {
+      "type": "object",
+      "properties": {
+        "id": { "$ref": "#/definitions/projectId" },
+        "kind": { "enum": ["keyword", "regex", "line"] },
+        "pattern": { "$ref": "#/definitions/projectText" },
+        "partId": { "$ref": "#/definitions/projectId" }
+      },
+      "required": ["id", "kind", "pattern", "partId"],
+      "additionalProperties": false
+    },
     "room": {
       "type": "object",
       "properties": {

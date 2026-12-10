@@ -13,6 +13,7 @@ import { fileURLToPath } from 'node:url'
 import { basename, join, resolve, isAbsolute } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import { editJson, parseConfig, ProjectFiles } from '@agent-office/opencode-adapter/files'
+import { projectMemberIds } from './config-view.js'
 import { agentMarkdown } from './agent-markdown.js'
 import type { OpenCodeClient } from '@agent-office/opencode-adapter'
 import { updateJsonText } from './native-edits.js'
@@ -221,7 +222,7 @@ export async function migrateProject(
   const officePath = '.agent-office/office.json'
   const currentOffice = files.read(officePath)
   const previousOffice = currentOffice.text === null ? undefined : parseConfig(currentOffice.text)
-  const nativeUpgrade = previousOffice?.schemaVersion === 1
+  const nativeUpgrade = previousOffice?.schemaVersion === 1 || previousOffice?.schemaVersion === 2
   const hasLegacy = [teamSource, config, activityMap, layout, activities, conversations].some(
     (v) => v !== undefined,
   )
@@ -329,7 +330,7 @@ export async function migrateProject(
       )
   }
   if (nativeUpgrade && currentOffice.text !== null) {
-    const next = migrateOffice(previousOffice)
+    const next = migrateOffice(previousOffice, projectMemberIds(files))
     entries.push({
       path: officePath,
       etag: currentOffice.etag,

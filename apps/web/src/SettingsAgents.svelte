@@ -117,9 +117,15 @@
     ),
   )
   let desks = $derived(
-    Object.entries(office.world.items).filter(
-      ([, i]) => i.capabilities.includes('seat') && (!i.deskOwner || i.deskOwner === actorKey(selected)),
-    ),
+    Object.entries(office.world.items).filter(([, i]) => {
+      const key = actorKey(selected)
+      const part = office.parts.find((p) => p.memberIds.includes(key))
+      return (
+        i.capabilities.includes('seat') &&
+        (!i.deskOwner || i.deskOwner === key) &&
+        (office.parts.length < 2 || !part || i.room === part.areaId || i.deskOwner === key)
+      )
+    }),
   )
   let compiled = $derived(
     expandPrompt(draft.prompt, {
@@ -249,10 +255,26 @@
         (creating || JSON.stringify(draft) !== JSON.stringify(agentDraft(id, sourceMeta, originalTemplate)))
       const edits = nativeChanged ? agentEdits(draft, sourceMeta) : []
       const target = selected.path ? selected : { id, path: '.opencode/agents/' + id + '.md' }
-      const updatedOffice =
+      let updatedOffice =
         creating || appearancePending || originalLook !== JSON.stringify(look)
           ? officeAssignment(office, creating ? 'agent/' + id : actorKey(selected), look)
           : undefined
+      if (updatedOffice) {
+        const key = creating ? 'agent/' + id : actorKey(selected)
+        if (!updatedOffice.parts.some((p) => p.memberIds.includes(key))) {
+          const room = updatedOffice.world.items[look.desk]?.room
+          const part =
+            updatedOffice.parts.find((p) => p.areaId === room) ??
+            (updatedOffice.parts.length === 1 ? updatedOffice.parts[0] : undefined)
+          if (part) {
+            part.memberIds.push(key)
+            if (!look.desk) {
+              const { assignPartDesks } = await import('@agent-office/world/layout')
+              updatedOffice = assignPartDesks(updatedOffice)
+            }
+          }
+        }
+      }
       const promptChanged =
         nativeChanged && (creating || originalPrompt !== compiled || draft.prompt !== originalTemplate)
       if (edits.length || promptChanged) {
@@ -311,11 +333,18 @@
       const key = actorKey(selected)
       const original = office
       let officeRevision: string | undefined
-      if (office.avatars[key] || Object.values(office.world.items).some((i) => i.deskOwner === key)) {
+      if (
+        office.avatars[key] ||
+        office.parts.some((p) => p.memberIds.includes(key)) ||
+        Object.values(office.world.items).some((i) => i.deskOwner === key)
+      ) {
         const next: Office = structuredClone(office)
         delete next.avatars[key]
-        for (const item of Object.values(next.world.items))
-          if (item.deskOwner === key) delete item.deskOwner
+        for (const part of next.parts) {
+          part.memberIds = part.memberIds.filter((id) => id !== key)
+          if (part.leadAgent === key) delete part.leadAgent
+        }
+        for (const item of Object.values(next.world.items)) if (item.deskOwner === key) delete item.deskOwner
         officeRevision = await saveOffice(next)
       }
       try {

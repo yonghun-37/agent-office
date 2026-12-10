@@ -21,6 +21,7 @@ export const gowns = {
   gown_wave: '손 흔들기',
 }
 export function restoreDisplay(draft: Office, defaults: Office) {
+  draft.brand = { ...defaults.brand }
   draft.display.titles = { ...defaults.display.titles }
   draft.display.bubbles = defaults.display.bubbles
   draft.display.lighting = { ...defaults.display.lighting }

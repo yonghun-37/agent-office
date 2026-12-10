@@ -171,3 +171,31 @@ test('bridge shutdown cancels a silent open event reader', async () => {
   assert.equal((await stream.next()).done, true)
   assert.equal(cancelled, true)
 })
+
+test('uses native agent switching and retains the per-prompt part on the durable inbox event', async () => {
+  const calls = []
+  const client = new OpenCodeClient({url, directory: '/p', fetch: async (value, init) => {
+    const path = new URL(value).pathname.slice('/mount'.length)
+    if (path === '/openapi.json') return json({openapi: '3.1.0', paths: {
+      '/api/session/{sessionID}/agent': {post: {}}, '/api/session/{sessionID}/prompt': {post: {}}, '/api/session/{sessionID}/generate': {post:{}},
+    }})
+    if (path === '/api/info') return json({version:'2.3.2'})
+    calls.push([path, JSON.parse(init.body)])
+    return path.endsWith('/agent') ? new Response(null, { status: 204 }) :
+      path.endsWith('/prompt') ? json({ data: {id:'message',sessionID:'s'} }) : json({data:{text:'spkg'}})
+  }})
+  await client.switchAgent('s','spkg-lead')
+  await client.prompt('s','질문','spkg')
+  assert.equal(await client.generateText('s', '분류'), 'spkg')
+  assert.deepEqual(calls, [
+    ['/api/session/s/agent', {agent:'spkg-lead'}],
+    ['/api/session/s/prompt', {text:'질문',metadata:{'agent-office-part':'spkg'}}],
+    ['/api/session/s/generate', {prompt:'분류'}],
+  ])
+  const { StepNormalizer } = await import('../dist/index.js')
+  const normalizer = new StepNormalizer()
+  const send = (id, type, data) => normalizer.normalize(event(id, 1, type, data))
+  assert.equal(send('q','session.inbox.enqueued',{inboxID:'i',item:{type:'user',payload:calls[1][1]}})[0].partId,'spkg')
+  send('d','session.inbox.delivered',{inboxID:'i'})
+  assert.equal(send('tool','session.tool.input.started',{id:'t',assistantMessageID:'m',name:'query'})[0].partId,'spkg')
+})

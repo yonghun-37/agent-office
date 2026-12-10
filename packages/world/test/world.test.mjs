@@ -259,6 +259,9 @@ test('a sealed internal wall makes an explicit work spot unreachable until the o
   };
   o.activities = { other: { label: 'Work', verb: 'Work', zone: 'office', places: ['cap:seat'] } };
   o.rules = [];
+  o.parts[0].areaId = 'office';
+  o.parts[0].memberIds = [];
+  o.lines = [];
   assert.throws(() => assertOffice(o), /unreachable/);
   o.world.walls.wall.openings.push({ at: 2.5, width: 2, toRoom: 'office' });
   assertOffice(o);

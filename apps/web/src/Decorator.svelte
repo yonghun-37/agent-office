@@ -1,6 +1,7 @@
 <script lang="ts">
   import { apiUrl } from "./operations/routes"
   import { onMount, untrack } from 'svelte'
+  import LayoutWizard from './LayoutWizard.svelte'
   import BayLayoutPreview from './BayLayoutPreview.svelte'
   import {
     itemBounds,
@@ -37,7 +38,8 @@
     office,
     writable,
     saveOffice,
-  }: { office: Office; writable: boolean; saveOffice: (value: Office) => Promise<unknown> } = $props()
+    openWizard = false,
+  }: { openWizard?: boolean; office: Office; writable: boolean; saveOffice: (value: Office) => Promise<unknown> } = $props()
   const initial = untrack(() => office)
   let base = $state.raw(initial)
   let history = new LayoutHistory(initial)
@@ -51,7 +53,7 @@
     ),
     mode = $state<'items' | 'walls'>('items'),
     plan = $state(true)
-  let layoutTool = $state<'preset' | 'oht'>()
+  let layoutTool = $state<'preset' | 'oht' | 'wizard' | undefined>(untrack(()=>openWizard && writable ? 'wizard' : undefined))
   let kind = $state<SpaceKind>('meeting')
   let spaces = $derived(spaceList(draft))
   let activeSpace = $derived(spaces.find((s) => s.id === room))
@@ -563,14 +565,7 @@
       error = '이름을 입력하세요.'
       return
     }
-    change(() => {
-      if (mode === 'walls') return renameSpace(draft, id, value)
-      const key = draft.world.items[id] ? 'items' : draft.world.rooms[id] ? 'rooms' : 'bays'
-      return {
-        ...draft,
-        world: { ...draft.world, [key]: { ...draft.world[key], [id]: { ...target(id), label: value } } },
-      }
-    })
+    change(() => renameSpace(draft, id, value))
     renaming = ''
   }
   function openName(e: MouseEvent) {
@@ -628,11 +623,22 @@
 <header class="decor-heading">
   <h1>공간 꾸미기</h1>
   <div class="layout-actions">
+    <button class="primary" disabled={!editEnabled} onclick={() => (layoutTool = 'wizard')}>레이아웃 만들기</button>
     <button disabled={!editEnabled} onclick={() => (layoutTool = 'preset')}>기본 배치 적용</button>
     <button disabled={!editEnabled} onclick={() => (layoutTool = 'oht')}>OHT 라인 최적화</button>
   </div>
 </header>
-{#if layoutTool}
+{#if layoutTool === 'wizard'}
+  <LayoutWizard office={draft} oncancel={()=>layoutTool=undefined} onapply={(next)=>{
+    change(()=>next)
+    room='office'
+    mode='items'
+    armed=''
+    selected=[]
+    layoutTool=undefined
+    focus()
+  }}/>
+{:else if layoutTool}
   <BayLayoutPreview tool={layoutTool} office={draft} {templates} selectedSpace={room}
     oncancel={() => (layoutTool = undefined)}
     onapply={(next, bay) => {
@@ -701,7 +707,7 @@
           value={group}
           onchange={(e) => setGroup(e.currentTarget.value)}
         >
-          {#each groups as g}<option>{g}</option>{/each}
+          {#each groups as g}<option value={g}>{g === 'HBM' ? 'S.PKG (HBM)' : g}</option>{/each}
         </select></label
       >
       <input placeholder="이름으로 찾기" aria-label="설비 찾기" bind:value={query} />

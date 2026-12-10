@@ -51,6 +51,7 @@
       title: '현장 · Agent Office',
       items: [
         ['activities', '활동 · 장소'],
+        ['routing', '라우팅'],
         ['space', '공간 꾸미기'],
         ['display', '화면 · 제목'],
         ['privacy', '공개 범위'],
@@ -179,6 +180,7 @@
       {:else if active[0] === 'space'}{#await import('./Decorator.svelte') then module}<module.default
             {office}
             writable={access.writable}
+            openWizard={new URL(path, location.origin).searchParams.has('wizard')}
             {saveOffice}
           />{/await}
       {:else}<OfficeForm

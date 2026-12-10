@@ -1,5 +1,5 @@
 {
-  "schemaVersion": 2,
+  "schemaVersion": 3,
   "assetSet": "office-assets-v1",
   "world": {
     "rooms": {
@@ -8,7 +8,7 @@
         "label": "분석 사무실",
         "bounds": [
           -31.65,
-          -13.95,
+          -24.95,
           0,
           15.13
         ],
@@ -32,7 +32,7 @@
         ]
       },
       "work": {
-        "label": "업무 구역",
+        "label": "사무 공간 1",
         "bounds": [
           -20.59,
           -8.775,
@@ -89,6 +89,21 @@
         "parent": "office",
         "tags": [
           "archive"
+        ]
+      },
+      "meeting-2": {
+        "label": "회의실 2",
+        "bounds": [
+          -31.354,
+          -24.65,
+          -20.661,
+          -14.2
+        ],
+        "finish": "carpet",
+        "kind": "meeting",
+        "parent": "office",
+        "tags": [
+          "meeting"
         ]
       }
     },
@@ -2509,6 +2524,134 @@
           1.115,
           0.275
         ]
+      },
+      "meeting-table-2": {
+        "type": "meetingTable",
+        "label": "meeting-table",
+        "room": "meeting-2",
+        "pose": [
+          -26.199,
+          0,
+          -18.77,
+          0
+        ],
+        "tags": [],
+        "capabilities": [
+          "seat"
+        ],
+        "workSpots": [
+          {
+            "id": "operator",
+            "offset": [
+              0,
+              0,
+              2.144615384615384
+            ],
+            "yawDeg": 180,
+            "use": "work"
+          },
+          {
+            "id": "meeting-leader",
+            "offset": [
+              2.4856000000000025,
+              0,
+              -2.6653846153846152
+            ],
+            "yawDeg": -34.37746770784939,
+            "use": "report"
+          },
+          {
+            "id": "meeting-steward",
+            "offset": [
+              -1.7280000000000002,
+              0,
+              0.9461538461538458
+            ],
+            "yawDeg": 89.99998127603168,
+            "use": "report"
+          },
+          {
+            "id": "meeting-query",
+            "offset": [
+              1.7280000000000002,
+              0,
+              0.9461538461538458
+            ],
+            "yawDeg": -89.99998127603168,
+            "use": "report"
+          },
+          {
+            "id": "meeting-research",
+            "offset": [
+              -1.7280000000000002,
+              0,
+              -0.9115384615384619
+            ],
+            "yawDeg": 89.99998127603168,
+            "use": "report"
+          },
+          {
+            "id": "meeting-structure",
+            "offset": [
+              1.7280000000000002,
+              0,
+              -0.9115384615384619
+            ],
+            "yawDeg": -89.99998127603168,
+            "use": "report"
+          }
+        ],
+        "oht": false,
+        "scale": [
+          1.25,
+          1,
+          1.3
+        ],
+        "footprint": [
+          -1.0256,
+          -1.5600000000000003,
+          1.0256,
+          1.5599999999999996
+        ]
+      },
+      "wall-screen-2": {
+        "type": "screen",
+        "label": "wall-screen",
+        "room": "meeting-2",
+        "pose": [
+          -26.242,
+          0,
+          -24.32,
+          0
+        ],
+        "tags": [],
+        "capabilities": [
+          "inspect"
+        ],
+        "workSpots": [
+          {
+            "id": "operator",
+            "offset": [
+              2.9854736796642865e-15,
+              0,
+              0.8800000000000008
+            ],
+            "yawDeg": 180,
+            "use": "work"
+          }
+        ],
+        "oht": false,
+        "scale": [
+          1.19,
+          1.16,
+          1
+        ],
+        "footprint": [
+          -2.5756302521008387,
+          -0.11999999999999922,
+          2.5756302521008414,
+          0.120000000000001
+        ]
       }
     },
     "walls": {
@@ -2519,11 +2662,11 @@
         "openings": [],
         "from": [
           -31.425,
-          -13.695
+          -24.695
         ],
         "to": [
           -0.17,
-          -13.695
+          -24.695
         ]
       },
       "west-windows": {
@@ -2622,6 +2765,25 @@
         "to": [
           -20.661,
           14.925
+        ]
+      },
+      "meeting-2-east": {
+        "room": "meeting-2",
+        "kind": "glass",
+        "from": [
+          -20.661,
+          -24.65
+        ],
+        "to": [
+          -20.661,
+          -14.2
+        ],
+        "openings": [
+          {
+            "at": 5,
+            "width": 3,
+            "toRoom": "office"
+          }
         ]
       }
     },
@@ -3522,5 +3684,40 @@
       "sunrise": 7,
       "sunset": 19
     }
+  },
+  "parts": [
+    {
+      "id": "part-1",
+      "name": "사무 공간 1",
+      "color": "#28796f",
+      "description": "",
+      "areaId": "work",
+      "lineIds": [],
+      "memberIds": [
+        "cast/leader",
+        "cast/steward",
+        "cast/query",
+        "cast/research",
+        "cast/structure"
+      ]
+    }
+  ],
+  "lines": [
+    {
+      "id": "pkg",
+      "name": "C.PKG",
+      "bayIds": [
+        "pkg"
+      ]
+    }
+  ],
+  "routing": {
+    "rules": [],
+    "defaultPartId": "part-1",
+    "llmFallback": false
+  },
+  "brand": {
+    "companyName": "삼성전자",
+    "accent": "#1428A0"
   }
 }

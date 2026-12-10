@@ -54,3 +54,16 @@ test('cumulative Code Mode metadata emits each transition once even without prog
     ],
   )
 })
+
+test('a delegated session preserves its inherited part before the parent reports or after reconnect', () => {
+  const normalizer = new StepNormalizer()
+  normalizer.seedSession('root', 'lead')
+  normalizer.seedSession('child', 'specialist', 'root', {
+    'agent-office-routing': [{ partId: 'spkg', source: 'rule', created: 1 }],
+  })
+  const steps = normalizer.normalize({
+    type: 'session.tool.input.started', id: 'child-work', created: 2,
+    data: { sessionID: 'child', assistantMessageID: 'm', id: 'call', name: 'query' },
+  })
+  assert.equal(steps[0].partId, 'spkg')
+})

@@ -25,6 +25,7 @@ export interface Step {
   agent?: string
   childAgent?: string
   parentSessionID?: string
+  partId?: string
   messageID?: string
   callID?: string
   parentCallID?: string
@@ -82,6 +83,7 @@ interface TimelineStep {
 }
 interface KnownSession {
   id: string
+  partId?: string
   parentID?: string
   agent?: string
 }
@@ -98,6 +100,7 @@ const terminal = (p: Phase) => p === 'completed' || p === 'failed' || p === 'can
 export class StepNormalizer {
   private readonly sessions = new Map<string, KnownSession>()
   private readonly active = new Map<string, string>()
+  private readonly parts = new Map<string, string>()
   private readonly pending = new Map<string, string>()
   private readonly childOwner = new Map<string, { lot?: string; step?: string }>()
   private readonly run = new Map<string, string>()
@@ -127,9 +130,16 @@ export class StepNormalizer {
   setServers(servers: readonly string[]) {
     this.servers = [...servers].sort((a, b) => b.length - a.length)
   }
-  seedSession(id: string, agent?: string, parentID?: string) {
+  seedSession(id: string, agent?: string, parentID?: string, metadata?: unknown) {
     const prior = this.sessions.get(id)
-    this.register({ id, agent: agent ?? prior?.agent, parentID: parentID ?? prior?.parentID })
+    parentID ??= prior?.parentID
+    // Native children inherit a snapshot of the parent's session metadata. A child
+    // can start before the parent tool acknowledges it, or outlive the parent's log.
+    const history = object(metadata)['agent-office-routing']
+    const inherited = parentID && Array.isArray(history) && string(object(history.at(-1)).partId)
+    const parentLot = parentID && (this.childOwner.get(parentID)?.lot ?? this.active.get(parentID))
+    const partId = prior?.partId ?? (inherited || (parentLot && this.parts.get(parentLot)))
+    this.register({ id, agent: agent ?? prior?.agent, parentID, partId })
   }
   register(s: KnownSession) {
     this.sessions.set(s.id, s)
@@ -216,6 +226,11 @@ export class StepNormalizer {
       this.compactions.delete(session)
     } else if (type === 'session.inbox.enqueued' && inbox && item.type === 'user' && !s.parentID) {
       lot = root + ':' + inbox
+      const part = string(object(payload.metadata)['agent-office-part'])
+      if (part) {
+        this.parts.set(lot, part)
+        if (this.parts.size > this.maxSeen) this.parts.delete(this.parts.keys().next().value!)
+      }
       this.pending.set(inbox, lot)
       emit('prompt', 'started', lot, {
         actor: 'user',
@@ -381,7 +396,7 @@ export class StepNormalizer {
     if (!sessionID || !type || typeof e.id !== 'string') return []
     if (type.startsWith('rpc.') && !this.plugin) return []
     if (!this.has(sessionID) || type === 'session.created' || type === 'session.step.started')
-      this.seedSession(sessionID, string(d.agent), string(d.parentID))
+      this.seedSession(sessionID, string(d.agent), string(d.parentID), d.metadata)
     const projected = this.apply(input)
     const steps: Step[] = []
     for (const item of projected) {
@@ -426,6 +441,8 @@ export class StepNormalizer {
         rootSessionID: item.rootSession,
         inboxID: string(d.inboxID),
       }
+      const partId = (item.lot && this.parts.get(item.lot)) || this.sessions.get(sessionID)?.partId
+      if (partId) step.partId = partId
       if (item.todos) step.todo = item.todos
       if (kind === 'usage') step.tokens = d.tokens as Usage
       if (kind === 'tool.detail') {

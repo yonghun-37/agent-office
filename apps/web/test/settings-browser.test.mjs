@@ -201,10 +201,8 @@ test('R3 settings on real opencode, stub provider and demo MCP', { timeout: 3300
       await save()
       await page.emulateMedia({ reducedMotion: 'no-preference' })
       await page.getByRole('link', { name: '현장으로 돌아가기' }).click()
-      await page
-        .getByText('사무실 6명', { exact: true })
-        .waitFor()
-        .catch(() => {})
+      const residents = Object.values((await office()).world.items).filter(i => i.deskOwner)
+      await page.getByText('사무실 ' + residents.length + '명', { exact: true }).waitFor()
       await page.getByLabel('후속 질문').fill('R3-DELEGATE 수율 자료를 조사해 주세요.')
       await page.getByLabel('후속 질문').press('Enter')
       await page.waitForFunction(

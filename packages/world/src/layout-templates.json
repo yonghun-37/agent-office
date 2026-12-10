@@ -1,0 +1,37 @@
+{
+  "office": {
+    "partWidth": 14,
+    "aisle": 4,
+    "roomDepth": 10,
+    "deskColumns": 3,
+    "deskPitch": [4, 4],
+    "desk": "desk-query",
+    "partition": "work-glazed-screen",
+    "analysis": {
+      "depth": 12,
+      "fixtures": [
+        { "item": "resource-catalog", "x": 2, "z": 2 },
+        { "item": "resource-library", "x": 6.5, "z": 2 },
+        { "item": "resource-board", "x": 11, "z": 2 },
+        { "item": "resource-structure", "x": 3, "z": 7 },
+        { "item": "resource-glossary", "x": 8, "z": 7 },
+        { "item": "desk-query", "x": 11.5, "z": 8 }
+      ]
+    },
+    "meeting": [
+      { "item": "meeting-table", "x": 7, "z": 5 },
+      { "item": "wall-screen", "x": 7, "z": 0.6 }
+    ],
+    "lounge": [
+      { "item": "sofa", "x": 7, "z": 3 },
+      { "item": "round-table-a", "x": 8, "z": 7 }
+    ]
+  },
+  "analysis": { "bounds": [0, -18, 44, 12] },
+  "lines": {
+    "pkg": { "name": "C.PKG", "preset": "pkg", "groups": [0, 1, 2, 3] },
+    "hbm": { "name": "S.PKG (HBM)", "preset": "hbm", "groups": [0, 1, 2] },
+    "test": { "name": "TEST", "preset": "reltest", "groups": [0] },
+    "reliability": { "name": "신뢰성/평가", "preset": "reltest", "groups": [1, 2] }
+  }
+}

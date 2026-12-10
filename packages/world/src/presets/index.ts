@@ -1,4 +1,5 @@
 import { itemBounds, transform, zoneOf } from '../geometry.js'
+import { registerBayLine } from '../lines.js'
 import { resizeRoom } from '../decor.js'
 import { optionalEquipmentTemplates } from '../equipment.js'
 import { equipmentDock } from '../oht.js'
@@ -32,7 +33,7 @@ function reserve(id: string, item: Item) {
   return bounds
 }
 
-function measureGrid(items: Item[], columns: number) {
+export function measureGrid(items: Item[], columns: number) {
   const cells = items.map((item, index) => {
     const row = Math.floor(index / columns)
     const column = row % 2 ? columns - 1 - (index % columns) : index % columns
@@ -279,6 +280,7 @@ export function applyBayPreset(
     office.world.items[key] = item
     ids.set(type, key)
   }
+  registerBayLine(office, id)
   updateReferences(office, old)
   const grown = union(rooms[room].bounds, bounds)
   const next = area(grown) > area(rooms[room].bounds) ? resizeRoom(office, room, grown) : office

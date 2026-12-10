@@ -4,6 +4,8 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import { OpenCodeClient, type ConnectionOptions } from '@agent-office/opencode-adapter'
 import { FileConflict, ProjectFiles, parseConfig } from '@agent-office/opencode-adapter/files'
 import { createDefaultOffice, assertOffice, migrateOffice, type Office } from '@agent-office/world'
+import { projectMemberIds } from '../config-view.js'
+import { ConversationRouting } from '../conversation-routing.js'
 import { Feed } from '../feed.js'
 import { confirmPermissions, ifMatch, projectRoute } from '../project-routes.js'
 import { PermissionConfirmations } from '../permission-confirmation.js'
@@ -16,11 +18,19 @@ import { ProjectNotifications } from '../notify/index.js'
 import { privateDirectory, type Project } from './registry.js'
 import type { Subscriptions } from './subscriptions.js'
 const officePath = '.agent-office/office.json'
-function officeDocument(files?: ProjectFiles): { office: Office; etag: string } {
-  const stored = files?.read(officePath)
-  if (stored?.text == null) return { office: createDefaultOffice(), etag: '"missing"' }
+function officeDocument(files: ProjectFiles, nativeFiles?: ProjectFiles): { office: Office; etag: string } {
+  const stored = files.read(officePath)
+  if (stored.text == null)
+    return {
+      office: createDefaultOffice(nativeFiles ? projectMemberIds(nativeFiles) : []),
+      etag: '"missing"',
+    }
   const value: unknown = parseConfig(stored.text)
-  return { office: migrateOffice(value), etag: stored.etag }
+  const legacy = value && typeof value === 'object' && 'schemaVersion' in value && value.schemaVersion !== 3
+  return {
+    office: migrateOffice(value, legacy && nativeFiles ? projectMemberIds(nativeFiles) : undefined),
+    etag: stored.etag,
+  }
 }
 export async function openProject(
   project: Project,
@@ -57,10 +67,11 @@ export async function openProject(
     stateRoot = join(stateRoot, identity)
   }
   const officeFiles = files ?? new ProjectFiles(privateDirectory(stateRoot))
-  let state = officeDocument(officeFiles)
+  let state = officeDocument(officeFiles, nativeFiles)
   // An observed server has no writable upstream filesystem. Persist its floor in bridge-owned storage.
   if (!files && state.etag === '"missing"')
     state.etag = officeFiles.write(officePath, state.etag, JSON.stringify(state.office) + '\n').etag
+  const routing = new ConversationRouting(client, () => state.office)
   const name = project.name || basename(location.directory)
   const feed = new Feed(state.office)
   const history = new HistoryStore(join(stateRoot, '.agent-office'), () => state.office)
@@ -84,7 +95,7 @@ export async function openProject(
   const refresh = () => {
     const doc = officeFiles.read(officePath)
     if (doc.etag !== state.etag) {
-      state = officeDocument(officeFiles)
+      state = officeDocument(officeFiles, nativeFiles)
       history.refreshPrivacy()
       notify.refreshPrivacy()
       feed.update(state.office)
@@ -133,7 +144,7 @@ export async function openProject(
       if (url.pathname === '/api/settings/runtime' && method === 'GET')
         return json(res, 200, await runtime(client, feed.tools()))
       if (url.pathname === '/api/office/defaults' && method === 'GET')
-        return json(res, 200, createDefaultOffice())
+        return json(res, 200, createDefaultOffice(nativeFiles ? projectMemberIds(nativeFiles) : []))
       if (url.pathname === '/api/snapshot' && method === 'GET')
         return json(res, 200, {
           ...feed.snapshot(),
@@ -192,10 +203,19 @@ export async function openProject(
       }
       if (url.pathname === '/api/conversations' || url.pathname.startsWith('/api/conversations/')) {
         if (method !== 'GET' && !nativeFiles) throw new HttpError(403, '읽기 전용 프로젝트입니다.')
-        return await conversationRoute(req, res, url, client, location, admin, () => {
-          refresh()
-          return state.office.display.shareText
-        })
+        return await conversationRoute(
+          req,
+          res,
+          url,
+          client,
+          location,
+          admin,
+          () => {
+            refresh()
+            return state.office.display.shareText
+          },
+          routing,
+        )
       }
       throw new HttpError(404, 'Not found')
     },

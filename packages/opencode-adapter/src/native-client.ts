@@ -79,6 +79,8 @@ const endpoints = {
   messages: ['GET', '/api/session/{sessionID}/message'],
   create: ['POST', '/api/session'],
   prompt: ['POST', '/api/session/{sessionID}/prompt'],
+  switchAgent: ['POST', '/api/session/{sessionID}/agent'],
+  generate: ['POST', '/api/session/{sessionID}/generate'],
   abort: ['POST', '/api/session/{sessionID}/interrupt'],
   compact: ['POST', '/api/session/{sessionID}/compact'],
   rename: ['PATCH', '/api/session/{sessionID}'],
@@ -313,9 +315,16 @@ export class OpenCodeClient {
     const location = this.options.directory ? { directory: this.options.directory } : undefined
     return (await this.operation<{ data: Session }>('create', undefined, {}, { ...input, location })).data
   }
-  async prompt(id: string, text: string) {
-    return (await this.operation<{ data: { id: string; sessionID: string } }>('prompt', id, {}, { text }))
-      .data
+  async prompt(id: string, text: string, partId?: string) {
+    const metadata = partId ? { 'agent-office-part': partId } : undefined
+    return (await this.operation<{ data: { id: string; sessionID: string } }>('prompt', id, {}, { text, metadata })).data
+  }
+  switchAgent(id: string, agent: string) {
+    return this.operation<void>('switchAgent', id, {}, { agent })
+  }
+  async generateText(id: string, prompt: string) {
+    const result = await this.operation<{ data: { text: string } }>('generate', id, {}, { prompt })
+    return result.data.text
   }
   abort(id: string) {
     return this.operation<{ interrupted: boolean }>('abort', id, {}, {})
@@ -443,7 +452,7 @@ export class OpenCodeClient {
                 const needsHistory =
                   Object.hasOwn(active, session.id) || (reconnect && (changed || positions.has(session.id)))
                 directories.set(session.id, session.location.directory)
-                normalizer.seedSession(session.id, session.agent, session.parentID)
+                normalizer.seedSession(session.id, session.agent, session.parentID, session.metadata)
                 updated.set(session.id, session.time.updated)
                 if (needsHistory) recover.push(session)
               }

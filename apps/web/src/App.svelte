@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { matchQuestion } from '@agent-office/world/routing'
   import { onMount, tick } from 'svelte'
   import type { Bubble } from '@agent-office/scene'
   import type { Office } from '@agent-office/world/scene'
@@ -21,6 +22,7 @@
     api,
     ApiError,
     applyPatch,
+    request,
     type Change,
     type Details,
     type Display,
@@ -41,6 +43,22 @@
     notice = $state(''),
     busy = $state(false),
     online = $state(false)
+  let overridePart = $state(''),
+    layoutMissing = $state(false)
+  let route = $derived.by(() => {
+    if (!office) return
+    if (overridePart) return { partId: overridePart, source: 'override', pattern: undefined }
+    if (detail?.routing) return detail.routing
+    if (!active || (detail && !detail.messages.length)) return matchQuestion(office, draft)
+  })
+  let routedPart = $derived(office?.parts.find((p) => p.id === route?.partId))
+  let routeReason = $derived.by(() => {
+    if (route?.source === 'rule') return '규칙: ' + route.pattern
+    if (route?.source === 'override') return '직접 선택'
+    if (route?.source === 'llm') return 'LLM 분류'
+    if (!detail?.routing && office?.routing.llmFallback) return '전송 시 LLM 분류'
+    return '기본 파트'
+  })
   let fresh = $state(false),
     password = $state(''),
     side = $state(innerWidth >= 960),
@@ -118,10 +136,26 @@
     if (!office || office.display.bubbles === 'off') return []
     const mode = office.display.bubbles
     const roots = new Set(scene.timeline.map((step) => step.rootSessionID ?? step.sessionID))
-    return [...roots].flatMap((root) => {
-      const conversation = root === active ? rows : records(scene, office, root, [])
-      return recordBubbles(conversation, mode)
+    const receipts = new Map(scene.chat.filter((row) => row.kind === 'receipt').map((row) => [row.id, row]))
+    const handoffs = scene.timeline.flatMap((step) => {
+      const entry = receipts.get(step.id + '/receipt')
+      if (!entry) return []
+      return [
+        {
+          actor: entry.speaker,
+          row: JSON.stringify([step.sessionID, step.stepId ?? step.id]),
+          session: step.rootSessionID ?? step.sessionID,
+          time: step.created,
+          text: mode === 'compact' ? '질문 접수' : entry.text,
+        },
+      ]
     })
+    return handoffs.concat(
+      [...roots].flatMap((root) => {
+        const conversation = root === active ? rows : records(scene, office, root, [])
+        return recordBubbles(conversation, mode)
+      }),
+    )
   })
   let recordPanel = $state<RecordPanel>()
   async function bubbleClick(b: Bubble) {
@@ -202,7 +236,9 @@
   }
   async function connect() {
     try {
-      const [snap, layout] = await Promise.all([api<Snapshot>('snapshot'), api<Office>('office')])
+      const [snap, response] = await Promise.all([api<Snapshot>('snapshot'), request('office')])
+      const layout: Office = await response.json()
+      layoutMissing = response.headers.get('etag') === '"missing"'
       if (stopped) return
       info = snap
       scene = snap.scene
@@ -327,6 +363,7 @@
   function newChat() {
     active = ''
     fresh = true
+    overridePart = ''
     detail = undefined
     selected = ''
     draft = ''
@@ -341,6 +378,7 @@
     }
     if (active !== id) {
       active = id
+      overridePart = ''
       detail = undefined
       selected = ''
       draft = ''
@@ -418,6 +456,24 @@
       detailRevision++
     }
   }
+  function changePart(partId: string) {
+    if (!active) {
+      overridePart = partId
+      return
+    }
+    const id = active
+    guard(async () => {
+      busy = true
+      try {
+        await api(conv(id), 'PATCH', { partId }, password)
+        if (active === id) await loadDetail(id)
+      } catch (e) {
+        fail(e)
+      } finally {
+        busy = false
+      }
+    })
+  }
   async function send() {
     if (!draft.trim() || busy) return
     if (!password) {
@@ -436,8 +492,16 @@
         active = id
         fresh = false
       }
-      await api(conv(id) + '/prompt', 'POST', { text }, password)
-      if (active === id && draft.trim() === text) draft = ''
+      await api(
+        conv(id) + '/prompt',
+        'POST',
+        { text, ...(overridePart && { partId: overridePart }) },
+        password,
+      )
+      if (active === id) {
+        overridePart = ''
+        if (draft.trim() === text) draft = ''
+      }
       await loadDetail(id)
       refreshHistory()
     } catch (e) {
@@ -568,6 +632,10 @@
         {#if !side}<button class="icon" aria-label="사이드바 열기" onclick={() => (side = true)}
             ><Icon name="panel" /></button
           >{/if}
+        {#if office}<div class="company-brand" style:border-color={office.brand.accent}>
+            {#if office.brand.logo}<img src={office.brand.logo} alt={office.brand.companyName} />
+            {:else}<b>{office.brand.companyName}</b>{/if}
+          </div>{/if}
         {#if report || stats || replay}
           <div class="heading">
             <small>{projects.find((p) => p.id === projectId())?.name ?? info?.project}</small>
@@ -589,6 +657,10 @@
             <h1>{title}</h1>
           </div>
           <div class="views">
+            {#if layoutMissing && info?.local}<button
+                class="fresh-layout"
+                onclick={() => openSettings('/settings/space?wizard=1')}>레이아웃 만들기</button
+              >{/if}
             <button
               onclick={() =>
                 focus(
@@ -601,16 +673,16 @@
                 : (office?.world.rooms.office?.label ?? '사무실')}</button
             >
             <button
-              onclick={() =>
-                focus(
-                  Object.keys(office?.world.rooms ?? {}).find(
-                    (k) => office?.world.rooms[k].kind === 'cleanroom',
-                  ) ?? 'cleanroom',
-                )}
-              >{office?.world.rooms.cleanroom?.label === '데이터 팹'
-                ? '팹'
-                : (office?.world.rooms.cleanroom?.label ?? '팹')}</button
+              onclick={async () => {
+                tab = 'scene'
+                await tick()
+                pane?.focusFab()
+              }}
             >
+              {office?.lines.length === 1 && office.world.rooms.cleanroom?.label !== '데이터 팹'
+                ? (office.world.rooms.cleanroom?.label ?? '팹')
+                : '팹'}
+            </button>
             <button class="primary" onclick={locationButton}>위치 보기</button><button
               class="places"
               aria-label="사람 또는 장소 선택"
@@ -650,24 +722,46 @@
               {bubbles}
               {bubbleClick}
             />{:else}<section class="site"></section>{/if}
-          {#key office?.display.shareText}<RecordPanel
-              bind:this={recordPanel}
-              observing={info?.local === false}
-              {rows}
-              {selected}
-              {question}
-              questionLabel={office?.display.titles.stage1}
-              bind:draft
-              {busy}
-              {usage}
-              limit={detail?.contextLimit}
-              canCompact={!!active && !!info?.capabilities.compact}
-              pick={fromRow}
-              {send}
-              {compact}
-              session={active}
-              {notice}
-            />{/key}
+          <div class="conversation-pane">
+            {#key office?.display.shareText}<RecordPanel
+                bind:this={recordPanel}
+                observing={info?.local === false}
+                {rows}
+                {selected}
+                {question}
+                questionLabel={office?.display.titles.stage1}
+                bind:draft
+                {busy}
+                {usage}
+                limit={detail?.contextLimit}
+                canCompact={!!active && !!info?.capabilities.compact}
+                pick={fromRow}
+                {send}
+                {compact}
+                session={active}
+                {notice}
+              />{/key}
+            {#if info?.local && office?.parts.length}<div class="route-chip">
+                <label
+                  >→ <select
+                    aria-label="질문 담당 파트"
+                    value={routedPart?.id ?? ''}
+                    disabled={busy}
+                    onchange={(e) => {
+                      const next = e.currentTarget.value
+                      e.currentTarget.value = routedPart?.id ?? ''
+                      changePart(next)
+                    }}
+                  >
+                    {#if !routedPart}<option value="" disabled>담당 파트 선택</option>{/if}
+                    {#each office.parts as p}<option value={p.id}>{p.name}</option>{/each}
+                  </select></label
+                >
+                {#if routedPart}<span>· {routeReason}</span>{/if}
+                {#if overridePart && !active}<button onclick={() => (overridePart = '')}>자동 선택</button
+                  >{/if}
+              </div>{/if}
+          </div>
         </div>
       {/if}
     </main>

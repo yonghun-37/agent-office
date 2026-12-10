@@ -42,7 +42,7 @@ export function createScene(
   controls.enableDamping = false
   const scene = new T.Scene(),
     site = buildSite(scene, office, () => (renderer.shadowMap.needsUpdate = true)),
-    people = new People(office)
+    people = new People(office, site.badgeMaterial)
   scene.traverse((part) => {
     if (part instanceof T.Mesh && part.material instanceof T.MeshStandardMaterial) {
       part.castShadow = !part.material.transparent
@@ -130,7 +130,10 @@ export function createScene(
     if (present) people.showReplayActors(present)
   }
   const reduced = matchMedia('(prefers-reduced-motion: reduce)')
-  const object = (id: string) => people.actors.get(id)?.model.object ?? site.entities.get(id)
+  const object = (id: string) => {
+    const actor = people.actors.get(id)
+    return actor ? (actor.model.object.parent ? actor.model.object : undefined) : site.entities.get(id)
+  }
   function size() {
     const w = host.clientWidth,
       h = host.clientHeight
@@ -352,7 +355,7 @@ export function createScene(
       replayTime,
     )
     for (const actor of people.actors.values()) site.cleanroom.set(actor.model.object, actor.state.suited)
-    const actors = [...people.actors.values()].filter((actor) => actor.resident || actor.model.object.visible),
+    const actors = [...people.actors.values()].filter((actor) => actor.model.object.parent && (actor.resident || actor.model.object.visible)),
       fab = actors.filter((a) => a.state.suited).length
     const status = {
       office: actors.length - fab,
@@ -408,6 +411,14 @@ export function createScene(
       if (at !== undefined) syncSpeakers()
       first = false
     },
+    filterPart(id: string) {
+      const part = office.parts?.find((p) => p.id === id)
+      people.filterMembers(part?.memberIds)
+      site.filterPart(part)
+      const area = part && office.world.rooms[part.areaId]
+      if (area) frame(area.bounds)
+      else if (!part) frame(extent)
+    },
     select(id: string) {
       selected = id
       following = false
@@ -419,6 +430,13 @@ export function createScene(
       dark = value
     },
     focus,
+    focusFab() {
+      const floors = Object.values(office.world.rooms).filter(room => room.kind === 'cleanroom' && !room.parent)
+      if (floors.length) frame([
+        Math.min(...floors.map(r => r.bounds[0])), Math.min(...floors.map(r => r.bounds[1])),
+        Math.max(...floors.map(r => r.bounds[2])), Math.max(...floors.map(r => r.bounds[3])),
+      ])
+    },
     zoom,
     dispose() {
       warnings.clear()

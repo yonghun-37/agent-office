@@ -128,9 +128,12 @@ function routing(office: Office, demand?: [string, string][]) {
     result.links.push(...network.links);
     result.polylines.push(...network.polylines);
     result.edges.push(...network.edges.map(offset));
-    if (optimized) {
+    // Independent fab floors need separate vehicles even when every floor uses automatic rails.
+    if (optimized || networks.length > 1) {
       const tours = network.tours ?? [legacyPortTour(network)];
       (result.tours ??= []).push(...tours.filter((t) => t.length));
+    }
+    if (optimized) {
       const arcs =
         network.directedEdges ??
         network.edges.flatMap(([a, b]): [number, number][] => [
