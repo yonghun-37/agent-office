@@ -113,7 +113,7 @@ test(
       )
       assert.deepEqual(
         office.parts.map((p) => p.lineIds),
-        [['pkg'], ['hbm'], ['test'], ['reliability']],
+        [['cpkg'], ['spkg'], ['test'], ['reliability']],
       )
       assert.ok(office.parts.every((p) => p.leadAgent?.startsWith('agent/') && p.memberIds.length >= 1))
       assert.deepEqual(office.parts.flatMap(p => p.memberIds).sort(), [
@@ -154,14 +154,15 @@ test(
       await page.getByLabel('편집할 파트').selectOption(spkg.id)
       assert.equal(await page.getByRole('checkbox', {name:'TEST',exact:true}).isChecked(), false)
       await button('규칙 추가').click()
-      await page.getByLabel('패턴 1', { exact: true }).fill('HBM')
-      await page.getByLabel('대상 파트 1').selectOption(spkg.id)
+      const addedRule = office.routing.rules.length + 1
+      await page.getByLabel('패턴 ' + addedRule, { exact: true }).fill('적층 메모리')
+      await page.getByLabel('대상 파트 ' + addedRule).selectOption(spkg.id)
       await page.getByLabel('예시 질문').fill(question)
       await page.locator('output').filter({ hasText: 'S.PKG 파트 · 규칙: HBM' }).waitFor()
       await save()
       const configured = await json('office')
-      assert.deepEqual(configured.parts.find(p => p.id === pkg.id).lineIds, ['pkg','test'])
-      assert.deepEqual(configured.parts.find(p => p.id === spkg.id).lineIds, ['hbm'])
+      assert.deepEqual(configured.parts.find(p => p.id === pkg.id).lineIds, ['cpkg','test'])
+      assert.deepEqual(configured.parts.find(p => p.id === spkg.id).lineIds, ['spkg'])
       await page.locator('output').scrollIntoViewIfNeeded()
       await shot('routing-settings')
       await link('현장으로 돌아가기').click()
@@ -171,7 +172,7 @@ test(
       })
       await locate('entrance')
       await shot('lobby')
-      await locate(office.lines.find((line) => line.id === 'hbm').bayIds[0])
+      await locate(office.lines.find((line) => line.id === 'spkg').bayIds[0])
       await page.getByText('파트 범례', { exact: true }).click()
       const legend = page.getByRole('list', { name: '파트별 담당 라인' })
       const mapping = legend.getByRole('listitem').filter({ hasText: 'S.PKG 파트' })
@@ -209,7 +210,7 @@ test(
         (a) => a.session === session.id && a.spot,
       )
       assert.ok(assignments.length, 'the real MCP query received a work spot')
-      const bayIds = office.lines.find((l) => l.id === 'hbm').bayIds
+      const bayIds = office.lines.find((l) => l.id === 'spkg').bayIds
       for (const a of assignments) {
         assert.equal(a.partId, spkg.id)
         assert.ok(spkg.memberIds.includes(a.actor), a.actor)

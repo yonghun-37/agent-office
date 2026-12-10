@@ -1,13 +1,12 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { readFileSync } from 'node:fs';
 import * as oht from '../dist/scene.js';
 import { assertOffice } from '../dist/validate.js';
-import { createDefaultOffice } from '../dist/legacy.js';
+import { catalogLayout } from './fixtures/catalog-office.mjs';
 import { applyBayPreset } from '../dist/presets/index.js';
 
 function line() {
-  const office = JSON.parse(readFileSync(new URL('../data/office.json', import.meta.url)));
+  const office = catalogLayout();
   const room = 'fab';
   const bay = 'line';
   const machine = (x, z, processFrom) => ({
@@ -250,7 +249,7 @@ function assertOptimizedTransfers(office, expectedTransfers) {
 }
 
 test('the PKG-only fab reduces total transfer distance and keeps the baseline for a bay with no improvement', () => {
-  const office = createDefaultOffice();
+  const office = catalogLayout();
   assertOptimizedTransfers(office, 10);
   const preview = oht.previewOhtOptimization(office, 'pkg');
   assert.equal(preview.applicable, false);
@@ -260,7 +259,7 @@ test('the PKG-only fab reduces total transfer distance and keeps the baseline fo
 });
 
 test('a fab with an added HBM line never trades a longer process transfer for shorter rail', () => {
-  const { office } = applyBayPreset(createDefaultOffice(), 'hbm');
+  const { office } = applyBayPreset(catalogLayout(), 'hbm');
   assertOptimizedTransfers(office, 19);
 });
 

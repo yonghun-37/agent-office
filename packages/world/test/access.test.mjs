@@ -7,7 +7,7 @@ test('entry and exit share the badge lane, and the fab is reachable only through
   const nav = deriveNavigation(office)
   const outside = 'entrance/outside',
     inside = 'entrance/inside'
-  const desk = 'desk-query/' + office.world.items['desk-query'].workSpots[0].id
+  const desk = 'analysis-desk/' + office.world.items['analysis-desk'].workSpots[0].id
   assert.deepEqual(
     nav.edges.filter((edge) => edge.includes(outside)),
     [[outside, inside]],

@@ -1,3 +1,5 @@
+import { repairShowerGates } from './shower-gates.js'
+import { addPartMember, nextMemberPart, removePartMember } from './routing.js'
 import { addSpace } from './spaces.js'
 import { assignPartDesks } from './layout.js'
 import type { Office } from './types.js'
@@ -99,11 +101,14 @@ function reconcileReferences(office: Office, memberIds: string[], rename?: Agent
     if (part.leadAgent) {
       const lead = resolve(part.leadAgent)
       if (lead) part.leadAgent = lead
-      else delete part.leadAgent
+      else removePartMember(office, part, part.leadAgent)
     }
   }
-  const home = office.parts.find(p => p.id === office.routing.defaultPartId)
-  for (const id of roster) if (!assigned.has(id)) home?.memberIds.push(id)
+  for (const id of roster) {
+    if (assigned.has(id)) continue
+    const part = nextMemberPart(office)
+    if (part) addPartMember(office, part, id)
+  }
   return office
 }
 
@@ -117,17 +122,19 @@ export function migrateOffice(value: unknown, memberIds?: string[]): Office {
     if (value.schemaVersion === 1 || value.schemaVersion === 2) {
       const office = upgradeOfficeShape(value, memberIds)
       if (value.schemaVersion === 1) migratePlaceSelectors(office)
-      return assignPartDesks(office, 'reconcile')
+      return assignPartDesks(repairShowerGates(office).office, 'reconcile')
     }
     if (value.schemaVersion === 3) {
       assertLegacyOfficeShape(value)
-      return reconcileOfficeAgents({ ...value, schemaVersion: 4 }, memberIds ?? [])
+      return reconcileOfficeAgents(repairShowerGates({ ...value, schemaVersion: 4 }).office, memberIds ?? [])
     }
   }
   if (memberIds) {
     assertOfficeShape(value)
-    return reconcileOfficeAgents(value, memberIds)
+    return reconcileOfficeAgents(repairShowerGates(value).office, memberIds)
   }
-  assertOffice(value)
-  return value
+  assertOfficeShape(value)
+  const repaired = repairShowerGates(value).office
+  assertOffice(repaired)
+  return repaired
 }

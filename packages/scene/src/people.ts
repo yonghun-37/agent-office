@@ -22,6 +22,7 @@ type Action = {
   suit?: boolean
   yaw?: number
   place?: string
+  gate?: string
 }
 export interface PersonState {
   phase: string
@@ -41,7 +42,8 @@ export class People {
   private errand = 0
   private gateHolder = ''
   private gateReady = 0
-  gateOpen = false
+  readonly openGates = new Set<string>()
+  private readonly showerGates = new Map<string, string>()
   private wasReduced = false
   private destination = new Vector3()
   readonly workingPlaces = new Set<string>()
@@ -50,6 +52,8 @@ export class People {
   private members?: Set<string>
   constructor(office: Office, private badgeMaterial?: Material, private monitors?: OfficeMonitors) {
     this.office = office
+    for (const [id, item] of Object.entries(office.world.items))
+      if (item.gateFor && item.gateSide) this.showerGates.set(item.gateFor + '/' + item.gateSide, id)
     this.nav = deriveNavigation(office)
     for (const id of residentActorIds(office)) this.actors.set(id, this.spawn(id))
   }
@@ -190,11 +194,17 @@ export class People {
         )
         const entering =
           !!lock && next === lock[0] + '/' + lock[1].workSpots.find((s) => s.use === 'exit')?.id
+        const approach = lock && this.showerGates.get(lock[0] + (entering ? '/entry' : '/exit'))
+        const departure = lock && this.showerGates.get(lock[0] + (entering ? '/exit' : '/entry'))
         if (lock && a.gowning) {
           const point = lock[1].pose.slice(0, 3) as Position
+          if (approach) {
+            const reader = this.office.world.items[approach]
+            queue.push({ phase: '출입증 확인', clip: 'scan_badge', duration: 1, place: lock[0],
+              gate: approach, yaw: MathUtils.degToRad(reader.pose[3] + 180) })
+          }
           queue.push(
-            { phase: '출입증 확인', clip: 'scan_badge', duration: 1, place: lock[0] },
-            { phase: entering ? 'outer-entry' : 'inner-exit', point, place: lock[0] },
+            { phase: entering ? 'outer-entry' : 'inner-exit', point, place: lock[0], gate: approach },
             {
               phase: entering ? 'shower' : 'exit-shower',
               clip: entering ? a.gowning.entryShower : a.gowning.exitShower,
@@ -214,6 +224,7 @@ export class People {
         queue.push({
           phase: lock ? (entering ? 'inner-entry' : 'outer-exit') : '이동',
           place: lock?.[0],
+          gate: departure,
           point: this.nav.nodes[next],
           node: next,
         })
@@ -273,7 +284,7 @@ export class People {
   }
   update(dt: number, reduced: boolean, replay = false) {
     this.clock += dt
-    this.gateOpen = false
+    this.openGates.clear()
     if (reduced) this.gateHolder = ''
     const passages = new Map<string, { phase: string; progress: number }>()
     if (reduced) this.lockHolders.clear()
@@ -374,8 +385,9 @@ export class People {
         }
         this.gateHolder = id
         model.object.visible = true
-        this.gateOpen = action.phase === '게이트 통과' || actor.elapsed >= 0.75
+        if (action.phase === '게이트 통과' || actor.elapsed >= 0.75) this.openGates.add('entrance')
       }
+      if (action.gate && (action.point || actor.elapsed >= 0.75)) this.openGates.add(action.gate)
       actor.elapsed += dt
       void model.setProp(null)
       const duration = action.duration ?? model.getMotion(action.clip ?? '')?.clip.duration ?? 3

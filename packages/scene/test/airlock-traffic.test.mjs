@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { Group } from 'three'
-import { createDefaultOffice, deriveNavigation } from '@agent-office/world'
+import { createDefaultOffice, deriveNavigation, repairShowerGates } from '@agent-office/world'
 import { People } from '../dist/people.js'
 
 function twoShowers() {
@@ -43,7 +43,7 @@ test('office errands and unbadged arrivals stay on their side of an edited pair 
 })
 
 test('two edited showers run independently and a second user waits until their chamber clears', () => {
-  const office = twoShowers()
+  const { office } = repairShowerGates(twoShowers())
   const people = new People(office)
   const jobs = []
   const wardrobe = new Map()
@@ -67,12 +67,16 @@ test('two edited showers run independently and a second user waits until their c
   }
   people.sync(jobs, false)
   let simultaneouslySpraying = false, waited = false
-  const crossed = new Set()
+  const crossed = new Set(), scanned = new Set()
   for (let frame = 0; frame < 650; frame++) {
     const active = people.update(0.05, false)
     simultaneouslySpraying ||= ['north', 'south'].every(lock => active.get(lock)?.phase === 'shower')
     for (const [id, actor] of people.actors) {
       if (actor.state.phase === '출입 대기') waited = true
+      if (actor.state.phase === '출입증 확인') {
+        const side = actor.state.suited ? 'exit' : 'entry'
+        if (people.openGates?.has(actor.state.place + '-gate-' + side)) scanned.add(id + '/' + side)
+      }
       if (!['inner-entry', 'outer-exit'].includes(actor.state.phase)) continue
       assert.ok(['north', 'south'].includes(actor.state.place))
       const suited = actor.state.phase === 'inner-entry'
@@ -86,6 +90,7 @@ test('two edited showers run independently and a second user waits until their c
       assert.ok(inside.length <= 1, lock + ' holds a single user')
     }
   }
+  assert.equal(scanned.size, 6, 'the office and fab readers open after each approaching user scans')
   assert.ok(simultaneouslySpraying)
   assert.ok(waited)
   assert.equal(crossed.size, 6, 'all three users cross both doors in both directions')

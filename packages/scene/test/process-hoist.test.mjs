@@ -6,22 +6,24 @@ import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { Group, Vector3 } from 'three';
 import { ProcessHoist, lotModel } from '../dist/process-hoist.js';
 
-test('the default C.PKG line carries lots between its stocker and process docks', async () => {
+test('both default lines carry lots between their process docks', async () => {
   const { createDefaultOffice, deriveOht } = await import('@agent-office/world');
   const { OhtFleet } = await import('../dist/oht-fleet.js');
-  const network = deriveOht(createDefaultOffice());
+  const office = createDefaultOffice();
+  const network = deriveOht(office);
   const fleet = new OhtFleet(network);
   assert.ok(fleet.poses.length > 0);
   const visited = new Set();
   for (let second = 0; second < 360; second++) {
     fleet.update(1, false);
     for (const pose of fleet.poses) {
-      assert.ok(pose.carrierPort === 'instrument-stocker' || pose.carrierPort.startsWith('pkg-'));
+      assert.ok(office.world.items[pose.carrierPort]?.oht);
       if (!pose.attached) visited.add(pose.port);
     }
   }
   assert.ok(visited.has('instrument-stocker'));
-  assert.ok([...visited].some((port) => port.startsWith('pkg-')));
+  for (const line of office.lines)
+    assert.ok([...visited].some(port => line.bayIds.includes(office.world.items[port]?.bay)));
 });
 
 test('a released lot stays on the nest while the gripper retracts, then rejoins the same trolley', () => {

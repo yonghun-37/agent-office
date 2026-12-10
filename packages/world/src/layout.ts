@@ -1,4 +1,5 @@
 import authored from '../data/office.json' with { type: 'json' }
+import catalogFloor from '../data/catalog-office.json' with { type: 'json' }
 import templates from './layout-templates.json' with { type: 'json' }
 import { placeItems, resizeRoom, resizeConflict } from './decor.js'
 import { optionalEquipmentTemplates } from './equipment.js'
@@ -7,8 +8,11 @@ import { previewOhtOptimization } from './oht.js'
 import { bayPresets, measureGrid } from './presets/index.js'
 import type { Bounds, Item, Office, OfficePart } from './types.js'
 import { assertOffice } from './validate.js'
+import { repairShowerGates } from './shower-gates.js'
 
-const catalog = authored.world.items as unknown as Record<string, Item>
+// Catalog fixtures retain the authored furniture and instrument geometry independently of installed layouts.
+export const catalogOffice = catalogFloor as unknown as Office
+const catalog = catalogOffice.world.items
 const officeTemplate = templates.office
 export type LineTemplateId = keyof typeof templates.lines
 export const lineTemplateNames = Object.fromEntries(
@@ -22,15 +26,22 @@ export interface LayoutRecipe {
   lines: { id: string; name: string; template: LineTemplateId; metrology: boolean }[]
 }
 
-export function defaultLayoutRecipe(memberIds?: string[]): LayoutRecipe {
+export function defaultLayoutRecipe(memberIds: string[] = []): LayoutRecipe {
   const parts: OfficePart[] = structuredClone(authored.parts)
-  if (memberIds) parts[0].memberIds = [...new Set(memberIds)]
+  Array.from(new Set(memberIds)).forEach((id, index) => {
+    const part = parts[index % parts.length]
+    part.memberIds.push(id)
+    part.leadAgent ??= id
+  })
   return {
     parts,
     meetingRooms: 2,
     lounges: 1,
     analysis: true,
-    lines: [{ id: 'pkg', name: lineTemplateNames.pkg, template: 'pkg', metrology: false }],
+    lines: [
+      { id: 'cpkg', name: lineTemplateNames.pkg, template: 'pkg', metrology: false },
+      { id: 'spkg', name: lineTemplateNames.hbm, template: 'hbm', metrology: false },
+    ],
   }
 }
 
@@ -335,6 +346,9 @@ export function generateOfficeLayout(source: Office, recipe: LayoutRecipe): Offi
   office.parts = structuredClone(recipe.parts)
   office.lines = []
   const partIds = new Set(office.parts.map((p) => p.id))
+  if (!source.parts.some(p => partIds.has(p.id)) && authored.parts.every(p => partIds.has(p.id))) {
+    office.routing = structuredClone(authored.routing) as Office['routing']
+  }
   if (!partIds.has(office.routing.defaultPartId)) office.routing.defaultPartId = office.parts[0].id
   office.routing.rules = office.routing.rules.filter((r) => partIds.has(r.partId))
   buildOfficeRooms(office, recipe)
@@ -352,6 +366,7 @@ export function generateOfficeLayout(source: Office, recipe: LayoutRecipe): Offi
       indicator.targets = indicator.targets.map(selector)
     }
   }
-  assertOffice(office)
-  return office
+  const result = repairShowerGates(office).office
+  assertOffice(result)
+  return result
 }

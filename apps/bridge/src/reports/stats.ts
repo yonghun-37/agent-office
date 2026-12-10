@@ -109,16 +109,18 @@ export function statistics(calls: Call[], from: number, to: number, group: Group
 
 export function warningMarkers(calls: Call[], now: number, threshold: number) {
   const from = now - 86400000
-  const active = calls.filter((c) => c.at >= from && c.at <= now)
-  return statistics(active, from, now + 1, 'tool')
-    .filter((row) => row.failureRate > threshold)
-    .flatMap((row) =>
-      [
-        ...new Set(
-          active
-            .filter((c) => c.server === row.server && c.tool === row.tool && c.equipment)
-            .map((c) => c.equipment!),
-        ),
-      ].map((equipment) => ({ equipment, server: row.server, tool: row.tool, failureRate: row.failureRate })),
-    )
+  const bins = new Map<string, { equipment: string; server: string; tool: string; failures: number; calls: number }>()
+  for (const call of calls) {
+    if (call.at < from || call.at > now || !call.equipment) continue
+    const { equipment, server, tool } = call
+    const key = JSON.stringify([equipment, server, tool])
+    const bin = bins.get(key) ?? { equipment, server, tool, failures: 0, calls: 0 }
+    bin.calls++
+    if (call.failed) bin.failures++
+    bins.set(key, bin)
+  }
+  return [...bins.values()].flatMap(({ equipment, server, tool, failures, calls }) => {
+    const failureRate = failures / calls
+    return failureRate > threshold ? [{ equipment, server, tool, failureRate }] : []
+  })
 }

@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { createDefaultOffice, deriveNavigation } from '../dist/index.js'
+import { catalogLayout } from './fixtures/catalog-office.mjs'
+import { deriveNavigation } from '../dist/index.js'
 import { placeItems, rotateItems } from '../dist/decor.js'
 
 test('a partition placed across an aisle blocks the straight walk and leaves a route around its ends', () => {
-  const office = createDefaultOffice()
+  const office = catalogLayout()
   const partitions = Object.values(office.world.items).filter(item => item.tags.includes('partition'))
   assert.equal(new Set(partitions.map(item => item.type)).size, 4)
   const point = z => ({

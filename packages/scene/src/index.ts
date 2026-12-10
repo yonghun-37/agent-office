@@ -318,7 +318,7 @@ export function createScene(
     lastTime = time
     const stationary = reduced.matches || replayTime !== undefined
     const passages = people.update(dt, stationary, replayTime !== undefined)
-    site.gate?.update(people.gateOpen, dt, stationary)
+    for (const [id, gate] of site.gates) gate.update(people.openGates.has(id), dt, stationary)
     for (const [id, lock] of site.locks) {
       const passage = passages.get(id)
       lock.update(passage?.phase ?? 'office', passage?.progress ?? 0, replayTime ?? time, stationary)

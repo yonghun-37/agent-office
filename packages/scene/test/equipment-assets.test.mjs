@@ -6,11 +6,11 @@ import { AnimationMixer, Box3, Matrix4, Triangle, Vector3 } from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { furnitureModelTypes, isFurnitureModel } from '../dist/props/catalog.js';
-import { createDefaultOffice } from '@agent-office/world';
+import { catalogOffice } from '@agent-office/world';
 import { equipmentDock, itemBounds, OHT_HEIGHT } from '@agent-office/world/scene';
 import { optionalEquipmentTemplates } from '@agent-office/world/decor';
 const equipmentAndFurniture = {
-  ...createDefaultOffice().world.items,
+  ...catalogOffice.world.items,
   ...Object.fromEntries(optionalEquipmentTemplates('cleanroom').map((item) => [item.type, item])),
 };
 const runtime = new URL('../../../assets/runtime/', import.meta.url);

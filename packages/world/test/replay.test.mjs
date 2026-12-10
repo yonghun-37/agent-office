@@ -2,14 +2,15 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { StepNormalizer } from '@agent-office/opencode-adapter';
-import { createDefaultOffice, createInterpreter, deriveOht, officeFromLegacy } from '../dist/index.js';
+import { catalogLayout } from './fixtures/catalog-office.mjs';
+import { createInterpreter, deriveOht, officeFromLegacy } from '../dist/index.js';
 
 const read = (path) => readFileSync(new URL(path, import.meta.url), 'utf8');
 const frames = (path) => read(path).trim().split('\n').map(JSON.parse);
 // Geometry and indicator expectations come from the v1-final capture. Work and
 // reports are grouped by the native calling agent in the recorded events.
 const reference = JSON.parse(read('./fixtures/v1-reference.json'));
-const office = createDefaultOffice(['agent/office-analyst', 'agent/office-researcher']);
+const office = catalogLayout(['agent/office-analyst', 'agent/office-researcher']);
 
 function replay(name) {
   const normalizer = new StepNormalizer(['plant_docs', 'plant_catalog', 'plant_clickhouse']);

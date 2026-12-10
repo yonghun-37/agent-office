@@ -1,5 +1,5 @@
 import { siteAccess, wallPieces } from './access.js';
-import { contains, corners, itemBounds, transform, zoneOf } from './geometry.js';
+import { contains, corners, gateApproach, itemBounds, transform, zoneOf } from './geometry.js';
 import type { Bounds, Office, Position, Zone } from './types.js';
 
 type Block = { id: string; box: Bounds };
@@ -39,6 +39,8 @@ export function deriveNavigation(office: Office) {
   };
   const { entrance, barriers } = siteAccess(office);
   const airlocks = Object.entries(office.world.items).filter(([, i]) => i.capabilities.includes('gown'));
+  const gates = new Map(Object.values(office.world.items).filter(i => i.gateFor && i.gateSide)
+    .map(i => [i.gateFor + '/' + i.gateSide, i]))
   for (const zone of ['office', 'cleanroom'] as Zone[]) {
     const floors = Object.entries(office.world.rooms)
       .filter(([id]) => zoneOf(office, id) === zone)
@@ -63,10 +65,21 @@ export function deriveNavigation(office: Office) {
     for (const [id, i] of Object.entries(office.world.items)) {
       if (i.capabilities.includes('gown')) {
         const spot = i.workSpots.find((s) => s.use === (zone === 'office' ? 'entry' : 'exit'));
-        if (spot) point(id + '/' + spot.id, transform(spot.offset, i.pose, i.scale));
+        const gate = spot && gates.get(id + '/' + spot.use);
+        if (spot) point(id + '/' + spot.id, gate ? gateApproach(gate) : transform(spot.offset, i.pose, i.scale));
         continue;
       }
       if (zoneOf(office, i.room) !== zone) continue;
+      if (i.gateFor) {
+        // Ordinary same-floor walks cannot cut through a closed wing. The
+        // reserved airlock edge below authorizes travel between its two readers.
+        obstacle(id + '/wing', itemBounds({ ...i, footprint: [-0.68, -0.02, 0.68, 0.02] }));
+        for (const side of [-0.84, 0.84]) {
+          const box = itemBounds({ ...i, footprint: [side - 0.16, -0.72, side + 0.16, 0.72] });
+          obstacle(id + '/' + side, box);
+        }
+        continue;
+      }
       const box = itemBounds(i);
       if (i.footprint) obstacle(id, box);
       if (i.visitable === false) continue;
@@ -178,4 +191,28 @@ export function deriveNavigation(office: Office) {
     return [];
   }
   return { nodes, edges, route };
+}
+
+export function unreachableWorkSpot(office: Office) {
+  const nav = deriveNavigation(office);
+  const required = Object.entries(office.world.items).flatMap(([id, item]) =>
+    item.visitable === false ? [] : item.workSpots.map((spot) => id + '/' + spot.id),
+  );
+  if (required.length) {
+    const adjacent = new Map<string, string[]>();
+    for (const id of Object.keys(nav.nodes)) adjacent.set(id, []);
+    for (const [a, b] of nav.edges) {
+      adjacent.get(a)!.push(b);
+      adjacent.get(b)!.push(a);
+    }
+    const queue = [required[0]],
+      reached = new Set(queue);
+    for (let i = 0; i < queue.length; i++)
+      for (const next of adjacent.get(queue[i]) ?? [])
+        if (!reached.has(next)) {
+          reached.add(next);
+          queue.push(next);
+        }
+    for (const id of required) if (!nav.nodes[id] || !reached.has(id)) return id;
+  }
 }

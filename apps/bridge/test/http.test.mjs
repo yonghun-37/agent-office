@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync, readFileSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync, readFileSync, readdirSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { EventEmitter, on, once } from 'node:events'
@@ -526,7 +526,7 @@ test('an active tool keeps its assignment when timeline retention rolls over', a
 
 test('a native v1 layout upgrades through GET and persists with its original etag and comments on save', async (t) => {
   const { root, request } = await setup(t)
-  const legacy = await (await request('/api/office')).json()
+  const legacy = JSON.parse(readFileSync(new URL('../../../packages/world/data/catalog-office.json', import.meta.url)))
   legacy.schemaVersion = 1
   legacy.world.rooms.work.kind = 'office'
   legacy.world.rooms.meeting.label = '사용자 회의실'
@@ -558,4 +558,27 @@ test('a native v1 layout upgrades through GET and persists with its original eta
   assert.match(text, /현장 사용자 설정/)
   assert.match(text, /"schemaVersion": 4/)
   assert.match(text, /"main": "type:queryTool"/)
+})
+
+
+test('opening an existing v4 floor repairs showers once and backs up its original bytes', async (t) => {
+  const { root, request } = await setup(t)
+  const office = await (await request('/api/office')).json()
+  for (const [id, item] of Object.entries(office.world.items)) if (item.gateFor) delete office.world.items[id]
+  const original = '// 현장 도면\n' + JSON.stringify(office)
+  const state = join(root, '.agent-office')
+  mkdirSync(state, { recursive: true })
+  writeFileSync(join(state, 'office.json'), original)
+  const response = await request('/api/office')
+  assert.equal(response.status, 200)
+  const repaired = await response.json()
+  const shower = Object.keys(office.world.items).find(id => office.world.items[id].capabilities.includes('gown'))
+  assert.equal(Object.values(repaired.world.items).filter(item => item.gateFor === shower).length, 2)
+  const backupDir = join(state, 'backups')
+  const copies = () => readdirSync(backupDir).filter(name => name.endsWith('-office.json.bak'))
+  assert.equal(copies().length, 1)
+  assert.equal(readFileSync(join(backupDir, copies()[0]), 'utf8'), original)
+  assert.match(readFileSync(join(state, 'office.json'), 'utf8'), /현장 도면/)
+  assert.equal((await request('/api/office')).headers.get('etag'), response.headers.get('etag'))
+  assert.equal(copies().length, 1)
 })
