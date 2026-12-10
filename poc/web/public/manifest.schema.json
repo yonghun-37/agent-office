@@ -35,6 +35,7 @@
           "properties": {
             "rooms": {
               "type": "object",
+              "required": ["work", "meeting", "lounge", "archive"],
               "propertyNames": {"minLength": 1},
               "additionalProperties": {
                 "type": "object",

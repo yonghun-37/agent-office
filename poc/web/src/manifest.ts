@@ -60,9 +60,6 @@ export function validateManifest(value: unknown, schema: AnySchema): Manifest {
   check(memberIds.has('leader'), '/team/members', "'leader' 팀원이 필요합니다.");
   check(Object.hasOwn(characters, 'default'), '/characters/default', '기본 모델이 필요합니다.');
 
-  for (const room of ['work', 'meeting', 'lounge', 'archive', 'reception']) {
-    check(Object.hasOwn(rooms, room), '/office/layout/rooms/' + room, '기본 방이 필요합니다.');
-  }
   for (const id of ['meeting-east-north', 'meeting-east-south']) {
     check(walls.some(wall => wall.id === id), '/office/layout/walls', `회의실 도어 프레임에 '${id}'가 필요합니다.`);
   }

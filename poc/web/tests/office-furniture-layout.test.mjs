@@ -18,6 +18,17 @@ function contains([l, t, r, b], [x, z, u, v], tolerance = 0) {
   return x >= l - tolerance && z >= t - tolerance && u <= r + tolerance && v <= b + tolerance;
 }
 
+test('the work floor reaches the fab entrance and has no reception fixtures', () => {
+  const { work, archive, reception } = layout.rooms;
+  assert.equal(reception, undefined);
+  assert.equal(work.finish, 'carpet');
+  assert.equal(work.bounds[2], archive.bounds[2], 'work and archive share the fab-side boundary');
+  const [x,, z] = navigation.nodes['airlock-entry'];
+  assert.ok(contains(work.bounds, [x, z, x, z]));
+  assert.ok(!layout.furniture.some(item => item.prop.type === 'reception'));
+  assert.ok(!rectangles.has('reception-counter'));
+});
+
 test('every furnished room has a new fixture and every fixed furnishing has its own obstacle', () => {
   assert.deepEqual(new Set(placed.map(item => item.prop.type)), decoratedTypes);
   assert.equal(rectangles.size, navigation.obstacles.length, 'obstacle IDs must be unique');

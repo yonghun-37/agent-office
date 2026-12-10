@@ -74,6 +74,8 @@ npm --prefix poc/tools/assets run fetch-sources -- furniture
 
 ## 기본 소품 카탈로그
 
+기본 배치에서 업무 구역의 카펫은 에어샤워 입구까지 이어진다. 입구 남쪽 복사기 앞의 `print-pickup`은 출력물 수령 위치이자 탐색 담당자의 기본 자리다. `reception`은 회사별 배치에 추가할 수 있는 카운터 소품이다.
+
 `prop.type`으로 형태를 선택하고 `prop.params`로 인스턴스를 편집한다. `scale`은 기본 크기 배율 하나 또는 로컬 X/Y/Z 배율 배열이다. `colors`는 렌더링 코드의 기존 `#RRGGBB`를 새 색으로 치환한다. 예를 들어 라운지 소파 방석을 바꾸려면 `"colors":{"#679182":"#74889f"}`를 지정한다. 화면 글자·상태등처럼 실시간으로 바뀌는 색은 작업 상태를 따른다.
 
 | 위치 | 타입 | 조절할 수 있는 옵션 |
@@ -83,9 +85,9 @@ npm --prefix poc/tools/assets run fetch-sources -- furniture
 | 같은 위치 | `desk`, `glb` | `scale`, `colors`. `desk`는 `accent`, `glb`는 `asset` 사용 |
 | 회의실 | `chartBoard`, `wallClock`, `waferPrint` | 공통 `scale`, `colors`, `accent`. 차트 보드와 웨이퍼 액자는 `label` 지원 |
 | 자료실 | `binderBookcase`, `fileCabinet`, `serverRack` | `scale`, `colors`, `accent` |
-| 업무 구역 | `pinPartition`, `officeCopier`, `recycleBins` | `scale`, `colors`, `accent` |
-| 라운지 | `vendingMachine`, `floorLamp`, `loungeChair` | `scale`, `colors`, `accent`. 자판기 상단에 `label` 표시 |
-| 리셉션 | `staffLockers`, `waterPurifier`, `coatRack`, `umbrellaStand`, `tallPalm` | `scale`, `colors`, `accent`. 사물함 상단에 `label` 표시 |
+| 업무 구역 | `pinPartition`, `officeCopier`, `recycleBins`, `tallPalm` | `scale`, `colors`, `accent` |
+| 라운지 | `vendingMachine`, `floorLamp`, `loungeChair`, `waterPurifier` | `scale`, `colors`, `accent`. 자판기 상단에 `label` 표시 |
+| 업무 구역의 에어샤워 입구 | `staffLockers`, `coatRack`, `umbrellaStand` | `scale`, `colors`, `accent`. 사물함 상단에 `label` 표시 |
 | `team.members[].desk_prop` | `workstation` | `scale`, `colors`, `accent`(기본 팀원 색), `label`(기본 배지) |
 | `office.zones.<id>.prop` 또는 스테이션 | `kiosk`, `catalogShelf`, `libraryShelf`, `structureTable`, `evidenceBoard` | `scale`, `colors`. `kiosk`는 화면 강조색 `accent`도 지원한다. 지도 이름은 구역 또는 스테이션의 `label`을 쓴다. |
 | `cleanroom.instruments[].prop` | `histogram`, `correlation`, `timeseries`, `anomaly`, `validation`, `sampler`, `visualization` | `scale`, 지도에 표시할 `label`, 가동부 빛의 `accent`. 설비 정면은 로컬 +Z다. |

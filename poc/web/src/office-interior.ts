@@ -618,7 +618,7 @@ export function buildOfficeInterior(scene: THREE.Scene, manifest: Manifest, mode
   }
   chairs(scene, layout.chairAsset, seats);
   // Room nameplates occupy the open front edge of their finish.
-  for (const [id, color, w] of [['lounge', '#385f58', 3.45], ['work', '#3f5958', 4.2], ['reception', '#536770', 2.68]] as const) {
+  for (const [id, color, w] of [['lounge', '#385f58', 3.45], ['work', '#3f5958', 4.2]] as const) {
     const room = layout.rooms[id];
     const [l, , r, bottom] = room.bounds;
     floorSign(scene, room.label, (l + r) / 2, bottom - .63, w, color);
