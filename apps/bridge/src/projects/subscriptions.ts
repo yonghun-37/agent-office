@@ -2,7 +2,7 @@ import { directoryKey } from '@agent-office/opencode-adapter/files'
 import { setTimeout as sleep } from 'node:timers/promises'
 import type { OpenCodeClient, Step } from '@agent-office/opencode-adapter'
 
-type Listener = { apply: (step: Step) => void; client: OpenCodeClient }
+type Listener = { apply: (step: Step) => void; client: OpenCodeClient; toolsChanged?: () => void }
 interface Source {
   abort: AbortController
   listeners: Map<string, Listener>
@@ -27,6 +27,7 @@ export class Subscriptions {
               abort.signal,
               undefined,
               (directory) => listeners.get(directoryKey(directory))?.client,
+              (directory) => listeners.get(directoryKey(directory))?.toolsChanged?.(),
             )) {
               if (step.directory) listeners.get(directoryKey(step.directory))?.apply(step)
             }

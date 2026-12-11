@@ -185,6 +185,7 @@ export async function testMcp(
   client: OpenCodeClient,
   files: ProjectFiles,
   observed: InventoryTool[],
+  onLiveTools: (tools: InventoryTool[]) => void,
 ) {
   const { id, file } = await body(req)
   if (typeof id !== 'string' || !/^[\w.-]+$/.test(id)) throw new HttpError(422, 'MCP 서버 ID를 확인하세요.')
@@ -207,5 +208,6 @@ export async function testMcp(
     state.registry = !!registry
     state.tools = mergeTools(registry?.tools ?? [], observed)
   }
+  if (state.registry) onLiveTools(state.tools.filter(tool => tool.source === 'live'))
   return json(res, 200, state)
 }

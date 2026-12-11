@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { needsFullConfirmation } from '@agent-office/opencode-adapter/permissions-confirm'
-import { detectLevel, rulesForLevel } from '@agent-office/opencode-adapter/permissions'
+import { detectLevel, rulesForLevel, syncToolRules } from '@agent-office/opencode-adapter/permissions'
 
 // OpenCode 2.3.x matches case-sensitive wildcards on Linux, with the final space-star optional.
 function matches(text, glob) {
@@ -105,6 +105,59 @@ test('preset detection uses ordered canonical rules, independent of inventory it
   assert.equal(detectLevel(undefined), 'custom')
   assert.equal(detectLevel([]), 'custom')
   assert.equal(effect(rulesForLevel('full'), 'future_tool'), 'allow')
+})
+
+test('sync classifies newly discovered tools and uses the least permissive normalized rule', () => {
+  const inventory = [
+    { server: 'catalog', tool: 'lookup_lot' },
+    { server: 'catalog', tool: 'write_lot' },
+    { server: 'catalog', tool: 'unknown' },
+    { server: 'db.io', tool: 'query', annotations: { readOnlyHint: true } },
+    { server: 'db_io', tool: 'query', annotations: { destructiveHint: true } },
+    { server: null, tool: 'read' },
+  ]
+  for (const [level, write, unknown] of [['read', 'deny', 'deny'], ['work', 'allow', 'ask']]) {
+    const base = rulesForLevel(level)
+    const synced = syncToolRules(base, inventory)
+    assert.deepEqual(synced, [...base,
+      { action: 'catalog_lookup_lot', resource: '*', effect: 'allow' },
+      { action: 'catalog_unknown', resource: '*', effect: unknown },
+      { action: 'catalog_write_lot', resource: '*', effect: write },
+      { action: 'db_io_query', resource: '*', effect: 'deny' },
+    ])
+    assert.equal(detectLevel(synced, inventory), level)
+    assert.equal(syncToolRules(synced, inventory.toReversed()), null)
+  }
+})
+
+test('sync preserves operator effects, offline tools and delegation order', () => {
+  const base = rulesForLevel('read')
+  const overridden = { action: 'catalog_lookup_lot', resource: '*', effect: 'ask' }
+  const offline = { action: 'archive_get', resource: '*', effect: 'allow' }
+  const delegates = [
+    { action: 'subagent', resource: '*', effect: 'deny' },
+    { action: 'subagent', resource: 'worker', effect: 'allow' },
+  ]
+  const inventory = [{ server: 'catalog', tool: 'lookup_lot' }, { server: 'catalog', tool: 'write_lot' }]
+  const synced = syncToolRules([...base, delegates[0], overridden, offline, delegates[1]], inventory)
+  assert.deepEqual(synced, [...base, offline, overridden,
+    { action: 'catalog_write_lot', resource: '*', effect: 'deny' }, ...delegates])
+  assert.equal(syncToolRules(synced, []), null)
+})
+
+test('sync skips full permissions, a modified prefix and custom rules', () => {
+  const base = rulesForLevel('read')
+  const exact = { action: 'catalog_lookup_lot', resource: '*', effect: 'allow' }
+  const inventory = [{ server: 'catalog', tool: 'get_name' }]
+  for (const rules of [
+    undefined, [], rulesForLevel('full'), base.slice(1),
+    [{ ...base[0], extra: true }, ...base.slice(1)],
+    ...[
+      { ...exact, action: 'catalog_*' }, { ...exact, resource: 'lot' },
+      { ...exact, action: 'shell' }, { ...exact, action: 'skill' },
+      { ...exact, extra: true }, { ...exact, effect: 'invalid' }, null,
+    ].map(rule => [...base, rule]),
+  ]) assert.equal(syncToolRules(rules, inventory), null)
 })
 
 test('confirmation follows the effective full grant even with redundant or superseded raw rules', () => {
