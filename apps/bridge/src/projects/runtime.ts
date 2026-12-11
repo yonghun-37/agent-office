@@ -104,11 +104,12 @@ export async function openProject(
   const officeFiles = files ?? new ProjectFiles(privateDirectory(stateRoot))
   const agents = new ProjectAgents(client, location.directory, nativeFiles)
   await agents.refresh()
+  const registry = nativeFiles ? await toolRegistry(client).catch(() => null) : null
   if (options.installDefaultTeam && nativeFiles && agents.view().ids.length === 0) {
-    const tools = (await toolRegistry(client))?.tools ?? []
-    installDefaultTeamIfEmpty(nativeFiles.root, tools)
+    installDefaultTeamIfEmpty(nativeFiles.root, registry?.tools)
     agents.refreshFiles()
   }
+  if (registry) agents.syncToolPermissions(registry.tools)
   const members = () => memberIds(agents.view().ids)
   let state = officeDocument(officeFiles, officeFiles.read(officePath), members(), !!nativeFiles)
   // An observed server has no writable upstream filesystem. Persist its floor in bridge-owned storage.
@@ -141,6 +142,29 @@ export async function openProject(
     throw error
   }
   const abort = new AbortController()
+  let inventoryTimer: NodeJS.Timeout | undefined
+  let inventoryRunning = false
+  let inventoryPending = false
+  const toolsChanged = () => {
+    if (abort.signal.aborted) return
+    inventoryPending = true
+    if (inventoryRunning) return
+    clearTimeout(inventoryTimer)
+    inventoryTimer = setTimeout(async () => {
+      inventoryPending = false
+      inventoryRunning = true
+      try {
+        const registry = await toolRegistry(client)
+        if (registry && !abort.signal.aborted) agents.syncToolPermissions(registry.tools)
+      } catch {
+        // Keep the current rules and retry on the next inventory event.
+      } finally {
+        inventoryRunning = false
+        if (inventoryPending) toolsChanged()
+      }
+    }, 150)
+    inventoryTimer.unref()
+  }
   const publish = () => {
     history.refreshPrivacy()
     notify.refreshPrivacy()
@@ -175,6 +199,7 @@ export async function openProject(
         upstream ?? new OpenCodeClient({ ...options, directory: undefined, plugin: false }),
         {
           client,
+          toolsChanged: nativeFiles ? toolsChanged : undefined,
           apply(step) {
             refresh()
             if (step.id.startsWith('artifact/receipt/')) { history.append(step); return }
@@ -305,7 +330,9 @@ export async function openProject(
         if (method === 'POST' && url.pathname === '/api/native/provider-test')
           return await testProvider(req, res, nativeFiles)
         if (method === 'POST' && url.pathname === '/api/native/mcp-test')
-          return await testMcp(req, res, client, nativeFiles, feed.tools())
+          return await testMcp(req, res, client, nativeFiles, feed.tools(), tools => {
+            if (!abort.signal.aborted) agents.syncToolPermissions(tools)
+          })
         if (method === 'POST' && url.pathname === '/api/native/permission-confirm')
           return await confirmPermissions(req, res, nativeFiles, adminPassword, confirmations)
         const permissionTools = async () => {
@@ -379,6 +406,7 @@ export async function openProject(
     async close() {
       stopWatching()
       abort.abort()
+      clearTimeout(inventoryTimer)
       notify.close()
       feed.close()
       await Promise.all([unsubscribe(), recovered])

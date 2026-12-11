@@ -23,6 +23,11 @@ const lookup = [
   'opencode_list_mcp_resources',
   'opencode_read_mcp_resource',
 ]
+const builtInActions = [
+  '*', ...lookup, 'edit', 'shell', 'bash', 'write', 'patch', 'apply_patch', 'ls',
+  'subagent', 'task', 'skill', 'question', 'todowrite', 'todoread', 'lsp', 'execute',
+  'external_directory', 'doom_loop', 'invalid', 'plan_enter', 'plan_exit',
+]
 const destructiveVerb =
   /^(?:delete|remove|rm|rmdir|drop|truncate|purge|wipe|erase|destroy|reset|uninstall|revoke|overwrite|force)$/
 const lookupVerb = /^(?:get|list|find|lookup|read|search|fetch|inspect|describe|show)$/
@@ -91,7 +96,7 @@ export function nativePermissionAction({ server, tool }: Pick<PermissionTool, 's
   return (server ? server + '_' + tool : tool).replace(/[^a-zA-Z0-9_-]/g, '_')
 }
 
-export function rulesForLevel(level: PermissionLevel, tools: readonly PermissionTool[] = []): Rule[] {
+function baseRules(level: PermissionLevel): Rule[] {
   const rules: Rule[] = [{ action: '*', resource: '*', effect: level === 'full' ? 'allow' : 'deny' }]
   if (level === 'full') return rules
   for (const action of lookup) rules.push({ action, resource: '*', effect: 'allow' })
@@ -101,6 +106,14 @@ export function rulesForLevel(level: PermissionLevel, tools: readonly Permission
     for (const action of ['edit', 'shell']) rules.push({ action, resource: '*', effect: 'allow' })
     for (const resource of destructiveCommands) rules.push({ action: 'shell', resource, effect: 'deny' })
   }
+  return rules
+}
+
+function reservedActions(tools: readonly PermissionTool[]) {
+  return new Set([...builtInActions, ...tools.filter(tool => tool.server === null).map(tool => tool.tool)])
+}
+
+function toolRules(level: PermissionLevel, tools: readonly PermissionTool[], reserved: ReadonlySet<string>): Rule[] {
   // Use exact normalized native IDs, never turn a server or tool name into a wildcard.
   // If servers normalize to the same native action the least permissive decision wins.
   const effects = new Map<string, Rule['effect']>()
@@ -108,15 +121,55 @@ export function rulesForLevel(level: PermissionLevel, tools: readonly Permission
   for (const tool of tools) {
     if (!tool.server || !tool.tool) continue
     const action = nativePermissionAction(tool)
+    if (reserved.has(action)) continue
     const effect = toolEffect(level, tool)
     const previous = effects.get(action)
     if (!previous || rank[effect] > rank[previous]) effects.set(action, effect)
   }
-  for (const action of [...effects.keys()].sort()) {
-    const effect = effects.get(action)!
-    rules.push({ action, resource: '*', effect })
+  return [...effects.keys()].sort().map(action => ({ action, resource: '*', effect: effects.get(action)! }))
+}
+
+export function rulesForLevel(level: PermissionLevel, tools: readonly PermissionTool[] = []): Rule[] {
+  const base = baseRules(level)
+  return level === 'full' ? base : [...base, ...toolRules(level, tools, reservedActions(tools))]
+}
+
+function isRule(value: unknown): value is Rule {
+  if (!value || typeof value !== 'object' || Object.keys(value).length !== 3) return false
+  const { action, resource, effect } = value as Partial<Rule>
+  return ['action', 'resource', 'effect'].every(key => Object.hasOwn(value, key)) &&
+    typeof action === 'string' && typeof resource === 'string' &&
+    (effect === 'allow' || effect === 'ask' || effect === 'deny')
+}
+
+function sameRule(value: unknown, { action, resource, effect }: Rule) {
+  return isRule(value) && value.action === action && value.resource === resource && value.effect === effect
+}
+
+/** Extend presets without changing any previously assigned permissions. */
+export function syncToolRules(rules: unknown, tools: readonly PermissionTool[]): Rule[] | null {
+  if (!Array.isArray(rules)) return null
+  // The work preset starts with the entire read preset.
+  for (const level of ['work', 'read'] as const) {
+    const base = baseRules(level)
+    if (!base.every((rule, i) => sameRule(rules[i], rule))) continue
+    const reserved = reservedActions(tools)
+    const existing: Rule[] = []
+    const subagents: Rule[] = []
+    for (const rule of rules.slice(base.length)) {
+      if (!isRule(rule)) return null
+      if (rule.action === 'subagent') subagents.push(rule)
+      else if (rule.resource === '*' && /^[A-Za-z0-9_-]+$/.test(rule.action) && !reserved.has(rule.action))
+        existing.push(rule)
+      else return null
+    }
+    const actions = new Set(existing.map(rule => rule.action))
+    const added = toolRules(level, tools, reserved).filter(rule => !actions.has(rule.action))
+    const sorted = [...existing, ...added].sort((a, b) => a.action < b.action ? -1 : a.action > b.action ? 1 : 0)
+    const next = [...base, ...sorted, ...subagents]
+    return next.length === rules.length && next.every((rule, i) => sameRule(rules[i], rule)) ? null : next
   }
-  return rules
+  return null
 }
 
 export function detectLevel(
@@ -128,14 +181,7 @@ export function detectLevel(
     const expected = rulesForLevel(level, tools)
     if (
       rules.length === expected.length &&
-      expected.every(
-        ({ action, resource, effect }, i) =>
-          rules[i] &&
-          Object.keys(rules[i]).length === 3 &&
-          rules[i].action === action &&
-          rules[i].resource === resource &&
-          rules[i].effect === effect,
-      )
+      expected.every((rule, i) => sameRule(rules[i], rule))
     )
       return level
   }

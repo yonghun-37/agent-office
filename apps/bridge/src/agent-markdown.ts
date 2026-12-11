@@ -1,5 +1,7 @@
 import { createHash } from 'node:crypto'
-import { isMap, parseDocument } from 'yaml'
+import { isDeepStrictEqual } from 'node:util'
+import { isAlias, isMap, isSeq, parseDocument, stringify } from 'yaml'
+import type { Rule } from '@agent-office/opencode-adapter/permissions'
 import { HttpError, object } from './transport.js'
 
 import { changes, fieldValue, type Edit } from './native-edits.js'
@@ -36,6 +38,25 @@ export function agentMarkdown(text: string) {
     metadata,
     prompt,
     template,
+    updatePermissions(permissions: Rule[]) {
+      if (!header) return null
+      // Use the value's range in the original source, including any template comment.
+      const value = parseDocument(source).get('permissions', true)
+      if ((!isSeq(value) && !isAlias(value)) || !value.range) return null
+      const [start, end] = value.range
+      const block = isSeq(value) && !value.flow
+      let replacement = stringify(permissions, { collectionStyle: block ? 'block' : 'flow', lineWidth: 0 }).trimEnd()
+      if (block) {
+        const nl = source.slice(start, end).match(/\r?\n$/)?.[0] ?? '\n'
+        const column = start - source.lastIndexOf('\n', start - 1) - 1
+        replacement = replacement.replaceAll('\n', nl + ' '.repeat(column)) + nl
+      }
+      const offset = header[0].indexOf('\n') + 1
+      const next = bom + text.slice(0, offset + start) + replacement + text.slice(offset + end)
+      // A YAML anchor can also be referenced from a different setting.
+      const updated = agentMarkdown(next)
+      return isDeepStrictEqual(updated.metadata, { ...metadata, permissions }) ? next : null
+    },
     update(edits: Edit[], newPrompt?: unknown, newTemplate?: unknown) {
       if (newPrompt !== undefined && typeof newPrompt !== 'string')
         throw new HttpError(422, '시스템 프롬프트는 문자열이어야 합니다.')

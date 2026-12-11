@@ -387,6 +387,7 @@ export class OpenCodeClient {
     signal: AbortSignal,
     onReady?: () => void,
     projectClient?: (directory: string) => OpenCodeClient | undefined,
+    onToolInventoryChanged?: (directory: string) => void,
   ): AsyncGenerator<Step> {
     const caps = await this.detect()
     if (!caps.eventPath) throw new OpenCodeError(501, 'events')
@@ -508,14 +509,15 @@ export class OpenCodeClient {
           onReady?.()
           for await (const frame of frames(live, signal)) {
             delay = 200
+            const event = record(frame)
+            const directory = record(event.location).directory
             if (
-              caps.mcp &&
-              ['config.updated', 'mcp.tools.changed'].includes(String(record(frame).type)) &&
-              (!this.options.directory || sameDirectory(record(record(frame).location).directory, this.options.directory))
+              ['config.updated', 'mcp.tools.changed'].includes(String(event.type)) &&
+              (!this.options.directory || sameDirectory(directory, this.options.directory))
             ) {
-              const directory = record(record(frame).location).directory
               const client = typeof directory === 'string' ? scope(directory) : projectClient ? undefined : this
-              if (client) await context(client, true)
+              if (client && typeof directory === 'string') onToolInventoryChanged?.(directory)
+              if (client && caps.mcp) await context(client, true)
             }
             yield* await accept(frame)
           }

@@ -1,7 +1,8 @@
-import { OpenCodeError, type OpenCodeClient } from '@agent-office/opencode-adapter'
+import { OpenCodeError, type InventoryTool, type OpenCodeClient } from '@agent-office/opencode-adapter'
 import { lstatSync, watch, type FSWatcher } from 'node:fs'
 import { join } from 'node:path'
 import { FileConflict, isWithin, locationPaths, parseConfig, type ProjectFiles } from '@agent-office/opencode-adapter/files'
+import { syncToolRules } from '@agent-office/opencode-adapter/permissions'
 import { agentMarkdown } from '../agent-markdown.js'
 import { HttpError, isObject } from '../transport.js'
 
@@ -90,6 +91,36 @@ export class ProjectAgents {
   refreshFiles() {
     // A partially edited declaration cannot establish that someone left the project.
     if (this.files) this.declared = localAgentSources(this.files, true)
+  }
+
+  syncToolPermissions(tools: readonly InventoryTool[]) {
+    if (!this.files) return
+    let changed = false
+    try {
+      for (const path of this.files.agents()) {
+        if (!/^\.opencode\/agents\/[^/]+\.md$/.test(path)) continue
+        const { text, etag } = this.files.read(path)
+        if (text === null) continue
+        let updated: string | null
+        try {
+          const agent = agentMarkdown(text)
+          const rules = syncToolRules(agent.metadata.permissions, tools)
+          updated = rules && agent.updatePermissions(rules)
+        } catch (error) {
+          if (error instanceof HttpError || error instanceof ReferenceError) continue
+          throw error
+        }
+        if (updated === null) continue
+        try {
+          this.files.write(path, etag, updated)
+          changed = true
+        } catch (error) {
+          if (!(error instanceof FileConflict)) throw error
+        }
+      }
+    } finally {
+      if (changed) this.refreshFiles()
+    }
   }
 
   watchFiles(changed: () => void) {
