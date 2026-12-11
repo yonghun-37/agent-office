@@ -5,7 +5,7 @@ import type { OpenCodeClient, Step } from '@agent-office/opencode-adapter'
 type Listener = {
   client: OpenCodeClient
   apply: (step: Step) => void
-  toolsChanged?: (event: string) => void
+  runtimeChanged?: (event: string) => void
   connected?: () => void
 }
 interface Source {
@@ -35,8 +35,8 @@ export class Subscriptions {
               },
               (directory) => listeners.get(directoryKey(directory))?.client,
               (directory, event) => {
-                if (directory) listeners.get(directoryKey(directory))?.toolsChanged?.(event)
-                else for (const listener of listeners.values()) listener.toolsChanged?.(event)
+                if (directory) listeners.get(directoryKey(directory))?.runtimeChanged?.(event)
+                else for (const listener of listeners.values()) listener.runtimeChanged?.(event)
               },
             )) {
               if (step.directory) listeners.get(directoryKey(step.directory))?.apply(step)

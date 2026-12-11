@@ -250,11 +250,15 @@ test(
     await page.getByRole('link', { name: '도구 통계', exact: true }).click()
     await page.locator('tbody tr').filter({ hasText: 'clickhouse_query' }).first().waitFor()
     assert.ok((await get('projects/' + second.id + '/stats')).rows.every((row) => row.failures === 0))
-    await page
+    const friendlyCause = /^(실행 실패|MCP 서버 또는 도구 사용 불가) ↗$/
+    const failedQuery = page
       .locator('tbody tr')
       .filter({ hasText: 'clickhouse_query' })
-      .getByText(/no such table/)
-      .waitFor()
+      .filter({ has: page.getByRole('link', { name: friendlyCause }) })
+    await failedQuery.getByRole('link', { name: friendlyCause }).waitFor()
+    assert.equal(await failedQuery.getByText(/no such table/).count(), 0)
+    await failedQuery.locator('summary').filter({ hasText: '오류 원문' }).click()
+    await failedQuery.locator('details[open] pre').filter({ hasText: 'no such table' }).waitFor()
     await shots('stats')
     await page.getByLabel('집계 기준').selectOption('agent')
     await page.locator('tbody tr').filter({ hasText: 'analyst' }).first().waitFor()

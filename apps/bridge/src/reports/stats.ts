@@ -51,8 +51,11 @@ export function toolCalls(steps: HistoryStep[], office: Office) {
     // Nested Code Mode results sometimes carry start/end in one native event.
     const measured =
       start && !(s.created === start.created && start.id.replace(/\/\d+$/, '') === s.id.replace(/\/\d+$/, ''))
-    const parentError = s.parentCallID && s.parentStep ? parentErrors.get(s.parentStep) : undefined
-    const source = !failureDetail(s) && parentError ? parentError : s
+    const failed = s.status === 'failed'
+    const parentError = failed && s.parentCallID && s.parentStep ? parentErrors.get(s.parentStep) : undefined
+    const raw = failed ? failureDetail(s) : undefined
+    const parentRaw = parentError && failureDetail(parentError)
+    const source = !raw && parentError && parentRaw ? parentError : s
     calls.push({
       server: s.server ?? start?.server ?? '',
       tool: s.tool,
@@ -62,10 +65,10 @@ export function toolCalls(steps: HistoryStep[], office: Office) {
       lot: s.lot ?? start?.lot,
       at: s.created,
       latency: measured ? Math.max(0, s.created - start.created) : null,
-      failed: s.status === 'failed',
-      message: failureDetail(s) ?? (parentError?.errorMessage ? '상위 호출 오류 · ' + parentError.errorMessage : undefined),
+      failed,
+      message: raw ?? (parentRaw ? '상위 호출 오류 · ' + parentRaw : undefined),
       failure: failureKind(source),
-      detailId: failureDetail(source) ? source.id : undefined,
+      detailId: raw || parentRaw ? source.id : undefined,
     })
   }
   return calls

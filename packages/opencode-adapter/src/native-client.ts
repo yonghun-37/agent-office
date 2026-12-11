@@ -387,7 +387,7 @@ export class OpenCodeClient {
     signal: AbortSignal,
     onReady?: () => void,
     projectClient?: (directory: string) => OpenCodeClient | undefined,
-    onToolInventoryChanged?: (directory: string | undefined, event: string) => void,
+    onRuntimeChanged?: (directory: string | undefined, event: string) => void,
   ): AsyncGenerator<Step> {
     const caps = await this.detect()
     if (!caps.eventPath) throw new OpenCodeError(501, 'events')
@@ -511,14 +511,21 @@ export class OpenCodeClient {
             delay = 200
             const event = record(frame)
             const directory = record(event.location).directory
+            if (event.type === 'server.connected' || event.type === 'global.disposed')
+              onRuntimeChanged?.(this.options.directory, event.type)
+            if (event.type === 'location.shutdown' || event.type === 'server.instance.disposed') {
+              const disposed = directory ?? record(event.data).directory
+              if (typeof disposed !== 'string' || !this.options.directory || sameDirectory(disposed, this.options.directory))
+                onRuntimeChanged?.(typeof disposed === 'string' ? disposed : this.options.directory, event.type)
+            }
             if (event.type === 'config.updated' && typeof directory !== 'string')
-              onToolInventoryChanged?.(this.options.directory, event.type)
+              onRuntimeChanged?.(this.options.directory, event.type)
             if (
               ['config.updated', 'mcp.tools.changed'].includes(String(event.type)) &&
               (!this.options.directory || sameDirectory(directory, this.options.directory))
             ) {
               const client = typeof directory === 'string' ? scope(directory) : projectClient ? undefined : this
-              if (client && typeof directory === 'string') onToolInventoryChanged?.(directory, String(event.type))
+              if (client && typeof directory === 'string') onRuntimeChanged?.(directory, String(event.type))
               if (client && caps.mcp) await context(client, true)
             }
             yield* await accept(frame)
