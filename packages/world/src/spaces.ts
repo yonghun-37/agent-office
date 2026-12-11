@@ -2,7 +2,7 @@ import { repairOfficeWindows } from './office-windows.js'
 import { gateApproach, contains, itemBounds, showerFootprint, transform, zoneOf } from './geometry.js'
 import { siteAccess, wallPieces } from './access.js'
 import { officeWalkingComponents } from './paths.js'
-import { markPodCustom, podDepth, podWidth } from './part-pods.js'
+import { isAgentDesk, isPodPartition, podDepth, podItems, podWidth, staffedPodItems } from './part-pods.js'
 import { registerBayLine } from './lines.js'
 import { equipmentDock } from './oht.js'
 import { OHT_CLEARANCE } from './rail-network.js'
@@ -464,7 +464,7 @@ export function renameSpace(source: Office, id: string, label: string) {
       if (rule.kind === 'line' && rule.pattern === line.name) rule.pattern = line.id
     line.name = target.label
   }
-  return o.world.items[id] ? markPodCustom(o, [o.world.items[id].room]) : o
+  return o
 }
 export function removeSpace(source: Office, id: string) {
   const o = structuredClone(source),
@@ -519,8 +519,75 @@ export function removeSpace(source: Office, id: string) {
   if (!partIds.has(o.routing.defaultPartId)) o.routing.defaultPartId = o.parts[0]?.id ?? ''
   return repairOfficeWindows(o).office
 }
+function automaticSeats(room?: Room) {
+  return room?.kind === 'work' && typeof room.podSeats === 'number' ? room.podSeats : undefined
+}
+
+const belowMinimum = (length: number, minimum: number) => length < minimum - 1e-8
+
+export function podResizeLimit(office: Office, id: string, bounds: Bounds) {
+  const count = automaticSeats(office.world.rooms[id])
+  if (count === undefined) return
+  const width = podWidth, depth = podDepth(count)
+  if (belowMinimum(bounds[2] - bounds[0], width) || belowMinimum(bounds[3] - bounds[1], depth)) return { width, depth }
+}
+
+function clampPodBounds(bounds: Bounds, old: Bounds, count: number): Bounds {
+  if (!bounds.every(Number.isFinite)) throw Error('올바른 좌표를 입력하세요.')
+  const result: Bounds = [...bounds]
+  for (const [axis, min] of [podWidth, podDepth(count)].entries()) {
+    if (!belowMinimum(bounds[axis + 2] - bounds[axis], min)) continue
+    if (bounds[axis + 2] === old[axis + 2] && bounds[axis] !== old[axis]) result[axis] = bounds[axis + 2] - min
+    else result[axis + 2] = bounds[axis] + min
+  }
+  return result
+}
+
+export function restoreAutomaticPod(office: Office, id: string): Office {
+  const room = office.world.rooms[id]
+  const part = office.parts.find(part => part.areaId === id)
+  if (room?.kind !== 'work' || room.podSeats !== 'custom' || !part) return office
+
+  const items = office.world.items
+  const legacyPartition = 'part-partition-' + office.parts.indexOf(part)
+  const replace = new Set(Object.entries(items)
+    .filter(([key, item]) => item.room === id && (isAgentDesk(item) || isPodPartition(key, item) || key === legacyPartition))
+    .map(([key]) => key))
+  const count = part.memberIds.length
+  const next = resizeRoom(office, id, clampPodBounds(room.bounds, room.bounds, count), {
+    replace,
+    layout: bounds => staffedPodItems(office, part, bounds),
+  })
+  const issue = resizeConflict(office, next, id)
+  if (issue) throw Error(issue.message)
+  const removed = (key?: string) => key !== undefined && replace.has(key) && !next.world.items[key]
+  for (const activity of Object.values(office.activities))
+    if (removed(activity.main) || activity.places.some(removed) ||
+        activity.indicators?.some(i => removed(i.at) || i.targets.some(removed)))
+      throw Error(activity.label + ' 활동에서 연결한 책상 또는 파티션을 먼저 해제하세요.')
+  for (const item of Object.values(next.world.items))
+    if (removed(item.processFrom)) throw Error(item.label + '의 연결된 장소를 먼저 해제하세요.')
+  next.world.rooms[id].podSeats = count
+  return next
+}
+
 export function resizeSpace(o: Office, id: string, bounds: Bounds): Office {
-  if (o.world.rooms[id]) return markPodCustom(resizeRoom(o, id, bounds), [id])
+  const room = o.world.rooms[id]
+  if (room) {
+    const count = automaticSeats(room)
+    if (count === undefined) return resizeRoom(o, id, bounds)
+    const items = o.world.items
+    const replace = new Set(Object.keys(podItems(items, id, room.bounds, count))
+      .filter(key => items[key]?.room === id))
+    return resizeRoom(o, id, clampPodBounds(bounds, room.bounds, count), {
+      replace,
+      layout: fitted => {
+        const layout = podItems(items, id, fitted, count)
+        for (const key of replace) layout[key] = { ...items[key], pose: layout[key].pose }
+        return layout
+      },
+    })
+  }
   const b = o.world.bays[id]
   if (!b) throw Error('크기를 조절할 바닥을 선택하세요.')
   let next: Bounds = [...bounds]

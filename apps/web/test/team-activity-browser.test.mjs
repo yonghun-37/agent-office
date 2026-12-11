@@ -183,7 +183,7 @@ test('wizard preview, undo, and new part save require confirmation before writin
   assert.equal(await seatMode.textContent(), '자동 배치')
   const roomName = await page.getByLabel('편집 구역').locator('option:checked').innerText()
   await button(page, roomName + ' 동쪽 벽').press('ArrowRight')
-  assert.equal(await seatMode.textContent(), '수동 배치')
+  assert.equal(await seatMode.textContent(), '자동 배치')
   await button(page, '실행 취소').click()
   assert.equal(await seatMode.textContent(), '자동 배치')
   page.once('dialog', d => d.accept())

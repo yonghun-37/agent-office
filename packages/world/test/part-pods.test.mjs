@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { catalogOffice, createDefaultOffice, defaultLayoutRecipe, generateOfficeLayout, assignPartDesks, deriveNavigation, migrateOffice } from '../dist/index.js'
-import { addSpace, moveItems, LayoutHistory } from '../dist/decor.js'
+import * as decor from '../dist/decor.js'
+const { addSpace, moveItems, resizeSpace, LayoutHistory } = decor
 import { transform, itemBounds } from '../dist/geometry.js'
 
 const members = Array.from({ length: 12 }, (_, i) => 'agent/p' + i)
@@ -81,6 +82,9 @@ test('decorating a pod freezes its furniture across staffing edits and undo rest
   history.apply(moveItems(office, [first[0]], -1, 0, true))
   const custom = history.current
   assert.equal(custom.world.rooms[custom.parts[0].areaId].podSeats, 'custom')
+  const restored = decor.restoreAutomaticPod(custom, office.parts[0].areaId)
+  assert.equal(restored.world.rooms[office.parts[0].areaId].podSeats, 5)
+  assert.deepEqual(Object.fromEntries(furniture(restored)), Object.fromEntries(furniture(office)))
   const poses = furniture(custom).map(([id, i]) => [id, i.pose])
   custom.parts[0].memberIds.push(members[5])
   const grown = assignPartDesks(custom, 'reconcile')
@@ -92,6 +96,54 @@ test('decorating a pod freezes its furniture across staffing edits and undo rest
   const added = addSpace(office, 'work', '')
   assert.equal(added.office.world.rooms[added.id].podSeats, 0)
   assert.deepEqual(furniture(added.office, added.office.parts.at(-1)), [])
+})
+
+test('resizing an automatic pod centres its desks and partitions and keeps owners in their slots', () => {
+  const office = smallOffice(5), { areaId } = office.parts[0]
+  const [l, n, r, s] = office.world.rooms[areaId].bounds
+  const desks = furniture(office).filter(([, item]) => item.deskOwner)
+  // Swapped owner assignments catch a relayout that seats the roster from scratch.
+  const secondDesk = desks[1][1], thirdDesk = desks[2][1]
+  const secondOwner = secondDesk.deskOwner
+  secondDesk.deskOwner = thirdDesk.deskOwner
+  thirdDesk.deskOwner = secondOwner
+  const before = structuredClone(office)
+  const resized = resizeSpace(office, areaId, [l - 2, n - 2, r, s])
+  assert.deepEqual(office, before)
+  assert.equal(resized.world.rooms[areaId].podSeats, 5)
+  assert.equal(furniture(resized).length, furniture(office).length)
+  for (const [id, item] of furniture(office)) {
+    const after = resized.world.items[id]
+    assert.equal(after.deskOwner, item.deskOwner)
+    assert.ok(Math.abs(after.pose[0] - item.pose[0] + 1) < 1e-8, id)
+    assert.ok(Math.abs(after.pose[2] - item.pose[2] + 1) < 1e-8, id)
+    assert.equal(after.pose[3], item.pose[3])
+  }
+  const reconciled = assignPartDesks(resized, 'reconcile')
+  assert.equal(reconciled.world.rooms[areaId].podSeats, 5)
+  assert.deepEqual(furniture(reconciled).filter(([, item]) => item.deskOwner).map(([id, item]) => [id, item.deskOwner]),
+    desks.map(([id, item]) => [id, item.deskOwner]))
+})
+
+test('shrinking a pod clamps both edges to the space for the current rows', () => {
+  const office = smallOffice(5), { areaId } = office.parts[0]
+  const [l, n, r, s] = office.world.rooms[areaId].bounds
+  const resized = resizeSpace(office, areaId, [l + 4, n, r, s - 4])
+  assert.deepEqual(resized.world.rooms[areaId].bounds, [r - 9, n, r, n + 11.45])
+  assert.equal(resized.world.rooms[areaId].podSeats, 5)
+  assert.deepEqual(Object.fromEntries(furniture(resized)), Object.fromEntries(furniture(office)))
+})
+
+test('ordinary furniture edits keep automatic seating through reconciliation', () => {
+  const office = smallOffice(5), { areaId } = office.parts[0]
+  const [l, n] = office.world.rooms[areaId].bounds
+  const plant = Object.values(catalogOffice.world.items).find(item => item.type === 'plant')
+  const { office: edited, ids: [id] } = decor.placeItems(office, { ...plant, room: areaId }, l + 1, n + 1, true)
+  assert.equal(edited.world.items[id].room, areaId)
+  assert.equal(edited.world.rooms[areaId].podSeats, 5)
+  const reconciled = assignPartDesks(edited, 'reconcile')
+  assert.equal(reconciled.world.rooms[areaId].podSeats, 5)
+  assert.deepEqual(reconciled.world.items[id], edited.world.items[id])
 })
 
 test('a saved grid and its first-fit desks migrate once; both parts share the new footprint when only one grows', () => {
