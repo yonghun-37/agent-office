@@ -16,7 +16,7 @@ assets/metrology/의 후공정 · HBM 계측 장비 12종과 가동 동작은 Ag
 
 assets/furniture/의 파티션과 스피드 게이트를 포함한 사무실 GLB 21종과 동작은 Agent Office가 Blender로 직접 제작했습니다. 웨이퍼 액자는 웹 코드로 그립니다. Agent Office original, our own work.
 
-계절 장식, query-launcher 로봇과 wren 새의 인형·조각상·명판, 계절 의상 네 벌과 겨울 머리 장식 두 종은 Agent Office가 Blender에서 직접 제작했습니다.
+전구와 선물 상자를 갖춘 크리스마스트리 등 계절 장식, 분사 화염이 있는 query-launcher 로켓과 wren 새의 인형·조각상·명판, 계절 의상 네 벌과 겨울 머리 장식 두 종은 Agent Office가 Blender에서 직접 제작했습니다.
 
 | File | Original title | Author | URL | Exact license | Modifications | Date |
 | --- | --- | --- | --- | --- | --- | --- |

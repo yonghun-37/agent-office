@@ -477,26 +477,26 @@
       "iced-cups.glb": "f10cda2a6dc0a4082ecc267c18e16df89844514c227529766a2f38d4b459af1b",
       "maple.glb": "b7564d6d17e1862559ff6c67337ec2decec485adc79be9115d1ac511d860354b",
       "palm.glb": "cc57733135d695db5abaa65c685fb299635befdbbaaf2c4a6d0bbc9a8df05714",
-      "query-launcher-doll.glb": "2c2f206e18ca0bf4ab0f16b3d6c38f01fba41951f39edd15038accb98263bcff",
-      "query-launcher-doll.webp": "4f5f49f5b12e9160a6c47dea74e48b4751953674c6d83e13b3382a7f29348c3d",
-      "query-launcher-statue.glb": "0c6b71a2f04ebd4fca26589161c9ec8ce7ac8acd059cfb6239f475c5046419d3",
-      "query-launcher-statue.webp": "58a9611f53437f01b1f4848a53a86207331a9991621ee30bdc1ff0e89c5057a8",
-      "query-launcher-winter.glb": "0397bf4e5a50b7cd35ec92d3b57b692e52c768d55d46391de822679b7b2f7315",
-      "query-launcher-winter.webp": "cd1051c65de101e041b865e898cd0285b20687bf45e7a709057cfdf3d9b2afff",
+      "query-launcher-doll.glb": "ebb671ed321af1b0be1728997e3956514bdaadf8bdaf1d0483661963674ab034",
+      "query-launcher-doll.webp": "71592705812f807de354f93f56c140e46165fd6c33dfaec293b0484f1bb1be5d",
+      "query-launcher-statue.glb": "d88741242bb2150488a1331c8d036bf283c1b0191a3dc71cd9e8db9cd7efbaf7",
+      "query-launcher-statue.webp": "1931a8af084fea36a876ee92fcbe9717b8d369d3e974029e1cadd41855066eaa",
+      "query-launcher-winter.glb": "4a9e720ecb87f7d4f6f2ac96a69969f669e9ac19ddcf160012db668a9738ac38",
+      "query-launcher-winter.webp": "61e4cc2d0cec9e2b4ae3a0802b7016dc5e60b4f25161912c0847aa39fa798344",
       "runner.glb": "17bffe0901ae9d53205cf5a8d3a6873bd19b2d441922d3783fa9ecb00c1ac2d4",
       "shelf.glb": "8b86b22353131c26665454a69b1c753cfbd858c71067d8cb81384dba3bcdf4c6",
       "spring-leaves.glb": "0fec721a6ef32f01a8f30603ace1e5937bf18c645d28c6065fa52793503596ec",
       "spring-pin.glb": "49b8b5be28bfdbabeee21e757ba18e93094385a734062650ef8bd9e6957a3ac3",
       "string-lights.glb": "bb879086fa1024416858f65c5fa22f001004d59192cf45670298700b30dc99eb",
       "summer-pin.glb": "12020272981d34b9711c6279fd44abb890309877c5ea6473e625712b51ea0d23",
-      "tree.glb": "a5ee2ffb18b33347b18d8a6714d243d4f76feb5a277c94468d41f60ef6fa3787",
+      "tree.glb": "3887d1959e368c457f97fb42f6828adbef964f3cd66f070fc655669b8474b63c",
       "wreath.glb": "bbde4cf2a42917e98f767e96fd044566d18723cf44f3f77d4de932c66a545852",
-      "wren-doll.glb": "88541a3779d4d4da4ba4e901190d9daaa6e9666ec432c7d6f991c67f0cc09271",
-      "wren-doll.webp": "a433cf6abcb7ca928e5c254a43864c8a29eac0243fdb2d45207a3030c0c76c41",
-      "wren-statue.glb": "71e195f61bf21bdbc386144334c358e73a36a2211f5a318d525682575da383f8",
-      "wren-statue.webp": "393bbb023166de7294944f7b139cf0b2e9a49c8a0289285f99fbd70c639d14dd",
-      "wren-winter.glb": "dc2c949c30d957d1ad38041400c54e3e40d7e2fdcadc3e0b2fdf459dd6e99088",
-      "wren-winter.webp": "d4fa5608a68a00c14ddfa6c2072026d9f08fdd73dbd221597fb5e70579015e6f"
+      "wren-doll.glb": "1d4333c8ed007982d5945a365e5a9b80cc82140b48becde097a60895af7f3f91",
+      "wren-doll.webp": "75d73f44ca84947233ba8e12d155aee6d34597b06da4ba1d0d969e16c294c724",
+      "wren-statue.glb": "decd327a50adcd6370d0a452e2e99963503b2e75ed18e4e84ac59453855f1b8e",
+      "wren-statue.webp": "60a6ae123e93f3f04f52644297d06800f093b1a973d3f3016c80ba10b1f41565",
+      "wren-winter.glb": "db06d2e0f208bdd3ac9e4eb35defaf6c3993faaad8942195e514b1c37bd0648a",
+      "wren-winter.webp": "5f3289340644c3adef0f20b8c38a204f016b7634e3f3f71d6d9efd649b90926a"
     }
   },
   "mascotOriginals": {
@@ -505,8 +505,8 @@
     "credit": "Agent Office original, our own work",
     "repositoryDirectory": "assets/sources/seasons",
     "files": {
-      "query-launcher.blend": "f3817c3f0a5a381fde88ca38608afefe26905b5c1aef6f316ab04391684dedf2",
-      "wren.blend": "589efeadfaddd4a60a884d1ad97c65944baad7bb0c6ff77e479abee857b5f5ac"
+      "query-launcher.blend": "b2fc757cdbb20f8e231436a669b5a96a9ec924d658902591b9c2ea97fc935a9f",
+      "wren.blend": "998e74eeb89eb353e921f4520c779c32f4d98aa83e89cf15b9708115a440eac1"
     }
   }
 }

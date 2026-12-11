@@ -1,6 +1,7 @@
 import * as T from 'three'
 import {
   deriveOht,
+  type deriveNavigation,
   siteAccess,
   equipmentDock,
   isInstrumentType,
@@ -49,7 +50,7 @@ type Machine = {
 const lampStates = ['run', 'idle', 'down']
 const lampColors = ['#2f9e5f', '#e2ac27', '#db483c']
 
-export function buildSite(scene: T.Scene, office: Office, shadowChanged: () => void) {
+export function buildSite(scene: T.Scene, office: Office, shadowChanged: () => void, navigation?: ReturnType<typeof deriveNavigation>) {
   const entities = new Map<string, T.Object3D>()
   const locks = new Map<string, Airlock>()
   const equipment = new Map<string, Machine>()
@@ -59,7 +60,7 @@ export function buildSite(scene: T.Scene, office: Office, shadowChanged: () => v
   const cleanroom = new CleanroomLight()
   const monitors = new OfficeMonitors(office.display.monitorScreen)
   const theme = office.display.officeTheme === 'auto' ? 'default' : office.display.officeTheme ?? 'default'
-  const overlay = seasonalDecor(scene, office, theme, shadowChanged)
+  const overlay = seasonalDecor(scene, office, theme, shadowChanged, navigation)
   const lamps = practicalLights(scene, office)
   const furniture = new OfficeFurnitureModels(shadowChanged, lamps.shade)
   for (const [roomId, room] of Object.entries(office.world.rooms)) {
@@ -186,8 +187,10 @@ export function buildSite(scene: T.Scene, office: Office, shadowChanged: () => v
         .then((source) => {
           if (disposed) return
           const model = source.scene.clone(true)
+          configureProp(model, { colors: item.style, accent: item.style?.accent })
           model.traverse((part) => {
             if (part instanceof T.Mesh) {
+              if (item.type === 'query-launcher-statue') overlay.attachPlume(part)
               part.castShadow = Array.isArray(part.material)
                 ? part.material.some((material) => !material.transparent)
                 : !part.material.transparent
@@ -195,7 +198,6 @@ export function buildSite(scene: T.Scene, office: Office, shadowChanged: () => v
             }
           })
           shadowChanged()
-          configureProp(model, { colors: item.style, accent: item.style?.accent })
           if (asset === '/assets/characters/props/laptop.glb')
             attachLaptopScreen(model, monitors.forItem(id, item.deskOwner))
           mount.add(model)
@@ -232,7 +234,7 @@ export function buildSite(scene: T.Scene, office: Office, shadowChanged: () => v
         label: item.label,
         colors: cushions ? { ...cushions, ...item.style } : item.style,
         accent: item.style?.accent,
-        seasonalTable: inOffice && item.type === 'coffeeTable' && office.world.rooms[item.room]?.kind === 'lounge' && theme !== 'default',
+        seasonalTable: inOffice && item.type === 'coffeeTable' && office.world.rooms[item.room]?.kind === 'lounge' && theme !== 'default' && theme !== 'winter',
       }
       buildFurnitureProp(
         mount,
@@ -354,6 +356,7 @@ export function buildSite(scene: T.Scene, office: Office, shadowChanged: () => v
     },
     update(dt: number, reduced: boolean, lights: Record<string, string>, attending: (id: string) => boolean) {
       for (const [place, shuttle] of shuttles) shuttle.update(attending(place), dt, reduced)
+      overlay.update(dt, reduced)
       furniture.update(dt, reduced)
       fleet.update(dt, reduced)
       for (const [i, pose] of fleet.poses.entries())

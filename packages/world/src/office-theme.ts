@@ -1,6 +1,7 @@
 import { siteAccess } from './access.js'
-import { transform, zoneOf } from './geometry.js'
-import type { Item, Office, Pose, Position } from './types.js'
+import { contains, itemBounds, transform, zoneOf } from './geometry.js'
+import { deriveNavigation } from './paths.js'
+import type { Item, Office, Point, Pose, Position } from './types.js'
 
 export type OfficeTheme = 'default' | 'spring' | 'summer' | 'autumn' | 'winter'
 export const themeLabels = {
@@ -27,8 +28,60 @@ export interface DecorAnchor {
   scale: Position
 }
 
-// All overlay anchors sit on furniture, a wall, or the entrance sign. They have no floor footprint.
-export function themeAnchors(office: Office, theme: OfficeTheme): DecorAnchor[] {
+type Walkways = Pick<ReturnType<typeof deriveNavigation>, 'nodes' | 'edges'>
+
+function segmentDistance(x: number, z: number, ax: number, az: number, bx: number, bz: number) {
+  const dx = bx - ax, dz = bz - az
+  const length2 = dx * dx + dz * dz
+  const t = length2 ? Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / length2)) : 0
+  return Math.hypot(x - ax - t * dx, z - az - t * dz)
+}
+
+function floorTree(office: Office, entrance: ReturnType<typeof siteAccess>['entrance'], nav: Walkways) {
+  const furniture = Object.values(office.world.items).map(itemBounds)
+  const walls = Object.values(office.world.walls)
+  const rooms = Object.entries(office.world.rooms).filter(([id, room]) =>
+    room.kind === 'lounge' && zoneOf(office, id) === 'office')
+  if (entrance) rooms.push([entrance.room, office.world.rooms[entrance.room]])
+  let compact: DecorAnchor | undefined
+  for (const [id, room] of rooms) {
+    const [west, north, east, south] = room.bounds
+    const lobby = id === entrance?.room
+    const sideEntrance = lobby && Math.abs(Math.sin(entrance.yaw)) > 0.5
+    const insetX = lobby ? (sideEntrance ? 0.6 : 1) : 0.82
+    const insetZ = lobby ? (sideEntrance ? 1 : 0.6) : 0.82
+    if (east - west < 2 * insetX || south - north < 2 * insetZ) continue
+    const corners: Point[] = [
+      [west + insetX, north + insetZ], [east - insetX, north + insetZ],
+      [west + insetX, south - insetZ], [east - insetX, south - insetZ],
+    ]
+    if (lobby) corners.sort(([x, z], [u, v]) =>
+      Math.hypot(x - entrance.x, z - entrance.z) - Math.hypot(u - entrance.x, v - entrance.z))
+    for (const [x, z] of corners) {
+      // Scale the 1.5 m original against the 2.69-unit standing viewer avatar.
+      // A tight lobby can still accommodate the original at its authored size.
+      for (const scale of [1.46, 1]) {
+        const radius = 0.52 * scale
+        if (Math.min(x - west, east - x, z - north, south - z) < radius) continue
+        if (furniture.some(([l, n, r, s]) => contains([l-radius, n-radius, r+radius, s+radius], x, z))) continue
+        if (walls.some(w => segmentDistance(x, z, ...w.from, ...w.to) < radius + (w.thickness ?? 0.12) / 2)) continue
+        if (nav.edges.some(([a, b]) => {
+          const p = nav.nodes[a], q = nav.nodes[b]
+          return segmentDistance(x, z, p[0], p[2], q[0], q[2]) <= radius + 0.18
+        })) continue
+        const anchor: DecorAnchor = {
+          asset: 'tree', room: id, position: [x, 0, z],
+          yaw: z < (north + south) / 2 ? 0 : 180, scale: [scale, scale, scale],
+        }
+        if (scale > 1) return anchor
+        compact ??= anchor
+      }
+    }
+  }
+  return compact
+}
+
+export function themeAnchors(office: Office, theme: OfficeTheme, nav?: Walkways): DecorAnchor[] {
   const result: DecorAnchor[] = []
   const items = Object.entries(office.world.items)
     .filter(([, i]) => zoneOf(office, i.room) === 'office')
@@ -50,28 +103,23 @@ export function themeAnchors(office: Office, theme: OfficeTheme): DecorAnchor[] 
   function doll(index: number, room: string, pose: Pose, offset: Position, scale?: Position) {
     const character = ['query-launcher', 'wren'][index % 2]
     mount(character + (theme === 'winter' ? '-winter' : '-doll'), room, pose, offset, scale)
-    if (theme === 'spring' || theme === 'summer' || theme === 'autumn') {
-      const height = character === 'wren' ? 0.205 : 0.232
-      mount(theme + '-pin', room, pose, [offset[0] + 0.049, offset[1] + height, offset[2] + 0.057], scale)
-    }
   }
   const desks = items
     .filter(([, i]) => i.type === 'workstation' || i.type === 'desk')
     .sort((a, b) => Number(!!b[1].deskOwner) - Number(!!a[1].deskOwner))
-  for (const [index, [, item]] of desks.slice(0, 4).entries()) {
+  for (const [index, [, item]] of desks.slice(0, 3).entries()) {
     const h = item.type === 'desk' ? 1.028 : 0.856
-    if (dolls && index < 3) doll(index, item.room, item.pose, [1.08, h, 0.36], item.scale)
-    if (theme === 'summer' && index % 2 === 0) on('fan', item, [-0.68, h, -0.32])
-    if (theme === 'spring' && index % 2 === 0) on('spring-leaves', item, [-0.69, h, -0.32])
+    if (dolls) doll(index, item.room, item.pose, [1.08, h, 0.36], item.scale)
+    if (theme === 'summer' && index === 0) on('fan', item, [-0.68, h, -0.32])
+    if (theme === 'spring' && index === 0) on('spring-leaves', item, [-0.69, h, -0.32])
   }
   const greenery = { spring: 'blossoms', summer: 'palm', autumn: 'maple' } as const
   if (theme === 'spring' || theme === 'summer' || theme === 'autumn') {
-    for (const [, i] of items.filter(([, i]) => i.type === 'meetingTable').slice(0, 2))
+    for (const [, i] of items.filter(([, i]) => i.type === 'meetingTable').slice(0, 1))
       on(greenery[theme], i, [0.26, 0.881, -0.38])
   }
   const tables = items.filter(([, i]) => i.type === 'coffeeTable' && rooms[i.room]?.kind === 'lounge')
-  for (const [index, [, i]] of tables.slice(0, 2).entries()) {
-    if (theme === 'winter' && index === 0) on('tree', i, [0, 0.604, 0])
+  for (const [, i] of tables.slice(0, 1)) {
     if (theme === 'spring') on('blossoms', i, [0, 0.604, 0])
     if (theme === 'summer') on('iced-cups', i, [0, 0.604, 0])
     if (theme === 'autumn') {
@@ -110,28 +158,20 @@ export function themeAnchors(office: Office, theme: OfficeTheme): DecorAnchor[] 
     }
   if (theme !== 'winter') return result
   const entrance = siteAccess(office).entrance
+  const tree = floorTree(office, entrance, nav ?? deriveNavigation(office))
+  if (tree) result.push(tree)
   if (entrance) {
     const pose: Pose = [entrance.x, 0, entrance.z, (entrance.yaw * 180) / Math.PI]
     mount('wreath', entrance.room, pose, [1.92, 0.65, 0.96])
     mount('garland', entrance.room, pose, [-2.58, 2.14, -0.74])
-    if (!tables.length) {
-      mount('shelf', entrance.room, pose, [-3.54, 1.18, -0.6])
-      mount('tree', entrance.room, pose, [-3.54, 1.25, -0.58], undefined, [0.5, 0.5, 0.5])
-    }
-  }
-  for (const [, i] of items
-    .filter(([, i]) => ['reception', 'acousticPartition'].includes(i.type))
-    .slice(0, 2)) {
-    on('garland', i, i.type === 'reception' ? [0, 1.09, 0.63] : [0, 1.61, 0.1])
   }
   for (const w of Object.values(walls)
     .filter((w) => w.kind === 'window' && zoneOf(office, w.room) === 'office')
-    .filter((_, i) => i % 3 === 0)
-    .slice(0, 5)) {
+    .filter(w => Math.hypot(w.to[0] - w.from[0], w.to[1] - w.from[1]) >= 0.7)
+    .slice(0, 1)) {
     const dx = w.to[0] - w.from[0],
       dz = w.to[1] - w.from[1],
       len = Math.hypot(dx, dz)
-    if (len < 0.7) continue
     const pose: Pose = [
       (w.from[0] + w.to[0]) / 2,
       2.79,

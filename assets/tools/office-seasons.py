@@ -60,49 +60,331 @@ def ring(p,major,minor,color,vertical=False):
     return obj
 
 
-def face(x,y,z):
-    oval((x,y,z),(.025,.018,.034),ink)
-    oval((x-.007,y-.014,z+.011),(.007,.004,.008),"FAF6DF")
+# The rocket source colours also identify the glTF PBR finishes after joining the model.
+rocket_tilt = math.radians(25)
+rocket_mount = Vector((-.095,0,.571))
+rocket_doll_scale = .202
+rocket_finishes = {
+    "Satin aluminium": (("C6D0D5", "A2B1BC", "8296A3", "667D8B", "465661", "C2A580"), .62, .34),
+    "Enamel": (("F4F5F2", "E3E9E8", "CAD2D3", "3C4852", "29353D", "128A91"), .32, .36),
+    "Exhaust core": (("FFF9E3", "FFE68C"), .0, .55),
+    "Exhaust amber": (("FFA13D", "FF7026"), .0, .68),
+    "Exhaust ember": (("EA4929", "BA4230"), .0, .72),
+    "Exhaust haze": (("C6B7A9",), .0, .95),
+}
+rocket_emission = {"Exhaust core": 1.15, "Exhaust amber": .88, "Exhaust ember": .62}
 
 
-def rocket():
-    for side in (-1,1):
-        oval((side*.17,-.014,.093),(.128,.14,.09),teal)
-        fin=oval((side*.245,.016,.30),(.076,.129,.19),teal,-side*.33)
-        oval((side*.26,-.065,.26),(.055,.074,.078),"A0C8B3")
-    oval((0,0,.47),(.268,.207,.357),"DFDCC4")
-    cone((0,0,.766),.201,.04,.198,teal)
-    oval((0,0,.862),(.047,.046,.04),brass)
-    oval((0,-.181,.508),(.224,.055,.19),ink)
-    # A brass loupe sits proud of the face, with a handle and a glint on the lens.
-    ring((0,-.229,.52),.162,.022,brass,True)
-    oval((0,-.226,.521),(.153,.020,.149),"90BDB3")
-    stem((.11,-.24,.405),(.204,-.24,.31),.022,brass)
-    for x in (-.061,.061): face(x,-.247,.54)
-    stem((-.025,-.248,.493),(0,-.25,.482),.006,ink)
-    stem((0,-.25,.482),(.025,-.248,.493),.006,ink)
-    for x in (-.049,0,.049): oval((x,-.18,.278),(.012,.012,.014),teal)
+def rocket_shader(mat, label):
+    colors, metallic, roughness = rocket_finishes[label]
+    shader = mat.node_tree.nodes.get("Principled BSDF")
+    shader.inputs["Metallic"].default_value = metallic
+    shader.inputs["Roughness"].default_value = roughness
+    if label in rocket_emission:
+        glow = (1,.78,.36,1) if label == "Exhaust core" else bpy.data.materials[colors[0]].diffuse_color
+        shader.inputs["Emission Color"].default_value = glow
+        shader.inputs["Emission Strength"].default_value = rocket_emission[label]
+    if label == "Exhaust haze":
+        shader.inputs["Alpha"].default_value = .16
+        mat.surface_render_method = "BLENDED"
+
+
+def rocket_mesh(name, vertices, faces, colors):
+    mesh = bpy.data.meshes.new(name)
+    mesh.from_pydata(vertices, [], faces)
+    obj = bpy.data.objects.new(name, mesh)
+    bpy.context.collection.objects.link(obj)
+    bpy.context.view_layer.objects.active = obj
+    unique = list(dict.fromkeys(colors))
+    for color in unique:
+        finish(color)
+    for poly, color in zip(mesh.polygons, colors):
+        poly.material_index = unique.index(color)
+    return obj
+
+
+def rocket_shell(name, profile, colors, fluted=()):
+    # Profiles run from the engine to the nose. Section colours can alternate by sector.
+    count = 32
+    vertices = [(radius*math.cos(i*TAU/count), radius*math.sin(i*TAU/count), z)
+                for z, radius in profile for i in range(count)]
+    faces, paint = [], []
+    for section, color in enumerate(colors):
+        for i in range(count):
+            low = section*count
+            j = (i+1)%count
+            faces.append((low+i, low+j, low+count+j, low+count+i))
+            paint.append(color if isinstance(color, str) else color[(i//2)%len(color)])
+    obj = rocket_mesh(name, vertices, faces, paint)
+    for poly in obj.data.polygons:
+        poly.use_smooth = poly.index//count not in fluted
+    return obj
+
+
+def rocket_fin(angle):
+    outline = [(.102,.115), (.236,.048), (.233,.087), (.119,.318), (.103,.321)]
+    vertices = [(x,y,z) for y in (-.006,.006) for x,z in outline]
+    vertices += [(.139,-.017,.162), (.139,.017,.162)]
+    faces, colors = [], []
+    for i in range(5):
+        j = (i+1)%5
+        faces.extend([(i,j,10), (i+5,11,j+5), (i,i+5,j+5,j)])
+        colors.extend(["A2B1BC" if i in (1,2) else "E3E9E8", "CAD2D3", "667D8B"])
+    rocket_mesh("Swept stabilizer", vertices, faces, colors).rotation_euler.z = angle
+
+
+def rocket_text(body, location, size, color):
+    bpy.ops.object.text_add(location=location)
+    obj = bpy.context.object
+    obj.data.body = body
+    obj.data.align_x = obj.data.align_y = "CENTER"
+    obj.data.size = size
+    bpy.ops.object.convert(target="MESH")
+    finish(color)
+    obj.name = body
+    return obj
+
+
+def rocket_flame():
+    # A scalloped boundary lets the hottest stream show through the orange and red tongues.
+    rows = [(-.438,.0015,.000), (-.369,.017,.040), (-.283,.030,.068),
+            (-.232,.044,.081), (-.172,.055,.062), (-.119,.057,.057),
+            (-.078,.067,.042), (-.031,.056,.018), (.006,.055,.0)]
+    colors = ["BA4230","EA4929","FF7026","FFA13D","FFE68C","FFF9E3","FFE68C","FFF9E3"]
+    count = 24
+    vertices, faces, paint = [], [], []
+    for k,(z,r,distortion) in enumerate(rows):
+        for i in range(count):
+            a = i*TAU/count
+            ridge = .5+.5*math.cos(5*a+k*.21)
+            radius = r*(.83+.17*ridge)
+            vertices.append((radius*math.cos(a)+.008*(1-k/8)*math.sin(k),
+                             radius*math.sin(a), z-distortion*ridge))
+    for k,color in enumerate(colors):
+        for i in range(count):
+            a = k*count+i
+            b = k*count+(i+1)%count
+            faces.append((a,b,b+count,a+count))
+            paint.append(color)
+    obj = rocket_mesh("Incandescent exhaust stream", vertices, faces, paint)
+    for poly in obj.data.polygons:
+        poly.use_smooth = True
+
+
+def rocket(variant):
+    from mathutils import Matrix
+
+    # A single axial profile keeps stage diameters, interstage flutes and fairing seams aligned.
+    shell = [( .077,.066),(.094,.095),(.115,.108),(.139,.116),(.166,.117),(.174,.117),
+             (.198,.114),(.508,.114),(.512,.116),(.523,.116),(.526,.113),(.551,.113),
+             (.555,.114),(.575,.114),(.577,.113),(.615,.093),(.629,.092),(.772,.092),
+             (.778,.095),(.793,.095),(.799,.098),(.851,.098),(.891,.085),(.939,.060),
+             (.980,.026),(1.013,.002),(1.014,.0)]
+    alloy = ("A2B1BC","C6D0D5","8296A3","C6D0D5")
+    paint = ["465661","8296A3","E3E9E8",("29353D","3C4852"),"667D8B","CAD2D3",
+             "F4F5F2","C6D0D5","A2B1BC","465661",("29353D","3C4852"),"667D8B",
+             "128A91","C6D0D5",alloy,"C6D0D5","E3E9E8","465661","A2B1BC","CAD2D3",
+             "F4F5F2","F4F5F2","F4F5F2","E3E9E8","C6D0D5","C6D0D5"]
+    rocket_shell("Launch vehicle • stages and fairing", shell, paint, (3,10,14))
+    rocket_shell("Bell • throat, jacket and rolled lip",
+                 [(.06,.013),(.045,.024),(.012,.052),(.001,.061),(.0,.069),(.008,.071),
+                  (.014,.068),(.043,.047),(.071,.034),(.082,.038)],
+                 ["29353D","465661","29353D","C2A580","A2B1BC","465661","667D8B","465661","A2B1BC"])
+    for angle in (0,math.pi/2,math.pi,3*math.pi/2):
+        rocket_fin(angle+math.pi/4)
+    # Raised cable ducts, flanking the white enamel panel reserved for the lettering.
+    for a in (-.17,math.pi+.17):
+        x,y = .114*math.cos(a),.114*math.sin(a)
+        stem((x,y,.215),(x,y,.493),.006,"A2B1BC")
+    for a in (.0,math.pi/2,math.pi,3*math.pi/2):
+        x,y = .093*math.cos(a),.093*math.sin(a)
+        box((x,y,.68),(.006,.014,.077),"3C4852",.002).rotation_euler.z = a
+    angle = .18
+    front = Vector((math.sin(angle), -math.cos(angle), 0))
+    lettering = rocket_text("query-launcher", (.1155*front.x,.1155*front.y,.364), .049, "29353D")
+    lettering.rotation_euler = Matrix((Vector((0,0,1)), Vector((-math.cos(angle),-math.sin(angle),0)),
+                                       front)).transposed().to_euler()
+    rocket_flame()
+
+    cant = Matrix.Rotation(rocket_tilt, 4, 'Y')
+    bpy.context.view_layer.update()
+    for obj in list(bpy.context.scene.objects):
+        obj.matrix_world = Matrix.Translation(rocket_mount) @ cant @ obj.matrix_world
+
+    # An inclined rear arm and cradle carry the model, leaving daylight around the exhaust.
+    box((0,0,.048),(.674,.435,.096),"20282E",.028)
+    box((0,0,.10),(.689,.448,.026),"667D8B",.009)
+    box((0,0,.124),(.676,.435,.036),"29353D",.011)
+    box((.163,.062,.156),(.163,.130,.029),"465661",.008)
+    stem((.17,.063,.17),(.048,.071,.765),.022,"A2B1BC",.018)
+    stem((.048,.071,.765),(.041,.045,.837),.034,"465661",.030)
+    for j,(x,y,w,d,h) in enumerate(((-.229,.01,.055,.046,.024),(-.28,.006,.072,.053,.032),
+                                    (-.314,.023,.053,.044,.029),(-.264,-.041,.055,.031,.019))):
+        oval((x,y,.143+h*.84),(w,d,h),"C6B7A9",.13*math.sin(j))
+    if variant == "statue":
+        box((0,-.217,.054),(.397,.009,.064),"C2A580",.006)
+        inscription = rocket_text("query-launcher",(0,-.222,.054),.053,"29353D")
+        inscription.rotation_euler.x = math.pi/2
+        for x in (-.184,.184):
+            oval((x,-.223,.055),(.006,.003,.006),"667D8B")
+    if variant == "winter":
+        # The miniature wreath hangs on the display arm, well below the engine.
+        ring((.142,.036,.318),.066,.014,pine,True)
+        for i in range(12):
+            a = TAU*i/12
+            oval((.142+.065*math.cos(a),.033,.318+.065*math.sin(a)),
+                        (.018,.012,.027),[pine,"648774"][i%2],-a)
+        for x in (-.022,0,.022):
+            oval((.142+x,.016,.257+abs(x)*.26),(.010,.008,.010),berry)
+    if variant != "statue":
+        for obj in bpy.context.scene.objects:
+            obj.location *= rocket_doll_scale
+            obj.scale *= rocket_doll_scale
+
+    for label,(colors,_,_) in rocket_finishes.items():
+        for color in colors:
+            mat = bpy.data.materials.get(color)
+            if mat:
+                mat.use_nodes = True
+                mat.node_tree.nodes.get("Principled BSDF").inputs["Base Color"].default_value = mat.diffuse_color
+                rocket_shader(mat, label)
 
 
 def wren():
+    def shell(name, vertices, faces, color, smooth=False):
+        mesh = bpy.data.meshes.new(name)
+        mesh.from_pydata(vertices, [], faces)
+        obj = bpy.data.objects.new(name, mesh)
+        bpy.context.collection.objects.link(obj)
+        bpy.context.view_layer.objects.active = obj
+        finish(color)
+        if smooth:
+            for poly in mesh.polygons:
+                poly.use_smooth = True
+        return obj
+
+    # The crown, throat and puffed breast share a continuous soft silhouette.
+    sections = [
+        (.277,-.008,.050,.038), (.294,-.007,.125,.102), (.338,-.018,.190,.155),
+        (.412,-.021,.239,.194), (.485,-.012,.251,.204), (.541,.008,.244,.193),
+        (.593,.043,.217,.175), (.641,.077,.183,.158), (.686,.093,.155,.144),
+        (.731,.092,.139,.127), (.767,.081,.106,.099), (.791,.075,.057,.058),
+    ]
+    segments = 28
+    verts, faces, colors = [], [], []
+    breast, mantle = Vector((216,216,207))/255, Vector((125,113,100))/255
+    for j,(z,x,rx,ry) in enumerate(sections):
+        for i in range(segments):
+            a = TAU*i/segments
+            verts.append((x+rx*math.cos(a),ry*math.sin(a),z))
+            # The mantle slopes from the rump up to the eye and wraps over the crown.
+            weight = max(0,min(1,(z-(.545+.16*math.cos(a)))/.108+.23))
+            colors.append((*breast.lerp(mantle,weight),1))
+            if j:
+                k = j*segments+i
+                n = j*segments+(i+1)%segments
+                faces.append((k-segments,n-segments,n,k))
+    faces.extend([tuple(reversed(range(segments))),tuple(range(len(verts)-segments,len(verts)))])
+    body = shell("Puffed mantle and pearl-grey breast",verts,faces,"D8D8CF",True)
+    layer = body.data.color_attributes.new(name="Palette",type="BYTE_COLOR",domain="CORNER")
+    for loop in body.data.loops:
+        layer.data[loop.index].color_srgb = colors[loop.vertex_index]
+    # Keep the editable source's plumage visible before the final palette bake.
+    plumage = body.data.materials[0].copy()
+    body.data.materials[0] = plumage
+    plumage.name = "Wren plumage"
+    plumage.use_nodes = True
+    paint = plumage.node_tree.nodes.new("ShaderNodeVertexColor")
+    paint.layer_name = layer.name
+    shader = plumage.node_tree.nodes.get("Principled BSDF")
+    plumage.node_tree.links.new(paint.outputs["Color"],shader.inputs["Base Color"])
+
+    def feather(name, root, tip, normal, width, depth, color):
+        root,tip = Vector(root),Vector(tip)
+        axis = (tip-root).normalized()
+        across = Vector(normal).cross(axis).normalized()
+        outward = axis.cross(across)
+        points = [tuple(root)]
+        rings = [(.10,.56),(.27,.95),(.49,1),(.73,.78),(.91,.44)]
+        count = 10
+        for t,r in rings:
+            center = root.lerp(tip,t)
+            for i in range(count):
+                a = i*TAU/count
+                points.append(tuple(center + r*(width*math.cos(a)*across + depth*math.sin(a)*outward)))
+        points.append(tuple(tip))
+        faces = [(0,1+(i+1)%count,1+i) for i in range(count)]
+        for j in range(len(rings)-1):
+            for i in range(count):
+                k,n = 1+j*count+i,1+j*count+(i+1)%count
+                faces.append((k,n,n+count,k+count))
+        last = len(points)-1-count
+        faces.extend((last+i,last+(i+1)%count,len(points)-1) for i in range(count))
+        return shell(name,points,faces,color,True)
+
+    # The female's long, narrow blue-grey rectrices sit well above her back.
+    for i,(side,color) in enumerate([(-1,"536675"),(1,"657A87")]):
+        feather("Cocked tail feather",(-.149,side*.022,.482),(-.478-i*.012,side*.026,.865+i*.018),
+                (0,-1,.25),.032,.012,color)
     for side in (-1,1):
-        oval((side*.121,-.075,.075),(.071,.113,.052),brass)
-    # A cocked fan tail and pale eyebrow distinguish the wren's silhouette.
-    for i in range(3):
-        feather=oval(((i-1)*.059,.225,.40),(.062,.068,.244),["946B4D","79523E","9C7250"][i])
-        feather.rotation_euler.x=-.58
-    oval((0,.012,.34),(.289,.242,.284),"9D7557")
-    oval((0,-.111,.34),(.244,.165,.240),"E7CDA5")
-    oval((0,-.039,.554),(.253,.211,.222),"AF835E")
-    for s in (-1,1):
-        wing=oval((s*.235,.005,.354),(.083,.185,.157),"835E47")
-        wing.rotation_euler.x=-.43
-        for j in range(2):
-            stripe=oval((s*(.288+j*.009),-.008+j*.07,.35+j*.015),(.02,.022,.092),"BB936C")
-            stripe.rotation_euler.x=-.55
-        oval((s*.121,-.207,.619),(.079,.022,.025),cream,s*.15)
-        face(s*.116,-.226,.569)
-    stem((0,-.223,.536),(0,-.33,.518),.044,"BF8C52",.003)
+        feather("Folded brown wing",(.043,side*.144,.621),(-.281,side*.127,.422),
+                (0,side,0),.093,.053,"806D57")
+        for j,c in enumerate(["74624F","89755F","A28E72"]):
+            feather("Overlapping flight feather",(-.086+j*.017,side*(.181+.004*j),.549-j*.018),
+                    (-.264+j*.020,side*(.146+.006*j),.429-j*.006),
+                    (0,side,0),.017,.010,c)
+
+        # Follow the cheek surface from the russet eye ring to the base of the bill.
+        lore = []
+        for i in range(7):
+            t = i/6
+            a = 1.00-.83*t
+            width = .012*(1-.8*t)
+            for z in (.684-.007*t-width,.684-.007*t+width):
+                u = (z-.641)/(.686-.641)
+                cx = .077+u*(.093-.077)
+                rx = .183+u*(.155-.183)
+                ry = .158+u*(.144-.158)
+                lore.append((cx+(rx+.002)*math.cos(a),side*(ry+.002)*math.sin(a),z))
+        quads = [(j,j+1,j+3,j+2) for j in range(0,12,2)]
+        shell("Russet lore",lore,quads if side==1 else [q[::-1] for q in quads],"A86438",True)
+        normal = Vector((.52,side*.854,0)).normalized()
+        eye = Vector((.169,side*.126,.684))
+        angle = math.atan2(-normal.x,normal.y)
+        for offset,size,c in [(0,(.056,.013,.033),"A86438"),
+                              (.009,(.039,.012,.025),"B87747"),
+                              (.019,(.023,.012,.022),"302A27")]:
+            part = oval(eye+offset*normal,size,c)
+            part.rotation_euler.z=angle
+        oval(eye+.030*normal+Vector((.004,0,.009)),(.006,.005,.006),"F4ECE0")
+
+    stem((.226,0,.675),(.325,-.005,.691),.026,"AA5738",.002)
+    stem((.232,0,.667),(.318,-.005,.688),.018,"C8774A",.002)
+
+    # A flattened irregular granite perch keeps the fine legs and toes legible.
+    verts, faces = [], []
+    n = 12
+    for j,(radius,height) in enumerate([(.80,0),(1,.04),(.89,.092),(.62,.126)]):
+        for i in range(n):
+            a = i*TAU/n
+            r = radius*(1+.085*math.sin(3*a+.3)+.045*math.cos(5*a))
+            z = height+(.008*math.cos(2*a+.8) if j in (1,2) else 0)
+            verts.append((r*.285*math.cos(a),r*.192*math.sin(a),z))
+            if j:
+                k,nxt=j*n+i,j*n+(i+1)%n
+                faces.append((k-n,nxt-n,nxt,k))
+    faces.extend([tuple(reversed(range(n))),tuple(range(3*n,4*n))])
+    rock = shell("Weathered granite perch",verts,faces,"8A8980")
+    finish("9C9B8F"); finish("A5A69A")
+    for i,poly in enumerate(rock.data.polygons):
+        poly.material_index = (1 if i%4==0 else 0) if i<2*n else (2 if i%3==0 else 1)
+    for side in (-1,1):
+        foot = Vector((side*.046,side*.08,.13))
+        stem(foot,(side*.063-.013,side*.066,.322),.0075,"AB6949",.012)
+        for spread in (-1,0,1):
+            end = foot+Vector((.060-abs(spread)*.014,spread*.035,-.003))
+            stem(foot,end,.006,"B67551",.0015)
+        stem(foot,foot+Vector((-.043,-side*.011,-.003)),.0055,"A5694A",.0015)
 
 
 def nameplate(name):
@@ -111,24 +393,29 @@ def nameplate(name):
     box((0,-.335,.177),(.64,.021,.132),"C4A474")
     bpy.ops.object.text_add(location=(0,-.348,.171),rotation=(math.pi/2,0,0))
     obj=bpy.context.object; obj.data.body=name; obj.data.align_x="CENTER"; obj.data.align_y="CENTER"
-    obj.data.size=.075 if name=="query-launcher" else .105
+    obj.data.size=.105
     obj.data.extrude=.0015; bpy.ops.object.convert(target="MESH"); finish(ink)
 
 
 def mascot(name,variant):
-    (rocket if name=="query-launcher" else wren)()
+    if name=="query-launcher":
+        rocket(variant)
+        return
+    wren()
     if variant=="winter":
-        if name=="wren":
-            ring((0,-.035,.474),.223,.027,berry)
-            box((.109,-.214,.395),(.068,.035,.14),berry)
-        else:
-            cone((0,0,.824),.154,.024,.207,berry)
-            ring((0,0,.729),.15,.023,cream)
-            oval((0,0,.93),(.033,.033,.035),cream)
-    scale=(1.08 if name=="query-launcher" else 1.25) if variant=="statue" else .32
+        scarf = ring((.028,0,.576),.205,.021,berry)
+        scarf.scale = (1.10,.88,1)
+        flounce = box((.149,-.159,.524),(.056,.029,.108),berry)
+        flounce.rotation_euler = (.20,-.22,.52)
+    from mathutils import Quaternion
+    turn = Quaternion((0,0,1), math.radians(-133))
+    scale=1.25 if variant=="statue" else .32
     for obj in bpy.context.scene.objects:
         obj.location*=scale; obj.scale*=scale
-        if variant=="statue": obj.location.z+=.36
+        if variant=="statue":
+            # The long tail lies across the diagonal of the fixed lobby plinth.
+            obj.location = turn @ obj.location + Vector((-.068,-.062,.3675))
+            obj.rotation_euler = (turn @ obj.rotation_euler.to_quaternion()).to_euler()
     if variant=="statue": nameplate(name)
 
 
@@ -194,25 +481,120 @@ def harvest():
 
 
 def tree():
-    cone((0,0,.081),.113,.135,.162,"B39370")
-    for i in range(4):
-        cone((0,0,.33+i*.166),.334-i*.071,.018,.398-i*.04,[pine,"527D67","5D896F","709479"][i],13)
-    for i in range(37):
-        t=i/36; a=t*TAU*3
-        r=.317*(1-t)+.026
-        oval((r*math.cos(a),r*math.sin(a),.178+.671*t),(.019,.019,.019),"FFCC84")
-    for x,y,c in ((.205,-.19,berry),(-.22,-.14,sage)):
-        box((x,y,.058),(.134,.108,.116),c)
-        box((x,y,.061),(.029,.11,.12),cream,.002)
-        box((x,y,.119),(.136,.025,.009),cream,.002)
-    # Five-point brass tree topper with front and back relief.
-    pts=[(.087*math.sin(i*math.pi/5)*(.46 if i%2 else 1),0,
-          .931+.087*math.cos(i*math.pi/5)*(.46 if i%2 else 1)) for i in range(10)]
-    mesh=bpy.data.meshes.new("Star"); mesh.from_pydata(pts+[(0,-.026,.931),(0,.026,.931)],[],
-        [(i,(i+1)%10,10) for i in range(10)]+[((i+1)%10,i,11) for i in range(10)])
+    cone((0,0,.151),.067,.057,.302,bark,12)
+    # Each skirt has pointed branch tips, a dark underside and a convex upper slope.
+    tiers = [
+        (.277,.480,.54,12,"294E42","3C6A51"), (.473,.425,.52,11,"2D5546","416F54"),
+        (.646,.362,.48,10,"315A48","467756"), (.815,.294,.414,9,"36624C","4B7D5B"),
+        (.974,.222,.35,8,"3B6850","55855F"), (1.121,.151,.254,7,"416E55","60916B"),
+    ]
+
+    def edge(tier,angle):
+        base,r,h,lobes,_,_ = tiers[tier]
+        a = angle-.28*tier
+        notch = (1-math.cos(a*lobes))/2
+        variation = .024*math.cos(3*a+.8*tier)
+        return r*(1-.205*notch+variation), base+h*(.135*notch+.018*math.sin(3*a))
+
+    def surface(tier,a,t):
+        base,r,h,_,_,_ = tiers[tier]
+        outer,z = edge(tier,a)
+        lip = Vector((outer*math.cos(a),outer*math.sin(a),z))
+        shoulder = Vector((.71*r*math.cos(a),.71*r*math.sin(a),base+.38*h))
+        peak = Vector((0,0,base+h))
+        return lip.lerp(shoulder,t/.38) if t<=.38 else shoulder.lerp(peak,(t-.38)/.62)
+
+    for k,(base,r,h,lobes,shadow,needles) in enumerate(tiers):
+        count = lobes*4
+        angles = [i*TAU/count+.28*k for i in range(count)]
+        verts = [(0,0,base+.07*h)]
+        for t in (0,.38):
+            verts.extend(tuple(surface(k,a,t)) for a in angles)
+        verts.append((0,0,base+h))
+        faces = [(0,1+(i+1)%count,1+i) for i in range(count)]
+        for i in range(count):
+            j = (i+1)%count
+            faces.extend([(1+i,1+j,1+j+count,1+i+count),(1+i+count,1+j+count,len(verts)-1)])
+        mesh = bpy.data.meshes.new("Pointed fir boughs")
+        mesh.from_pydata(verts,[],faces)
+        obj = bpy.data.objects.new("Evergreen bough tier",mesh)
+        bpy.context.collection.objects.link(obj)
+        bpy.context.view_layer.objects.active=obj
+        finish(shadow); finish(needles)
+        for i,poly in enumerate(mesh.polygons):
+            poly.material_index = int(i>=count)
+
+    for k,(base,r,h,_,_,_) in enumerate(tiers[:-1]):
+        # Fine wire and individually luminous lamps sit just proud of each branch surface.
+        points = 32
+        path = []
+        for i in range(points):
+            a = i*TAU/points+k*.57
+            t = .275-.102*math.cos(3*a+.48*k)
+            radial = Vector((math.cos(a),math.sin(a),0))
+            here = surface(k,a,t)+radial*.018
+            path.append(here)
+            if i%2==0:
+                bulb = here+radial*.004-Vector((0,0,.008))
+                oval(bulb,(.013,.013,.018),"FFCC84")
+        wire, faces = [], []
+        sides = 5
+        for i,here in enumerate(path):
+            tangent = (path[(i+1)%points]-path[i-1]).normalized()
+            radial = tangent.cross(Vector((0,0,1))).normalized()
+            down = tangent.cross(radial)
+            for j in range(sides):
+                b = j*TAU/sides
+                wire.append(here+.0033*(math.cos(b)*radial+math.sin(b)*down))
+                u,v = i*sides+j,i*sides+(j+1)%sides
+                faces.append((u,v,(v+sides)%(sides*points),(u+sides)%(sides*points)))
+        mesh = bpy.data.meshes.new("Light cord")
+        mesh.from_pydata(wire,[],faces)
+        obj = bpy.data.objects.new("Light cord",mesh)
+        bpy.context.collection.objects.link(obj)
+        bpy.context.view_layer.objects.active = obj
+        finish("827653")
+        ornaments = max(3,7-k)
+        for j in range(ornaments):
+            a = TAU*j/ornaments-1.38+k*.51
+            t = .48+.05*math.cos(2*a)
+            radial = Vector((math.cos(a),math.sin(a),0))
+            cap = surface(k,a,t)+radial*.014
+            radius = .034-.0025*k
+            cone(cap,.009,.008,.012,brass,8)
+            oval(cap-Vector((0,0,radius+.003)),(radius,radius,radius*1.08),
+                 [berry,"CD9D57","C7C3A4","AD4E48"][(k+j)%4])
+
+    for x,y,w,d,h,wrap,ribbon in [
+        (-.235,-.348,.212,.164,.169,"A6413D","E8BC79"),
+        (.243,-.302,.225,.190,.222,"4E8279","DFC499"),
+        (.048,-.430,.170,.130,.114,"C09865","8C3D38"),
+    ]:
+        box((x,y,h/2),(w,d,h),wrap,.008)
+        box((x,y,h*.9),(w+.006,d+.006,h*.19),wrap,.004)
+        box((x,y,(h+.006)/2),(.027,d+.011,h+.006),ribbon,.002)
+        box((x,y,(h+.009)/2),(w+.011,.022,h+.009),ribbon,.002)
+        for side in (-1,1):
+            loop=ring((x+side*.022,y,h+.016),.021,.004,ribbon,True)
+            loop.scale=(1,.52,1)
+            loop.rotation_euler.y=-side*.43
+        oval((x,y,h+.011),(.012,.011,.009),ribbon)
+
+    center,radius = 1.400,.100
+    stem((0,0,1.332),(0,0,center),.008,"AB844A")
+    outline = []
+    for i in range(10):
+        a=i*math.pi/5
+        r=radius*(.45 if i%2 else 1)
+        outline.append((r*math.sin(a),0,center+r*math.cos(a)))
+    mesh=bpy.data.meshes.new("Faceted gilded star")
+    mesh.from_pydata(outline+[(0,-.032,center),(0,.032,center)],[],
+                     [(i,10,(i+1)%10) for i in range(10)]+[(i,(i+1)%10,11) for i in range(10)])
     obj=bpy.data.objects.new("Star",mesh); bpy.context.collection.objects.link(obj)
-    finish_material = bpy.data.materials.get(brass) or bpy.data.materials[cream]
-    obj.data.materials.append(finish_material)
+    bpy.context.view_layer.objects.active=obj
+    finish("ECC16B"); finish("DAA34F")
+    for poly in mesh.polygons:
+        poly.material_index = poly.index%2
 
 
 def garland(wreath):
@@ -261,9 +643,11 @@ def runner():
 
 
 def export(name, thumbnail=False):
-    # Bake the palette into vertex colours: one surface draw per model, plus winter bulbs.
+    # Bake paint into vertex colours, preserving separate surfaces for metal and light.
     meshes=[o for o in bpy.context.scene.objects if o.type=="MESH"]
     for obj in meshes:
+        if obj.data.color_attributes.get("Palette") is not None:
+            continue
         layer=obj.data.color_attributes.new(name="Palette",type="BYTE_COLOR",domain="CORNER")
         for poly in obj.data.polygons:
             color=obj.data.materials[poly.material_index].diffuse_color
@@ -277,15 +661,40 @@ def export(name, thumbnail=False):
     p=palette.node_tree.nodes.get("Principled BSDF")
     palette.node_tree.links.new(attr.outputs["Color"],p.inputs["Base Color"])
     p.inputs["Roughness"].default_value=.81
-    glow=palette.copy(); glow.name="Warm bulbs"
-    shader=glow.node_tree.nodes.get("Principled BSDF")
-    shader.inputs["Emission Color"].default_value=(1,.54,.19,1)
-    shader.inputs["Emission Strength"].default_value=1.5
-    bulbs=[poly.material_index for poly in obj.data.polygons]
-    mats=list(obj.data.materials); obj.data.materials.clear()
+    materials=list(obj.data.materials)
+    indices=[poly.material_index for poly in obj.data.polygons]
+    obj.data.materials.clear()
     obj.data.materials.append(palette)
-    if any(m.name=="FFCC84" for m in mats): obj.data.materials.append(glow)
-    for poly,idx in zip(obj.data.polygons,bulbs): poly.material_index=int(mats[idx].name=="FFCC84")
+    slots={}
+    if name.startswith("query-launcher-"):
+        for label,(colors,_,_) in rocket_finishes.items():
+            surface=palette.copy()
+            surface.name=label
+            rocket_shader(surface,label)
+            for color in colors:
+                slots[color]=len(obj.data.materials)
+            obj.data.materials.append(surface)
+    elif any(m.name=="FFCC84" for m in materials):
+        glow=palette.copy(); glow.name="Warm bulbs"
+        shader=glow.node_tree.nodes.get("Principled BSDF")
+        shader.inputs["Emission Color"].default_value=bpy.data.materials["FFCC84"].diffuse_color
+        shader.inputs["Emission Strength"].default_value=1.6
+        slots["FFCC84"]=len(obj.data.materials)
+        obj.data.materials.append(glow)
+    for poly,idx in zip(obj.data.polygons,indices):
+        poly.material_index=slots.get(materials[idx].name,0)
+    if name.startswith("query-launcher-"):
+        # The static pose stays at weight zero. Only exhaust vertices move along the nozzle axis.
+        axis=Vector((math.sin(rocket_tilt),0,math.cos(rocket_tilt)))
+        mount=rocket_mount*(1 if name.endswith("-statue") else rocket_doll_scale)
+        exhaust_vertices={i for face in obj.data.polygons
+                          if obj.data.materials[face.material_index].name in rocket_emission
+                          for i in face.vertices}
+        obj.shape_key_add(name="Basis")
+        stretch=obj.shape_key_add(name="PlumeStretch")
+        for i in exhaust_vertices:
+            delta=min(0,(obj.data.vertices[i].co-mount).dot(axis))*.07
+            stretch.data[i].co+=axis*delta
     bpy.ops.export_scene.gltf(filepath=str(out/(name+".glb")),export_format="GLB",export_vertex_color="ACTIVE",
                               export_animations=False,export_texcoords=False)
     if thumbnail:

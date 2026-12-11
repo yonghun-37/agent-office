@@ -1,8 +1,9 @@
 import * as T from 'three'
-import { themeAnchors, type DecorAnchor, type Office, type OfficeTheme } from '@agent-office/world/scene'
+import { themeAnchors, type deriveNavigation, type DecorAnchor, type Office, type OfficeTheme } from '@agent-office/world/scene'
 import { loadModel } from './gltf.js'
 
-export function seasonalDecor(scene: T.Scene, office: Office, theme: OfficeTheme, invalidate: () => void) {
+export function seasonalDecor(scene: T.Scene, office: Office, theme: OfficeTheme, invalidate: () => void,
+  navigation?: ReturnType<typeof deriveNavigation>) {
   const root = new T.Group(),
     night = new T.Group()
   root.name = 'Office seasonal decor'
@@ -11,8 +12,22 @@ export function seasonalDecor(scene: T.Scene, office: Office, theme: OfficeTheme
   root.add(night)
   scene.add(root)
   let disposed = false
+  let lampPower = 0, clock = 0
+  let bulbs: T.MeshStandardMaterial | undefined
+  const flames: { mesh: T.Mesh, material: T.MeshStandardMaterial, intensity: number, stretch: number }[] = []
+
+  function attachPlume(mesh: T.Mesh) {
+    const source = mesh.material
+    const stretch = mesh.morphTargetDictionary?.PlumeStretch
+    if (!(source instanceof T.MeshStandardMaterial) || !source.name.startsWith('Exhaust ') ||
+        source.emissive.getHex() === 0 || stretch === undefined) return
+    const material = source.clone()
+    mesh.material = material
+    flames.push({ mesh, material, intensity: source.emissiveIntensity, stretch })
+  }
+
   const batches = new Map<string, DecorAnchor[]>()
-  for (const anchor of themeAnchors(office, theme)) {
+  for (const anchor of themeAnchors(office, theme, navigation)) {
     const batch = batches.get(anchor.asset) ?? []
     batch.push(anchor)
     batches.set(anchor.asset, batch)
@@ -26,6 +41,18 @@ export function seasonalDecor(scene: T.Scene, office: Office, theme: OfficeTheme
           if (!(piece instanceof T.Mesh)) return
           const mesh = new T.InstancedMesh(piece.geometry, piece.material, batch.length)
           mesh.name = asset
+          if (piece.morphTargetInfluences) {
+            mesh.morphTargetDictionary = piece.morphTargetDictionary
+            mesh.morphTargetInfluences = [...piece.morphTargetInfluences]
+            for (let i = 0; i < mesh.count; i++) mesh.setMorphAt(i, mesh)
+            mesh.morphTexture!.needsUpdate = true
+            attachPlume(mesh)
+          }
+          if (asset === 'tree' && piece.material.name === 'Warm bulbs') {
+            bulbs = piece.material.clone() as T.MeshStandardMaterial
+            bulbs.emissiveIntensity = .2 + 1.8 * lampPower
+            mesh.material = bulbs
+          }
           const transform = new T.Object3D()
           batch.forEach((anchor, index) => {
             transform.position.set(...anchor.position)
@@ -43,11 +70,29 @@ export function seasonalDecor(scene: T.Scene, office: Office, theme: OfficeTheme
       .catch(console.warn)
   }
   return {
+    attachPlume,
+    update(dt: number, reduced: boolean) {
+      if (!flames.length || reduced) return
+      clock += dt
+      const pulse = .5 + .32 * Math.sin(clock * 5) + .18 * Math.sin(clock * 11)
+      for (const { mesh, material, intensity, stretch } of flames) {
+        material.emissiveIntensity = intensity * (.9 + .2 * pulse)
+        mesh.morphTargetInfluences![stretch] = pulse
+        if (mesh instanceof T.InstancedMesh) {
+          for (let i = 0; i < mesh.count; i++) mesh.setMorphAt(i, mesh)
+          mesh.morphTexture!.needsUpdate = true
+        }
+      }
+    },
     setLampPower(power: number) {
+      lampPower = power
+      if (bulbs) bulbs.emissiveIntensity = .2 + 1.8 * power
       night.visible = power > 0.55
     },
     dispose() {
       disposed = true
+      bulbs?.dispose()
+      for (const { material } of flames) material.dispose()
       root.removeFromParent()
       root.traverse((node) => {
         if (node instanceof T.InstancedMesh) node.dispose()

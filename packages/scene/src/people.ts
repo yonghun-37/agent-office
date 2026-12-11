@@ -65,14 +65,14 @@ export class People {
   private lockHolders = new Map<string, string>()
 
   private members?: Set<string>
-  constructor(office: Office, private badgeMaterial?: Material, private monitors?: OfficeMonitors, private theme: OfficeTheme = 'default') {
+  constructor(office: Office, private badgeMaterial?: Material, private monitors?: OfficeMonitors, private theme: OfficeTheme = 'default', navigation = deriveNavigation(office)) {
     this.office = office
     for (const [id, item] of Object.entries(office.world.items)) {
       if (item.gateFor && item.gateSide) this.showerGates.set(item.gateFor + '/' + item.gateSide, id)
       if (item.capabilities.includes('gown'))
         for (const spot of item.workSpots) this.chambers.set(id + '/' + spot.id, [id, item])
     }
-    this.nav = deriveNavigation(office)
+    this.nav = navigation
     for (const id of residentActorIds(office)) this.actors.set(id, this.spawn(id))
   }
   private spawn(id: string) {

@@ -68,8 +68,15 @@ test('default and edited wizard floors anchor decoration to furnishings and soli
       const anchors = themeAnchors(office, theme)
       assert.ok(anchors.some((a) => a.asset === 'shelf' && office.world.rooms[a.room].kind === 'lounge'))
       assert.equal(anchors.filter((a) => a.asset === 'tree').length, Number(theme === 'winter'))
+      const accents = anchors.filter(a => !/^(query-launcher|wren|shelf|tree)/.test(a.asset))
+      assert.ok(accents.length <= 3, theme + ' has too many seasonal accents')
       for (const a of anchors) {
         assert.equal(zoneOf(office, a.room), 'office')
+        if (a.asset === 'tree') {
+          assert.equal(a.position[1], 0)
+          assert.equal(office.world.rooms[a.room].kind, 'lounge')
+          continue
+        }
         assert.ok(a.position[1] >= 0.59, a.asset + ' intrudes into walking space')
         if (
           a.room === 'office' ||
@@ -99,7 +106,19 @@ test('default and edited wizard floors anchor decoration to furnishings and soli
   }
   recipe.lounges = 0
   const minimal = generateOfficeLayout(base, recipe)
-  assert.equal(themeAnchors(minimal, 'winter').filter((a) => a.asset === 'tree').length, 1)
+  for (const office of [base, wizard, minimal]) {
+    const tree = themeAnchors(office, 'winter').find(a => a.asset === 'tree')
+    assert.ok(tree)
+    assert.equal(tree.position[1], 0)
+    const [x, , z] = tree.position
+    const nav = deriveNavigation(office)
+    for (const [a, b] of nav.edges) {
+      const [ax, , az] = nav.nodes[a], [bx, , bz] = nav.nodes[b]
+      const dx = bx - ax, dz = bz - az
+      const t = Math.min(1, Math.max(0, ((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz) || 0))
+      assert.ok(Math.hypot(x - ax - t * dx, z - az - t * dz) > .52 * tree.scale[0] + .18, 'tree overlaps ' + a + ' → ' + b)
+    }
+  }
 })
 
 test('every avatar picker choice can be saved in an office document', () => {
