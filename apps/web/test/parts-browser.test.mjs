@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { copyFile, mkdir, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { chromium } from 'playwright'
-import { startDemo } from './demo.mjs'
+import { lineQuery, startDemo } from './demo.mjs'
 
 const partNames = ['C.PKG 파트', 'S.PKG 파트', 'TEST 파트', '신뢰성/평가 파트']
 const question = '오늘 HBM OO 제품 불량 현황 요약해줘'
@@ -14,7 +14,7 @@ test(
   async (t) => {
     const base = Number(process.env.AGENT_OFFICE_PARTS_PORT_BASE)
     const testPorts = base ? { upstream: base, model: base + 1, mcp: base + 2, bridge: base + 9 } : undefined
-    const demo = await startDemo('parts-browser-password', { testPorts })
+    const demo = await startDemo('parts-browser-password', { testPorts, selectTool: lineQuery })
     let browser, page
     t.after(async () => {
       try {
@@ -217,7 +217,7 @@ test(
         assert.equal(a.partId, spkg.id)
         assert.ok(spkg.memberIds.includes(a.actor), a.actor)
         if (office.activities[a.activity].zone === 'cleanroom') {
-          for (const id of [a.place, ...a.tour]) assert.ok(bayIds.includes(office.world.items[id]?.bay), id)
+          for (const id of [a.place, ...a.tour]) assert.ok(office.world.items[id].type === 'queryTool' || bayIds.includes(office.world.items[id]?.bay), id)
         }
       }
       // Follow the actual assignment. The actor's status names the machine upon arrival.

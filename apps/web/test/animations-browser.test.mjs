@@ -91,6 +91,21 @@ test('animation settings list uncalled MCP tools, suggest cards, inherit, overri
   await preview.getByText('작업', { exact: true }).waitFor()
   await shot('preview')
   await preview.getByRole('button', { name: '닫기' }).click()
+  await page.getByRole('button', { name: '데이터 조회 미리보기' }).click()
+  const queryPreview = page.getByRole('dialog', { name: '데이터 조회 미리보기' })
+  await queryPreview.getByText('작업', { exact: true }).waitFor()
+  const destination = queryPreview.locator('header p')
+  const deskLabel = await destination.innerText()
+  await queryPreview.getByLabel('조회 단계').selectOption('terminal')
+  await destination.filter({ hasText: office.world.items['instrument-terminal'].label }).waitFor()
+  await queryPreview.getByLabel('조회 단계').selectOption('machine')
+  await page.waitForFunction(([desk, terminal]) => {
+    const text = document.querySelector('dialog[open] header p')?.textContent
+    return text && text !== desk && !text.includes(terminal)
+  }, [deskLabel, office.world.items['instrument-terminal'].label])
+  if (process.env.AGENT_OFFICE_R30_SCREENSHOTS)
+    await page.screenshot({ path: join(process.env.AGENT_OFFICE_R30_SCREENSHOTS, 'r30-preview.png') })
+  await queryPreview.getByRole('button', { name: '닫기' }).click()
   assert.deepEqual((await saved()).rules, office.rules)
 
   await page.setViewportSize({ width: 390, height: 844 })
@@ -104,12 +119,15 @@ test('animation settings list uncalled MCP tools, suggest cards, inherit, overri
   await page.setViewportSize({ width: 1440, height: 900 })
 
   await page.getByText('고급', { exact: true }).click()
+  await page.getByLabel('팹으로 이동할 조회 횟수').fill('4')
+  await page.getByLabel('복귀까지 대기(초)').fill('45')
   const pattern = page.getByRole('textbox', { name: '규칙 1', exact: true })
   await pattern.fill('workflow:catalog_*')
   await page.getByText('결과 모션', { exact: true }).first().click()
   await page.getByLabel('규칙 1 오류 모션', { exact: true }).fill('shake_no')
   await save()
   const advanced = (await saved()).rules[0]
+  assert.deepEqual((await saved()).display.shortQueries, { calls: 4, idleSeconds: 45 })
   assert.equal(advanced.match, 'workflow:catalog_*')
   assert.equal(advanced.motions.error, 'shake_no')
 

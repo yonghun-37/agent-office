@@ -1,9 +1,13 @@
 <script lang="ts">
   import { untrack } from 'svelte'
-  import type { Office, Motions } from '@agent-office/world/scene'
+  import { shortQueryDefaults, type Office, type Motions } from '@agent-office/world/scene'
   import { ruleError, placeChoices, selectorError } from './office-settings'
   let { draft, writable }: { draft: Office; writable: boolean } = $props()
   let activity = $state(untrack(() => draft.activities.terminal ? 'terminal' : Object.keys(draft.activities)[0]))
+  const queryFields = [
+    ['calls', '팹으로 이동할 조회 횟수'], ['windowSeconds', '횟수를 세는 구간(초)'],
+    ['longSeconds', '장시간 조회 기준(초)'], ['idleSeconds', '복귀까지 대기(초)'],
+  ] as const
   const outcomes = ['success', 'error'] as const
   const choices = $derived(placeChoices(draft))
 
@@ -37,6 +41,18 @@
   <option value="error_shock">놀라기</option><option value="shake_no">고개 젓기</option>
   <option value="facepalm">이마 짚기</option>
 </datalist>
+<section class="form-card">
+  <h2>자리에서 처리할 짧은 조회</h2>
+  <p>짧은 조회는 자기 자리에서 처리합니다. 조회가 이어지거나 오래 걸리거나 설비·LOT·라인을 지정하면 팹으로 이동합니다.</p>
+  {#each queryFields as [key, label]}
+    <label>{label}<input type="number" min="1" max={key === 'calls' ? 100 : 3600} step="1" required
+      disabled={!writable} value={draft.display.shortQueries?.[key] ?? shortQueryDefaults[key]}
+      oninput={(event) => {
+        if (event.currentTarget.validity.valid)
+          draft.display.shortQueries = { ...draft.display.shortQueries, [key]: event.currentTarget.valueAsNumber }
+      }} /></label>
+  {/each}
+</section>
 <section class="form-card">
   <div class="card-title">
     <h2>규칙 순서</h2>

@@ -138,10 +138,13 @@ test('the user’s HBM question sends the built-in query activity to the S.PKG l
     sessionID: 's',
     created: 1,
     agent: 'lead-hbm',
-    tool: 'clickhouse_query',
+    tool: 'clickhouse_query', fabContext: true,
     server: 'plant_clickhouse',
   }
-  const assignment = interpreter.apply(step).assignments[0]
+  const first = interpreter.apply(step).assignments[0]
+  assert.equal(office.world.items[first.place].type, 'queryTool')
+  interpreter.apply({ ...step, id: 'end', kind: 'tool.end' })
+  const assignment = interpreter.apply({ ...step, id: 'two', stepId: 'two' }).assignments[1]
   assert.equal(assignment.activity, 'terminal')
   assert.equal(assignment.actor, 'agent/lead-hbm')
   const allowed = office.lines.find((line) => line.id === 'hbm').bayIds
@@ -153,5 +156,5 @@ test('the user’s HBM question sends the built-in query activity to the S.PKG l
   office.activities.terminal.places = ['type:queryTool']
   const fallback = createInterpreter(office).apply(step).assignments[0]
   assert.ok(fallback.spot)
-  assert.ok([fallback.place, ...fallback.tour].every((id) => allowed.includes(office.world.items[id].bay)))
+  assert.equal(office.world.items[fallback.place].type, 'queryTool')
 })

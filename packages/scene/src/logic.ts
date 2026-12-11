@@ -18,9 +18,13 @@ export function clampTarget(value: number, min: number, max: number) {
   return Math.max(min, Math.min(value, max))
 }
 
-export function workAnimation(assignment: Assignment, seated: boolean) {
+export function workAnimation(assignment: Assignment, seated: boolean, place = assignment.place) {
+  if (place && assignment.workMotions?.[place]) return assignment.workMotions[place]
   if (assignment.status === 'running') return assignment.motion
   return seated ? 'typing' : 'operate_panel'
+}
+export function workProp(clip?: string) {
+  return clip?.endsWith('take_notes') || clip === 'clipboard_check' ? 'clipboard' : null
 }
 export function suitAt(time: number, duration: number, frame?: number) {
   return time >= (frame === undefined ? duration / 2 : frame / 24)

@@ -52,6 +52,7 @@ function project(s: HistoryStep, shared: boolean, normalizeLocal?: LocationNorma
     server: s.server,
     status: s.status,
     stepId: s.stepId,
+    fabContext: s.fabContext,
     timelineKind: s.timelineKind,
     phase: s.phase,
     parentStep: s.parentStep,

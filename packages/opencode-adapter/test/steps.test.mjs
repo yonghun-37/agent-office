@@ -107,3 +107,21 @@ test('binary attachments retain their type and suppress base64 payloads in excer
   assert.doesNotMatch(e.output,/iVBOR/)
   assert.equal(e.filePath,'plot.png')
 })
+
+test('direct and Code Mode calls retain only the fab-context signal with sharing off', () => {
+  const n = new StepNormalizer('project', ['plant'], false)
+  let seq = 0
+  const send = (type, data) => n.normalize({ id: String(++seq), created: seq, type,
+    data: { sessionID: 'root', assistantMessageID: 'm', id: 'call', ...data } })
+  send('session.tool.input.started', { name: 'plant.query' })
+  const [direct] = send('session.tool.called', { input: { sql: "SELECT * FROM lots WHERE lot_id='private-lot'" } })
+  assert.equal(direct.kind, 'tool.detail')
+  assert.equal(direct.fabContext, true)
+  assert.doesNotMatch(JSON.stringify(direct), /private-lot/)
+  send('session.tool.input.started', { id: 'wrapper', name: 'execute' })
+  const inner = send('session.tool.progress', { id: 'wrapper', metadata: { toolCalls: [
+    { tool: 'plant.query', input: { equipmentId: 'private-id' }, status: 'running' },
+  ] } })[0]
+  assert.equal(inner.fabContext, true)
+  assert.doesNotMatch(JSON.stringify(inner), /private-id/)
+})

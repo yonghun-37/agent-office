@@ -60,7 +60,7 @@ test('legacy rules survive card round-trips, and explicit tool identity takes pr
   scene.setMotionCard(office, target('lab_scan'), 'query')
   scene.setMotionCard(office, { server: 'lab' }, 'catalog')
   assert.equal(scene.motionMapping(office, target('lab_scan')).source, 'override')
-  assert.equal(start(office, target('lab_scan')).place, 'instrument-terminal')
+  assert.equal(start(office, target('lab_scan'), { fabContext: true }).place, 'instrument-terminal')
   assert.equal(scene.motionMapping(office, target('scan')).source, 'server')
   assert.equal(start(office, target('scan')).place, 'resource-catalog')
   assertOffice(office)
@@ -99,7 +99,7 @@ for (const [agent, lineId, routedPart, tag] of [
     const live = assignment()
     assert.ok(live.tour.length > 1 && live.tour.every(id => machines.includes(id)))
     assert.ok(machines.includes(live.place))
-    assert.equal(live.motion, 'operate_panel')
+    assert.match(live.motion, /read_screen|inspect_crouch|clipboard_check|point_screen_explain/)
     assert.equal(scene.motionCardAvailable(office, 'equipment', actor), true)
     assert.deepEqual(new Set(scene.previewTool(office, walk, agent).places), new Set(machines))
 
@@ -158,15 +158,15 @@ test('all nine cards use real work spots, and preview shows the same eligible lo
   const office = generateOfficeLayout(createDefaultOffice(), recipe)
   const inspect = target('check')
   for (const [id, type, motion] of [
-    ['query', 'queryTool', 'operate_panel'],
-    ['document', 'libraryShelf', 'read_screen'],
-    ['catalog', 'catalogShelf', 'read_screen'],
-    ['glossary', 'kiosk', 'mouse_click'],
-    ['structure', 'structureTable', 'point'],
-    ['equipment', /^pkg-/, 'operate_panel'],
-    ['metrology', /^met-/, 'operate_panel'],
-    ['meeting', 'meetingTable', 'write_whiteboard'],
-    ['desk', 'workstation', 'typing'],
+    ['query', 'workstation', /^typing$/],
+    ['document', 'libraryShelf', /read_screen|take_notes/],
+    ['catalog', 'catalogShelf', /read_screen|take_notes/],
+    ['glossary', 'kiosk', /mouse_click|read_screen/],
+    ['structure', 'structureTable', /point|take_notes/],
+    ['equipment', /^pkg-/, /read_screen|inspect_crouch|clipboard_check|point_screen_explain/],
+    ['metrology', /^met-/, /^take_notes$/],
+    ['meeting', 'meetingTable', /present|take_notes/],
+    ['desk', 'workstation', /typing|read_screen/],
   ]) {
     scene.setMotionCard(office, { server: 'lab' }, id)
     const live = start(office, inspect)
@@ -175,7 +175,7 @@ test('all nine cards use real work spots, and preview shows the same eligible lo
       office.world.items[live.place].type,
       typeof type === 'string' ? new RegExp('^' + type + '$') : type,
     )
-    assert.equal(live.motion, motion)
+    assert.match(live.motion, motion)
     assert.equal(scene.motionCardAvailable(office, id, 'agent/resident'), true)
     const preview = scene.previewTool(office, inspect, 'resident')
     assert.equal(preview.matched, true)

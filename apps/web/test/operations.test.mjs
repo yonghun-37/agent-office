@@ -215,7 +215,10 @@ test(
     const work = steps.findIndex((s) => s.kind === 'tool.start' && s.tool.includes('clickhouse_query'))
     assert.ok(work >= 0)
     await seek(work + 1)
-    await scene.getByText(/장비 [1-9]\d*대 가동/).waitFor()
+    // This single context-free SELECT now runs on the caller's own workstation.
+    await scene.getByText(/장비 0대 가동/).waitFor()
+    const desk = await scene.locator('.part-legend [data-kind="work"][data-motion="typing"]').first().getAttribute('data-place')
+    assert.ok(desk && (await get('office')).world.items[desk].deskOwner)
     await shots('replay')
     const headers = { authorization: 'Bearer ' + admin, 'content-type': 'application/json' }
     const create = await fetch(a.url + '/api/conversations', {

@@ -1,6 +1,6 @@
 import { matches, zoneOf } from './geometry.js';
 import { compileOfficeRule } from './rules.js';
-import { cardActivity } from './motion-cards.js';
+import { cardActivity, cardWorkingOverride, placeMotion, shortQueryDefaults } from './motion-cards.js';
 import type { Activity, MotionCardId, Office, Motions } from './types.js';
 
 const metricLabels = {
@@ -32,6 +32,7 @@ interface InputStep {
   parentStep?: string;
   timelineKind?: string;
   metrics?: Metrics;
+  fabContext?: boolean;
   description?: string;
   todo?: { status: string; content?: string }[];
 }
@@ -49,6 +50,9 @@ export interface Assignment {
   tour: string[];
   status: string;
   motion: string;
+  workMotions?: Record<string, string>;
+  fabSession?: string;
+  returnAt?: number;
   gowning?: { gown: string; ungown: string; entryShower: string; exitShower: string };
 }
 export interface ChatLine {
@@ -139,8 +143,17 @@ function eligiblePool(office: Office, a: Activity, bays?: Set<string>) {
   return !a.motionCard && bays && !pool.length ? selected(office, a, ['cap:inspect'], bays) : pool;
 }
 
+function deskFirstQuery(office: Office, activity: string) {
+  const a = office.activities[activity];
+  // A v4 advanced rule can explicitly repurpose a query activity for a different zone or machine.
+  const query = a.motionCard ? a.motionCard === 'query' : activity === 'terminal';
+  return query && a.zone === 'cleanroom' &&
+    (!a.main || a.main === 'type:queryTool' || office.world.items[a.main]?.type === 'queryTool');
+}
+
 export function assignmentPlaces(office: Office, assignment: Assignment) {
   const a = office.activities[assignment.activity];
+  if (deskFirstQuery(office, assignment.activity)) return assignment.tour;
   const part = office.parts.find(p => p.id === assignment.partId);
   const pool = eligiblePool(office, a, activityBays(a, activityLines(office, a, part)));
   return pool.length ? pool : assignment.place ? [assignment.place] : [];
@@ -181,6 +194,7 @@ function mappedVisit(
   full: (id: string) => number,
   occupied: Map<string, number>,
 ) {
+  if (!lines.length) return { place: null, stops: [], next };
   const offset = next % lines.length;
   const ordered = [...lines.slice(offset), ...lines.slice(0, offset)];
   const load = (id: string) => occupied.get(id) ?? 0;
@@ -260,10 +274,47 @@ export function createInterpreter(office: Office, seed: string | number = 0) {
     a.spot = null;
     a.tour = [];
     delete a.gowning;
+    delete a.workMotions;
+    delete a.fabSession;
+    pending.delete(a.id);
     if (!finished(a.status)) {
       a.status = 'running';
       a.motion = 'idle';
     }
+  }
+  const thresholds = { ...shortQueryDefaults, ...office.display.shortQueries };
+  const recentQueries = new Map<string, number[]>();
+  const sessions = new Map<string, { id: string; until: number }>();
+  const pending = new Map<string, { at: number; promote: (at: number) => void }>();
+  function nextDeadline() {
+    return Math.min(...Array.from(pending.values(), query => query.at));
+  }
+  function advanceTime(time: number) {
+    for (const [id, query] of pending) if (query.at <= time) {
+      pending.delete(id);
+      query.promote(query.at);
+    }
+  }
+  function querySession(actor: string, now: number) {
+    const session = sessions.get(actor);
+    if (session && (session.until > now || [...work.values()].some(w =>
+      w.assignment.actor === actor && w.assignment.fabSession === session.id && !finished(w.status)))) return session;
+  }
+  function gown(assignment: Assignment, scope: string) {
+    const variants = ['gown_classic', 'gown_hop', 'gown_check', 'gown_boots', 'gown_wave'];
+    const showers = ['air_shower_turn', 'air_shower_jog', 'air_shower_shake'];
+    const ticket = JSON.stringify([assignment.actor, scope, assignment.id, seed]);
+    const selected = office.avatars[assignment.actor]?.gowning;
+    const gown =
+      selected && selected !== 'random'
+        ? selected
+        : variants[sceneHash(ticket + '/gown') % variants.length];
+    assignment.gowning = {
+      gown,
+      ungown: 'de' + gown,
+      entryShower: showers[sceneHash(ticket + '/entry') % showers.length],
+      exitShower: showers[sceneHash(ticket + '/exit') % showers.length],
+    };
   }
   let order = 0;
   function reserve(assignment: Assignment) {
@@ -288,7 +339,72 @@ export function createInterpreter(office: Office, seed: string | number = 0) {
         }
       }
   }
-  function finish(w: Work, status: string, metrics?: Metrics) {
+  function startQuery(s: InputStep, w: Work, part: Office['parts'][number] | undefined, distance: (id: string) => number) {
+    const { assignment, motions } = w;
+    const { actor, id } = assignment;
+    const scope = s.lot ?? s.sessionID;
+    const a = office.activities[assignment.activity];
+    if (sessions.has(actor) && !querySession(actor, s.created)) {
+      sessions.delete(actor);
+      recentQueries.delete(actor);
+    }
+    const starts = (recentQueries.get(actor) ?? []).filter(t => t >= s.created - thresholds.windowSeconds * 1000);
+    starts.push(s.created);
+    recentQueries.set(actor, starts.slice(-thresholds.calls));
+    const promote = (at: number) => {
+      const session = querySession(actor, at);
+      const load = (stop: string) => [...work.values()].filter(w => w.assignment !== assignment &&
+        w.assignment.place === stop && !finished(w.status)).length;
+      const balance = (ids: string[]) => [...ids].sort((l, r) =>
+        load(l) - load(r) || (usage.get(l) ?? 0) - (usage.get(r) ?? 0) || distance(l) - distance(r));
+      const terminals = selected(office, a, a.main ? [a.main] :
+        a.motionCard ? a.places : ['type:queryTool']).filter(id => office.world.items[id].workSpots.length);
+      let stop = balance(terminals)[0];
+      if (session && part) {
+        const equipment = cardActivity('equipment');
+        const lines = activityLines(office, equipment, part);
+        const machines = activityPool(office, equipment, activityBays(equipment, lines));
+        const visit = mappedVisit(office, lines, nextLine.get(part.id) ?? 0, machines, [], balance,
+          load, new Map(machines.map(id => [id, load(id)])));
+        if (visit.place) {
+          stop = visit.place;
+          nextLine.set(part.id, visit.next);
+        }
+      }
+      if (!stop) return;
+      const visit = session ?? { id, until: at };
+      sessions.set(actor, visit);
+      assignment.fabSession = visit.id;
+      assignment.place = stop;
+      assignment.spot = null;
+      assignment.tour = [stop];
+      const clip = placeMotion(office.world.items[stop], sceneHash(JSON.stringify([seed, scope, id, stop])));
+      assignment.workMotions = { [stop]: clip };
+      motions.working = clip;
+      assignment.motion = clip;
+      // Keep the same gown and its matched removal clip throughout this visit.
+      const outfit = work.get(visit.id)?.assignment.gowning;
+      if (outfit) assignment.gowning = outfit;
+      else gown(assignment, scope);
+      usage.set(stop, (usage.get(stop) ?? 0) + 1);
+      reserve(assignment);
+      assignment.status = assignment.spot ? 'running' : 'waiting';
+      releaseWaiting();
+    };
+    if (s.fabContext || /(?:^|[._-])(?:lot|line|equipment|machine|eqp)(?:$|[._-])/i.test(s.tool ?? '') ||
+        starts.length >= thresholds.calls || querySession(actor, s.created)) promote(s.created);
+    else {
+      const at = s.created + thresholds.longSeconds * 1000;
+      pending.set(id, { at, promote });
+    }
+  }
+  function finish(w: Work, status: string, now: number, metrics?: Metrics) {
+    pending.delete(w.assignment.id);
+    if (w.assignment.fabSession) {
+      w.assignment.returnAt = now + thresholds.idleSeconds * 1000;
+      const session = sessions.get(w.assignment.actor);
+      if (session?.id === w.assignment.fabSession) session.until = Math.max(session.until, w.assignment.returnAt);
+    }
     w.status = status;
     w.order = ++order;
     w.metrics = metrics;
@@ -331,6 +447,7 @@ export function createInterpreter(office: Office, seed: string | number = 0) {
     return {
       assignments: [...work.values()].map((w) => ({
         ...w.assignment,
+        ...(w.assignment.workMotions && { workMotions: { ...w.assignment.workMotions } }),
         ...(w.assignment.gowning ? { gowning: { ...w.assignment.gowning } } : {}),
         tour: [...w.assignment.tour],
       })),
@@ -341,9 +458,14 @@ export function createInterpreter(office: Office, seed: string | number = 0) {
   function advance(s: InputStep) {
     if (seen.has(s.id)) return;
     seen.add(s.id);
+    advanceTime(s.created);
     // Separate events for concurrent sessions can use the same message/call IDs.
     const scope = s.lot ?? s.sessionID;
     const id = s.stepId ?? JSON.stringify([s.sessionID, s.messageID ?? '', s.callID ?? s.id]);
+    if (s.fabContext && pending.has(id)) {
+      pending.get(id)!.promote(s.created);
+      pending.delete(id);
+    }
     const routed = office.parts.find((part) => part.id === s.partId);
     const nativeActor = namedEventActor(office, s.agent);
     const speaker = nativeActor ?? defaultActorId(office);
@@ -376,19 +498,20 @@ export function createInterpreter(office: Office, seed: string | number = 0) {
         const actor = speaker;
         if (!actor || actor === 'user') return;
         const membership = office.parts.find(part => part.memberIds.includes(actor));
-        const part = a.motionCard ? membership : (routed ?? membership);
+        const query = deskFirstQuery(office, activity);
+        const part = a.motionCard || query ? membership : (routed ?? membership);
         const lines = activityLines(office, a, part);
         const bays = activityBays(a, lines);
         let desk = ownedDesk(office, actor) ?? desks.get(actor);
-        if (!desk && (!rule || a.motionCard)) {
+        if (!desk && (!rule || a.motionCard || query)) {
           desk = Object.entries(office.world.items).find(
             ([id, i]) =>
               !i.deskOwner && i.visitable !== false && i.workSpots.length && ['desk', 'workstation'].includes(i.type) && ![...desks.values()].includes(id),
           )?.[0];
           if (desk) desks.set(actor, desk);
         }
-        const pool = eligiblePool(office, a, bays);
-        const main = a.main ? selected(office, a, [a.main], bays) : [];
+        const pool = query ? [] : eligiblePool(office, a, bays);
+        const main = !query && a.main ? selected(office, a, [a.main], bays) : [];
         const previous = [...work.values()]
           .reverse()
           .find((w) => w.assignment.actor === actor && w.assignment.place);
@@ -426,7 +549,7 @@ export function createInterpreter(office: Office, seed: string | number = 0) {
           ? (desk ?? null)
           : (nearestFree(main)[0] ?? (a.tour ? choices[0] : nearestFree(pool)[0]) ?? null);
         let tourChoices = choices;
-        if (lines.length && part) {
+        if (!query && lines.length && part) {
           const mapped = mappedVisit(
             office,
             lines,
@@ -441,7 +564,7 @@ export function createInterpreter(office: Office, seed: string | number = 0) {
           tourChoices = mapped.stops;
           nextLine.set(part.id, mapped.next);
         }
-        const deskFallback = !!a.motionCard && !place;
+        const deskFallback = query || (!!a.motionCard && !place);
         if (deskFallback) place = desk ?? null;
         const draw = sceneHash(seed + '/' + scope + '/' + id) % 16;
         const extra = tourChoices.filter((v) => v !== place).slice(0, draw === 0 ? 1 : draw < 3 ? 2 : 3);
@@ -450,25 +573,15 @@ export function createInterpreter(office: Office, seed: string | number = 0) {
         else if (!deskFallback && place && a.zone === 'cleanroom' && (!a.motionCard || a.tour))
           tour = [...extra, place];
         for (const stop of tour) usage.set(stop, (usage.get(stop) ?? 0) + 1);
-        const type = place ? office.world.items[place].type : '';
-        const defaults: Record<string, string> = {
-          queryTool: 'typing',
-          kiosk: 'mouse_click',
-          validation: 'take_notes',
-          other: 'typing',
-          workstation: 'typing',
-          desk: 'typing',
-        };
-        const working =
-          type.startsWith('pkg-') || type.startsWith('hbm-') || type.startsWith('rt-')
-            ? 'operate_panel'
-            : /board|visualization/i.test(type)
-              ? 'write_whiteboard'
-              : /shelf|library|bookcase/i.test(type)
-                ? 'read_screen'
-                : (defaults[type] ?? 'think');
-        const motions = { working, success: 'nod_yes', error: 'error_shock', ...a.motions, ...rule?.motions };
-        if (deskFallback && a.motionCard !== 'desk') motions.working = 'typing';
+        const variant = (stop: string) => sceneHash(JSON.stringify([seed, scope, id, stop]));
+        const workingOverride = rule?.motions?.working ??
+          (activity.startsWith('metrology-') && a.motions?.working === 'operate_panel' ? undefined : cardWorkingOverride(a));
+        const workStops = new Set(place ? [...tour, place] : tour);
+        const workMotions = Object.fromEntries([...workStops].map(stop => [stop,
+          (query || (deskFallback && a.motionCard !== 'desk') || !rule) ? 'typing' :
+            placeMotion(office.world.items[stop], variant(stop), workingOverride)]));
+        const motions = { success: 'nod_yes', error: 'error_shock', ...a.motions, ...rule?.motions,
+          working: place ? workMotions[place] : 'think' };
         const label = rule?.label ?? a.verb;
         const burstKey = JSON.stringify([scope, actor, s.parentStep ?? '']);
         let row = lastBurst.get(burstKey);
@@ -489,23 +602,11 @@ export function createInterpreter(office: Office, seed: string | number = 0) {
           spot: null,
           tour,
           status: 'running',
-          motion: motions.working ?? 'think',
+          motion: motions.working,
+          workMotions,
         };
         if (place && !deskFallback && a.zone === 'cleanroom') {
-          const variants = ['gown_classic', 'gown_hop', 'gown_check', 'gown_boots', 'gown_wave'];
-          const showers = ['air_shower_turn', 'air_shower_jog', 'air_shower_shake'];
-          const ticket = JSON.stringify([actor, scope, id, seed]);
-          const selected = office.avatars[actor]?.gowning;
-          const gown =
-            selected && selected !== 'random'
-              ? selected
-              : variants[sceneHash(ticket + '/gown') % variants.length];
-          assignment.gowning = {
-            gown,
-            ungown: 'de' + gown,
-            entryShower: showers[sceneHash(ticket + '/entry') % showers.length],
-            exitShower: showers[sceneHash(ticket + '/exit') % showers.length],
-          };
+          gown(assignment, scope);
         }
         w = {
           assignment,
@@ -526,10 +627,11 @@ export function createInterpreter(office: Office, seed: string | number = 0) {
           }
         }
         work.set(id, w);
+        if (query && !codeModeWrappers.has(id)) startQuery(s, w, part, distance);
       }
       if (s.kind === 'tool.end' || (s.kind === 'delegation' && finished(s.status ?? ''))) {
         const status = s.status ?? 'succeeded';
-        finish(w, status, s.metrics);
+        finish(w, status, s.created, s.metrics);
         if (status === 'failed' || status === 'cancelled')
           add(
             status,
@@ -542,7 +644,7 @@ export function createInterpreter(office: Office, seed: string | number = 0) {
     } else if (s.timelineKind === 'execution' && (s.status === 'cancelled' || s.status === 'failed')) {
       for (const w of work.values())
         if (w.assignment.session === s.sessionID && !finished(w.status)) {
-          finish(w, s.status);
+          finish(w, s.status, s.created);
           w.burst.text = summarize([...work.values()].filter((other) => other.burst === w.burst));
         }
       releaseWaiting();
@@ -597,5 +699,5 @@ export function createInterpreter(office: Office, seed: string | number = 0) {
     for (const step of steps) advance(step);
     return snapshot();
   }
-  return { apply, applyMany, snapshot };
+  return { apply, applyMany, snapshot, advanceTime, nextDeadline };
 }

@@ -9,6 +9,16 @@ export interface Usage {
   reasoning: number
   cache: { read: number; write: number }
 }
+// Retain only the presence of manufacturing context. SQL and argument values
+// stay behind the evidence-sharing boundary.
+export function namesFabContext(value: unknown): boolean {
+  if (typeof value === 'string')
+    return /(?:^|[^a-z0-9])(?:eqp|equipment|machine|lot|line)(?:id|no|name)?(?:$|[^a-z])/i.test(value) ||
+      /설비|장비|로트|라인|\b(?:[cs]\.pkg|(?:pkg|hbm|met|rt)-[a-z0-9]+)\b/i.test(value);
+  return !!value && typeof value === 'object' && Object.entries(value).some(
+    ([key, entry]) => namesFabContext(key) || namesFabContext(entry));
+}
+
 export interface Step {
   id: string
   kind:
@@ -24,6 +34,7 @@ export interface Step {
   sessionID: string
   created: number
   evidence?: ToolEvidence
+  fabContext?: boolean
   artifactPaths?: string[]
   directory?: string
   agent?: string
@@ -84,6 +95,7 @@ interface TimelineStep {
   metrics?: { total?: number; completed?: number; tokens?: number }
   todos?: Step['todo']
   evidence?: ToolEvidence
+  fabContext?: boolean
   artifactPaths?: string[]
   childID?: string
   hookCallId?: string
@@ -371,6 +383,8 @@ export class StepNormalizer {
         }
       }
       if (tool.tool === 'todowrite' && type === 'session.tool.called') todo(args, key)
+      if (type === 'session.tool.called' && !delegated && tool.tool !== 'execute' && namesFabContext(d.input))
+        emit('tool', 'progress', key, { ...tool, fabContext: true })
       if (type === 'session.tool.called' && delegated)
         emit('delegation', 'progress', key, { ...tool, caller: basic.actor, recipient: string(args.agent) })
       const phase: Phase | undefined =
@@ -401,13 +415,13 @@ export class StepNormalizer {
             const inner = this.toolIdentity(nestedName),
               id = key + ':' + i
             if (terminal(p) && !this.phases.has(id))
-              emit('tool', 'started', id, { ...inner, parentStep: key })
+              emit('tool', 'started', id, { ...inner, parentStep: key, fabContext: namesFabContext(row.input) || undefined })
             const paths =
               this.publicText && !inner.server && p === 'completed'
                 ? mutationPaths(inner.tool, row.input, row.metadata)
                 : []
             emit('tool', p, id, {
-              ...inner,
+              ...inner, fabContext: namesFabContext(row.input) || undefined,
               parentStep: key,
               evidence: this.publicText && terminal(p) ? captureToolEvidence(inner.tool, inner.server, row.input, row.output ?? row.content ?? row.error) : undefined,
               artifactPaths: paths.length ? paths : undefined,
@@ -465,7 +479,7 @@ export class StepNormalizer {
     for (const item of projected) {
       let kind: Step['kind']
       if (item.hookCallId) kind = 'tool.detail'
-      else if (item.kind === 'tool') kind = item.phase === 'started' ? 'tool.start' : 'tool.end'
+      else if (item.kind === 'tool') kind = item.phase === 'progress' ? 'tool.detail' : item.phase === 'started' ? 'tool.start' : 'tool.end'
       else if (item.kind === 'speech') {
         if (item.phase !== 'completed') continue
         kind = 'text'
@@ -505,6 +519,7 @@ export class StepNormalizer {
         inboxID: string(d.inboxID),
       }
       const partId = (item.lot && this.parts.get(item.lot)) || this.sessions.get(sessionID)?.partId
+      if (item.fabContext) step.fabContext = true
       if (partId) step.partId = partId
       if (item.evidence) step.evidence = item.evidence
       if (item.childID) step.id = 'artifact/receipt/' + step.id

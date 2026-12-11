@@ -67,10 +67,12 @@ test('bond lift investigation preserves ten assignments, forty machine lamps and
     assignments.push([step.tool, assignment.actor, assignment.place]);
     if (step.tool === 'clickhouse_query') {
       for (const [machine, activity] of Object.entries(reference.linked))
-        assert.equal(scene.lights[machine] === 'run', activity === 'terminal', machine);
+        assert.equal(scene.lights[machine] === 'run', assignment.place === 'instrument-terminal' && activity === 'terminal', machine);
     }
   }
-  assert.deepEqual(assignments, reference.assignments);
+  const expected = structuredClone(reference.assignments);
+  for (const row of expected.filter(([tool]) => tool === 'clickhouse_query').slice(0, 2)) row[2] = 'desk-leader';
+  assert.deepEqual(assignments, expected);
   assert.deepEqual(
     world
       .snapshot()
@@ -103,7 +105,7 @@ test('a native Code Mode wrapper yields its seat to the nested MCP call by the s
   const [parent, child] = progress.assignments
   assert.equal(child.actor, parent.actor)
   assert.equal(child.status, 'running')
-  assert.equal(child.spot, 'instrument-terminal/operator')
+  assert.equal(child.spot, 'desk-leader/operator')
   assert.equal(parent.spot, null)
   assert.equal(parent.place, null)
   const final = event('session.tool.success', { metadata: { toolCalls: [{ tool, status: 'completed' }] } })

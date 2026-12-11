@@ -173,7 +173,7 @@
         onclick={() => view?.zoom(1 / 1.3)}>−</button
       >
     </div>
-    {#if selected && (!part || !selected.startsWith('agent/') || part.memberIds.includes(selected))}<div class="callout">
+    {#if selected && (!part || !selected.startsWith('agent/') || part.memberIds.includes(selected))}<div class="callout" data-phase={status.phase} data-place={status.place} data-motion={status.motion} data-suited={status.suited}>
         <b>{label}</b>{#if visitor} · 방문자{/if}{#if phase}<small
             >{phase.includes('에어샤워') ? '' : (office.world.items[status.place ?? '']?.label ?? '')}
             {status.workLabel ?? ''} {phase}</small

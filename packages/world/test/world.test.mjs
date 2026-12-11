@@ -113,7 +113,7 @@ test('tool end and late redelivery cannot resurrect a tour; scenes and chat use 
   const o = createDefaultOffice();
   const a = createInterpreter(o, 42);
   const step = {
-    id: 's',
+    id: 's', fabContext: true,
     sessionID: 'ses',
     created: 10,
     kind: 'tool.start',
@@ -157,7 +157,7 @@ test('native abort releases active and queued work; a configured gown keeps its 
   const o = createDefaultOffice(['agent/r']);
   o.avatars['agent/r'] = { gowning: 'gown_wave' };
   const interp = createInterpreter(o, 42);
-  const s = { sessionID: 's', created: 0, agent: 'r', kind: 'tool.start', tool: 'clickhouse_query' };
+  const s = { sessionID: 's', created: 0, agent: 'r', fabContext: true, kind: 'tool.start', tool: 'clickhouse_query' };
   interp.apply({ ...s, id: '1', callID: '1' });
   const opened = interp.apply({ ...s, id: '2', callID: '2' });
   assert.equal(opened.assignments[0].gowning.ungown, 'degown_wave');

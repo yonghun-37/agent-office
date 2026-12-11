@@ -3,7 +3,7 @@
   import { tick } from 'svelte'
   import ScenePane from '../ScenePane.svelte'
   import RecordPanel from '../Record.svelte'
-  import { api, type Step, type Display } from '../api'
+  import { api, type Step } from '../api'
   import { replayCursor } from './routes'
   import { latestQuestion, recordBubbles, records } from '../records'
   let { office, dark, path, live, password, openObject, showEvidence }: {
@@ -56,14 +56,19 @@
   function replayProjection(layout: Office, source: Step[]) {
     let engine = createInterpreter(layout),
       applied = 0
-    return (count: number): Display => {
-      if (count < applied) {
+    let sampled = -Infinity
+    return (count: number, time: number) => {
+      if (count < applied || time < sampled) {
         engine = createInterpreter(layout)
         applied = 0
       }
-      const snapshot = engine.applyMany(source.slice(applied, count))
+      engine.applyMany(source.slice(applied, count))
+      engine.advanceTime(time)
+      sampled = time
+      const snapshot = engine.snapshot()
       applied = count
       return {
+        deadline: engine.nextDeadline(),
         ...snapshot,
         chat: layout.display.shareText ? snapshot.chat : [],
         timeline: source.slice(0, count),
@@ -71,7 +76,9 @@
     }
   }
   let seek = $derived(replayProjection(office, steps))
-  let scene = $derived(seek(cursor))
+  let current = $derived(steps[cursor - 1])
+  let at = $derived(pausedAt ?? current?.created ?? steps[0]?.created ?? 0)
+  let scene = $derived(seek(cursor, at))
   let pane = $state<ScenePane>()
   export async function focusPlace(id: string) {
     selected = id
@@ -81,10 +88,9 @@
   }
   let recordPanel = $state<RecordPanel>()
   let rows = $derived(records(scene, office, session, [])),
-    bubbles = $derived(recordBubbles(rows, office.display.bubbles)),
-    current = $derived(steps[cursor - 1])
-  let at = $derived(pausedAt ?? current?.created ?? steps[0]?.created ?? 0)
-  let nextTime = $derived(steps[cursor]?.created ?? (steps.at(-1)?.created ?? 0) + 1200)
+    bubbles = $derived(recordBubbles(rows, office.display.bubbles))
+  let nextTime = $derived(steps[cursor]?.created ?? Math.max((steps.at(-1)?.created ?? 0) + 1200,
+    ...scene.assignments.map(job => job.returnAt ?? 0)))
   let wallStart = 0
   function position() {
     return Math.min(nextTime, at + (performance.now() - wallStart) * speed)
@@ -92,9 +98,11 @@
   $effect(() => {
     if (!playing) return
     wallStart = performance.now()
-    const delay = Math.max(0, (nextTime - at) / speed)
+    const boundary = Math.min(nextTime, scene.deadline)
+    const delay = Math.max(0, (boundary - at) / speed)
     const timer = setTimeout(() => {
-      if (cursor < steps.length) {
+      if (boundary < nextTime) pausedAt = boundary
+      else if (cursor < steps.length) {
         pausedAt = undefined
         cursor++
       } else {
