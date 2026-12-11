@@ -2,7 +2,7 @@ import * as T from 'three'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import type { Bounds, Office, SceneSnapshot } from '@agent-office/world/scene'
 import { officeObjectAction, officeObjectLabels } from './office-objects.js'
-import { itemBounds } from '@agent-office/world/scene'
+import { deriveNavigation, itemBounds } from '@agent-office/world/scene'
 import { buildSite } from './site.js'
 import { sceneLighting, type LightMode } from './lighting.js'
 export type { LightMode } from './lighting.js'
@@ -47,8 +47,9 @@ export function createScene(
   controls.maxZoom = 24
   controls.enableDamping = false
   const scene = new T.Scene(),
-    site = buildSite(scene, office, () => (renderer.shadowMap.needsUpdate = true)),
-    people = new People(office, site.badgeMaterial, site.monitors)
+    navigation = deriveNavigation(office),
+    site = buildSite(scene, office, () => (renderer.shadowMap.needsUpdate = true), navigation),
+    people = new People(office, site.badgeMaterial, site.monitors, site.theme, navigation)
   scene.traverse((part) => {
     if (part instanceof T.Mesh && part.material instanceof T.MeshStandardMaterial) {
       part.castShadow = !part.material.transparent

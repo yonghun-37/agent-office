@@ -251,7 +251,9 @@ def export(name, piece):
         export_yup=True,export_materials="EXPORT",export_def_bones=False,export_vertex_color="MATERIAL",
         export_all_vertex_colors=False,export_cameras=False,export_lights=False)
 
+from seasons import seasonal_parts
 parts.update(bold_parts(Piece))
+seasonal_parts(parts, catalog, Piece, prod.surface)
 for name in sorted(parts):
     assert parts[name].faces,name
     export(name,parts[name])

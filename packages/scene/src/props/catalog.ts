@@ -45,6 +45,7 @@ export interface PropParams {
   /** Replace a color from the original palette with another #RRGGBB. */
   colors?: Record<string, string>
   accent?: string
+  seasonalTable?: boolean
   label?: string
   asset?: string
 }

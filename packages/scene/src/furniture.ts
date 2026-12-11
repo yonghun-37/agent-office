@@ -297,10 +297,11 @@ function teaBar(b: FurnitureBatch) {
   plant(b, 0.23, 1.02, -0.12, 0.36)
 }
 
-function coffeeTable(b: FurnitureBatch) {
+function coffeeTable(b: FurnitureBatch, seasonal?: boolean) {
   b.piece('drum', '#566359', [0.62, 0.08, 0.62], [0, 0.075, 0])
   b.piece('drum', brass, [0.17, 0.47, 0.17], [0, 0.29, 0])
   b.piece('drum', timber, [1.36, 0.1, 1.36], [0, 0.55, 0])
+  if (seasonal) return
   b.piece('box', '#bec7ad', [0.38, 0.032, 0.49], [-0.16, 0.62, 0.07], [0, 0.13, 0])
   b.piece('drum', '#f3ebd4', [0.18, 0.16, 0.18], [0.24, 0.69, -0.12])
   b.piece('drum', '#594636', [0.14, 0.012, 0.14], [0.24, 0.777, -0.12])
@@ -397,7 +398,7 @@ function furniture(
       plant(b)
       break
     case 'coffeeTable':
-      coffeeTable(b)
+      coffeeTable(b, params?.seasonalTable)
       break
     case 'meetingTable':
       meetingTable(b, parent, face)

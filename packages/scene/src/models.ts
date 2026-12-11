@@ -245,6 +245,7 @@ export class TeamCharacter {
     member: TeamMember,
     badgeMaterial?: THREE.Material,
     private laptopFace?: MonitorFace,
+    private officeLook?: (look: AvatarLook) => AvatarLook,
   ) {
     const defaults = characters.default
     const office = { ...defaults, ...characters[member.character ?? 'default'] }
@@ -278,7 +279,7 @@ export class TeamCharacter {
       office.asset === this.characterDirectory + role + '.glb' &&
       suit.asset === this.characterDirectory + role + '-suit.glb' &&
       bankPath.endsWith('/assets/characters/animations.glb')
-    const usePreset = standardPair && !(role === 'generic' && (member.recolor || member.id === 'generic'))
+    const usePreset = standardPair && (!!this.officeLook || !(role === 'generic' && (member.recolor || member.id === 'generic')))
     if (usePreset) this.presetRole = role
     const colors: Record<string, string | undefined> = {
       Accent: member.recolor?.accent ?? member.color,
@@ -355,7 +356,7 @@ export class TeamCharacter {
     this.assembled ??= new AvatarAssembly(this.characterDirectory + 'parts/')
     this.catalog ??= await loadAvatarCatalog(this.characterDirectory + 'avatar-catalog.json')
     if (this.disposed || suited !== this.suited || look !== this.desiredLook) return
-    const fit = this.assembled.update(look, suited, this.catalog)
+    const fit = this.assembled.update(look, suited, this.catalog, this.officeLook?.(look))
     if (fit === true && this.current?.model === this.assembled.model) {
       this.object.userData.suit = suited
       this.mountBadge()
@@ -462,7 +463,8 @@ export class TeamCharacter {
     const look = this.desiredLook
     if (this.suited === suited || !look || !this.assembled || !this.catalog) return 'ready'
     if (this.preparation?.suited === suited) return this.preparation.status
-    const paths = avatarPartPaths(look, suited, this.catalog.suits[look.top].overlay)
+    const outfit = (!suited && this.officeLook) ? this.officeLook(look) : look
+    const paths = avatarPartPaths(outfit, suited, this.catalog.suits[outfit.top].overlay)
     const pending = this.assembled.prepare(paths)
     const preparation: NonNullable<typeof this.preparation> = {
       suited,

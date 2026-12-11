@@ -26,6 +26,9 @@ export function restoreDisplay(draft: Office, defaults: Office) {
   draft.display.teamActivity = defaults.display.teamActivity ?? true
   draft.display.bubbles = defaults.display.bubbles
   draft.display.lighting = { ...defaults.display.lighting }
+  draft.display.officeTheme = defaults.display.officeTheme ?? 'default'
+  draft.display.themeOutfits = defaults.display.themeOutfits ?? true
+  draft.display.mascotDolls = defaults.display.mascotDolls ?? true
   draft.display.monitorScreen = defaults.display.monitorScreen ?? 'random'
   draft.display.housingCutaway = defaults.display.housingCutaway ?? 'working'
   for (const group of ['rooms', 'bays', 'items'] as const) {

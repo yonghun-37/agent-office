@@ -122,11 +122,19 @@ test('R3 settings on real opencode, stub provider and demo MCP', { timeout: 3300
       const monitor = page.getByLabel('모니터 화면')
       assert.equal(await monitor.inputValue(), 'random')
       await monitor.selectOption('codex')
+      await viewer.route('**/office/calendar', route =>
+        route.fulfill({ json: { date: '2040-12-01', refreshAfterMs: 3600000 } }))
+      await page.getByRole('combobox', {name:'사무실 테마', exact:true}).selectOption('auto')
+      await page.getByRole('switch', {name:'테마 의상'}).uncheck()
+      await page.getByRole('switch', {name:'마스코트 인형'}).uncheck()
       const cutaway = page.getByLabel('설비 내부 보기')
       assert.equal(await cutaway.inputValue(), 'working')
       await cutaway.selectOption('off')
       await page.getByLabel('제품명').fill('공정 조사실')
-      await save()
+      await Promise.all([
+        viewer.waitForResponse(r => r.url().endsWith('/seasons/tree.glb') && r.ok(), { timeout: 60000 }),
+        save(),
+      ])
       await viewer
         .locator('.brand strong')
         .filter({ hasText: '공정 조사실' })
@@ -167,6 +175,12 @@ test('R3 settings on real opencode, stub provider and demo MCP', { timeout: 3300
       await page.getByText('에이전트를 저장했습니다.', { exact: true }).waitFor()
       assert.equal(await readFile(workerFile, 'utf8'), workerMarkdown)
       const saved = await office()
+      assert.equal(saved.display.officeTheme, 'auto')
+      assert.equal(saved.display.themeOutfits, false)
+      assert.equal(saved.display.mascotDolls, false)
+      const calendar = await (await page.request.get(demo.url + '/api/office/calendar')).json()
+      assert.match(calendar.date, /^\d{4}-\d{2}-\d{2}$/)
+      assert.ok(calendar.refreshAfterMs > 0 && calendar.refreshAfterMs <= 25*3600000)
       assert.equal(saved.display.monitorScreen, 'codex')
       assert.equal(saved.display.housingCutaway, 'off')
       const actor = saved.avatars['agent/r3-worker']

@@ -74,5 +74,10 @@ export function createDefaultOffice(memberIds: string[] = []): Office {
     assertOffice(data);
     baseline = repairOfficeWindows(data).office;
   }
-  return memberIds.length ? generateOfficeLayout(baseline, defaultLayoutRecipe(memberIds)) : structuredClone(baseline);
+  if (!memberIds.length) return structuredClone(baseline);
+  const office = generateOfficeLayout(baseline, defaultLayoutRecipe(memberIds));
+  // These two removable furnishings belong to the supplied lobby, including fresh agent rosters.
+  for (const [id, item] of Object.entries(baseline.world.items))
+    if (item.tags.includes('mascot')) office.world.items[id] = structuredClone(item);
+  return office;
 }

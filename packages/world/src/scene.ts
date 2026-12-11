@@ -36,3 +36,5 @@ export function previewTool(office: Office, tool: Tool, agent?: string) {
 export { officeExteriorSegments } from './office-windows.js'
 export { siteAccess } from './access.js'
 export { createInterpreter, sceneHash, defaultActorId, eventActorId, motionCardAvailable, motionCardPlaces, motionPreviewActor } from './projection.js'
+
+export * from './office-theme.js'

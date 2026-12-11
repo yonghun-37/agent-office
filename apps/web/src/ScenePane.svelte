@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { officeThemeView } from './office-theme.svelte'
   import { untrack } from 'svelte'
   import type { Office } from '@agent-office/world/scene'
   import type { Bubble, LightMode, SceneStatus, SiteView } from '@agent-office/scene'
@@ -49,9 +50,11 @@
   let view = $state.raw<SiteView>(),
     failed = $state(false),
     status = $state<SceneStatus>({ office: 0, fab: 0, running: 0, phase: '' })
+  const themedOffice = officeThemeView(() => office)
   $effect(() => {
-    const layout = office,
-      initial = untrack(() => scene),
+    const layout = themedOffice()
+    if (!layout) return
+    const initial = untrack(() => scene),
       initialTime = untrack(() => at)
     let disposed = false,
       current: SiteView | undefined

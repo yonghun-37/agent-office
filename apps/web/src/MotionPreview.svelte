@@ -2,6 +2,7 @@
   import { onMount } from 'svelte'
   import { createInterpreter, motionPreviewActor, motionCards, setMotionCard, type MotionCardId, type Office } from '@agent-office/world/scene'
   import type { SiteView } from '@agent-office/scene'
+  import { previewOfficeTheme } from './office-theme.svelte'
   import { memberName } from './part-roster'
 
   let { office, card, onclose }: { office: Office; card: MotionCardId; onclose: () => void } = $props()
@@ -27,9 +28,9 @@
     }
     destination = memberName(office, job.actor) + ' · ' + office.world.items[job.place].label
     const failed = () => { error = '3D 미리보기를 표시할 수 없습니다.' }
-    import('@agent-office/scene').then(({ createScene }) => {
+    Promise.all([import('@agent-office/scene'), previewOfficeTheme(office)]).then(([{ createScene }, layout]) => {
       if (closed) return
-      view = createScene(host, office, () => {}, status => (phase = status.phase), failed)
+      view = createScene(host, layout, () => {}, status => (phase = status.phase), failed)
       view.setDark(document.documentElement.dataset.theme === 'dark')
       view.previewWork(scene)
     }).catch(failed)

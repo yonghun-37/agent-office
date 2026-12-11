@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { themeLabels } from '@agent-office/world/scene'
   import { untrack } from 'svelte'
   import { renameSpace } from '@agent-office/world/decor'
   import type { Office, MotionCardId } from '@agent-office/world/scene'
@@ -221,6 +222,21 @@
           <option value="compact">활동만</option>
           <option value="off">끄기</option>
         </select>
+      </label>
+    </section>
+    <section class="form-card">
+      <h2 id="office-theme-heading">사무실 테마</h2>
+      <select aria-labelledby="office-theme-heading" disabled={!writable}
+        bind:value={() => draft.display.officeTheme ?? 'default', value => draft.display.officeTheme = value}>
+        {#each Object.entries(themeLabels) as [key, label]}<option value={key}>{label}</option>{/each}
+      </select>
+      <label class="switch-line"><strong>테마 의상</strong>
+        <input type="checkbox" role="switch" disabled={!writable}
+          bind:checked={() => draft.display.themeOutfits ?? true, value => draft.display.themeOutfits = value} />
+      </label>
+      <label class="switch-line"><strong>마스코트 인형</strong>
+        <input type="checkbox" role="switch" disabled={!writable}
+          bind:checked={() => draft.display.mascotDolls ?? true, value => draft.display.mascotDolls = value} />
       </label>
     </section>
     <section class="form-card">

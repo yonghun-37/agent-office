@@ -148,14 +148,14 @@ export class AvatarAssembly {
     })
   }
 
-  update(saved: AvatarLook, suited: boolean, catalog: AvatarCatalog) {
-    const look = copyAvatar(saved)
-    const uniform = catalog.suits[look.top]
+  update(saved: AvatarLook, suited: boolean, catalog: AvatarCatalog, officeLook = saved) {
+    const look = copyAvatar(suited ? saved : officeLook)
+    const uniform = catalog.suits[saved.top]
     const revision = ++this.revision
     const paths = avatarPartPaths(look, suited, uniform.overlay)
     const fit = () => {
       if (revision !== this.revision) return false
-      const retained = new Set([...paths, ...avatarPartPaths(look, !suited, uniform.overlay)])
+      const retained = new Set([...paths, ...avatarPartPaths(suited ? officeLook : saved, !suited, uniform.overlay)])
       for (const [path, group] of this.parts) {
         if (!retained.has(path)) {
           group.removeFromParent()

@@ -85,3 +85,66 @@ test('the gate clip clears the passage, reverses on approach and snaps with redu
   gate.update(true, 0, true);
   assert.equal(clearance(), open);
 });
+
+test('the two lobby sculptures fit their catalog bounds and share a desk-scale doll design', async t => {
+  mockAssets(t);
+  const { world } = JSON.parse(readFileSync(new URL('../../world/data/office.json', import.meta.url)));
+  for (const name of ['query-launcher', 'wren']) {
+    const item = world.items[name + '-statue'];
+    const statue = await loadModel(item.asset);
+    const bounds = new THREE.Box3().setFromObject(statue.scene, true);
+    const [l, n, r, s] = item.footprint;
+    const tolerance = .001; // Millimetre precision after Meshopt quantization.
+    assert.ok(bounds.min.x >= l-tolerance && bounds.min.z >= n-tolerance);
+    assert.ok(bounds.max.x <= r+tolerance && bounds.max.z <= s+tolerance);
+    assert.ok(bounds.max.y >= 1.2 && bounds.max.y <= 1.5);
+    for (const variant of ['doll', 'winter']) {
+      const doll = await loadModel('/assets/seasons/' + name + '-' + variant + '.glb');
+      assert.ok(doll.parser.json.extensionsRequired.includes('EXT_meshopt_compression'));
+      const size = new THREE.Box3().setFromObject(doll.scene, true).getSize(new THREE.Vector3());
+      assert.ok(size.y > .2 && size.y < .32);
+    }
+  }
+});
+
+test('winter tree lamps follow twilight and both rocket displays freeze their plume under reduced motion', async t => {
+  mockAssets(t);
+  const { createDefaultOffice } = await import('@agent-office/world');
+  const { themeAnchors } = await import('@agent-office/world/scene');
+  const { seasonalDecor } = await import('../dist/season-decor.js');
+  const office = createDefaultOffice(['agent/a', 'agent/b']);
+  const scene = new THREE.Scene();
+  const decor = seasonalDecor(scene, office, 'winter', () => {});
+  t.after(() => decor.dispose());
+  // Initial lighting can arrive before the compressed GLBs finish loading.
+  decor.setLampPower(1);
+  await Promise.all(themeAnchors(office, 'winter').map(a => loadModel('/assets/seasons/' + a.asset + '.glb')));
+  const meshes = [];
+  scene.traverse(o => { if (o.isMesh) meshes.push(o); });
+  const bulb = meshes.find(o => o.name === 'tree' && o.material.name === 'Warm bulbs');
+  const night = bulb.material.emissiveIntensity;
+  decor.setLampPower(0);
+  assert.ok(bulb.material.emissiveIntensity < night);
+
+  const source = (await loadModel('/assets/seasons/query-launcher-statue.glb')).scene;
+  const statue = source.clone(true);
+  const core = root => {
+    let found;
+    root.traverse(o => { if (o.material?.name === 'Exhaust core') found = o; });
+    return found;
+  };
+  statue.traverse(o => { if (o.isMesh) decor.attachPlume(o); });
+  const doll = meshes.find(o => o.name === 'query-launcher-winter' && o.material.name === 'Exhaust core');
+  const snapshot = () => [doll.material.emissiveIntensity, doll.morphTexture.source.data.data[1],
+    core(statue).material.emissiveIntensity, core(statue).morphTargetInfluences[0]];
+  const rest = snapshot();
+  decor.update(.16, false);
+  const animated = snapshot();
+  assert.ok(animated.every((v, i) => v !== rest[i]));
+  assert.equal(core(source).morphTargetInfluences[0], 0);
+  assert.equal(core(source).material.emissiveIntensity, rest[2]);
+  decor.update(1, true);
+  const staticPose = snapshot();
+  decor.update(1, true);
+  assert.deepEqual(snapshot(), staticPose);
+});

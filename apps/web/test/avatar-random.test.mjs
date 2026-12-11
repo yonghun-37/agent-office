@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { randomLook } from '../src/avatar-random.ts'
+import { seasonalTops, seasonalHeadwear } from '@agent-office/world/avatar-random'
 
 const catalog = JSON.parse(readFileSync(new URL('../../../assets/runtime/characters/avatar-catalog.json', import.meta.url), 'utf8'))
 
@@ -23,6 +24,8 @@ test('random looks only use catalog parts and valid colours', () => {
       if (slot === 'accessories') continue
       assert.ok(catalog.parts[slot].includes(id), slot + '/' + id)
     }
+    assert.ok(!Object.values(seasonalTops).includes(look.parts.top))
+    assert.ok(look.parts.accessories.every(id => !seasonalHeadwear.includes(id)))
     assert.ok(look.parts.accessories.length <= 2)
     for (const id of look.parts.accessories) assert.ok(catalog.parts.accessories.includes(id))
     for (const value of Object.values(look.colors)) assert.match(value, /^#[0-9A-Fa-f]{6}$/)

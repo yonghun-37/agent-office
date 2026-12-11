@@ -263,9 +263,11 @@
       "parts/accessories/lanyard.glb": "ef7cfdfab7ddf3e8f80695a257bc0b8f69025ea75607187a0241fa7027157ef8",
       "parts/accessories/oversize-headphones.glb": "95923ab749327e3f007e558a0cbb780d823846b59e0c6401c759e6dab26e2349",
       "parts/accessories/pom-beanie.glb": "7b814bc54487a87742fc450c1b36887fa393a1e75b64645c6b186b87bbe683e9",
+      "parts/accessories/reindeer-band.glb": "92ea5897833a32c2c3ef4cabbf089347b9b82a673d856f078f459ac88744234f",
       "parts/accessories/round-glasses.glb": "9f0dcbde6aabefc6c6900509574a30072c49a2bf78a4e625a9248c655abd2540",
       "parts/accessories/round-sunglasses.glb": "a343cdea0fb0c2b4d8a0e76784c218dadfb64fe14fd488724a790b24f1841e11",
       "parts/accessories/safety-glasses.glb": "ddcea15887ff66aa3bc8f0872bf89161e281386e1c737f45a9d5148a9c0a9bc0",
+      "parts/accessories/santa-hat.glb": "1fe1d3ea52de3cefdeb029044c207e692f9b39168007fc0c189977c8033ea1d9",
       "parts/accessories/square-glasses.glb": "75c046609aefd9f5a4a9444f465015aa834f72c8ac9b6cce8eeb92e70bcbf8a5",
       "parts/accessories/tablet-holster.glb": "974cecd8040cef11f417775c7a38acaae9200da071e64dd9e4f79009bb7c4cc7",
       "parts/accessories/tool-belt.glb": "5c5f646ebed9f2309982ff64325ada9f46b6a78c8d135cf1e62838b5603a7f89",
@@ -335,6 +337,7 @@
       "parts/shoes/boots.glb": "70f553a15ace21d7b1bf388e0955b0498092c917fda321ddb28c6d3f0e1478ed",
       "parts/shoes/loafers.glb": "3f5fb8d4f330742394cad6f0067b778155f5175f6dafccde9f919a32f84e2c5f",
       "parts/shoes/sneakers.glb": "8453c7ba266fd81d3d27a46fd6036d0c436571118a92772895f3818ad41e7220",
+      "parts/top/autumn-vest.glb": "722ad31ad6b9784e6ab0e4bea8c9e4216837af8668e325bfe2916b141e0ddd95",
       "parts/top/blazer.glb": "188a9807ab67313facde2c945e8968ca85193213ac71804ca4f13ed77db43c90",
       "parts/top/button-cardigan.glb": "9467c1fa0c109c3d59925fec8efb9046905c888269d38309dac9d72205113a83",
       "parts/top/cardigan.glb": "0ab6899dfb08ceb6bc3f050be98e9eed22e84accf39551a69db371ac47f65979",
@@ -350,9 +353,12 @@
       "parts/top/rolled-shirt.glb": "01b51087fff6423b06e138688beb5c0ebf1e5399deef1499d7d0e4850e6ff5e7",
       "parts/top/scarf-blazer.glb": "5a583d725402295c2b93bcf7ca572e79610a1d943b19df03e16df63da2ba4551",
       "parts/top/shirt.glb": "ad5bd72f2f4057859d02fa6e8ab6a786536f23142fee90b8b447b88820998799",
+      "parts/top/spring-cardigan.glb": "73f64624bdb3bbfafb81a7bd5f358058e4e89639d87914d9cb40488c31959b84",
       "parts/top/suit-jacket.glb": "e3c011b144dff6f527f182052b60f2e04bba5e80fd7e7b2e75b95a988c279925",
+      "parts/top/summer-polo.glb": "7023889ae445b0373aff342c7d173537cfe13c3e1b04229c4460f22a872d80b8",
       "parts/top/v-neck.glb": "2afdd967ab3fa9108edc5f3e4f7e6964359b95f5c20a78b7f9f1ae4a4341afa5",
       "parts/top/vest.glb": "7cacbead4b0b5e438448f987845be93d6eb97ddd511cde923f97f42795b4dcaa",
+      "parts/top/winter-fairisle.glb": "19de3e27c4f1c83c9599b6e3df1d494bb22d55be5061cfd019292ca0fd71ad44",
       "parts/top/work-shirt.glb": "a95947c7fd779653ef901a485152a0c4db31c1955bf26e4cd1b5272e5672e608",
       "parts/top/zip-hoodie.glb": "26c49c13257071bc332c5409dc467146c7348b30f019b32f4f76c68dbb4ca83c",
       "parts/uniform/blazer.glb": "b04a60c7490af5ff70ca1e48b023d6935b6f16ebb9e03e6e874454f49f572c5f",
@@ -375,8 +381,8 @@
       "parts/uniform/vest.glb": "fa4a230a3803400ed7c584739825ebdf62b58d8db718049189887cd1fcf22dc3",
       "parts/uniform/work-shirt.glb": "c82be47a44062bffe62209602f0379e376e63a85b4cc6380b9969acf0a55c586",
       "parts/uniform/zip-hoodie.glb": "4fb159949f04393a4f24f02f379a50c94ff648db9dcfe965a523723d3ba4e289",
-      "avatar-catalog.json": "38962d6a3ce963e5f0bb6162502d38bbee3908d722e72fda9d43451e24449759",
-      "parts/thumbnails.webp": "3508885e90026a48677622ca8eebda2a8f96e83052bddd5f2f79d04fd6f7196b"
+      "avatar-catalog.json": "d2786fd38b1384e99301d3cf3f62677babd960a941c05fe86f114303870a51d0",
+      "parts/thumbnails.webp": "4a63c2078d149f91b586478e2da6b12afb9fdfe5ec155a22767a80d736563f11"
     }
   },
   "reltest": {
@@ -454,6 +460,53 @@
       "white-light-interferometer.glb": "759bf7814d9ea14f6b3a45d0dea3f7d17c851a81b7e9fcfdf18b354e2923b8a7",
       "wire-pull.glb": "54e6fc2dfbb4e432471b2d45288998bc68f9b0d6ec719ce118cf3524e2c6e35c",
       "xray-laminography.glb": "fdacaa09a869a9cbe1e388f5685634e5cf349103206e3e016a056d3562675620"
+    }
+  },
+  "seasons": {
+    "title": "계절 장식과 사내 마스코트",
+    "author": "Agent Office",
+    "credit": "Agent Office original, our own work",
+    "generator": "assets/tools/office-seasons.py",
+    "repositoryDirectory": "assets/runtime/seasons",
+    "files": {
+      "autumn-pin.glb": "cb1339052717ed8ce5b5bf7fadf57126663c444d143f2999012bd24473f744a0",
+      "blossoms.glb": "2b11d478deb4c7dd7eae03d39804117b51aa205ea0ec35c0f829a7a92a2c8b62",
+      "fan.glb": "2522d8641b7730650b78386cb04caa79cf09d4a6773744363e37fe79415fca5a",
+      "garland.glb": "5ba62849f890f05c17266c8ca36c0437adc659ab4d8f995e5f72238661b30fa8",
+      "harvest-bowl.glb": "bcaf54abcb201cdfca265fdd2710fa2cb4ed42357772cb6736ec5de7f0afa361",
+      "iced-cups.glb": "f10cda2a6dc0a4082ecc267c18e16df89844514c227529766a2f38d4b459af1b",
+      "maple.glb": "b7564d6d17e1862559ff6c67337ec2decec485adc79be9115d1ac511d860354b",
+      "palm.glb": "cc57733135d695db5abaa65c685fb299635befdbbaaf2c4a6d0bbc9a8df05714",
+      "query-launcher-doll.glb": "ebb671ed321af1b0be1728997e3956514bdaadf8bdaf1d0483661963674ab034",
+      "query-launcher-doll.webp": "71592705812f807de354f93f56c140e46165fd6c33dfaec293b0484f1bb1be5d",
+      "query-launcher-statue.glb": "d88741242bb2150488a1331c8d036bf283c1b0191a3dc71cd9e8db9cd7efbaf7",
+      "query-launcher-statue.webp": "1931a8af084fea36a876ee92fcbe9717b8d369d3e974029e1cadd41855066eaa",
+      "query-launcher-winter.glb": "4a9e720ecb87f7d4f6f2ac96a69969f669e9ac19ddcf160012db668a9738ac38",
+      "query-launcher-winter.webp": "61e4cc2d0cec9e2b4ae3a0802b7016dc5e60b4f25161912c0847aa39fa798344",
+      "runner.glb": "17bffe0901ae9d53205cf5a8d3a6873bd19b2d441922d3783fa9ecb00c1ac2d4",
+      "shelf.glb": "8b86b22353131c26665454a69b1c753cfbd858c71067d8cb81384dba3bcdf4c6",
+      "spring-leaves.glb": "0fec721a6ef32f01a8f30603ace1e5937bf18c645d28c6065fa52793503596ec",
+      "spring-pin.glb": "49b8b5be28bfdbabeee21e757ba18e93094385a734062650ef8bd9e6957a3ac3",
+      "string-lights.glb": "bb879086fa1024416858f65c5fa22f001004d59192cf45670298700b30dc99eb",
+      "summer-pin.glb": "12020272981d34b9711c6279fd44abb890309877c5ea6473e625712b51ea0d23",
+      "tree.glb": "3887d1959e368c457f97fb42f6828adbef964f3cd66f070fc655669b8474b63c",
+      "wreath.glb": "bbde4cf2a42917e98f767e96fd044566d18723cf44f3f77d4de932c66a545852",
+      "wren-doll.glb": "1d4333c8ed007982d5945a365e5a9b80cc82140b48becde097a60895af7f3f91",
+      "wren-doll.webp": "75d73f44ca84947233ba8e12d155aee6d34597b06da4ba1d0d969e16c294c724",
+      "wren-statue.glb": "decd327a50adcd6370d0a452e2e99963503b2e75ed18e4e84ac59453855f1b8e",
+      "wren-statue.webp": "60a6ae123e93f3f04f52644297d06800f093b1a973d3f3016c80ba10b1f41565",
+      "wren-winter.glb": "db06d2e0f208bdd3ac9e4eb35defaf6c3993faaad8942195e514b1c37bd0648a",
+      "wren-winter.webp": "5f3289340644c3adef0f20b8c38a204f016b7634e3f3f71d6d9efd649b90926a"
+    }
+  },
+  "mascotOriginals": {
+    "title": "마스코트 Blender 원본",
+    "author": "Agent Office",
+    "credit": "Agent Office original, our own work",
+    "repositoryDirectory": "assets/sources/seasons",
+    "files": {
+      "query-launcher.blend": "b2fc757cdbb20f8e231436a669b5a96a9ec924d658902591b9c2ea97fc935a9f",
+      "wren.blend": "998e74eeb89eb353e921f4520c779c32f4d98aa83e89cf15b9708115a440eac1"
     }
   }
 }
