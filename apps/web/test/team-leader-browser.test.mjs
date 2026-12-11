@@ -12,7 +12,7 @@ test('desktop admin edits a part and the team leader hands off to a real OpenCod
   const demo = await startDemo('r51-team-leader', {
     partTeams: true,
     ephemeral: false,
-    testPorts: { upstream: 9390, model: 9391, mcp: 9392, bridge: 9393 },
+    testPorts: { upstream: 9434, model: 9435, mcp: 9436, bridge: 9437 },
     finalText: 'S.PKG 파트의 조사 결과를 정리했습니다.',
     async selectTool(prompt, tools) {
       if (tools.includes('subagent') && prompt.includes(question) && prompt.includes('You are a subagent spawned by another session.'))
@@ -98,8 +98,10 @@ test('desktop admin edits a part and the team leader hands off to a real OpenCod
     return (await response.json()).messages.some(message => message.type === 'assistant' &&
       message.agent === 'team-lead' && message.text === 'S.PKG 파트의 조사 결과를 정리했습니다.')
   }, id, { polling: 250, timeout: 45000 })
-  const workers = await demo.client.sessions({ parentID: children.data[0].id })
-  assert.deepEqual(workers.data.map(child => child.agent).sort(), ['spkg-data', 'spkg-equipment', 'spkg-process', 'spkg-quality'])
+  await t.waitFor(async () => {
+    const workers = await demo.client.sessions({ parentID: children.data[0].id })
+    assert.deepEqual(workers.data.map(child => child.agent).sort(), ['spkg-data', 'spkg-equipment', 'spkg-process', 'spkg-quality'])
+  }, { timeout: 15000 })
   await page.waitForFunction(() => document.querySelector('[aria-label="질문 담당 파트"]')?.value === 'spkg')
 
   await page.setViewportSize({ width: 1920, height: 1080 })

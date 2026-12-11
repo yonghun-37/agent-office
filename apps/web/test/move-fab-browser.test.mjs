@@ -13,7 +13,7 @@ test('drag C.PKG onto the office, snap to its shared wall, save and walk through
     const password = 'move-fab-browser'
     const layoutShots = process.env.AGENT_OFFICE_R53_SCREENSHOTS
     const demo = await startDemo(password, {
-      ...(layoutShots && { ephemeral: false, testPorts: { bridge: 9410, upstream: 9411, model: 9412, mcp: 9413 } }),
+      ...(layoutShots && { ephemeral: false, testPorts: { bridge: 9430, upstream: 9431, model: 9432, mcp: 9433 } }),
       selectTool: () => ({ name: 'execute', args: { code:
         'const results = []; for (let i = 0; i < 4; i++) results.push(await tools.plant_clickhouse.clickhouse_query({sql:"SELECT 1 AS verified"})); return results' } }),
     })
@@ -58,6 +58,7 @@ test('drag C.PKG onto the office, snap to its shared wall, save and walk through
     await button(editor, '벽·모서리').click()
     const map = editor.getByRole('group', { name: '배치 지도' })
     await map.scrollIntoViewIfNeeded()
+    const stage = await map.boundingBox()
     const area = button(map, '영역 이동')
     const north = button(map, 'C.PKG 북쪽 벽')
     const [top, bottom] = await Promise.all([north.boundingBox(), button(map, 'C.PKG 남쪽 벽').boundingBox()])
@@ -71,18 +72,19 @@ test('drag C.PKG onto the office, snap to its shared wall, save and walk through
       await editor.screenshot({ path: join(shotDir, 'r36-' + name + '.png') })
     }
     await shot('before')
-    const expectTop = dy => editor.waitForFunction(({ target }) => {
-      const box = document.querySelector('[aria-label="C.PKG 북쪽 벽"]')?.getBoundingClientRect()
-      return box && Math.abs(box.y - target) < 0.2
-    }, { target: top.y + dy * pixels })
+    const expectTop = dy => editor.waitForFunction(({ x, y }) => {
+      const map = document.querySelector('[aria-label="배치 지도"]')
+      const wall = map?.querySelector('[aria-label="C.PKG 북쪽 벽"]')
+      if (!wall) return false
+      const stage = map.getBoundingClientRect(), box = wall.getBoundingClientRect()
+      return Math.abs(box.x - stage.x - x) < 0.2 && Math.abs(box.y - stage.y - y) < 0.2
+    }, { x: top.x - stage.x, y: top.y - stage.y + dy * pixels })
     await editor.mouse.move(x, y)
     await editor.mouse.down()
     // The requested floor overlaps the office by two metres. Its closest connected
     // pose slides down the original facade, carrying the shower and its gates.
     await editor.mouse.move(x - 2 * pixels, y + 4 * pixels, { steps: 6 })
     await expectTop(4)
-    const previewTop = await north.boundingBox()
-    assert.ok(Math.abs(previewTop.x - top.x) < 0.2)
     const outline = map.locator('.guides.resolved polygon')
     await outline.waitFor()
     assert.equal(await outline.evaluate(el => getComputedStyle(el).stroke), 'rgb(22, 128, 95)')

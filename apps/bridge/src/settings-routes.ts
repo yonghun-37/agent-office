@@ -129,7 +129,15 @@ export async function runtime(
   return {
     mcp: [...servers].map(([name, status]) => {
       const disabled = capabilityDisabled(policies, capabilityPolicy('mcp', name))
-      return { name, status: disabled ? 'disabled' : status, ...(disabled && { disabled: true }) }
+      const type = record(configured[name]).type
+      const origin = config?.origins.mcp[name]
+      return {
+        name,
+        status: disabled ? 'disabled' : status,
+        ...(disabled && { disabled: true }),
+        ...((type === 'local' || type === 'remote') && { type }),
+        ...(origin && { origin }),
+      }
     }),
     registeredMcp,
     ...(policies.length && { policies }),

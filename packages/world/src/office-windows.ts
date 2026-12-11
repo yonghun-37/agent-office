@@ -368,6 +368,14 @@ export function reseatAuthoredWalls(office: Office, previous: Office): Office {
     const original = previous.world.walls[id], wall = walls[id], room = office.world.rooms[wall.room]
     if (!original || room === previous.world.rooms[wall.room]) continue
     const fits = [wall.from, wall.to].every(([x, z]) => contains(room.bounds, x, z))
+    // Keep a wall that already follows its original floor edge, even when the
+    // resize closes the clearance to another wall at the end of the segment.
+    const oldBounds = previous.world.rooms[wall.room].bounds
+    if (fits && room.bounds.some((edge, i) => {
+      const axis = i % 2
+      return wall.from[axis] === precision(edge) && wall.to[axis] === precision(edge) &&
+        original.from[axis] === precision(oldBounds[i]) && original.to[axis] === precision(oldBounds[i])
+    })) continue
     const oldHits = hits(id, original, before, previous.world.walls)
     if (fits && [...hits(id, wall, after, walls)].every(key => oldHits.has(key))) continue
     const length = Math.hypot(wall.to[0] - wall.from[0], wall.to[1] - wall.from[1])

@@ -71,6 +71,10 @@ test('first visit, contextual help and dropping an air shower in the space edito
   await page.getByText('배치를 저장했습니다.', { exact: true }).waitFor()
   const response = await page.request.get(demo.url + '/api/office')
   const { world } = await response.json()
+  assert.equal(world.items[shower].pose[0], world.rooms.office.bounds[2])
+  assert.ok(Object.values(world.rooms).some(room => room.kind === 'cleanroom' &&
+    room.bounds[0] === world.items[shower].pose[0] &&
+    world.items[shower].pose[2] > room.bounds[1] && world.items[shower].pose[2] < room.bounds[3]))
   const gates = Object.values(world.items).filter(item => item.gateFor === shower)
   assert.deepEqual(gates.map(item => item.gateSide).sort(), ['entry', 'exit'])
   await screenshot(page, 'gate-pair')
