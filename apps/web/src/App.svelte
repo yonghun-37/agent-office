@@ -39,6 +39,7 @@
     type Message,
   } from './api'
   import { records, latestQuestion, recordBubbles, type Row } from './records'
+  import { isOfficeAgent } from './agent-activity'
 
   let office = $state.raw<Office>(),
     scene = $state.raw<Display>({ assignments: [], timeline: [], lights: {}, chat: [] })
@@ -172,15 +173,18 @@
     )
   })
   let recordPanel = $state<RecordPanel>()
-  async function bubbleClick(b: Bubble) {
-    if (active !== b.session && (office?.display.shareText || password)) {
+  async function revealChat(session: string, row: string, actor = '', fallback?: string) {
+    if (active !== session && (office?.display.shareText || password)) {
       if (linkedId) navigate('/')
-      await choose(b.session)
+      await choose(session)
     }
-    selected = b.actor
+    selected = actor
     tab = 'record'
     await tick()
-    recordPanel?.reveal(b.row)
+    void recordPanel?.reveal(row, fallback)
+  }
+  function bubbleClick(b: Bubble) {
+    return revealChat(b.session, b.row, b.actor)
   }
   let question = $derived(latestQuestion(steps, detail?.messages ?? []) ?? '')
   let latest = $derived(
@@ -728,7 +732,7 @@
     selected =
       r.actor === 'user'
         ? ''
-        : office?.parts.some(part => part.memberIds.includes(r.actor)) || scene.assignments.some((a) => a.actor === r.actor)
+        : office && isOfficeAgent(office, scene, r.actor)
           ? r.actor
           : (r.place ?? '')
   }
@@ -915,6 +919,8 @@
               {pick}
               {bubbles}
               {bubbleClick}
+              openChat={(session, row, fallback) => void revealChat(session, row, '', fallback)}
+              {showEvidence}
             />{:else}<section class="site"></section>{/if}
           {#if themeMenu}
             {#if office}<ThemeMenu {office} {password} {guard} applied={value => (office = value)} />{/if}

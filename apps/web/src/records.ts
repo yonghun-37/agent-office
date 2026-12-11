@@ -17,6 +17,22 @@ export interface Row {
   tool: string
   time: number
 }
+export const stepRecordId = (s: Step) => JSON.stringify([s.sessionID, s.stepId ?? s.id])
+export const answerRecordId = (sessionID: string, messageID: string) =>
+  JSON.stringify([sessionID, messageID, 'message'])
+const toolStages: Record<string, string> = {
+  glossary: 'stage2',
+  catalog: 'stage2',
+  terminal: 'stage3',
+  library: 'stage4',
+  structure: 'stage5',
+  validation: 'stage6',
+  histogram: 'stage6',
+  anomaly: 'stage6',
+}
+export function workLabel(office: Office | undefined, activity: string | undefined) {
+  if (activity) return office?.display.titles[toolStages[activity]] ?? office?.activities[activity]?.verb
+}
 export function recordBubbles(rows: Row[], mode: Office['display']['bubbles']): Bubble[] {
   if (mode === 'off') return []
   const bubbles: Bubble[] = []
@@ -88,7 +104,7 @@ export function records(
       running: !!job && assignment?.status === 'running',
     })
     const scope = s.sessionID
-    const id = JSON.stringify([scope, s.stepId ?? s.id])
+    const id = stepRecordId(s)
     const tool = [s.server, s.tool].filter(Boolean).join('.')
     if (s.timelineKind === 'prompt') {
       if (s.parentSessionID || s.phase === 'cancelled') continue
@@ -104,9 +120,9 @@ export function records(
       if (match) questions.delete(match)
       const question = shared && (s.text || match?.text)
       put(id, 'user', question || '질문 접수', s.created, scope, question ? 'question' : 'activity')
-    } else if (s.timelineKind === 'speech' || s.kind === 'text') {
+    } else if (s.kind === 'text' || (s.timelineKind === 'speech' && !s.phase)) {
       const mid = s.messageID ?? s.id,
-        key = JSON.stringify([scope, mid, 'message'])
+        key = answerRecordId(scope, mid)
       const parts = speech.get(key) ?? []
       if (shared && s.text) parts.push(s.text)
       speech.set(key, parts)
@@ -133,19 +149,7 @@ export function records(
           'error',
         )
     } else if (s.kind === 'tool.start' || s.kind === 'tool.end') {
-      const stages: Record<string, string> = {
-        glossary: 'stage2',
-        catalog: 'stage2',
-        terminal: 'stage3',
-        library: 'stage4',
-        structure: 'stage5',
-        validation: 'stage6',
-        histogram: 'stage6',
-        anomaly: 'stage6',
-      }
-      const label =
-        assignment &&
-        (office?.display.titles[stages[assignment.activity]] ?? office?.activities[assignment.activity]?.verb)
+      const label = workLabel(office, assignment?.activity)
       const activity =
         assignment?.label ?? office?.activities[assignment?.activity ?? '']?.verb ?? '도구 실행'
       const target = office?.world.items[assignment?.place ?? '']?.label
@@ -204,7 +208,7 @@ export function records(
         put(id + '/error', actor, '도구 실행 실패', m.created ?? 0, session, 'error', { tool: t.name })
     }
     if (!m.text || (m.type === 'user' && !questions.has(m))) continue
-    const key = JSON.stringify([session, m.id, 'message'])
+    const key = answerRecordId(session, m.id)
     if (entries.has(key)) continue
     if (
       m.type === 'assistant' &&

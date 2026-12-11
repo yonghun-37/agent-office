@@ -55,6 +55,7 @@ function timeline(step: Step) {
     phase,
     timelineKind,
     resultChars,
+    evidence,
   } = step
   return {
     id,
@@ -79,6 +80,7 @@ function timeline(step: Step) {
     phase,
     timelineKind,
     resultChars,
+    evidence: evidence?.input ? { input: evidence.input } : undefined,
     tokens: tokens && {
       input: tokens.input,
       output: tokens.output,
@@ -111,10 +113,12 @@ export class Feed {
   }
   private project() {
     const scene = this.interpreter.snapshot()
+    const recent = new Set(this.history.map(step => step.id))
+    const active = [...this.openCalls.values()].filter(step => !recent.has(step.id))
     return structuredClone({
       ...scene,
       chat: this.office.display.shareText ? scene.chat : [],
-      timeline: this.history.map(timeline),
+      timeline: [...active, ...this.history].map(timeline),
     })
   }
   tools() {
@@ -153,7 +157,7 @@ export class Feed {
   private retain(step: Step): Step {
     if (this.office.display.shareText && !(step.timelineKind === 'prompt' && step.parentSessionID))
       return step
-    const { text: _, errorMessage: _error, todo, ...visible } = step
+    const { text: _, errorMessage: _error, evidence: _evidence, todo, ...visible } = step
     return { ...visible, todo: todo?.map((t) => ({ status: t.status })) }
   }
   private rebuild() {
@@ -191,10 +195,14 @@ export class Feed {
     ])
     if (step.kind === 'tool.start' || (step.kind === 'delegation' && step.status === 'started'))
       this.openCalls.set(key, step)
+    const start = this.openCalls.get(key)
+    if (start && step.kind === 'tool.detail' && step.evidence?.input)
+      this.openCalls.set(key, { ...start, evidence: step.evidence })
     if (
       step.kind === 'tool.end' ||
       (step.kind === 'delegation' && ['succeeded', 'failed', 'cancelled'].includes(step.status ?? ''))
     ) {
+      if (start && !this.history.some(event => event.id === start.id)) this.history.unshift(start)
       this.openCalls.delete(key)
     }
     if (step.timelineKind === 'execution' && (step.status === 'cancelled' || step.status === 'failed')) {

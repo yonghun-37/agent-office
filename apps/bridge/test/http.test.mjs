@@ -595,7 +595,7 @@ test('an active tool keeps its assignment when timeline retention rolls over', a
   for (let i = 0; i < 1024; i++)
     feed.apply({ id: 'idle' + i, kind: 'session.status', sessionID: 'other', created: i + 1 })
   const active = feed.snapshot().scene
-  assert.ok(!active.timeline.some((s) => s.id === 'start'))
+  assert.ok(active.timeline.some((s) => s.id === 'start'))
   assert.equal(active.assignments.length, 1)
   assert.equal(active.assignments[0].status, 'running')
   feed.apply({ ...call, id: 'finish', kind: 'tool.end', status: 'succeeded' })

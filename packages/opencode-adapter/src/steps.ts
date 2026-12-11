@@ -383,8 +383,9 @@ export class StepNormalizer {
         }
       }
       if (tool.tool === 'todowrite' && type === 'session.tool.called') todo(args, key)
-      if (type === 'session.tool.called' && !delegated && tool.tool !== 'execute' && namesFabContext(d.input))
-        emit('tool', 'progress', key, { ...tool, fabContext: true })
+      const fabContext = tool.tool !== 'execute' && namesFabContext(d.input)
+      if (type === 'session.tool.called' && !delegated && (fabContext || this.inputs.has(key)))
+        emit('tool', 'progress', key, { ...tool, fabContext: fabContext || undefined, evidence: this.inputs.get(key) })
       if (type === 'session.tool.called' && delegated)
         emit('delegation', 'progress', key, { ...tool, caller: basic.actor, recipient: string(args.agent) })
       const phase: Phase | undefined =
@@ -423,7 +424,9 @@ export class StepNormalizer {
             emit('tool', p, id, {
               ...inner, fabContext: namesFabContext(row.input) || undefined,
               parentStep: key,
-              evidence: this.publicText && terminal(p) ? captureToolEvidence(inner.tool, inner.server, row.input, row.output ?? row.content ?? row.error) : undefined,
+              evidence: this.publicText
+                ? captureToolEvidence(inner.tool, inner.server, row.input, terminal(p) ? row.output ?? row.content ?? row.error : undefined)
+                : undefined,
               artifactPaths: paths.length ? paths : undefined,
             })
             if (inner.tool === 'todowrite') todo(row.input, id)
@@ -481,8 +484,8 @@ export class StepNormalizer {
       if (item.hookCallId) kind = 'tool.detail'
       else if (item.kind === 'tool') kind = item.phase === 'progress' ? 'tool.detail' : item.phase === 'started' ? 'tool.start' : 'tool.end'
       else if (item.kind === 'speech') {
-        if (item.phase !== 'completed') continue
-        kind = 'text'
+        if (item.phase === 'progress') continue
+        kind = item.phase === 'completed' ? 'text' : 'session.status'
       } else if (
         item.kind === 'delegation' ||
         item.kind === 'todo' ||
@@ -513,7 +516,7 @@ export class StepNormalizer {
         tool: item.tool,
         server: item.server,
         status: states[item.phase],
-        text: item.publicText,
+        text: item.kind === 'speech' && item.phase === 'started' ? undefined : item.publicText,
         lot: item.lot,
         rootSessionID: item.rootSession,
         inboxID: string(d.inboxID),

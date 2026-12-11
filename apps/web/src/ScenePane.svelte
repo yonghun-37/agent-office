@@ -1,11 +1,13 @@
 <script lang="ts">
   import { officeThemeView } from './office-theme.svelte'
-  import { untrack } from 'svelte'
+  import { tick, untrack } from 'svelte'
   import type { Office } from '@agent-office/world/scene'
   import type { Bubble, LightMode, SceneStatus, SiteView } from '@agent-office/scene'
   import { officeObjectAction, officeObjectLabels, type OfficeObjectAction } from '@agent-office/scene/office-objects'
   import { teamQuestion } from './team-question'
   import type { Display } from './api'
+  import AgentActivity from './AgentActivity.svelte'
+  import { deriveAgentActivity } from './agent-activity'
   let {
     office,
     scene,
@@ -16,6 +18,8 @@
     bubbleClick,
     playbackRate = 0,
     at,
+    openChat,
+    showEvidence,
   }: {
     office: Office
     scene: Display
@@ -26,6 +30,8 @@
     bubbleClick?: (b: Bubble) => void
     playbackRate?: number
     at?: number
+    openChat?: (root: string, row: string, fallback?: string) => void
+    showEvidence?: (root: string, answer: { sessionID: string; messageID: string }) => void
   } = $props()
   let objectMenu = $state<HTMLDetailsElement>()
   let objectActions = $derived.by(() => {
@@ -105,7 +111,24 @@
       (selected.startsWith('oht-') ? 'OHT ' + selected.slice(4) + '호차' : undefined) ??
       selected.split('/').at(-1),
   )
-  let visitor = $derived(selected.startsWith('agent/') && !office.parts.some(p => p.memberIds.includes(selected)))
+  let activity = $derived(selected.startsWith('agent/') ? deriveAgentActivity(scene, office, selected, at === undefined) : undefined)
+  let activityTrigger: HTMLElement | undefined
+  $effect(() => {
+    if (!selected.startsWith('agent/')) return
+    const trigger = document.activeElement
+    if (trigger instanceof HTMLElement && !trigger.closest('.agent-activity')) activityTrigger = trigger
+  })
+  function closeActivity() {
+    const restore = document.activeElement?.closest('.agent-activity')
+    pick('')
+    if (restore) (activityTrigger ?? host.querySelector('canvas'))?.focus({ preventScroll: true })
+  }
+  async function selectAgent(id: string) {
+    if (part && !part.memberIds.includes(id)) partId = ''
+    pick(id)
+    await tick()
+    view?.focus(id)
+  }
   let phase = $derived(
     (
       {
@@ -120,7 +143,15 @@
   )
 </script>
 
-<section class="site" aria-label="3D 현장">
+<svelte:window onkeydown={(event) => {
+  if (event.key === 'Escape' && !event.isComposing && activity && !event.defaultPrevented && !document.querySelector('dialog[open]')) {
+    event.preventDefault()
+    closeActivity()
+  }
+}} />
+
+<section class="site" class:has-activity={!!activity} aria-label="3D 현장">
+  <div class="scene-view">
   {#if objectActions.length}
     <details class="object-actions" bind:this={objectMenu}>
       <summary>현장 자료</summary>
@@ -159,7 +190,9 @@
                   : office.lines.length ? '전체 라인' : '생산 라인 없음'}</span>
                 {#each (status.teamActivity ?? []).filter(activity => entry.memberIds.includes(activity.actor)) as activity (activity.actor)}
                   <span data-actor={activity.actor} data-kind={activity.kind} data-place={activity.place} data-motion={activity.motion}>
-                    {office.avatars[activity.actor]?.displayName ?? activity.actor.slice(6)} · {activity.kind === 'ambient' ? '준비 중' : '작업 중'}
+                    <button class="part-member" onclick={() => selectAgent(activity.actor)}>
+                      {office.avatars[activity.actor]?.displayName ?? activity.actor.slice(6)} · {activity.kind === 'ambient' ? '준비 중' : '작업 중'}
+                    </button>
                   </span>
                 {/each}
               </li>
@@ -174,8 +207,8 @@
         onclick={() => view?.zoom(1 / 1.3)}>−</button
       >
     </div>
-    {#if selected && (!part || !selected.startsWith('agent/') || part.memberIds.includes(selected))}<div class="callout" data-phase={status.phase} data-place={status.place} data-motion={status.motion} data-suited={status.suited}>
-        <b>{label}</b>{#if visitor} · 방문자{/if}{#if phase}<small
+    {#if selected && !activity}<div class="callout" data-phase={status.phase} data-place={status.place} data-motion={status.motion} data-suited={status.suited}>
+        <b>{label}</b>{#if phase}<small
             >{phase.includes('에어샤워') ? '' : (office.world.items[status.place ?? '']?.label ?? '')}
             {status.workLabel ?? ''} {phase}</small
           >{/if}
@@ -184,9 +217,21 @@
       <span>사무실 {status.office}명</span><span>팹 {status.fab}명 · 장비 {status.running}대 가동</span>
     </div>
   {/if}
+  </div>
+  {#if activity}
+    <AgentActivity actor={selected} {office} {activity} place={status.place} {phase} scenePhase={status.phase}
+      work={status.workLabel} motion={status.motion} suited={status.suited} {at}
+      close={closeActivity} select={selectAgent} {openChat} {showEvidence} />
+  {/if}
 </section>
 
 <style>
+  .site { display: flex; }
+  .scene-view { position: relative; flex: 1; min-width: 0; overflow: hidden; }
+  @media (max-width: 767px) {
+    :global(.workspace[data-tab='record']) .site.has-activity { display: contents; }
+    :global(.workspace[data-tab='record']) .scene-view { display: none; }
+  }
   .object-actions {
     position: absolute;
     z-index: 2;
@@ -265,6 +310,7 @@
   .part-legend b { display: flex; gap: 6px; align-items: center; }
   .part-legend i { width: 10px; height: 10px; flex: none; border-radius: 2px; }
   .part-legend span { margin-left: 16px; font-size: 12px; }
+  .part-member { min-height: 28px; border: 0; padding: 0; text-align: left; text-decoration: underline; }
   @media (max-width: 480px) {
     .part-controls { top: 8px; left: 8px; max-width: calc(100% - 209px); }
   }
