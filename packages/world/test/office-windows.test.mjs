@@ -75,7 +75,7 @@ test('raw geometry saves distinguish a direct window edit from automatic wall mo
   const resized = structuredClone(before)
   resized.world.rooms.office.bounds[1] -= 6
   const changed = world.repairOfficeWindows(resized, before)
-  assert.ok(changed.updated.length)
+  assert.ok(windows(changed.office).some(([,w]) => w.from[1] === resized.world.rooms.office.bounds[1] && w.to[1] === w.from[1]))
   assert.equal(changed.office.world.omittedWindowSlots, undefined)
 })
 
@@ -100,7 +100,7 @@ test('coincident overlapping exterior edges cover each length only once', () => 
     .map(([,w]) => w).filter(w => w.from[1] === 0 && w.to[1] === 0)
     .sort((a,b) => a.from[0]-b.from[0])
   assert.ok(panes.some(w => w.from[0] >= 25))
-  for (let i = 1; i < panes.length; i++) assert.ok(panes[i-1].to[0] < panes[i].from[0])
+  for (let i = 1; i < panes.length; i++) assert.ok(panes[i-1].to[0] <= panes[i].from[0])
 })
 
 test('prior omissions persist when an older editor saves a document without window metadata', () => {
@@ -140,7 +140,7 @@ test('legacy subrooms projecting outside their parent expose only their outward-
   assert.ok(panes.every(w => w.from[1] !== 0 || w.to[1] !== 0 || w.to[0] < 10 || w.from[0] > 21))
 })
 
-test('extending a facade by one pitch preserves the omitted physical slot along the original wall', () => {
+test('extending a facade preserves the omitted physical slot along the original wall', () => {
   const base = world.createDefaultOffice()
   base.world = {items:{}, walls:{}, bays:{}, rooms:{office: floor('office',[0,0,30,16])}}
   const layout = world.repairOfficeWindows(base).office
@@ -148,7 +148,7 @@ test('extending a facade by one pitch preserves the omitted physical slot along 
   const removed = decor.removeWindow(layout,original[0])
   const expanded = decor.resizeRoom(removed,'office',[-4.5,0,30,16])
   assert.ok(windows(expanded).every(([,wall]) => wall.from[1] !== 0 || wall.to[1] !== 0 ||
-    wall.to[0] < original[1].from[0] || wall.from[0] > original[1].to[0]))
+    wall.to[0] <= original[1].from[0] || wall.from[0] >= original[1].to[0]))
 })
 
 test('short exterior faces receive a pane between their corner clearances', () => {
@@ -181,7 +181,7 @@ test('moving the site gate to a different facade excludes that entire side', () 
   assert.ok(windows(layout).every(([,w]) => w.from[1] !== 0 || w.to[1] !== 0))
 })
 
-test('obstacles and perpendicular junctions divide the facade into separately centered rows', () => {
+test('obstacles and perpendicular junctions split the curtain wall at narrow opaque posts', () => {
   const base = world.createDefaultOffice()
   base.world = {items:{}, bays:{}, rooms:{office:floor('office',[0,0,36,20])}, walls:{
     pillar:{room:'office', kind:'solid', from:[9,0], to:[12,0], openings:[], thickness:0.2},
@@ -194,7 +194,7 @@ test('obstacles and perpendicular junctions divide the facade into separately ce
     assert.ok(group.length, 'every sufficiently long clear segment has a pane')
     const left = group[0].from[0] - a
     const right = b - group.at(-1).to[0]
-    assert.ok(left >= 0.5 && right >= 0.5)
+    assert.ok(left > 0 && left < .25 && right > 0 && right < .25)
     assert.ok(Math.abs(left - right) < 0.01, 'equal clear margins at both ends')
   }
   assert.ok(panes.every(w => w.to[0] < 9 || w.from[0] > 12))
@@ -233,4 +233,30 @@ test('a raw R21 pane deletion arriving during migration reserves its original sl
   assert.deepEqual(saved.world.omittedWindowSlots,[id])
   assert.ok(windows(saved).every(([,w]) => w.from[1] !== 0 || w.to[1] !== 0 ||
     w.to[0] <= 9.6 || w.from[0] >= 12.4))
+})
+
+test('curtain wall fills each unobstructed run with contiguous roughly 1.5 m panels', () => {
+  const base = world.createDefaultOffice()
+  base.world = {items:{}, walls:{}, bays:{}, rooms:{office: floor('office',[0,0,30,16])}}
+  const layout = world.repairOfficeWindows(base).office
+  const north = windows(layout).map(([,w]) => w).filter(w => w.from[1] === 0 && w.to[1] === 0)
+  assert.ok(north[0].from[0] > 0 && north[0].from[0] < .25)
+  assert.ok(north.at(-1).to[0] > 29.75)
+  for (const [i,wall] of north.entries()) {
+    assert.ok(Math.abs(wall.to[0] - wall.from[0] - 1.5) < .1)
+    if (i) assert.equal(north[i-1].to[0],wall.from[0])
+  }
+})
+
+test('a panel moved into the office can slide past its neighbour while its original slot stays solid', () => {
+  const base = world.createDefaultOffice()
+  base.world = {items:{}, walls:{}, bays:{}, rooms:{office: floor('office',[0,0,30,16])}}
+  const layout = world.repairOfficeWindows(base).office
+  const [id, original] = windows(layout)[4]
+  const [nextId, next] = windows(layout)[5]
+  const raised = decor.moveWindow(layout, id, 0, .25)
+  const moved = decor.moveWindow(raised, id, .5, 0)
+  assert.deepEqual(moved.world.walls[nextId], next)
+  assert.deepEqual(moved.world.omittedWindowSlots, [id])
+  assert.deepEqual(moved.world.walls[id].from, [original.from[0] + .5, .25])
 })

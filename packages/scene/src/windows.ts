@@ -35,9 +35,10 @@ export function buildWalls(
     batch.push(face)
     return face
   }
-  function frameGlass(w: number, bottom: number, top: number, exterior: boolean) {
+  function frameGlass(w: number, bottom: number, top: number, style: 'partition' | 'curtain' | 'window') {
+    const exterior = style !== 'partition'
     const depth = exterior ? 0.18 : 0.095
-    const count = Math.max(1, Math.ceil(w / (exterior ? 2.45 : 2.85)))
+    const count = Math.max(1, style === 'curtain' ? Math.round(w / 1.5) : Math.ceil(w / (exterior ? 2.45 : 2.85)))
     const face = plane(glazing, w, bottom, top, .015)
     const tint = new T.Color('#91c6ce').toArray()
     const colors = [0, 0, 1, 1].flatMap(lower => [...tint, exterior ? .095 : .18 + lower * .10])
@@ -49,12 +50,13 @@ export function buildWalls(
     for (const y of [bottom, top]) block(0, y, 0, w, 0.072, depth, metal)
     for (let i = 0; i <= count; i++)
       block(w * (i / count - 0.5), (top + bottom) / 2, 0, 0.055, top - bottom, depth, metal)
-    if (exterior) {
+    if (style === 'window') {
       block(0, bottom - .035, 0.03, w, .085, .51, '#cbbfa5')
       block(0, top - .44, 0, w, .04, .085, metal)
     }
   }
   const walls = Object.values(office.world.walls)
+  const moved = new Set(office.world.omittedWindowSlots?.map(id => office.world.walls[id]))
   const exterior = officeExteriorSegments(office)
   // Portions of saved walls consumed by the shell. A legacy wall can span
   // several edges or extend past an exposed segment into an interior partition.
@@ -72,6 +74,7 @@ export function buildWalls(
     }
     outline.expandByPoint(new T.Vector2(...edge.from))
     outline.expandByPoint(new T.Vector2(...edge.to))
+    const curtain = !edge.entranceSide && !edge.fabSide
     const doors: Interval[] = [], lights: Interval[] = []
     if (entrance && edge.entranceSide) {
       const location = horizontal ? entrance.x : entrance.z
@@ -81,7 +84,8 @@ export function buildWalls(
     }
     for (const wall of walls) {
       // The original catalog's sill and ribbons are inset up to 0.32m.
-      if (wall.from[across] !== wall.to[across] || Math.abs(wall.from[across] - line) > .34 ||
+      const tolerance = moved.has(wall) ? (wall.thickness ?? .12) / 2 : .34
+      if (wall.from[across] !== wall.to[across] || Math.abs(wall.from[across] - line) > tolerance ||
           zoneOf(office, wall.room) === 'cleanroom') continue
       const origin = wall.from[along], end = wall.to[along], sign = Math.sign(end - origin)
       const a = Math.max(lo, Math.min(origin, end)), b = Math.min(hi, Math.max(origin, end))
@@ -98,8 +102,10 @@ export function buildWalls(
       used.push(covered)
       mounted.set(wall, used)
       if (wall.kind === 'window') {
-        // Long authored ribbons keep their endpoints while sharing the same
-        // structure as shorter bays, including an opaque pier between groups.
+        if (curtain) {
+          lights.push([a, b])
+          continue
+        }
         const count = Math.ceil((b - a) / 5.4)
         const pitch = (b - a) / count
         for (let i = 0; i < count; i++)
@@ -107,30 +113,41 @@ export function buildWalls(
       }
     }
 
+    // Adjacent editable panels share rails, mullions and a continuous daylight wash.
+    const runs: Interval[] = []
+    for (const [a, b] of lights.sort(([l], [r]) => l - r)) {
+      const last = runs.at(-1)
+      if (last && a <= last[1]) last[1] = Math.max(last[1], b)
+      else runs.push([a, b])
+    }
     for (const [a, b] of subtractIntervals(span, doors)) {
       const w = b - a
       at(a, b)
-      const panes: Interval[] = lights.map(([l, r]): Interval => [Math.max(a, l), Math.min(b, r)]).filter(([l, r]) => r > l)
+      const panes: Interval[] = runs.map(([l, r]): Interval => [Math.max(a, l), Math.min(b, r)]).filter(([l, r]) => r > l)
       // A waist-high cutaway on the entrance side keeps the speedgate and lobby visible.
       const height = edge.entranceSide && !panes.length ? 1.08 : wallHeight
-      block(0, sill / 2, 0, w, sill, .36, masonry)
-      block(0, .095, .005, w, .19, .40, base)
-      if (height > head) block(0, (height + head) / 2, 0, w, height - head, .36, masonry)
-      block(0, height - .047, 0, w, .094, .43, coping)
+      const bottom = curtain ? .055 : sill
+      const top = curtain ? wallHeight - .055 : head
+      if (!curtain) {
+        block(0, sill / 2, 0, w, sill, .36, masonry)
+        block(0, .095, .005, w, .19, .40, base)
+        if (height > head) block(0, (height + head) / 2, 0, w, height - head, .36, masonry)
+        block(0, height - .047, 0, w, .094, .43, coping)
+      }
       for (const [l, r] of subtractIntervals([a, b], panes)) {
         at(l, r)
-        const top = Math.min(height, head)
-        block(0, (top + sill) / 2, 0, r - l, top - sill, .36, masonry)
+        const y0 = curtain ? 0 : sill, y1 = curtain ? height : Math.min(height, head)
+        block(0, (y1 + y0) / 2, 0, r - l, y1 - y0, .36, masonry)
       }
       for (const [l, r] of panes) {
         at(l, r)
-        frameGlass(r - l, sill, head, true)
-        if (edge.fabSide || edge.entranceSide) continue
+        frameGlass(r - l, bottom, top, curtain ? 'curtain' : 'window')
+        if (!curtain) continue
         // The portal faces inside. An observer looking IN through the opposite
         // wall sees the transparent glass and room, never a reversed sky.
-        plane(apertures, r - l, sill, head, -.095)
+        plane(apertures, r - l, bottom, top, -.095)
         const bounds = office.world.rooms[edge.room].bounds
-        const reach = Math.min(2.85, bounds[across + 2] - bounds[across])
+        const reach = Math.min(4.8, bounds[across + 2] - bounds[across])
         const patch = new T.PlaneGeometry(r - l, reach).rotateX(-Math.PI / 2)
           .translate(0, .052, reach / 2).applyMatrix4(frame.matrix)
         const normal = [Math.sin(angle), Math.cos(angle)]
@@ -151,7 +168,7 @@ export function buildWalls(
       }
       const bottom = .12, top = 2.36
       block(0, bottom / 2, 0, w, bottom, wall.thickness ?? .13, base)
-      frameGlass(w, bottom, top, false)
+      frameGlass(w, bottom, top, 'partition')
     }
   }
   for (const [x, z, r, b] of barriers) {
@@ -205,9 +222,9 @@ export function buildWalls(
         uniform float daylight, dusk, dawn;
         void main() {
           float edge = min(patchUV.x, 1.-patchUV.x);
-          float fade = smoothstep(0., .16, edge) * smoothstep(0., .94, patchUV.y);
+          float fade = smoothstep(0., .045, edge) * smoothstep(0., .94, patchUV.y);
           vec3 tint = mix(vec3(.81,.91,1.),vec3(1.,.60,.31),dusk+.55*dawn);
-          gl_FragColor = vec4(tint, .17 * exposure * daylight * fade);
+          gl_FragColor = vec4(tint, .28 * exposure * daylight * fade);
           #include <colorspace_fragment>
         }`,
     }))

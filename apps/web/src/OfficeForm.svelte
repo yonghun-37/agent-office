@@ -58,14 +58,9 @@
     busy = true
     try {
       let value = $state.snapshot(draft)
-      if (
-        page === 'routing' &&
-        draft.parts.some((p, i) => JSON.stringify(p.memberIds) !== JSON.stringify(office.parts[i]?.memberIds))
-      ) {
+      if (page === 'routing') {
         const { assignPartDesks } = await import('@agent-office/world/layout')
         value = assignPartDesks(value, 'reconcile')
-      }
-      if (page === 'routing') {
         for (const part of value.parts) {
           if (office.parts.find((p) => p.id === part.id)?.name !== part.name)
             value.world.rooms[part.areaId].label = part.name

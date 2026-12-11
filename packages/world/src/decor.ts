@@ -2,6 +2,7 @@ import { repairOfficeWindows } from './office-windows.js'
 export { moveWindow, removeWindow, repairOfficeWindows } from './office-windows.js'
 import { checkShower, placeShower, repairShowerGates, snapShowerMove } from './shower-gates.js'
 export { repairShowerGates } from './shower-gates.js'
+import { markPodCustom } from './part-pods.js'
 import { equipmentDock } from './oht.js'
 import { OHT_CLEARANCE } from './rail-network.js'
 import { contains, gateApproach, itemBounds, transform, zoneOf } from './geometry.js'
@@ -129,7 +130,7 @@ export function placeItems(
   x: number,
   z: number,
   free: boolean,
-  options: { preview?: boolean } = {},
+  options: { preview?: boolean; yaw?: number } = {},
 ): SelectionEdit {
   if (template.capabilities.includes('gown')) {
     const placed = placeShower(office, template, [snap(x, free), snap(z, free)], options)
@@ -138,10 +139,10 @@ export function placeItems(
   const item = catalogCopy(template)
   const zone = zoneOf(office, template.room)
   const id = newId(office.world.items, item.type)
-  item.pose = [snap(x, free), item.pose[1], snap(z, free), 0]
+  item.pose = [snap(x, free), item.pose[1], snap(z, free), options.yaw ?? 0]
   const next = withItems(office, { ...office.world.items, [id]: item })
   checkPlacement(next, item, id, zone)
-  return { office: next, ids: [id] }
+  return { office: markPodCustom(next, [item.room]), ids: [id] }
 }
 
 function groupOwners(office: Office, ids: string[]) {
@@ -172,7 +173,7 @@ function transformGroup(office: Office, ids: string[], change: (item: Item) => v
     if (showers.includes(id)) checkShower(next, id)
     else checkPlacement(next, items[id], id, zoneOf(office, items[id].room))
   }
-  if (!showers.length) return next
+  if (!showers.length) return markPodCustom(next, ids.flatMap(id => [office.world.items[id].room, items[id].room]))
   return repairShowerGates(next, showers, { ...options, previous }).office
 }
 export function moveItems(office: Office, ids: string[], dx: number, dz: number, free: boolean, options: { preview?: boolean } = {}) {
@@ -259,7 +260,7 @@ export function removeItems(office: Office, ids: string[]) {
       else delete items[id].processFrom
     }
   }
-  return withItems(office, items)
+  return markPodCustom(withItems(office, items), ids.map(id => office.world.items[id].room))
 }
 
 export function resizeRoom(office: Office, id: string, bounds: Bounds): Office {

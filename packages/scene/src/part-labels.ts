@@ -5,7 +5,7 @@ export function deskPlate(office: Office, desk: Item, part?: OfficePart) {
   const owner = desk.deskOwner
   if (!owner || !part) return desk.label
   const name = office.avatars[owner]?.displayName || owner.slice('agent/'.length)
-  return part.name + ' · ' + name
+  return office.world.rooms[desk.room].podSeats !== undefined ? name : part.name + ' · ' + name
 }
 
 export function lineLabels(office: Office, bayId: string) {

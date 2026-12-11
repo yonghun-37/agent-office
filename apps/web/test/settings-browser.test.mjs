@@ -105,8 +105,8 @@ test('R3 settings on real opencode, stub provider and demo MCP', { timeout: 3300
       const response = await fetch(demo.url + '/api/office')
       const floor = await response.json()
       const seat = Object.values(floor.world.items).find(i => i.deskOwner === 'agent/r3-worker')
-      const [, north, east] = floor.world.rooms[seat.room].bounds
-      const spare = placeItems(floor, seat, east - 3, north + 3, false)
+      const [, , east, south] = floor.world.rooms[seat.room].bounds
+      const spare = placeItems(floor, seat, east - 2, south - 2, false)
       const seeded = await fetch(demo.url + '/api/office', {
         method: 'PUT',
         headers: { authorization: 'Bearer ' + demo.adminPassword, 'content-type': 'application/json', 'if-match': response.headers.get('etag') },
@@ -381,8 +381,7 @@ test('R3 settings on real opencode, stub provider and demo MCP', { timeout: 3300
     await page.getByText('에이전트를 삭제했습니다.', { exact: true }).waitFor()
     const deleted = await office()
     assert.equal(deleted.avatars[key], undefined)
-    assert.ok(deleted.world.items[deskId])
-    assert.equal(deleted.world.items[deskId].deskOwner, undefined)
+    assert.ok(!Object.values(deleted.world.items).some(item => item.deskOwner === key))
     assert.ok(!deleted.parts.some(p => p.memberIds.includes(key)))
     assert.equal(await row.count(), 0)
     await assert.rejects(readFile(file), { code: 'ENOENT' })
@@ -403,7 +402,7 @@ test('R3 settings on real opencode, stub provider and demo MCP', { timeout: 3300
     const after = await office()
     assert.deepEqual(after.parts.flatMap(p => p.memberIds).sort(), roster)
     assert.equal(after.avatars[key], undefined)
-    assert.equal(after.world.items[desk].deskOwner, undefined)
+    assert.ok(!Object.values(after.world.items).some(item => item.deskOwner === key))
     assert.ok(!Object.values(after.activities).some(a => a.owner === key))
     await assert.rejects(readFile(join(demo.project, '.opencode/agents/r3-worker.md')), { code: 'ENOENT' })
   })

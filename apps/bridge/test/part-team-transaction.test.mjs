@@ -3,10 +3,29 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
+import { OpenCodeError } from '@agent-office/opencode-adapter'
 import { FileConflict, ProjectFiles } from '@agent-office/opencode-adapter/files'
 import { createDefaultOffice, defaultLayoutRecipe, generateOfficeLayout } from '@agent-office/world'
 import { ProjectAgents } from '../dist/projects/agents.js'
 import { savePartTeams } from '../dist/projects/part-teams.js'
+
+test('a remote registry outage does not evict residents from the last successful read', async () => {
+  let status = 200
+  const agents = new ProjectAgents({
+    config: async () => [],
+    agents: async () => {
+      if (status !== 200) throw new OpenCodeError(status, 'agents')
+      return [{ id: 'visitor' }, { id: 'worker' }]
+    },
+  }, '/remote')
+  await agents.refresh()
+  status = 503
+  await assert.rejects(agents.refresh())
+  assert.deepEqual(agents.view().ids, ['visitor', 'worker'])
+  status = 501
+  await agents.refresh()
+  assert.deepEqual(agents.view().ids, ['visitor', 'worker'])
+})
 
 test('team rollback removes every owned revision and retains a racing external edit', t => {
   const root = mkdtempSync(join(tmpdir(), 'team-rollback-'))

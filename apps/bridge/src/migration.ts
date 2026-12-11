@@ -20,12 +20,12 @@ import {
   openSubdirectory,
   sameDirectory,
 } from '@agent-office/opencode-adapter/files'
-import { localAgentSources, memberIds, ProjectAgents } from './projects/agents.js'
+import { localAgentSources, memberIds } from './projects/agents.js'
 import { agentMarkdown } from './agent-markdown.js'
 import type { OpenCodeClient } from '@agent-office/opencode-adapter'
 import { updateJsonText } from './native-edits.js'
 import {
-  assertOffice,
+  assertOfficeShape,
   migrateOffice,
   officeFromLegacy,
   reconcileOfficeAgents,
@@ -338,17 +338,12 @@ export async function migrateProject(
       )
   }
   async function projectMembers() {
-    let ids: string[]
     if (upstream) {
       const location = await upstream.location()
       if (!location.project?.id || !sameDirectory(location.directory, files.root))
         throw new Error('Wrong upstream project scope')
-      const agents = new ProjectAgents(upstream, location.directory, files)
-      await agents.refresh()
-      ids = agents.view().ids
-    } else {
-      ids = localAgentSources(files).ids
     }
+    const { ids } = localAgentSources(files, previousOffice?.schemaVersion === 4)
     return memberIds([...ids, ...Object.keys(team?.agents ?? {})])
   }
   if (nativeUpgrade && currentOffice.text !== null) {
@@ -361,19 +356,18 @@ export async function migrateProject(
       fields: ['schemaVersion'],
     })
   } else if (previousOffice && currentOffice.text !== null) {
-    assertOffice(previousOffice)
+    assertOfficeShape(previousOffice)
     const gates = repairShowerGates(previousOffice)
     const repaired = repairOfficeWindows(gates.office).office
+    const next = reconcileOfficeAgents(repaired, await projectMembers())
     warnings.push(...gates.warnings)
-    if (repaired !== previousOffice) {
-      assertOffice(repaired)
-      const fields = []
-      if (gates.added.length) fields.push('world.items')
-      if (repaired !== gates.office) fields.push('world.walls')
+    if (!isDeepStrictEqual(previousOffice, next)) {
+      const fields = (['parts', 'avatars', 'activities', 'world'] as const)
+        .filter(key => !isDeepStrictEqual(previousOffice[key], next[key]))
       entries.push({
         path: officePath,
         etag: currentOffice.etag,
-        text: updateJsonText(currentOffice.text, previousOffice, repaired),
+        text: updateJsonText(currentOffice.text, previousOffice, next),
         fields,
       })
     }

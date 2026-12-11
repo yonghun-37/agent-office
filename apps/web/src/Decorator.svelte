@@ -980,6 +980,9 @@
           <strong>{activeSpace?.label}</strong><span
             >{metres(roomBounds[2] - roomBounds[0])} × {metres(roomBounds[3] - roomBounds[1])} m</span
           >
+          {#if activeSpace?.kind === 'work'}
+            <output aria-label="파트 좌석 배치">{typeof draft.world.rooms[room].podSeats === 'number' ? '자동 배치' : '수동 배치'}</output>
+          {/if}
           {#if activeSpace?.kind === 'meeting'}<label
               ><input
                 type="checkbox"

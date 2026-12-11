@@ -3,6 +3,7 @@ import authored from '../data/office.json' with { type: 'json' }
 import catalogFloor from '../data/catalog-office.json' with { type: 'json' }
 import templates from './layout-templates.json' with { type: 'json' }
 import { placeItems, resizeRoom, resizeConflict } from './decor.js'
+import { customSeatPoses, furnishPod, podDepth, podHead, podWidth, podRowBounds, sameFurniture, unchangedPod } from './part-pods.js'
 import { optionalEquipmentTemplates } from './equipment.js'
 import { contains, itemBounds, transform } from './geometry.js'
 import { previewOhtOptimization } from './oht.js'
@@ -65,20 +66,130 @@ function placePartDesk(office: Office, room: string) {
     }
 }
 
+function appendCustomDesk(office: Office, room: string) {
+  const count = Object.values(office.world.items).filter(i => i.room === room && isAgentDesk(i)).length
+  for (const [x, , z, yaw] of customSeatPoses(office.world.rooms[room], count)) {
+    try {
+      const template = { ...catalog[officeTemplate.desk], room }
+      const next = placeItems(office, template, x, z, true, { yaw })
+      const desk = next.office.world.items[next.ids[0]]
+      const [sx, , sz] = transform(desk.workSpots[0].offset, desk.pose)
+      if (desk.room === room && !Object.values(office.world.items).some(i => contains(itemBounds(i), sx, sz))) return next
+    } catch {
+      // This slot is occupied by a manually arranged desk, partition or opening.
+    }
+  }
+}
+
 function isAgentDesk(item: Item) {
   return (item.type === 'workstation' || item.type === 'desk') && item.capabilities.includes('seat')
 }
 
+// Former wizards emitted a three-column grid, and roster reconciliation filled its
+// remaining space by deterministic first-fit. Replay those placements before adopting
+// an unmarked room. A moved desk, extra prop or hand-authored wall preserves the layout.
+function legacyPod(office: Office, part: OfficePart, entries: [string, Item][]) {
+  const room = office.world.rooms[part.areaId]
+  if (room.podSeats !== undefined || room.kind !== 'work' || room.parent !== 'office') return false
+  const [l, n, r, s] = room.bounds
+  const index = office.parts.indexOf(part)
+  const { deskColumns, deskPitch, partWidth, roomDepth } = officeTemplate
+  if (r - l !== partWidth) return false
+  if (!entries.length) {
+    const original = authored.parts.find(p => p.areaId === part.areaId)
+    if (!original || n !== -3 - roomDepth || s !== -3) return false
+    const stock = authored.world.rooms[original.areaId as keyof typeof authored.world.rooms].bounds
+    if (l !== stock[0] && r !== stock[2]) return false
+  }
+  function generatedLabel(item: Item) {
+    if (item.label === catalog[officeTemplate.desk].label) return true
+    const owner = item.deskOwner
+    return !!owner && [office.avatars[owner]?.displayName, owner.slice('agent/'.length)]
+      .some(name => name && item.label === name + ' 책상')
+  }
+  const extra: [string, Item][] = []
+  let grid = 0
+  for (const [key, item] of entries) {
+    const gridSlot = key.match(/^part-desk-(\d+)-(\d+)$/)
+    let template: Item, pose: Item['pose']
+    if (gridSlot && Number(gridSlot[1]) === index && Number(gridSlot[2]) === grid) {
+      if (!generatedLabel(item)) return false
+      template = catalog[officeTemplate.desk]
+      pose = [l + 3 + grid % deskColumns * deskPitch[0], 0, n + 3 + Math.floor(grid / deskColumns) * deskPitch[1], 0]
+      grid++
+    } else if (key === 'part-partition-' + index) {
+      template = catalog['work-glazed-screen']
+      if (item.label !== template.label) return false
+      pose = [(l + r) / 2, 0, s - 0.35, 0]
+    } else if (/^workstation-\d+$/.test(key)) {
+      if (!generatedLabel(item)) return false
+      extra.push([key, item])
+      continue
+    } else return false
+    if (!sameFurniture(item, { ...template, room: part.areaId, pose })) return false
+  }
+  if (s - n !== Math.max(roomDepth, Math.max(1, Math.ceil(grid / deskColumns)) * deskPitch[1] + 3)) return false
+  if (extra.length) {
+    let replay = { ...office, world: { ...office.world, items: { ...office.world.items } } }
+    for (const [key] of extra) delete replay.world.items[key]
+    for (const [, item] of extra) {
+      const next = placePartDesk(replay, part.areaId)
+      if (!next || !sameFurniture(item, next.office.world.items[next.ids[0]])) return false
+      replay = next.office
+    }
+  }
+  return true
+}
+
 export function assignPartDesks(source: Office, mode: 'edit' | 'reconcile' = 'edit'): Office {
   let office = structuredClone(source)
+  let geometryChanged = false
   const needed = new Map(office.parts.flatMap((p) => p.memberIds.map((id) => [id, p.areaId] as const)))
   for (const item of Object.values(office.world.items))
     if (item.deskOwner && (needed.get(item.deskOwner) !== item.room || !isAgentDesk(item)))
       delete item.deskOwner
+  const fixedPlaces = new Set(Object.values(office.activities).flatMap(a => [
+    a.main, ...a.places, ...(a.indicators ?? []).flatMap(i => [i.at, ...i.targets]),
+  ]))
+  const rows = new Map<string, OfficePart[]>()
+  const managed = new Set<string>()
   for (const p of office.parts) {
-    const area = office.world.rooms[p.areaId]
-    if (!area) throw Error(p.name + '의 사무 공간을 선택하세요.')
-    if (mode === 'edit') area.label = p.name
+    const room = office.world.rooms[p.areaId]
+    if (!room) throw Error(p.name + '의 사무 공간을 선택하세요.')
+    if (mode === 'edit') room.label = p.name
+    const items = Object.entries(office.world.items).filter(([, item]) => item.room === p.areaId)
+    const fixed = items.some(([id]) => fixedPlaces.has(id)) ||
+      Object.values(office.world.walls).some(w => w.room === p.areaId && !w.auto && !w.generatedEnclosure)
+    if (!fixed && (unchangedPod(office, p.areaId, items) || legacyPod(office, p, items))) {
+      const key = JSON.stringify([room.parent, room.bounds[3]])
+      const row = rows.get(key) ?? []
+      row.push(p)
+      rows.set(key, row)
+      managed.add(p.areaId)
+    } else if (typeof room.podSeats === 'number' || items.some(([id]) => /^part-desk-\d+-\d+$/.test(id))) {
+      room.podSeats = 'custom'
+    }
+  }
+  for (const row of rows.values()) {
+    const bounds = podRowBounds(office, row)
+    if (!bounds) throw new DeskCapacityError(row[0].name + '의 좌석을 놓을 공간이 부족합니다.')
+    for (const [index, part] of row.entries()) {
+      const room = office.world.rooms[part.areaId]
+      const priorHead = podHead(office, part.areaId)
+      const resized = bounds[index].some((value, axis) => Math.abs(value - room.bounds[axis]) > 1e-6)
+      if (room.podSeats !== part.memberIds.length || resized) {
+        for (const [id, item] of Object.entries(office.world.items))
+          if (item.room === part.areaId) delete office.world.items[id]
+        if (resized) office = resizeRoom(office, part.areaId, bounds[index])
+        geometryChanged = true
+      }
+      furnishPod(office, part, priorHead)
+    }
+  }
+  for (const p of office.parts) {
+    if (managed.has(p.areaId)) continue
+    const custom = office.world.rooms[p.areaId].podSeats === 'custom'
+    const place = custom ? appendCustomDesk : placePartDesk
     const assigned = new Set(Object.values(office.world.items).filter(i => i.room === p.areaId).map(i => i.deskOwner))
     const pending = p.memberIds.filter(id => !assigned.has(id))
     for (const [index, id] of pending.entries()) {
@@ -86,8 +197,8 @@ export function assignPartDesks(source: Office, mode: 'edit' | 'reconcile' = 'ed
         i => i.room === p.areaId && !i.deskOwner && isAgentDesk(i),
       )
       if (!seat) {
-        let next = placePartDesk(office, p.areaId)
-        if (!next && mode === 'reconcile') {
+        let next = place(office, p.areaId)
+        if (!next && (custom || mode === 'reconcile')) {
           const [l, n, r, s] = office.world.rooms[p.areaId].bounds
           const count = pending.length - index
           const depth = 4 + Math.ceil(count / Math.max(1, Math.floor((r - l - 1) / 3.5))) * 3.5
@@ -99,7 +210,7 @@ export function assignPartDesks(source: Office, mode: 'edit' | 'reconcile' = 'ed
           for (const candidate of bounds) {
             const expanded = resizeRoom(office, p.areaId, candidate)
             if (resizeConflict(office, expanded, p.areaId)) continue
-            next = placePartDesk(expanded, p.areaId)
+            next = place(expanded, p.areaId)
             if (next) break
           }
         }
@@ -111,13 +222,14 @@ export function assignPartDesks(source: Office, mode: 'edit' | 'reconcile' = 'ed
       seat.deskOwner = id
     }
   }
+  if (geometryChanged) office = repairOfficeWindows(office).office
   assertOffice(office)
   return office
 }
 
 function buildOfficeRooms(office: Office, recipe: LayoutRecipe) {
   const { rooms, items, walls } = office.world
-  const { partWidth: width, aisle, roomDepth, deskPitch, deskColumns } = officeTemplate
+  const { partWidth: width, aisle, roomDepth } = officeTemplate
   const right = -1,
     left = right - 2 * width - aisle
   rooms.office = {
@@ -136,13 +248,14 @@ function buildOfficeRooms(office: Office, recipe: LayoutRecipe) {
     )
       throw Error('중복되거나 사용할 수 없는 공간 ID입니다.')
     const side = ends[0] >= ends[1] ? 0 : 1
-    const x = left + side * (width + aisle)
+    const roomWidth = kind === 'work' ? podWidth : width
+    const x = left + side * (width + aisle) + (side === 0 ? width - roomWidth : 0)
     const z = ends[side] - depth
     ends[side] = z - 1
     rooms[id] = {
       label,
       kind,
-      bounds: [x, z, x + width, z + depth],
+      bounds: [x, z, x + roomWidth, z + depth],
       parent: 'office',
       finish: kind === 'lounge' ? 'wood' : 'carpet',
       tags: [kind],
@@ -158,20 +271,12 @@ function buildOfficeRooms(office: Office, recipe: LayoutRecipe) {
     items[key] = item
     return item
   }
-  for (const [index, part] of office.parts.entries()) {
-    const rows = Math.max(1, Math.ceil(part.memberIds.length / deskColumns))
-    const depth = Math.max(roomDepth, rows * deskPitch[1] + 3)
-    const { x, z } = addRoom(part.areaId, part.name, 'work', depth)
-    for (const [j, owner] of part.memberIds.entries()) {
-      const item = place(
-        officeTemplate.desk,
-        'part-desk-' + index + '-' + j,
-        part.areaId,
-        x + 3 + (j % deskColumns) * deskPitch[0],
-        z + 3 + Math.floor(j / deskColumns) * deskPitch[1],
-      )
-      item.deskOwner = owner
-      item.label = (office.avatars[owner]?.displayName ?? owner.split('/').slice(1).join('/')) + ' 책상'
+  for (let i = 0; i < office.parts.length; i += 2) {
+    const pair = office.parts.slice(i, i + 2)
+    const depth = Math.max(...pair.map(p => podDepth(p.memberIds.length)))
+    for (const part of pair) {
+      addRoom(part.areaId, part.name, 'work', depth)
+      furnishPod(office, part)
     }
   }
   if (recipe.analysis) {

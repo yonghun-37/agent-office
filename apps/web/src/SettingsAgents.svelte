@@ -259,10 +259,8 @@
           if (p.id === partId) addPartMember(next, p, key)
           else removePartMember(next, p, key)
         }
-        if (!look.desk) {
-          const { assignPartDesks } = await import('@agent-office/world/layout')
-          next = assignPartDesks(next, 'reconcile')
-        }
+        const { assignPartDesks } = await import('@agent-office/world/layout')
+        next = assignPartDesks(next, 'reconcile')
         await saveOffice(next)
       }
       if (target.path && (placementChanged || renaming)) await refreshOffice()

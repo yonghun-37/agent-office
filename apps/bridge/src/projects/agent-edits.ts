@@ -29,6 +29,8 @@ function placement(office: Office, key: string, input: Fields) {
     !seat || !['workstation', 'desk'].includes(seat.type) || !seat.capabilities.includes('seat') ||
     seat.room !== target.areaId || (seat.deskOwner && seat.deskOwner !== key)
   ) throw new HttpError(422, '선택한 파트의 빈 책상을 지정하세요.', 'desk')
+  if (seat.deskOwner !== key && office.world.rooms[seat.room].kind === 'work')
+    office.world.rooms[seat.room].podSeats = 'custom'
   for (const item of Object.values(office.world.items)) if (item.deskOwner === key) delete item.deskOwner
   seat.deskOwner = key
 }

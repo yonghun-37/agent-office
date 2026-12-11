@@ -130,15 +130,18 @@ test('the continuous office shell frames the shared city and preserves doorways 
   for (const x of [-10.8, -3.3]) {
     assert.ok(hit(skyline, x, 1.7, -11.5, 0, -1))
     assert.ok(hit(glazing, x, 1.7, -11.5, 0, -1))
-    assert.ok(hit(shell, x, .2, -11.5, 0, -1))
-    assert.ok(hit(shell, x, 3.2, -11.5, 0, -1))
+    assert.ok(hit(skyline, x, .2, -11.5, 0, -1))
+    assert.equal(hit(shell, x, .2, -11.5, 0, -1), false)
+    assert.ok(hit(skyline, x, 3.2, -11.5, 0, -1))
+    assert.equal(hit(shell, x, 3.2, -11.5, 0, -1), false)
     assert.equal(hit(shell, x, 1.7, -11.5, 0, -1), false)
     assert.equal(hit(skyline, x, 1.7, -12.5, 0, 1), false)
   }
   assert.ok(hit(skyline, -13.5, 1.7, -6.3, -1, 0))
   // Legacy ribbons are slightly inset and span several structural bays.
-  assert.ok(hit(shell, -13.5, 1.7, -4, -1, 0))
-  assert.equal(hit(skyline, -13.5, 1.7, -4, -1, 0), false)
+  assert.ok(hit(shell, -13.5, 1.7, -3.5, -1, 0), 'a slim mullion spans the glass at 1.5m intervals')
+  assert.equal(hit(shell, -13.5, 1.7, -3.4, -1, 0), false)
+  assert.ok(hit(skyline, -13.5, 1.7, -4, -1, 0))
   for (const x of [-13.6, -7, 3, 12]) assert.ok(hit(shell, x, 1.7, -11.5, 0, -1))
   assert.equal(hit(shell, 7, .2, -11.5, 0, -1), false)
   assert.equal(hit(shell, access.entrance.x, .4, 11.5, 0, 1), false)
