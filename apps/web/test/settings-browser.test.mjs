@@ -122,19 +122,11 @@ test('R3 settings on real opencode, stub provider and demo MCP', { timeout: 3300
       const monitor = page.getByLabel('모니터 화면')
       assert.equal(await monitor.inputValue(), 'random')
       await monitor.selectOption('codex')
-      await viewer.route('**/office/calendar', route =>
-        route.fulfill({ json: { date: '2040-12-01', refreshAfterMs: 3600000 } }))
-      await page.getByRole('combobox', {name:'사무실 테마', exact:true}).selectOption('auto')
-      await page.getByRole('switch', {name:'테마 의상'}).uncheck()
-      await page.getByRole('switch', {name:'마스코트 인형'}).uncheck()
       const cutaway = page.getByLabel('설비 내부 보기')
       assert.equal(await cutaway.inputValue(), 'working')
       await cutaway.selectOption('off')
       await page.getByLabel('제품명').fill('공정 조사실')
-      await Promise.all([
-        viewer.waitForResponse(r => r.url().endsWith('/seasons/tree.glb') && r.ok(), { timeout: 60000 }),
-        save(),
-      ])
+      await save()
       await viewer
         .locator('.brand strong')
         .filter({ hasText: '공정 조사실' })
@@ -145,6 +137,19 @@ test('R3 settings on real opencode, stub provider and demo MCP', { timeout: 3300
             { cause },
           )
         })
+      await viewer.route('**/office/calendar', route =>
+        route.fulfill({ json: { date: '2040-12-01', refreshAfterMs: 3600000 } }))
+      await page.getByRole('link', { name: '사무실 테마는 왼쪽 메뉴에서 바꿀 수 있습니다' }).click()
+      const seasons = page.getByRole('group', { name: '계절 테마' })
+      await Promise.all([
+        viewer.waitForResponse(r => r.url().endsWith('/seasons/tree.glb') && r.ok(), { timeout: 60000 }),
+        seasons.getByRole('button', { name: /자동/ }).click(),
+      ])
+      for (const name of ['테마 의상', '마스코트 인형']) {
+        await page.getByRole('switch', { name, checked: true }).click()
+        await page.getByRole('switch', { name, checked: false }).waitFor()
+      }
+      await page.getByRole('button', { name: '관리자 설정' }).click()
       await visit(page, 'agents')
       const choose = (id) => page.locator('[data-actor="' + id + '"]').click()
       const field = (name) => page.getByLabel(name, { exact: true })

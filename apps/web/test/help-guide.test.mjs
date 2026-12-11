@@ -8,5 +8,7 @@ test('도움말은 현재 화면 안내를 먼저 보여주고 검색어를 제�
   assert.equal(searchGuide('/replay/session-1', '')[0].title, '조사 다시 보기')
   assert.deepEqual(searchGuide('/reports', ' oHt ').map(item => item.title), ['OHT 라인 최적화'])
   assert.ok(searchGuide('/', 'HBM').some(item => item.title === '파트 칩과 질문 라우팅'))
+  assert.equal(searchGuide('/theme', '')[0].link, '/theme')
+  assert.equal(searchGuide('/', '일출')[0].title, '사무실 테마')
   assert.deepEqual(searchGuide('/settings/privacy', '검색되지 않는 단어'), [])
 })

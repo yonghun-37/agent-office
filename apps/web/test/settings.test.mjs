@@ -65,11 +65,14 @@ test('an unidentified reply uses the real default member and creates no visitor 
   assert.deepEqual(staffed.parts.flatMap(p => p.memberIds), ['agent/office-analyst'])
 })
 
-test('restoring names, light and housing keeps added objects, geometry and privacy', async () => {
+test('restoring display settings preserves theme, lighting, geometry and privacy', async () => {
   const { restoreDisplay, ruleError, placeChoices } = await import('../src/office-settings.ts')
   const original = createDefaultOffice(),
     draft = structuredClone(original)
   draft.display.shareText = false
+  const appearance = { officeTheme: 'winter', themeOutfits: false, mascotDolls: false,
+    lighting: { mode: 'auto', sunrise: 4, sunset: 21 } }
+  Object.assign(draft.display, appearance)
   draft.display.monitorScreen = 'off'
   draft.display.housingCutaway = 'off'
   draft.display.titles.product = '편집'
@@ -79,6 +82,7 @@ test('restoring names, light and housing keeps added objects, geometry and priva
   assert.equal(draft.world.rooms.office.label, original.world.rooms.office.label)
   assert.equal(draft.world.rooms.extra.label, '추가')
   assert.equal(draft.display.shareText, false)
+  for (const [key, value] of Object.entries(appearance)) assert.deepEqual(draft.display[key], value)
   assert.equal(draft.display.monitorScreen, 'random')
   assert.equal(draft.display.housingCutaway, 'working')
   assert.deepEqual(draft.display.titles, original.display.titles)

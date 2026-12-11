@@ -135,6 +135,16 @@
         if (innerWidth < 960) close()
       }}><Icon name="stats" />도구 통계</a
     >
+    <a
+      class:active={route.split('?')[0] === '/theme'}
+      aria-current={route.split('?')[0] === '/theme' ? 'page' : undefined}
+      href={projectLink('/theme')}
+      onclick={(e) => {
+        e.preventDefault()
+        navigate('/theme')
+        if (innerWidth < 960) close()
+      }}><Icon name="palette" />사무실 테마</a
+    >
     <button class="quiet" data-guide="settings" onclick={settings}><Icon name="settings" />관리자 설정</button>
     <button class="quiet" onclick={toggle}
       ><Icon name={dark ? 'sun' : 'moon'} />{dark ? '밝은 화면' : '어두운 화면'}</button

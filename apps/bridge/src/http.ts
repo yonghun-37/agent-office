@@ -42,7 +42,7 @@ export async function openBridge(options: BridgeOptions, upstream?: OpenCodeClie
           )
         const route = path.replace(/^\/p\/[a-zA-Z0-9_-]+(?=\/|$)/, '') || '/'
         const shell =
-          route === '/' || /^\/(?:settings(?:\/[a-z-]+)?|reports?|stats|replay\/[^/]+|c\/[\w-]+)\/?$/.test(route)
+          route === '/' || /^\/(?:settings(?:\/[a-z-]+)?|reports?|stats|theme|replay\/[^/]+|c\/[\w-]+)\/?$/.test(route)
         return serveStatic(
           res,
           options.staticDir ?? fileURLToPath(new URL('../../web/dist/', import.meta.url)),
