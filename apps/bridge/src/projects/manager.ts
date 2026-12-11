@@ -112,6 +112,7 @@ export class Projects {
         ...project,
         directory: isDefault ? this.options.directory : undefined,
         plugin: this.options.plugin,
+        installDefaultTeam: isDefault && this.options.installDefaultTeam,
         fetch: this.options.fetch,
       },
       stateRoot,

@@ -181,7 +181,7 @@
       {#if checked && !checked.configured}
         <div>
           <label class="starter"><input type="checkbox" bind:checked={starter} />기본 구성 만들기</label>
-          <p>폴더에 opencode 구성 파일과 기본 에이전트 한 명을 추가합니다.</p>
+          <p>폴더에 opencode 구성 파일과 C.PKG 5명 · S.PKG 5명의 에이전트 파일을 추가합니다.</p>
         </div>
       {/if}
       {#if folderError}

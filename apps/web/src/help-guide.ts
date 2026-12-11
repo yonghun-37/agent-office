@@ -25,6 +25,8 @@ const topics: GuideTopic[] = [
     description: '관리자 설정의 프로젝트에서 찾아보기를 눌러 서버 컴퓨터의 폴더를 고르거나 절대 경로를 입력하세요. 폴더 열기를 누르면 해당 프로젝트에서 opencode가 시작됩니다.' },
   { title: '에이전트 만들기와 외형', screens: ['/settings/agents', '/settings'], link: '/settings/agents',
     description: '관리자 설정의 에이전트에서 새 에이전트를 선택하고 기본 정보와 소속 파트를 입력하세요. 외형 탭에서 모습과 색을 고른 뒤 에이전트 저장을 누르세요.' },
+  { title: '기본 팀 만들기', screens: ['/settings/agents', '/scene'], link: '/settings/agents',
+    description: '현장이나 에이전트 설정에서 기본 팀 만들기를 선택하세요. 관리자가 파일 목록을 확인하면 파트마다 파트장과 분석 담당자를 합쳐 5명까지 배치합니다. 기존 에이전트 파일은 보존합니다.' },
   { title: '권한', screens: ['/settings/permissions'], link: '/settings/permissions',
     description: '관리자 설정의 권한에서 프로젝트의 도구 사용 규칙을 편집하고 권한 저장을 누르세요. 개별 에이전트의 규칙은 에이전트 편집 화면에서 설정할 수 있습니다.' },
   { title: '공간 꾸미기', screens: ['/settings/space'], link: '/settings/space',
@@ -80,7 +82,7 @@ export const tourSteps: Record<TourKind, TourStep[]> = {
       anchor: '[data-guide="settings"]', view: 'sidebar' },
   ],
   admin: [
-    { title: '에이전트 관리하기', description: '에이전트 메뉴에서 프로젝트의 구성원을 만들고 파트, 권한과 외형을 설정하세요.',
+    { title: '에이전트 관리하기', description: '빈 현장에서는 기본 팀 만들기로 파트마다 5명을 배치하세요. 에이전트 메뉴에서 구성원의 파트, 권한과 외형을 설정할 수 있습니다.',
       anchor: '.settings-shell nav a[href$="/settings/agents"]' },
     { title: '현장 배치하기', description: '공간 꾸미기에서 파트와 생산 라인을 배치하세요. 레이아웃 만들기로 전체 구성을 미리 볼 수 있습니다.',
       anchor: '.settings-shell nav a[href$="/settings/space"]' },

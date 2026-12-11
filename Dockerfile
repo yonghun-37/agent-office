@@ -21,6 +21,7 @@ COPY --from=build /app/packages/opencode-adapter/package.json packages/opencode-
 COPY --from=build /app/packages/opencode-adapter/dist/ packages/opencode-adapter/dist/
 COPY packages/opencode-adapter/plugin/ packages/opencode-adapter/plugin/
 COPY assets/runtime/ assets/runtime/
+COPY opencode/templates/default-team/ opencode/templates/default-team/
 COPY opencode/demo/team.demo.json opencode/demo/team.demo.json
 COPY scripts/run.sh scripts/run.sh
 USER node

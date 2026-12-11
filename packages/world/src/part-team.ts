@@ -32,7 +32,7 @@ function nativePrefix(id: string) {
   return 'part-' + (hash >>> 0).toString(16)
 }
 
-export function partTeamMembers(part: Pick<OfficePart, 'id' | 'name' | 'lineIds'>): PartTeamMember[] {
+export function partTeamMembers(part: Pick<OfficePart, 'id' | 'name' | 'lineIds'>, availableWorkers?: ReadonlySet<string>): PartTeamMember[] {
   const prefix = nativePrefix(part.id)
   const hbm = part.lineIds.includes('spkg') || part.id === 'spkg' || /HBM|S\.PKG/i.test(part.name)
   const domain = hbm ? 'HBM 적층 패키지' : '일반 반도체 패키지'
@@ -47,12 +47,13 @@ export function partTeamMembers(part: Pick<OfficePart, 'id' | 'name' | 'lineIds'
       prompt: '당신은 ' + displayName + ' 담당자다. ' + domain + ' 조사에서 ' + duty + '\n' + reporting + '\n',
       delegateIds: [] }
   })
-  const delegateIds = workers.map(worker => worker.id)
+  const delegates = availableWorkers ? workers.filter(worker => availableWorkers.has(worker.id)) : workers
+  const delegateIds = delegates.map(worker => worker.id)
   const displayName = label + ' 파트장'
-  const assignments = workers.map(worker => worker.id + ' (' + worker.description + ')').join(', ')
+  const assignments = delegates.map(worker => worker.id + ' (' + worker.description + ')').join(', ')
   return [{ id: prefix + '-lead', mode: 'primary', displayName, description: domain + ' 분석·위임 담당 파트장',
     prompt: '당신은 ' + displayName + '이다. ' + domain + ' 질문에서 조사 범위와 비교 기준을 정한다.\n' +
-      '독립적으로 확인할 항목은 subagent 도구로 각 담당자에게 병렬 위임한다. 담당자 목록은 ' + assignments + '이다. ' +
-      '담당자의 최종 보고와 출처를 확인한 뒤 결과를 종합한다.\n' + reporting + '\n',
+      (delegates.length ? '독립적으로 확인할 항목은 subagent 도구로 각 담당자에게 병렬 위임한다. 담당자 목록은 ' + assignments + '이다. ' +
+      '담당자의 최종 보고와 출처를 확인한 뒤 결과를 종합한다.\n' : '') + reporting + '\n',
     delegateIds }, ...workers]
 }

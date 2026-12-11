@@ -10,6 +10,7 @@ import {
   sameDirectory,
 } from '@agent-office/opencode-adapter/files'
 import { localViewer } from '../artifacts/opener.js'
+import { installDefaultTeamIfEmpty } from './default-team.js'
 import { HttpError } from '../transport.js'
 
 export function requireLocalAdmin(req: IncomingMessage, requireAdmin: () => void) {
@@ -88,26 +89,22 @@ export function browseFolders(input: unknown, recent: string[]) {
   }
 }
 
-const starterAgent = '.opencode/agents/starter.md'
-const starterText =
-  '---\nmode: primary\ndescription: 프로젝트 작업을 돕는 기본 에이전트\n---\n프로젝트의 파일과 지침을 확인하고 요청한 작업을 도와주세요.\n'
-
 export function createStarter(input: string) {
   const folder = validateFolder(input)
   const files = new ProjectFiles(folder)
   const root = LocalDirectory.open(folder)
   let createdDir = false
-  let agentEtag: string | undefined
+  let configEtag: string | undefined
   try {
     if (configured(folder)) throw new HttpError(409, '이미 opencode 구성이 있습니다. 폴더를 바로 여세요.')
     mkdirSync(root.at('.opencode'), { mode: 0o700 })
     createdDir = true
-    agentEtag = files.write(starterAgent, '"missing"', starterText).etag
-    files.write('opencode.json', '"missing"', '{}\n')
+    configEtag = files.write('opencode.json', '"missing"', '{}\n').etag
+    if (!installDefaultTeamIfEmpty(folder)) throw new HttpError(409, '기본 팀을 만들 수 없습니다. 현재 구성을 확인하세요.')
   } catch (e) {
     if (createdDir) {
-      // Only undo our agent if it still matches. Preserve concurrent changes and nonempty directories.
-      if (agentEtag) files.remove(starterAgent, agentEtag)
+      // Only undo our configuration if it still matches. Preserve concurrent changes and nonempty directories.
+      if (configEtag) files.remove('opencode.json', configEtag)
       const dir = root.child('.opencode', false)
       try {
         for (const name of [dir.at('agents'), root.at('.opencode')]) {

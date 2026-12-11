@@ -2,7 +2,8 @@
   import { onMount } from 'svelte'
   import type { ConfigOrigin } from '@agent-office/opencode-adapter/discovery'
   import type { RuntimeApi } from './runtime-api'
-  import type { Runtime } from './runtime-forms'
+  import { mcpServerNames, mcpStatusLabel, type Runtime } from './runtime-forms'
+  import McpTools from './McpTools.svelte'
 
   interface Item {
     id: string
@@ -31,11 +32,15 @@
   let catalog = $state.raw<Catalog>(),
     error = $state(''),
     busy = $state(false)
-  async function refresh() {
+  async function refresh(reloadTools = false) {
     busy = true
     error = ''
     try {
-      catalog = (await api.request<Catalog>('settings/catalog')).data
+      const [response] = await Promise.all([
+        api.request<Catalog>('settings/catalog'),
+        reloadTools && page === 'mcp' ? api.refresh() : undefined,
+      ])
+      catalog = response.data
     } catch (e) {
       error = e instanceof Error ? e.message : '설정을 읽을 수 없습니다.'
     } finally {
@@ -62,19 +67,12 @@
     posix: '원격 POSIX',
     unknown: 'OS 미제공',
   }
-  const statuses: Record<string, string> = {
-    connected: '연결됨',
-    disabled: '비활성',
-    failed: '연결 실패',
-    pending: '연결 중',
-    needs_auth: '인증 필요',
-  }
   let connections = $derived(page === 'connections')
-  let liveStatus = $derived(new Map(runtime.mcp.map((server) => [server.name, server.status])))
-  function status(id: string, fallback?: string) {
-    const value = liveStatus.get(id) ?? fallback
-    return value ? (statuses[value] ?? value) : '상태 미확인'
-  }
+  let liveStatus = $derived(new Map(runtime.mcp.map(server => [server.name, server.status])))
+  const serverIds = $derived([...new Set([
+    ...(catalog?.mcp ?? []).map(server => server.id),
+    ...mcpServerNames(runtime),
+  ])])
 </script>
 
 {#snippet origin(item: Item, endpoint: string)}
@@ -88,7 +86,7 @@
   <header class="r-heading">
     <h1>{connections ? '연결 · 모델' : 'MCP 서버'}</h1>
     <div class="r-actions">
-      <button disabled={busy} onclick={refresh}>다시 읽기</button>
+      <button disabled={busy} onclick={() => refresh(true)}>{connections ? '다시 읽기' : '도구 새로고침'}</button>
       <button onclick={() => edit(false)}>{writable ? '프로젝트 설정 편집' : '프로젝트 설정 보기'}</button>
       {#if writable}
         <button
@@ -100,14 +98,14 @@
     </div>
   </header>
   {#if error}<p class="r-error" role="alert">{error}</p>{/if}
-  {#if catalog}
-    {#if catalog.readFrom === 'files'}<p class="r-hint">
+  {#if catalog || (!connections && serverIds.length)}
+    {#if catalog?.readFrom === 'files'}<p class="r-hint">
         opencode 설정 API를 사용할 수 없어 로컬 설정 파일을 읽었습니다.
       </p>
-    {:else if catalog.readFrom === 'registry'}<p class="r-hint">
+    {:else if catalog?.readFrom === 'registry'}<p class="r-hint">
         opencode가 제공한 실행 목록입니다. 서버에서 설정 원본을 제공하지 않습니다.
       </p>{/if}
-    {#if connections}
+    {#if connections && catalog}
       {#if catalog.defaultModel}<div class="r-card">
           <h3>기본 모델</h3>
           <b>{catalog.defaultModel.id}</b>{@render origin(catalog.defaultModel, '/api/config')}
@@ -131,19 +129,14 @@
         </details>
       {:else}<p>등록된 모델 공급자가 없습니다.</p>{/each}
     {:else}
-      {#each catalog.mcp as server (server.id)}
-        <section class="r-card">
-          <h3>{server.id}</h3>
-          <span
-            >{server.type === 'local' ? '로컬 · ' : server.type === 'remote' ? '원격 · ' : ''}{status(
-              server.id,
-              server.status,
-            )}</span
-          >
-          {@render origin(server, '/api/mcp')}
-          {#each runtime.tools.filter((t) => t.server === server.id) as tool}
-            <div class="r-tool"><b>{tool.tool}</b><small>{tool.description}</small></div>
-          {/each}
+      {#each serverIds as id (id)}
+        {@const server = catalog?.mcp.find(item => item.id === id)}
+        {@const status = liveStatus.get(id) ?? server?.status}
+        <section class="r-card" aria-label={id}>
+          <h3>{id}</h3>
+          <span>{server?.type === 'local' ? '로컬 · ' : server?.type === 'remote' ? '원격 · ' : ''}{mcpStatusLabel(status)}</span>
+          {#if server}{@render origin(server, '/api/mcp')}{/if}
+          <McpTools {runtime} server={id} {status} />
         </section>
       {:else}<p>등록된 MCP 서버가 없습니다.</p>{/each}
     {/if}

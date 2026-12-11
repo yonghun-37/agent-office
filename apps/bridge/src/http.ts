@@ -6,6 +6,7 @@ import { HttpError, authenticated, body, json, serveStatic } from './transport.j
 import { Projects } from './projects/manager.js'
 
 export interface BridgeOptions extends ConnectionOptions {
+  installDefaultTeam?: boolean
   project?: string
   staticDir?: string
   adminPassword?: string

@@ -40,6 +40,7 @@ export interface Config {
   permissions?: Rule[]
 }
 export interface Tool extends PermissionTool {
+  source: 'live' | 'history'
   description: string
 }
 export interface Runtime {
@@ -48,6 +49,17 @@ export interface Runtime {
   mcp: { name: string; status: string }[]
   tools: Tool[]
   registry: boolean
+}
+export function mcpServerNames(runtime: Pick<Runtime, 'tools' | 'mcp'>) {
+  return [...new Set([...runtime.mcp.map(server => server.name),
+    ...runtime.tools.flatMap(tool => tool.server ? [tool.server] : [])])]
+}
+export function mcpStatusLabel(status?: string) {
+  const labels: Record<string, string> = {
+    connected: '연결됨', disabled: '비활성', failed: '연결 실패',
+    pending: '연결 대기 중', needs_auth: '인증 필요', needs_client_registration: '클라이언트 등록 필요',
+  }
+  return labels[status ?? ''] ?? '상태 미확인'
 }
 export const emptyRuntime: Runtime = { agents: [], models: [], mcp: [], tools: [], registry: false }
 export class FieldError extends Error {
