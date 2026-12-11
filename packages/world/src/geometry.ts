@@ -1,3 +1,4 @@
+import { seasonalEntry } from './seasonal-items.js';
 import type { Bounds, Item, OfficeDocument, Position, Zone } from './types.js';
 
 export const degrees = (a: number) => (a * 180) / Math.PI;
@@ -31,8 +32,11 @@ export function corners([l, n, r, s]: Bounds): Position[] {
 // Physical base of the R5 air-shower assembly in its own X/Z coordinate system.
 export const showerFootprint: Bounds = [-2.025, -1.52, 2.025, 1.52];
 export function itemBounds(item: Item): Bounds {
+  const seasonal = seasonalEntry(item);
+  // Saved dolls can still carry the footprint from before the asset was enlarged.
+  const footprint = seasonal && seasonal.modelScale !== 1 ? seasonal.footprint : item.footprint;
   return envelope(
-    corners(item.footprint ?? [-0.5, -0.5, 0.5, 0.5]).map((p) => transform(p, item.pose, item.scale)),
+    corners(footprint ?? [-0.5, -0.5, 0.5, 0.5]).map((p) => transform(p, item.pose, item.scale)),
   );
 }
 export type Interval = [number, number];

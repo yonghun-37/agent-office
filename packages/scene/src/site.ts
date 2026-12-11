@@ -1,4 +1,3 @@
-import { seasonalVisible } from '@agent-office/world/scene'
 import * as T from 'three'
 import {
   deriveOht,
@@ -9,6 +8,8 @@ import {
   equipmentTag,
   zoneOf,
   transform,
+  seasonalModelScale,
+  seasonalVisible,
   type Office,
   type OfficePart,
   type Position,
@@ -155,7 +156,7 @@ export function buildSite(scene: T.Scene, office: Office, shadowChanged: () => v
       : undefined
     const mount = lock?.root ?? at(scene, p)
     mount.rotation.y = T.MathUtils.degToRad(item.pose[3])
-    mount.scale.set(...(item.scale ?? [1, 1, 1]))
+    mount.scale.set(...seasonalModelScale(item.asset, item.scale))
     mount.userData.entity = id
     entities.set(id, mount)
     if (lock) {
