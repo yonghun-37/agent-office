@@ -2,7 +2,7 @@ import { repairOfficeWindows } from './office-windows.js'
 export { moveWindow, removeWindow, repairOfficeWindows } from './office-windows.js'
 import { checkShower, placeShower, repairShowerGates, snapShowerMove } from './shower-gates.js'
 export { repairShowerGates } from './shower-gates.js'
-import { markPodCustom } from './part-pods.js'
+import { isAgentDesk, markPodCustom } from './part-pods.js'
 import { equipmentDock } from './oht.js'
 import { OHT_CLEARANCE } from './rail-network.js'
 import { contains, gateApproach, itemBounds, transform, zoneOf } from './geometry.js'
@@ -142,7 +142,7 @@ export function placeItems(
   item.pose = [snap(x, free), item.pose[1], snap(z, free), options.yaw ?? 0]
   const next = withItems(office, { ...office.world.items, [id]: item })
   checkPlacement(next, item, id, zone)
-  return { office: markPodCustom(next, [item.room]), ids: [id] }
+  return { office: isAgentDesk(item) ? markPodCustom(next, [item.room]) : next, ids: [id] }
 }
 
 function groupOwners(office: Office, ids: string[]) {
@@ -173,8 +173,10 @@ function transformGroup(office: Office, ids: string[], change: (item: Item) => v
     if (showers.includes(id)) checkShower(next, id)
     else checkPlacement(next, items[id], id, zoneOf(office, items[id].room))
   }
-  if (!showers.length) return markPodCustom(next, ids.flatMap(id => [office.world.items[id].room, items[id].room]))
-  return repairShowerGates(next, showers, { ...options, previous }).office
+  const desks = ids.filter(id => isAgentDesk(items[id]))
+  const edited = markPodCustom(next, desks.flatMap(id => [office.world.items[id].room, items[id].room]))
+  if (!showers.length) return edited
+  return repairShowerGates(edited, showers, { ...options, previous }).office
 }
 export function moveItems(office: Office, ids: string[], dx: number, dz: number, free: boolean, options: { preview?: boolean } = {}) {
   ids = groupOwners(office, ids)
@@ -260,10 +262,14 @@ export function removeItems(office: Office, ids: string[]) {
       else delete items[id].processFrom
     }
   }
-  return markPodCustom(withItems(office, items), ids.map(id => office.world.items[id].room))
+  const desks = ids.map(id => office.world.items[id]).filter(isAgentDesk)
+  return markPodCustom(withItems(office, items), desks.map(item => item.room))
 }
 
-export function resizeRoom(office: Office, id: string, bounds: Bounds): Office {
+export function resizeRoom(office: Office, id: string, bounds: Bounds, pod?: {
+  replace: ReadonlySet<string>
+  layout: (bounds: Bounds) => Record<string, Item>
+}): Office {
   const { rooms, walls, items } = office.world,
     room = rooms[id],
     old = room.bounds
@@ -287,7 +293,7 @@ export function resizeRoom(office: Office, id: string, bounds: Bounds): Office {
   for (const b of Object.values(office.world.bays)) if (b.room === id) fit(b.bounds)
   for (const [key, i] of Object.entries(items))
     if (i.room === id) {
-      if (room.scaleTable && i.type === 'meetingTable') continue
+      if (pod?.replace.has(key) || (room.scaleTable && i.type === 'meetingTable')) continue
       fit(itemBounds(i))
       const dock = equipmentDock(key, i)
       if (dock)
@@ -366,6 +372,10 @@ export function resizeRoom(office: Office, id: string, bounds: Bounds): Office {
       }
     }
   }
+  if (pod) {
+    for (const key of pod.replace) delete nextItems[key]
+    Object.assign(nextItems, pod.layout(bounds))
+  }
   return repairOfficeWindows({ ...office, world: { ...office.world, rooms: nextRooms, walls: nextWalls, items: nextItems } }).office
 }
 
@@ -379,7 +389,9 @@ export {
   duplicateSpace,
   removeSpace,
   renameSpace,
+  podResizeLimit,
   resizeSpace,
+  restoreAutomaticPod,
   type SpaceKind,
 } from './spaces.js'
 

@@ -8,6 +8,16 @@ const firstRow = 5.55
 const sideOffset = 0.84
 export const podWidth = 9
 
+export function isAgentDesk(item: Item) {
+  return (item.type === 'workstation' || item.type === 'desk') && item.capabilities.includes('seat')
+}
+
+export function isPodPartition(id: string, item: Item) {
+  const prefix = 'pod-' + item.room + '-'
+  return id.startsWith(prefix) && /^(?:front|(?:center|between)-\d+)(?:~\d+)?$/.test(id.slice(prefix.length)) &&
+    item.tags.some(tag => tag === 'pod-front' || tag === 'pod-center' || tag === 'pod-between')
+}
+
 // Decorator history keeps whole office snapshots, including a pod's automatic/custom state.
 export function markPodCustom(office: Office, roomIds: Iterable<string>) {
   const rooms = { ...office.world.rooms }
@@ -55,7 +65,7 @@ export function podHead(office: Office, room: string) {
   return office.world.items[slotId(office.world.items, room, 'seat-0')]?.deskOwner
 }
 
-function podItems(worldItems: Office['world']['items'], room: string, bounds: Bounds, count: number) {
+export function podItems(worldItems: Office['world']['items'], room: string, bounds: Bounds, count: number) {
   const x = (bounds[0] + bounds[2]) / 2
   // Two adjacent rooms can share the depth required by the larger team.
   const north = bounds[1] + Math.max(0, (bounds[3] - bounds[1] - podDepth(count)) / 2)
@@ -91,23 +101,28 @@ function podItems(worldItems: Office['world']['items'], room: string, bounds: Bo
   return items
 }
 
-export function furnishPod(office: Office, part: OfficePart, priorHead = podHead(office, part.areaId)) {
-  const room = office.world.rooms[part.areaId]
-  const owners = [...part.memberIds]
+export function staffedPodItems(office: Office, part: OfficePart, bounds: Bounds, priorHead = podHead(office, part.areaId)) {
+  const items = podItems(office.world.items, part.areaId, bounds, part.memberIds.length)
   const head = part.leadAgent ?? priorHead
+  const desks = Object.entries(items).filter(([, item]) => isAgentDesk(item))
+  const assigned = desks.map(([id]) => office.world.items[id]?.deskOwner)
+  const keepAssignments = (!head || assigned[0] === head) && new Set(assigned).size === assigned.length &&
+    assigned.every(owner => owner !== undefined && part.memberIds.includes(owner))
+  const owners = keepAssignments ? assigned as string[] : [...part.memberIds]
   const lead = head ? owners.indexOf(head) : -1
   if (lead > 0) [owners[0], owners[lead]] = [owners[lead], owners[0]]
-  const items = podItems(office.world.items, part.areaId, room.bounds, owners.length)
-  let slot = 0
-  for (const [id, item] of Object.entries(items)) {
-    if (item.type === 'workstation') {
-      const owner = owners[slot++]
-      item.deskOwner = owner
-      item.label = (office.avatars[owner]?.displayName ?? owner.slice('agent/'.length)) + ' 책상'
-    }
-    office.world.items[id] = item
+  for (const [slot, [, item]] of desks.entries()) {
+    const owner = owners[slot]
+    item.deskOwner = owner
+    item.label = (office.avatars[owner]?.displayName ?? owner.slice('agent/'.length)) + ' 책상'
   }
-  room.podSeats = owners.length
+  return items
+}
+
+export function furnishPod(office: Office, part: OfficePart, priorHead = podHead(office, part.areaId)) {
+  const room = office.world.rooms[part.areaId]
+  Object.assign(office.world.items, staffedPodItems(office, part, room.bounds, priorHead))
+  room.podSeats = part.memberIds.length
 }
 
 export function sameFurniture(item: Item, expected: Item) {
@@ -124,8 +139,9 @@ export function unchangedPod(office: Office, roomId: string, items: [string, Ite
   const room = office.world.rooms[roomId]
   if (typeof room.podSeats !== 'number' || room.podSeats > items.length) return false
   const expected = podItems(office.world.items, roomId, room.bounds, room.podSeats)
-  return Object.keys(expected).length === items.length &&
-    items.every(([key, item]) => Object.hasOwn(expected, key) && sameFurniture(item, expected[key]))
+  const desks = items.filter(([, item]) => isAgentDesk(item))
+  return desks.length === room.podSeats &&
+    desks.every(([key, item]) => Object.hasOwn(expected, key) && sameFurniture(item, expected[key]))
 }
 
 const overlaps = (a: Bounds, b: Bounds) => a[0] < b[2] && a[2] > b[0] && a[1] < b[3] && a[3] > b[1]
@@ -138,7 +154,9 @@ export function podRowBounds(office: Office, parts: OfficePart[]) {
   const depth = Math.max(...parts.map(p => podDepth(p.memberIds.length)))
   const leftmost = Math.min(...parts.map(p => rooms[p.areaId].bounds[0]))
   const columns = parts.map(p => {
-    const [l, , r] = rooms[p.areaId].bounds
+    const room = rooms[p.areaId]
+    const [l, , r] = room.bounds
+    if (typeof room.podSeats === 'number' && r - l >= podWidth) return [l, r]
     // Older wizard rooms were 14 m across. Keep their inner edges along the
     // shared aisle when narrowing a pair, retaining its original width.
     const left = parts.length === 1 ? (l + r - podWidth) / 2 : l === leftmost ? r - podWidth : l

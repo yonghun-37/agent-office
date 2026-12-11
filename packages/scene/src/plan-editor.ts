@@ -199,11 +199,15 @@ export function createPlanEditor(host: HTMLElement, changed: () => void): Editor
       const [x, z, right] = r.bounds
       const max = right - x - 6 / m
       const width = Math.min(max, ctx.measureText(label).width + 7 / m)
+      const centred = part && typeof world.world.rooms[id]?.podSeats === 'number'
+      const left = centred ? (x + right - width) / 2 : x + 1 / m
       ctx.fillStyle = part?.color ?? (dark ? '#486169' : '#e8efed')
-      ctx.fillRect(x + 1 / m, z + 1 / m, width, 17 / m)
-      if (part) partLabels.unshift({ id, bounds: [x + 1 / m, z + 1 / m, x + 1 / m + width, z + 18 / m] })
+      ctx.fillRect(left, z + 1 / m, width, 17 / m)
+      if (part) partLabels.unshift({ id, bounds: [left, z + 1 / m, left + width, z + 18 / m] })
       ctx.fillStyle = part ? signInk(part.color) : dark ? '#ffffff' : '#354a49'
-      ctx.fillText(label, x + 4 / m, z + 14 / m, max - 4 / m)
+      ctx.textAlign = centred ? 'center' : 'start'
+      ctx.fillText(label, centred ? (x + right) / 2 : x + 4 / m, z + 14 / m, max - 4 / m)
+      ctx.textAlign = 'start'
     }
     for (const i of Object.values(world.world.items)) {
       const part = i.deskOwner && memberParts.get(i.deskOwner)

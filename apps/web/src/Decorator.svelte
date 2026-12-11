@@ -32,8 +32,10 @@
     duplicateSpace,
     removeSpace,
     renameSpace,
+    podResizeLimit,
     resizeSpace,
     resizeConflict,
+    restoreAutomaticPod,
     spaceKinds,
     spaceList,
     type SpaceKind,
@@ -76,7 +78,7 @@
   let kind = $state<SpaceKind>('meeting')
   let spaces = $derived(spaceList(draft))
   let activeSpace = $derived(spaces.find((s) => s.id === room))
-  let warning = $state<{ message: string; fixLabel: string; fix: () => void }>()
+  let warning = $state<{ message: string; fixLabel?: string; fix?: () => void }>()
   let renaming = $state(''),
     label = $state('')
   let siteHost: HTMLDivElement, stage: HTMLDivElement
@@ -369,20 +371,26 @@
     change(() => removeSpace(draft, room))
     focus()
   }
+  function podLimitMessage(office: Office, id: string, bounds: Bounds) {
+    const limit = podResizeLimit(office, id, bounds)
+    return limit ? `파트 영역은 최소 ${metres(limit.width)}×${metres(limit.depth)} m 이상이어야 합니다` : ''
+  }
   function resize(bounds: Bounds) {
     const before = draft,
       id = room
     change(() => resizeSpace(draft, id, bounds))
     if (draft === before) return
     const issue = resizeConflict(before, draft, id)
+    const minimum = podLimitMessage(before, id, bounds)
     if (issue)
       warning = {
-        message: issue.message,
+        message: [minimum, issue.message].filter(Boolean).join(' · '),
         fixLabel: '겹친 경계 맞추기',
         fix: () => {
           change(() => resizeSpace(before, id, issue.bounds))
         },
       }
+    else if (minimum) warning = { message: minimum }
   }
   function rotate(direction: number) {
     const increment = selected.some(id => draft.world.items[id].capabilities.includes('gown')) ? 15 : 90
@@ -587,7 +595,12 @@
         return
       } else if (d?.kind === 'resize') {
         boundsPreview = proposed(d, p, e.altKey)
-        resizeSpace(draft, room, boundsPreview)
+        const resized = resizeSpace(draft, room, boundsPreview)
+        if (typeof draft.world.rooms[room]?.podSeats === 'number') {
+          reason = podLimitMessage(draft, room, boundsPreview)
+          boundsPreview = resized.world.rooms[room].bounds
+          roomPreview = resized
+        }
       } else if (d?.kind === 'room') {
         const dx = snap(p[0] - d.start[0], false), dz = snap(p[1] - d.start[1], false)
         if (d.offset?.[0] === dx && d.offset[1] === dz) return
@@ -1056,6 +1069,9 @@
           >
           {#if activeSpace?.kind === 'work'}
             <output aria-label="파트 좌석 배치">{typeof draft.world.rooms[room].podSeats === 'number' ? '자동 배치' : '수동 배치'}</output>
+            {#if draft.world.rooms[room].podSeats === 'custom' && draft.parts.some(part => part.areaId === room)}
+              <button disabled={!editEnabled} onclick={() => change(() => restoreAutomaticPod(draft, room))}>자동 배치로 되돌리기</button>
+            {/if}
           {/if}
           {#if activeSpace?.kind === 'meeting'}<label
               ><input
@@ -1112,9 +1128,8 @@
     </div>
   </div>
   {#if warning}<div class="warning" role="status">
-      <span>{warning.message}</span><button disabled={!editEnabled} onclick={warning.fix}
-        >{warning.fixLabel}</button
-      >
+      <span>{warning.message}</span>
+      {#if warning.fix}<button disabled={!editEnabled} onclick={warning.fix}>{warning.fixLabel}</button>{/if}
     </div>{:else if missingPassage}
     <div class="warning" role="status">
       <span>사무실과 팹 사이에 환복 통로가 없습니다.</span>

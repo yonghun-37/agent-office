@@ -3,7 +3,7 @@ import authored from '../data/office.json' with { type: 'json' }
 import catalogFloor from '../data/catalog-office.json' with { type: 'json' }
 import templates from './layout-templates.json' with { type: 'json' }
 import { placeItems, resizeRoom, resizeConflict } from './decor.js'
-import { customSeatPoses, furnishPod, podDepth, podHead, podWidth, podRowBounds, sameFurniture, unchangedPod } from './part-pods.js'
+import { customSeatPoses, furnishPod, isAgentDesk, isPodPartition, podDepth, podHead, podWidth, podRowBounds, sameFurniture, unchangedPod } from './part-pods.js'
 import { optionalEquipmentTemplates } from './equipment.js'
 import { contains, itemBounds, transform } from './geometry.js'
 import { previewOhtOptimization } from './oht.js'
@@ -81,10 +81,6 @@ function appendCustomDesk(office: Office, room: string) {
   }
 }
 
-function isAgentDesk(item: Item) {
-  return (item.type === 'workstation' || item.type === 'desk') && item.capabilities.includes('seat')
-}
-
 // Former wizards emitted a three-column grid, and roster reconciliation filled its
 // remaining space by deterministic first-fit. Replay those placements before adopting
 // an unmarked room. A moved desk, extra prop or hand-authored wall preserves the layout.
@@ -158,9 +154,11 @@ export function assignPartDesks(source: Office, mode: 'edit' | 'reconcile' = 'ed
     if (!room) throw Error(p.name + '의 사무 공간을 선택하세요.')
     if (mode === 'edit') room.label = p.name
     const items = Object.entries(office.world.items).filter(([, item]) => item.room === p.areaId)
-    const fixed = items.some(([id]) => fixedPlaces.has(id)) ||
+    const fixed = items.some(([id, item]) => fixedPlaces.has(id) &&
+      (room.podSeats === undefined || isAgentDesk(item) || isPodPartition(id, item))) ||
       Object.values(office.world.walls).some(w => w.room === p.areaId && !w.auto && !w.generatedEnclosure)
-    if (!fixed && (unchangedPod(office, p.areaId, items) || legacyPod(office, p, items))) {
+    const automatic = unchangedPod(office, p.areaId, items)
+    if ((automatic && (!fixed || room.podSeats === p.memberIds.length)) || (!fixed && legacyPod(office, p, items))) {
       const key = JSON.stringify([room.parent, room.bounds[3]])
       const row = rows.get(key) ?? []
       row.push(p)
@@ -182,7 +180,8 @@ export function assignPartDesks(source: Office, mode: 'edit' | 'reconcile' = 'ed
       const resized = bounds[index].some((value, axis) => Math.abs(value - room.bounds[axis]) > 1e-6)
       if (room.podSeats !== part.memberIds.length || resized) {
         for (const [id, item] of Object.entries(office.world.items))
-          if (item.room === part.areaId) delete office.world.items[id]
+          if (item.room === part.areaId && (room.podSeats === undefined || isAgentDesk(item) || isPodPartition(id, item)))
+            delete office.world.items[id]
         if (resized) office = resizeRoom(office, part.areaId, bounds[index])
         geometryChanged = true
       }
