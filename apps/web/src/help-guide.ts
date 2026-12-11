@@ -84,7 +84,7 @@ export const tourSteps: Record<TourKind, TourStep[]> = {
   admin: [
     { title: '에이전트 관리하기', description: '빈 현장에서는 기본 팀 만들기로 파트마다 5명을 배치하세요. 에이전트 메뉴에서 구성원의 파트, 권한과 외형을 설정할 수 있습니다.',
       anchor: '.settings-shell nav a[href$="/settings/agents"]' },
-    { title: '현장 배치하기', description: '공간 꾸미기에서 파트와 생산 라인을 배치하세요. 레이아웃 만들기로 전체 구성을 미리 볼 수 있습니다.',
+    { title: '현장 배치하기', description: '공간 꾸미기에서 파트와 생산 라인을 배치하세요. 레이아웃 만들기로 전체 구성을 미리 볼 수 있습니다. 업무 영역을 선택하고 영역 이동을 끌면 가구와 표지가 함께 이동합니다.',
       anchor: '.settings-shell nav a[href$="/settings/space"]' },
     { title: '공개 범위 정하기', description: '공개 범위에서 방문자가 질문과 조사 기록을 읽을 수 있는지 정하세요. 변경 저장을 누르면 적용됩니다.',
       anchor: '.settings-shell nav a[href$="/settings/privacy"]' },

@@ -1,11 +1,13 @@
 import { repairOfficeWindows } from './office-windows.js'
-import { contains, itemBounds, transform, zoneOf } from './geometry.js'
+import { gateApproach, contains, itemBounds, showerFootprint, transform, zoneOf } from './geometry.js'
+import { siteAccess, wallPieces } from './access.js'
+import { officeWalkingComponents } from './paths.js'
 import { markPodCustom, podDepth, podWidth } from './part-pods.js'
 import { registerBayLine } from './lines.js'
 import { equipmentDock } from './oht.js'
 import { OHT_CLEARANCE } from './rail-network.js'
 import { placeShower, repairShowerGates } from './shower-gates.js'
-import { resizeRoom } from './decor.js'
+import { resizeRoom, snap } from './decor.js'
 import type { Bounds, Item, Office, Point, Room, Zone } from './types.js'
 
 export const spaceKinds = {
@@ -251,6 +253,108 @@ function subtree(o: Office, id: string) {
     for (const [child, r] of Object.entries(o.world.rooms)) if (r.parent === parent) result.add(child)
   return result
 }
+
+export function canMoveRoom(office: Office, id: string) {
+  const room = office.world.rooms[id]
+  return !!room?.parent && zoneOf(office, id) === 'office' &&
+    !['entrance', 'corridor'].some(kind => room.kind === kind || room.tags?.includes(kind))
+}
+
+export function moveRoom(source: Office, id: string, dx: number, dz: number, { preview = false } = {}): Office {
+  if (!canMoveRoom(source, id)) throw Error('이동할 사무실 공간을 선택하세요.')
+  if (!Number.isFinite(dx) || !Number.isFinite(dz)) throw Error('올바른 좌표를 입력하세요.')
+  dx = snap(dx, false)
+  dz = snap(dz, false)
+  if (!dx && !dz) return source
+  const { rooms, bays, items, walls } = source.world
+  const moving = subtree(source, id)
+  const room = rooms[id]
+  const parent = rooms[room.parent!].bounds
+  const translated = (bounds: Bounds) => translate(bounds, dx, dz)
+  const bounds = translated(room.bounds)
+  if (!contains(parent, bounds[0], bounds[1]) || !contains(parent, bounds[2], bounds[3]))
+    throw Error('사무실 바닥 안으로 영역을 이동하세요.')
+
+  // Keep the group's internal arrangement, including legacy furniture overhang.
+  const footprint = (item: Item) => itemBounds(item.capabilities.includes('gown') ? { ...item, footprint: showerFootprint } : item)
+  const areaAround = (x: number, z: number, pad: number): Bounds => [x - pad, z - pad, x + pad, z + pad]
+  const workSpots = (item: Item) => item.workSpots.map(spot => {
+    const [x, , z] = transform(spot.offset, item.pose, item.scale)
+    return areaAround(x, z, 0.18)
+  })
+  const point = ([x, z]: Point): Point => [x + dx, z + dz]
+  const pose = ([x, y, z, yaw]: Item['pose']): Item['pose'] => [x + dx, y, z + dz, yaw]
+  const nextRooms = { ...rooms }, nextItems = { ...items }, nextWalls = { ...walls }, nextBays = { ...bays }
+  const occupied: Bounds[] = []
+  for (const key of moving) {
+    const r = rooms[key]
+    nextRooms[key] = { ...r, bounds: translated(r.bounds) }
+    occupied.push(nextRooms[key].bounds)
+  }
+  for (const [key, item] of Object.entries(items)) {
+    if (!moving.has(item.room)) continue
+    nextItems[key] = { ...item, pose: pose(item.pose) }
+    occupied.push(footprint(nextItems[key]), ...workSpots(nextItems[key]))
+  }
+  for (const [key, wall] of Object.entries(walls)) {
+    if (!moving.has(wall.room) || wall.auto) continue
+    nextWalls[key] = { ...wall, from: point(wall.from), to: point(wall.to) }
+    if (!wall.generatedEnclosure) occupied.push(...wallPieces(nextWalls[key]))
+  }
+  for (const [key, bay] of Object.entries(bays)) {
+    if (!moving.has(bay.room)) continue
+    nextBays[key] = { ...bay, bounds: translated(bay.bounds) }
+    if (bay.signPose) nextBays[key].signPose = pose(bay.signPose)
+    occupied.push(nextBays[key].bounds)
+  }
+
+  const ancestors = new Set<string>()
+  for (let key = room.parent; key; key = rooms[key].parent) ancestors.add(key)
+  const check = (label: string, ...boxes: Bounds[]) => {
+    if (boxes.some(box => occupied.some(b => overlap(box, b)))) throw Error(label + ' 위치와 겹칩니다.')
+  }
+  for (const [key, r] of Object.entries(rooms))
+    if (!moving.has(key) && !ancestors.has(key)) check(r.label + ' 바닥', r.bounds)
+  for (const bay of Object.values(bays))
+    if (!moving.has(bay.room)) check(bay.label, bay.bounds)
+  const { entrance, barriers } = siteAccess(source)
+  if (entrance) check('사무실 출입구', areaAround(entrance.x, entrance.z, 1.65))
+  check('팹 경계', ...barriers)
+  for (const item of Object.values(items)) {
+    if (moving.has(item.room)) continue
+    check(item.label, footprint(item), ...workSpots(item))
+    if (item.gateFor) {
+      const [x, , z] = gateApproach(item)
+      check(item.label + ' 출입 위치', areaAround(x, z, 0.5))
+    }
+  }
+  for (const wall of Object.values(walls))
+    if (!moving.has(wall.room) && !wall.auto && !wall.generatedEnclosure)
+      check(rooms[wall.room].label + ' 벽', ...wallPieces(wall))
+
+  const moved = { ...source, world: { ...source.world, rooms: nextRooms, items: nextItems, walls: nextWalls, bays: nextBays } }
+  if (preview) return moved
+  const next = repairOfficeWindows(moved).office
+  // Walkways follow the edited floor. Reject a move that cuts an existing route
+  // between permanent destinations, even if the room rectangles do not touch.
+  const before = officeWalkingComponents(source, []), after = officeWalkingComponents(next, [])
+  const destinations = ['entrance/inside', ...Object.entries(items).flatMap(([key, item]) => {
+    const gowning = item.capabilities.includes('gown')
+    if (!gowning && (item.visitable === false || zoneOf(source, item.room) !== 'office')) return []
+    return item.workSpots.filter(spot => gowning ? spot.use === 'entry' : spot.use !== 'exit')
+      .map(spot => key + '/' + spot.id)
+  })]
+  const previousGroups = new Map<string, string>()
+  for (const destination of destinations) {
+    const was = before.get(destination), now = after.get(destination)
+    if (!was) continue
+    if (!now || (previousGroups.has(was) && previousGroups.get(was) !== now))
+      throw Error('이 위치는 기존 보행 통로를 막습니다.')
+    previousGroups.set(was, now)
+  }
+  return next
+}
+
 export function duplicateSpace(source: Office, id: string) {
   const { rooms, bays, items, walls } = source.world
   if (items[id]?.capabilities.includes('gown')) return addSpace(source, 'gowning', items[id].room)

@@ -98,7 +98,8 @@ export function assertOffice(value: unknown): asserts value is Office {
     if (!length) fail(id + ' zero-length wall');
     for (const o of w.openings) {
       room(o.toRoom);
-      if (o.width <= 0 || o.at - o.width / 2 < 0 || o.at + o.width / 2 > length) fail(id + ' opening');
+      // Rigid translation can change the computed length by floating-point roundoff.
+      if (o.width <= 0 || o.at - o.width / 2 < 0 || o.at + o.width / 2 - length > 1e-9) fail(id + ' opening');
     }
   }
   for (const [id, item] of Object.entries(items)) {

@@ -20,6 +20,8 @@
     nearbyPlacement,
     duplicateItems,
     moveItems,
+    canMoveRoom,
+    moveRoom,
     moveWindow,
     placeItems,
     repairOfficeWindows,
@@ -89,6 +91,7 @@
     thumbnails = $state<Record<string, string>>({})
   let hover = $state<{ point: Point; client: Point; error?: string; boxes: Bounds[] }>(),
     boundsPreview = $state<Bounds>()
+  let roomPreview = $state.raw<Office>()
   let roomBounds = $derived(boundsPreview ?? activeSpace?.bounds)
   const groups = ['사무 가구', '마스코트', 'PKG', 'HBM', '테스트·신뢰성', '계측', '분석']
   const names: Record<string, string> = {
@@ -199,12 +202,15 @@
     return history.canRedo
   })
   let editEnabled = $derived(writable && !saving)
+  let showMoveHandle = $derived(editEnabled && mode !== 'windows' && !armed &&
+    (mode === 'walls' || !selected.length) && canMoveRoom(draft, room))
 
   $effect(() => {
     const next = office
     if (untrack(() => next !== base && draft === base)) reset(next)
   })
   function reset(next: Office) {
+    cancelDrag()
     base = next
     history = new LayoutHistory(next)
     draft = next
@@ -231,7 +237,7 @@
   })
   $effect(() => {
     const world = plan ? draft : themedOffice()
-    if (world) view?.setWorld(world)
+    if (world) view?.setWorld(roomPreview ? { ...world, world: roomPreview.world } : world)
   })
   let highlighted = $derived(Object.keys(draft.world.items).filter(id => {
     const owner = draft.world.items[id].gateFor
@@ -316,6 +322,10 @@
     if (!editEnabled) return
     try {
       const next = fn()
+      if (next === draft) {
+        error = ''
+        return
+      }
       const teams = teamParts ?? pendingTeams.get(draft) ?? []
       pendingTeams.set(next, teams.filter(id => next.parts.some(p => p.id === id)))
       history.apply(next)
@@ -391,7 +401,7 @@
   }
   function keys(e: KeyboardEvent) {
     if (
-      layoutTool ||
+      e.defaultPrevented || layoutTool ||
       e.target instanceof HTMLInputElement ||
       e.target instanceof HTMLSelectElement ||
       e.target instanceof HTMLTextAreaElement
@@ -403,13 +413,19 @@
       cancelDrag()
       return
     }
-    if (!editEnabled) return
+    if (!editEnabled || drag) return
     const mod = e.metaKey || e.ctrlKey,
       key = e.key.toLowerCase()
     if (mode === 'walls' && mod && key === 'd') createSpace(true)
     else if (mode === 'walls' && (key === 'delete' || key === 'backspace')) deleteSpace()
     else if (mod && key === 'z') e.shiftKey ? redo() : undo()
     else if (mod && key === 'y') redo()
+    else if (!mod && showMoveHandle && key.startsWith('arrow') && stage?.contains(e.target as Node)) {
+      const step = e.shiftKey ? 1 : 0.25
+      change(() => moveRoom(draft, room,
+        key === 'arrowleft' ? -step : key === 'arrowright' ? step : 0,
+        key === 'arrowup' ? -step : key === 'arrowdown' ? step : 0))
+    }
     else if (mode === 'windows') {
       if (!selectedWindow) return
       if (key === 'delete' || key === 'backspace') deleteWindow()
@@ -484,35 +500,46 @@
     start: Point
     pixel: Point
     moving: boolean
-    kind: 'place' | 'move' | 'resize' | 'window'
+    kind: 'place' | 'move' | 'resize' | 'window' | 'room'
     ids: string[]
     edges: number[]
+    offset?: Point
   }
   let drag: Drag | undefined
+  let floorPick: { pointer: number; pixel: Point; room: string } | undefined
   function cancelDrag() {
     if (drag && stage.hasPointerCapture(drag.id)) stage.releasePointerCapture(drag.id)
     drag = undefined
+    floorPick = undefined
+    roomPreview = undefined
     windowShift = [0, 0]
     boundsPreview = undefined
     hover = undefined
   }
   function pointerDown(e: PointerEvent) {
-    if (e.button || !view || !editEnabled || (e.target as HTMLElement).closest('input') || renaming) return
-    const button = (e.target as HTMLElement).closest('button')
+    if (e.button || drag || !view || !editEnabled || (e.target as Element).closest('input') || renaming) return
+    const button = (e.target as Element).closest('button')
     const window = button?.dataset.window
-    if (button && !button.dataset.edges && !window) return
+    const moveArea = button?.hasAttribute('data-move-room')
+    if (button && !button.dataset.edges && !window && !moveArea) return
     const start = view.ground(e.clientX, e.clientY)
     if (!start) return
-    const id = mode === 'items' ? view.pick(e.clientX, e.clientY) : ''
+    const id = !moveArea && mode !== 'windows' ? view.pick(e.clientX, e.clientY) : undefined
     const edges = (e.target as Element)
       .closest('[data-edges]')
       ?.getAttribute('data-edges')
       ?.split(',')
       .map(Number)
-    if (!window && !edges && !armed && (!id || !draft.world.items[id])) return
+    const item = mode === 'items' && id && draft.world.items[id] ? id : undefined
+    if (!window && !edges && !moveArea && !armed && !item) {
+      if (mode === 'windows') return
+      const floor = id && canMoveRoom(draft, id) ? id : floorAt(start)?.id
+      if (floor) floorPick = { pointer: e.pointerId, pixel: [e.clientX, e.clientY], room: floor }
+      return
+    }
     if (window) windowId = window
-    if (!edges && !armed && id && (e.shiftKey || !selected.includes(id))) choose(id, e.shiftKey)
-    const kind = window ? 'window' : edges ? 'resize' : armed ? 'place' : 'move'
+    if (!edges && !armed && item && (e.shiftKey || !selected.includes(item))) choose(item, e.shiftKey)
+    const kind = moveArea ? 'room' : window ? 'window' : edges ? 'resize' : armed ? 'place' : 'move'
     drag = {
       id: e.pointerId,
       start,
@@ -523,9 +550,23 @@
       ids: [...selected],
     }
     stage.setPointerCapture(e.pointerId)
-    stage.focus({ preventScroll: true })
+    const focusTarget = moveArea ? button! : stage
+    focusTarget.focus({ preventScroll: true })
     e.preventDefault()
     e.stopPropagation()
+  }
+  function floorAt([x, z]: Point) {
+    const size = ({ bounds: [l, n, r, s] }: { bounds: Bounds }) => (r - l) * (s - n)
+    return spaces.filter(({ id, bounds: [l, n, r, s] }) =>
+      canMoveRoom(draft, id) && x >= l && x <= r && z >= n && z <= s)
+      .sort((a, b) => size(a) - size(b))[0]
+  }
+  function selectRoom(id: string) {
+    cancelDrag()
+    room = id
+    selected = []
+    armed = ''
+    hover = undefined
   }
   function proposed(d: Drag, p: Point, free: boolean) {
     const b: Bounds = [...activeSpace!.bounds]
@@ -547,6 +588,15 @@
       } else if (d?.kind === 'resize') {
         boundsPreview = proposed(d, p, e.altKey)
         resizeSpace(draft, room, boundsPreview)
+      } else if (d?.kind === 'room') {
+        const dx = snap(p[0] - d.start[0], false), dz = snap(p[1] - d.start[1], false)
+        if (d.offset?.[0] === dx && d.offset[1] === dz) return
+        d.offset = [dx, dz]
+        const [l, n, r, s] = activeSpace!.bounds
+        boundsPreview = [l + dx, n + dz, r + dx, s + dz]
+        boxes = [boundsPreview]
+        roomPreview = undefined
+        roomPreview = moveRoom(draft, room, dx, dz, { preview: true })
       } else if (d?.kind === 'move' && d.ids.length) {
         const item = draft.world.items[d.ids[0]],
           dx = p[0] - d.start[0],
@@ -588,16 +638,26 @@
     }
   }
   function pointerMove(e: PointerEvent) {
+    if (floorPick?.pointer === e.pointerId &&
+      Math.hypot(e.clientX - floorPick.pixel[0], e.clientY - floorPick.pixel[1]) > 3) floorPick = undefined
     if (!drag && !armed) return
     if (drag && drag.id !== e.pointerId) return
     if (drag && Math.hypot(e.clientX - drag.pixel[0], e.clientY - drag.pixel[1]) > 3) drag.moving = true
     if (drag?.moving || armed) preview(e)
   }
   function pointerUp(e: PointerEvent) {
+    if (floorPick?.pointer === e.pointerId) {
+      selectRoom(floorPick.room)
+      floorPick = undefined
+      stage.focus({ preventScroll: true })
+    }
     const d = drag,
       p = view?.ground(e.clientX, e.clientY)
-    if (!p || !d || e.pointerId !== d.id) return
+    if (!d || e.pointerId !== d.id) return
     cancelDrag()
+    if (!p) return
+    if (d.moving && d.kind === 'room')
+      change(() => moveRoom(draft, room, p[0] - d.start[0], p[1] - d.start[1]))
     if (d.moving && d.kind === 'window')
       change(() => moveWindow(draft, windowId, snap(p[0] - d.start[0], e.altKey), snap(p[1] - d.start[1], e.altKey)))
     if (d.kind === 'place') place(armed, p, e.altKey)
@@ -703,6 +763,12 @@
       return view.screen((roomBounds[0] + roomBounds[2]) / 2, roomBounds[1], 0)
     if (mode === 'items' && selectedItem) return view.screen(selectedItem.pose[0], selectedItem.pose[2], 2)
   })
+  let movePoint = $derived.by(() => {
+    void cameraVersion
+    if (!showMoveHandle || !roomBounds || !view) return
+    const [l, n, r, s] = roomBounds
+    return view.screen((l + r) / 2, n + Math.min(1.4, (s - n) / 2))
+  })
   let windowMarkers = $derived.by(() => {
     void cameraVersion
     if (!view || mode !== 'windows') return []
@@ -766,9 +832,9 @@
   <div class="bar">
     <label
       >편집 구역 <select
-        bind:value={room}
-        onchange={() => {
-          armed = ''
+        value={room}
+        onchange={(e) => {
+          selectRoom(e.currentTarget.value)
           focus()
         }}
       >
@@ -875,6 +941,9 @@
         onpointermove={pointerMove}
         onpointerup={pointerUp}
         onpointercancel={cancelDrag}
+        onlostpointercapture={(e) => {
+          if (e.target === stage && drag?.id === e.pointerId) cancelDrag()
+        }}
         ondragover={dragOver}
         ondrop={drop}
         ondblclick={openName}
@@ -922,6 +991,11 @@
               style:top={p[1] + 'px'}
               onkeydown={(e) => keyboardResize(e, edgeGroups[i])}
             ></button>{/each}
+        {/if}
+        {#if movePoint}
+          <button class="move-room" data-move-room
+            style:left={movePoint[0] + 'px'} style:top={movePoint[1] + 'px'}
+            title="드래그 또는 방향키 · Shift+방향키로 1m 이동">영역 이동</button>
         {/if}
         {#if namePoint && !renaming}
           <button
@@ -1264,6 +1338,7 @@
   }
   .handle,
   .window-marker,
+  .move-room,
   .nametag {
     position: absolute;
     transform: translate(-50%, -50%);
@@ -1299,6 +1374,16 @@
     border-radius: 4px;
   }
   .handle:active {
+    cursor: grabbing;
+  }
+  .move-room {
+    min-height: 36px;
+    padding: 2px 10px;
+    white-space: nowrap;
+    touch-action: none;
+    cursor: grab;
+  }
+  .move-room:active {
     cursor: grabbing;
   }
   .nametag {

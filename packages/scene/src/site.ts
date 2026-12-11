@@ -98,7 +98,9 @@ export function buildSite(scene: T.Scene, office: Office, shadowChanged: () => v
     if (room) {
       const divider = Object.values(office.world.items).find(item =>
         item.room === part.areaId && item.tags.includes('pod-front'))
-      partAreas.set(part.id, partArea(scene, room.bounds, part, divider))
+      const area = partArea(scene, room.bounds, part, divider)
+      area.userData.areaId = part.areaId
+      partAreas.set(part.id, area)
     }
     for (const id of part.memberIds) memberParts.set(id, part)
   }
@@ -342,6 +344,7 @@ export function buildSite(scene: T.Scene, office: Office, shadowChanged: () => v
   })
   return {
     entities,
+    partAreas,
     theme,
     badgeMaterial: mark?.material,
     filterPart(part?: OfficePart) {

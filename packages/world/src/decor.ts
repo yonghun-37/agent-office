@@ -370,6 +370,8 @@ export function resizeRoom(office: Office, id: string, bounds: Bounds): Office {
 }
 
 export {
+  canMoveRoom,
+  moveRoom,
   resizeConflict,
   spaceList,
   spaceKinds,

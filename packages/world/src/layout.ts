@@ -171,7 +171,10 @@ export function assignPartDesks(source: Office, mode: 'edit' | 'reconcile' = 'ed
     }
   }
   for (const row of rows.values()) {
-    const bounds = podRowBounds(office, row)
+    // Pods can share an edge after a room move while keeping different depths.
+    // Refit the row when there is a legacy pod or the number of seats changes.
+    const needsRefit = row.some(part => office.world.rooms[part.areaId].podSeats !== part.memberIds.length)
+    const bounds = needsRefit ? podRowBounds(office, row) : row.map(part => office.world.rooms[part.areaId].bounds)
     if (!bounds) throw new DeskCapacityError(row[0].name + '의 좌석을 놓을 공간이 부족합니다.')
     for (const [index, part] of row.entries()) {
       const room = office.world.rooms[part.areaId]
