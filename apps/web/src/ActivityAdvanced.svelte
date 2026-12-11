@@ -2,8 +2,9 @@
   import { untrack } from 'svelte'
   import { shortQueryDefaults, type Office, type Motions } from '@agent-office/world/scene'
   import { ruleError, placeChoices, selectorError } from './office-settings'
-  let { draft, writable }: { draft: Office; writable: boolean } = $props()
-  let activity = $state(untrack(() => draft.activities.terminal ? 'terminal' : Object.keys(draft.activities)[0]))
+  let { draft, writable, selectedActivity }: { draft: Office; writable: boolean; selectedActivity?: string } = $props()
+  let activity = $state(untrack(() => selectedActivity ?? (draft.activities.terminal ? 'terminal' : Object.keys(draft.activities)[0])))
+  $effect(() => { if (selectedActivity) activity = selectedActivity })
   const queryFields = [
     ['calls', '팹으로 이동할 조회 횟수'], ['windowSeconds', '횟수를 세는 구간(초)'],
     ['longSeconds', '장시간 조회 기준(초)'], ['idleSeconds', '복귀까지 대기(초)'],
@@ -119,6 +120,7 @@
     </div>
     <label
       >주 작업 장소<input
+        id="activity-main-place"
         list="place-choices"
         disabled={!writable}
         value={draft.activities[activity].main ?? ''}
@@ -169,6 +171,7 @@
 </section>
 
 <style>
+  #activity-main-place { scroll-margin-top: 100px; }
   .motion-overrides { flex: 1 0 100%; }
   summary { cursor: pointer; color: var(--soft); }
   details[open] .field-grid { margin-top: 8px; }

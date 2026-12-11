@@ -207,9 +207,11 @@
             writable={access.writable}
             saveTeams={async (value, ids) => { await saveOffice(value, etag, ids); return office! }}
             openWizard={new URL(path, location.origin).searchParams.has('wizard')}
+            motionCardId={new URL(path, location.origin).searchParams.get('motionCard')}
             {saveOffice}
           />{/await}
       {:else}<OfficeForm
+          {navigate}
           page={active[0]}
           heading={active[1]}
           {office}

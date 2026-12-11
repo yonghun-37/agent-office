@@ -8,7 +8,7 @@
   import LayoutWizard from './LayoutWizard.svelte'
   import BayLayoutPreview from './BayLayoutPreview.svelte'
   import {
-    itemBounds,
+    itemBounds, matches, motionCards,
     seasonalEntry, seasonalTemplates,
     zoneOf,
     type Bounds,
@@ -55,8 +55,10 @@
     saveOffice,
     saveTeams,
     openWizard = false,
+    motionCardId = null,
   }: {
     openWizard?: boolean
+    motionCardId?: string | null
     office: Office
     writable: boolean
     saveOffice: (value: Office) => Promise<unknown>
@@ -70,11 +72,16 @@
   const pendingTeams = new WeakMap<Office, string[]>()
   let createTeam = $state(true)
   let selected = $state<string[]>([])
-  let group = $state('사무 가구'),
+  const motionCard = untrack(() => motionCards.find(card => card.id === motionCardId))
+  const cardGroup = '동작 카드용'
+  let group = $state(motionCard && motionCard.id !== 'query' ? cardGroup : '사무 가구'),
     query = $state(''),
     armed = $state('')
   let room = $state(
-      Object.hasOwn(initial.world.rooms, 'office') ? 'office' : (Object.keys(initial.world.rooms)[0] ?? ''),
+      (motionCard ? Object.entries(initial.world.rooms).find(([id, room]) =>
+        !room.parent && zoneOf(initial, id) === motionCard.zone)?.[0] :
+        Object.hasOwn(initial.world.rooms, 'office') ? 'office' : undefined) ??
+        (Object.keys(initial.world.rooms)[0] ?? ''),
     ),
     mode = $state<'items' | 'walls' | 'windows'>('items'),
     plan = $state(true)
@@ -141,10 +148,16 @@
     }
     return entries
   })
+  function matchesCard(item: Item) {
+    if (!motionCard || !item.workSpots.length || zoneOf(draft, item.room) !== motionCard.zone) return false
+    if (motionCard.id === 'desk') return ['desk', 'workstation'].includes(item.type)
+    if (motionCard.id === 'meeting') return item.type === 'meetingTable'
+    return motionCard.selectors.some(selector => matches('', item, selector))
+  }
   let visible = $derived(
     [...catalog.values()].filter(
       (i) =>
-        (category(i) === group || (group === '시즌 장식' && seasonalEntry(i))) && (i.label + ' ' + i.type).toLowerCase().includes(query.trim().toLowerCase()),
+        (group === cardGroup ? matchesCard(i) : category(i) === group || (group === '시즌 장식' && seasonalEntry(i))) && (i.label + ' ' + i.type).toLowerCase().includes(query.trim().toLowerCase()),
     ),
   )
   let selectedItem = $derived(selected.length === 1 && draft.world.items[selected[0]])
@@ -283,7 +296,7 @@
     armed = ''
     query = ''
     mode = 'items'
-    const zone = [groups[0], '마스코트', '시즌 장식'].includes(g) ? 'office' : 'cleanroom'
+    const zone = g === cardGroup ? motionCard?.zone : [groups[0], '마스코트', '시즌 장식'].includes(g) ? 'office' : 'cleanroom'
     const tag = ({ PKG: 'pkg', HBM: 'hbm', '테스트·신뢰성': 'reltest', 계측: 'metrology' } as Record<string, string>)[g]
     const matchingBays = tag ? Object.entries(draft.world.bays).filter(([id, bay]) => id === tag || bay.tags?.includes(tag)) : []
     const bay = matchingBays.find(([id, bay]) => id === room || bay.room === room) ?? matchingBays[0]
@@ -881,6 +894,10 @@
         onclick={() => change(() => repairOfficeWindows(draft).office)}>창문·유리 파티션 보정</button>
       {:else}
       <h2>카탈로그</h2>
+      {#if motionCard && group === cardGroup}
+        <p>{motionCard.label}에 필요한 장소 · {motionCard.place}</p>
+        {#if motionCard.id === 'meeting'}<p>회의 테이블은 회의실 안에 배치하세요.</p>{/if}
+      {/if}
       <div class="space-tools">
         <label
           ><span class="small">공간 종류</span><select aria-label="추가할 공간 종류" bind:value={kind}>
@@ -898,6 +915,7 @@
           value={group}
           onchange={(e) => setGroup(e.currentTarget.value)}
         >
+          {#if motionCard && motionCard.id !== 'query'}<option value={cardGroup}>{cardGroup}</option>{/if}
           {#each groups as g}<option value={g}>{g === 'HBM' ? 'S.PKG (HBM)' : g}</option>{/each}
         </select></label
       >

@@ -1,36 +1,40 @@
+<script module lang="ts">
+  import type { MotionCardId, Office, Tool } from '@agent-office/world/scene'
+
+  export type MotionPreviewRequest = { card: MotionCardId } | {
+    name: string; tool: Tool; actor?: string; query: boolean; rules?: Office['rules']
+  }
+</script>
+
 <script lang="ts">
   import { onMount } from 'svelte'
-  import { createInterpreter, motionPreviewActor, motionCards, shortQueryDefaults, setMotionCard, type MotionCardId, type Office } from '@agent-office/world/scene'
+  import { motionPreviewActor, motionCards, motionSample, setMotionCard, type MotionSampleStage } from '@agent-office/world/scene'
   import type { SiteView } from '@agent-office/scene'
   import { previewOfficeTheme } from './office-theme.svelte'
   import { memberName } from './part-roster'
 
-  let { office, card, onclose }: { office: Office; card: MotionCardId; onclose: () => void } = $props()
+  let { office, request, onclose }: { office: Office; request: MotionPreviewRequest; onclose: () => void } = $props()
   let dialog: HTMLDialogElement, host: HTMLDivElement
-  let label = $derived(motionCards.find(c => c.id === card)!.label)
+  const card = $derived('card' in request ? request.card : undefined)
+  const label = $derived('card' in request ? motionCards.find(c => c.id === request.card)!.label : request.name)
+  const query = $derived('card' in request ? request.card === 'query' : request.query)
   let destination = $state(''), phase = $state(''), error = $state('')
 
-  let sample = $state<'quick' | 'terminal' | 'machine'>('quick')
+  let sample = $state<MotionSampleStage>('quick')
   let renderSample: (() => void) | undefined
   onMount(() => {
     dialog.showModal()
     let closed = false, view: SiteView | undefined
     // OfficeForm passes a private snapshot so previewing cannot dirty the form or emit a live tool call.
-    const tool = { server: 'preview', tool: 'preview_card' }
-    office.rules = []
-    setMotionCard(office, tool, card)
+    const tool = 'tool' in request ? request.tool : { server: 'preview', tool: 'preview_card', description: '' }
+    const actor = 'actor' in request ? request.actor : card ? motionPreviewActor(office, card) : undefined
+    if (card) {
+      office.rules = []
+      setMotionCard(office, tool, card)
+    } else if ('rules' in request && request.rules) office.rules = request.rules
     function preview() {
       if (!view) return
-      const engine = createInterpreter(office)
-      const calls = office.display.shortQueries?.calls ?? shortQueryDefaults.calls
-      const count = sample === 'quick' ? 1 : calls + Number(sample === 'machine')
-      for (let i = 0; i < count; i++) {
-        const call = { ...tool, stepId: String(i), sessionID: 'preview', created: i * 2,
-          agent: motionPreviewActor(office, card)?.replace(/^agent\//, '') ?? '미리보기' }
-        engine.apply({ ...call, id: i + '/start', kind: 'tool.start' })
-        if (i + 1 < count) engine.apply({ ...call, id: i + '/end', kind: 'tool.end', created: call.created + 1 })
-      }
-      const scene = engine.snapshot()
+      const scene = motionSample(office, tool, actor, sample)
       const job = scene.assignments.at(-1)
       if (!job?.place || !job.spot) {
         error = '미리보기에 사용할 자리가 없습니다. 공간 꾸미기에서 책상을 추가하세요.'
@@ -61,7 +65,7 @@
     <div><h2 id="motion-preview-title">{label} 미리보기</h2><p>{destination}</p></div>
     <button type="button" onclick={() => dialog.close()}>닫기</button>
   </header>
-  {#if card === 'query'}
+  {#if query}
     <label>조회 단계 <select value={sample} onchange={(event) => { sample = event.currentTarget.value as typeof sample; renderSample?.() }}>
       <option value="quick">첫 조회</option><option value="terminal">연속 조회 · 팹 진입</option>
       <option value="machine">팹에서 후속 조회</option>

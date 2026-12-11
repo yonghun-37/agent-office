@@ -167,7 +167,7 @@ const legacyCards = new Map<string, MotionCardId>(
   }),
 );
 
-interface MotionMapping {
+export interface MotionMapping {
   source: 'override' | 'server' | 'legacy' | 'unassigned';
   card: MotionCardId | null;
   rule?: Rule;

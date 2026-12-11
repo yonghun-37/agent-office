@@ -2,10 +2,10 @@
   import { projectLink } from './operations/routes'
   import { untrack } from 'svelte'
   import { renameSpace } from '@agent-office/world/decor'
-  import type { Office, MotionCardId } from '@agent-office/world/scene'
+  import type { Office } from '@agent-office/world/scene'
   import RoutingForm from './RoutingForm.svelte'
   import { companyLogo } from './company-logo'
-  import MotionPreview from './MotionPreview.svelte'
+  import MotionPreview, { type MotionPreviewRequest } from './MotionPreview.svelte'
   import ActivityForm from './ActivityForm.svelte'
   import { restoreDisplay, ruleError, selectorError, titleFields } from './office-settings'
   import { api } from './api'
@@ -15,12 +15,14 @@
     office,
     writable,
     saveOffice,
+    navigate,
   }: {
     page: string
     heading: string
     office: Office
     writable: boolean
     saveOffice: (o: Office) => Promise<unknown>
+    navigate: (path: string) => void
   } = $props()
   let draft = $state<Office>(structuredClone(untrack(() => office))),
     busy = $state(false),
@@ -29,14 +31,14 @@
   let dirty = $derived(JSON.stringify(draft) !== JSON.stringify(office))
   let kind = $state<'rooms' | 'bays' | 'items'>('rooms'),
     nameFilter = $state('')
-  let preview = $state.raw<{ office: Office; card: MotionCardId }>()
+  let preview = $state.raw<{ office: Office; request: MotionPreviewRequest }>()
   async function save() {
-    if (!writable || busy) return
+    if (!writable || busy) return false
     fault = ''
     notice = ''
     if (page === 'animations' && draft.rules.some((r) => ruleError(r.match))) {
       fault = '규칙의 입력값을 확인하세요.'
-      return
+      return false
     }
     if (page === 'animations') {
       const invalid = Object.values(draft.activities).find((a) =>
@@ -44,7 +46,7 @@
       )
       if (invalid) {
         fault = invalid.label + ' 활동의 장소를 확인하세요.'
-        return
+        return false
       }
     }
     busy = true
@@ -69,11 +71,17 @@
       await saveOffice(value)
       draft = structuredClone(office)
       notice = '저장했습니다.'
+      return true
     } catch (e) {
       fault = (e as Error).message
+      return false
     } finally {
       busy = false
     }
+  }
+  async function openSpace(path: string) {
+    if (!dirty || await save()) navigate(path)
+    else if (fault) document.getElementById('office-save-error')?.focus()
   }
   async function defaults() {
     try {
@@ -87,6 +95,7 @@
 
 <form
   class="office-form"
+  class:animation-form={page === 'animations'}
   onsubmit={(e) => {
     e.preventDefault()
     void save()
@@ -111,11 +120,11 @@
       >
     </div>
   </div>
-  {#if fault}<p role="alert" class="field-error">{fault}</p>{:else if notice}<p role="status">
+  {#if fault}<p id="office-save-error" tabindex="-1" role="alert" class="field-error">{fault}</p>{:else if notice}<p role="status">
       {notice}
     </p>{/if}
   {#if page === 'routing'}<RoutingForm {draft} {writable} />
-  {:else if page === 'animations'}<ActivityForm {draft} {writable} onpreview={(card) => (preview = { card, office: $state.snapshot(draft) })} />
+  {:else if page === 'animations'}<ActivityForm {draft} {writable} {dirty} {openSpace} onpreview={(request) => (preview = { request: $state.snapshot(request), office: $state.snapshot(draft) })} />
   {:else if page === 'privacy'}
     <section class="form-card">
       <label class="switch-line"
@@ -293,5 +302,9 @@
 </form>
 
 {#if preview}
-  <MotionPreview office={preview.office} card={preview.card} onclose={() => (preview = undefined)} />
+  <MotionPreview office={preview.office} request={preview.request} onclose={() => (preview = undefined)} />
 {/if}
+
+<style>
+  .animation-form { max-width: 1400px; min-width: 0; }
+</style>
