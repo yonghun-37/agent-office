@@ -97,6 +97,8 @@ function send(res: ServerResponse, frame: string) {
 }
 export class Feed {
   private interpreter: ReturnType<typeof createInterpreter>
+  private promotionTimer?: NodeJS.Timeout
+  private sampledThrough = -Infinity
   private history: Step[] = []
   private openCalls = new Map<string, Step>()
   private visible: Fields
@@ -155,10 +157,30 @@ export class Feed {
     return { ...visible, todo: todo?.map((t) => ({ status: t.status })) }
   }
   private rebuild() {
+    this.sampledThrough = -Infinity
     this.interpreter = createInterpreter(this.office)
     const recent = new Set(this.history.map((step) => step.id))
     for (const start of this.openCalls.values()) if (!recent.has(start.id)) this.interpreter.apply(start)
     for (const step of this.history) this.interpreter.apply(step)
+  }
+  private schedulePromotion() {
+    clearTimeout(this.promotionTimer)
+    const deadline = this.interpreter.nextDeadline()
+    if (!Number.isFinite(deadline)) return
+    this.promotionTimer = setTimeout(() => {
+      this.sampledThrough = deadline
+      this.interpreter.advanceTime(deadline)
+      this.publishChanges()
+      this.schedulePromotion()
+    }, Math.max(0, deadline - Date.now()))
+    this.promotionTimer.unref()
+  }
+  private publishChanges() {
+    const next = this.project()
+    const patch = changes(this.visible, next)
+    this.visible = next
+    if (patch.length) this.publish('delta', { patch })
+    return next
   }
   apply(input: Step) {
     const step = this.retain(input)
@@ -183,11 +205,10 @@ export class Feed {
     if (this.history.length > 1024) {
       this.history = this.history.slice(-512)
       this.rebuild()
-    } else this.interpreter.apply(step)
-    const next = this.project()
-    const patch = changes(this.visible, next)
-    this.visible = next
-    if (patch.length) this.publish('delta', { patch })
+    } else if (step.created < this.sampledThrough) this.rebuild()
+    else this.interpreter.apply(step)
+    const next = this.publishChanges()
+    this.schedulePromotion()
     if (step.kind === 'tool.end') {
       const id = step.stepId ?? JSON.stringify([step.sessionID, step.messageID ?? '', step.callID ?? step.id])
       return next.assignments.find((assignment) => assignment.id === id)?.place ?? null
@@ -199,6 +220,7 @@ export class Feed {
     for (const [key, step] of this.openCalls) this.openCalls.set(key, this.retain(step))
     this.rebuild()
     this.visible = this.project()
+    this.schedulePromotion()
     this.ring = []
     this.publish('snapshot', { scene: this.visible })
   }
@@ -222,6 +244,7 @@ export class Feed {
     })
   }
   close() {
+    clearTimeout(this.promotionTimer)
     for (const client of this.clients) client.end()
     this.clients.clear()
   }

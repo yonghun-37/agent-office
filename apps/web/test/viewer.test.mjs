@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import { chromium } from 'playwright'
-import { startDemo } from './demo.mjs'
+import { lineQuery, startDemo } from './demo.mjs'
 
 const shots = process.env.AGENT_OFFICE_SCREENSHOTS
 const chatShots = process.env.AGENT_OFFICE_R12_SCREENSHOTS
@@ -25,7 +25,7 @@ async function login(page, password) {
   await d.waitFor({ state: 'hidden' })
 }
 test('real OpenCode viewer', { timeout: 360000 }, async (t) => {
-  const demo = await startDemo('viewer-test-password')
+  const demo = await startDemo('viewer-test-password', { selectTool: lineQuery })
   t.after(() => demo.close())
   const status = await (await fetch(demo.url + '/api/snapshot')).json()
   assert.match(status.capabilities.version, /^2\./)

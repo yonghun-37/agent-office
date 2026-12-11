@@ -1,4 +1,4 @@
-import { cardActivity, motionCardPlaces, sceneHash, zoneOf, type MotionCardId, type Office, type Position } from '@agent-office/world/scene'
+import { cardWorkingOverride, placeMotion, cardActivity, motionCardPlaces, sceneHash, zoneOf, type MotionCardId, type Office, type Position } from '@agent-office/world/scene'
 import type { Action } from './people.js'
 
 export interface TeamQuestion {
@@ -78,7 +78,7 @@ function makeTrack(home: Home, origin: Position, start: number, place: string, w
   return { place, home: home.home, legs, start, quiet, locks }
 }
 
-const destinations: MotionCardId[] = ['equipment', 'document', 'query', 'meeting', 'catalog', 'structure', 'glossary']
+const destinations: MotionCardId[] = ['equipment', 'document', 'query', 'meeting', 'catalog', 'structure', 'glossary', 'metrology']
 /** A timetable derived solely from the room layout and native question. No interaction with the event interpreter. */
 export function planTeamActivity(
   office: Office, question: TeamQuestion, homes: ReadonlyMap<string, Home>, nodes: Record<string, Position>, walk: Walk,
@@ -95,7 +95,7 @@ export function planTeamActivity(
       const place = home.home.slice(0, home.home.lastIndexOf('/'))
       const start = part === routed ? 0.08 + 1.15 * ordered.indexOf(id) / ordered.length : 2 + rank(id) % 9
       tracks.set(id, makeTrack(home, nodes[home.home], start, place, [], {
-        phase: '준비 중', clip: part === routed ? 'typing' : 'seated:take_notes', duration: Infinity,
+        phase: '준비 중', clip: part === routed && office.world.items[place] ? placeMotion(office.world.items[place], rank(id)) : 'seated:take_notes', duration: Infinity,
       }, part !== routed))
     }
   }
@@ -131,7 +131,7 @@ export function planTeamActivity(
         const path = walk(corner ?? home.home, node, gown)
         if (path.at(-1)?.node !== node) continue
         const route = corner ? [...approach, ...path] : path
-        const work = { phase: '준비 중', clip: definition.motions?.working ?? 'idle', yaw: (item.pose[3] + spot.yawDeg) * Math.PI / 180, duration: Infinity }
+        const work = { phase: '준비 중', clip: placeMotion(item, rank(id + '/' + place), cardWorkingOverride(definition)), yaw: (item.pose[3] + spot.yawDeg) * Math.PI / 180, duration: Infinity }
         // If two paths cross, stagger them. Keep searching other available stations if this corridor stays occupied.
         for (let start = desk.start; start < 1.95; start += 0.19) {
           const track = makeTrack(home, nodes[home.home], start, place, route, work)

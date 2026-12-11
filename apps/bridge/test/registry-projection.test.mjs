@@ -73,3 +73,20 @@ test('live registry descriptions select the configured place, including a newly 
   )
   assert.equal(reads, 2)
 })
+
+test('a running query promotes on the live clock and a delayed short completion uses its recorded time', t => {
+  const office = createDefaultOffice(['agent/owner'])
+  const feed = new Feed(office)
+  t.after(() => feed.close())
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 1000 })
+  const start = { id: 'start', stepId: 'q', sessionID: 's', kind: 'tool.start', created: 1000,
+    agent: 'owner', server: 'plant_clickhouse', tool: 'clickhouse_query' }
+  feed.apply(start)
+  const job = () => feed.snapshot().scene.assignments[0]
+  assert.equal(office.world.items[job().place].deskOwner, 'agent/owner')
+  t.mock.timers.tick(20000)
+  assert.equal(office.world.items[job().place].type, 'queryTool')
+  feed.apply({ ...start, id: 'end', created: 5000, kind: 'tool.end' })
+  assert.equal(office.world.items[job().place].deskOwner, 'agent/owner')
+  assert.equal(job().status, 'succeeded')
+})

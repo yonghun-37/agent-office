@@ -89,6 +89,12 @@ export interface ProjectBrand {
   accent: string;
   logo?: string;
 }
+export interface ShortQuerySettings {
+  calls: number;
+  windowSeconds: number;
+  longSeconds: number;
+  idleSeconds: number;
+}
 export interface Office {
   schemaVersion: 4;
   parts: OfficePart[];
@@ -139,6 +145,7 @@ export interface Office {
     housingCutaway?: HousingCutaway;
     shareText: boolean;
     teamActivity?: boolean;
+    shortQueries?: Partial<ShortQuerySettings>;
     bubbles?: 'full' | 'compact' | 'off';
     themeDefault?: string;
     nightFollowsTheme?: boolean;

@@ -1,4 +1,5 @@
-import type { Activity, MotionCardId, MotionTarget, Office, Rule } from './types.js';
+import { isInstrumentType } from './equipment.js';
+import type { ShortQuerySettings, Item, Activity, MotionCardId, MotionTarget, Office, Rule } from './types.js';
 import { compileOfficeRule, exactTarget, motionPattern, type Tool } from './rules.js';
 
 interface MotionCard {
@@ -15,8 +16,8 @@ export const motionCards: readonly MotionCard[] = [
   {
     id: 'query',
     label: '데이터 조회',
-    place: '팹 조회 단말',
-    motion: 'operate_panel',
+    place: '자기 자리 → 팹 조회 단말 → 담당 라인',
+    motion: 'typing',
     zone: 'cleanroom',
     selectors: ['type:queryTool'],
     keywords: /sql|query|clickhouse|조회/,
@@ -61,7 +62,7 @@ export const motionCards: readonly MotionCard[] = [
     id: 'equipment',
     label: '설비 점검',
     place: '파트 생산 라인 설비',
-    motion: 'operate_panel',
+    motion: 'standing:read_screen',
     zone: 'cleanroom',
     selectors: ['tag:pkg', 'tag:hbm', 'tag:test', 'tag:reliability'],
     keywords: /equipment|machine|fab|설비|장비|점검/,
@@ -70,7 +71,7 @@ export const motionCards: readonly MotionCard[] = [
     id: 'metrology',
     label: '계측·분석',
     place: '계측 장비',
-    motion: 'operate_panel',
+    motion: 'take_notes',
     zone: 'cleanroom',
     selectors: ['tag:metrology'],
     keywords: /metrology|measure|spc|histogram|warpage|thickness|distribution|계측|측정|분포/,
@@ -79,7 +80,7 @@ export const motionCards: readonly MotionCard[] = [
     id: 'meeting',
     label: '보고·회의',
     place: '회의실',
-    motion: 'write_whiteboard',
+    motion: 'present',
     zone: 'office',
     selectors: ['room-type:meeting'],
     keywords: /report|meeting|briefing|보고|회의/,
@@ -94,6 +95,34 @@ export const motionCards: readonly MotionCard[] = [
     keywords: /desk|typing|책상|타이핑/,
   },
 ];
+
+export const shortQueryDefaults: ShortQuerySettings = { calls: 3, windowSeconds: 30, longSeconds: 20, idleSeconds: 30 };
+
+export function placeMotion(item: Item, variant: number, override?: string) {
+  if (override) return override;
+  const type = item.type;
+  if (/board/i.test(type) || type === 'visualization') return 'write_whiteboard';
+  if (type === 'queryTool') return 'typing';
+  if (/^(pkg-|hbm-|rt-)/.test(type))
+    return ['standing:read_screen', 'inspect_crouch', 'standing:read_screen', 'inspect_crouch',
+      'standing:read_screen', 'clipboard_check', 'point_screen_explain'][variant % 7];
+  if (type.startsWith('met-') || isInstrumentType(type)) return 'take_notes';
+  if (type === 'structureTable') return ['point', 'take_notes'][variant % 2];
+  if (type === 'meetingTable') return ['present', 'take_notes'][variant % 2];
+  if (/shelf|library|bookcase/i.test(type)) return ['read_screen', 'seated:take_notes'][variant % 2];
+  if (type === 'kiosk') return ['mouse_click', 'read_screen'][variant % 2];
+  if (['desk', 'workstation'].includes(type)) return ['typing', 'read_screen'][variant % 2];
+  return 'think';
+}
+
+// Saved R18 cards contain the original working clip. Use the place palette for that
+// default while preserving custom working clips in advanced configurations.
+export function cardWorkingOverride(activity: Activity) {
+  const clip = activity.motions?.working;
+  if (clip === 'operate_panel' && ['query', 'equipment', 'metrology'].includes(activity.motionCard ?? '')) return;
+  if (activity.motionCard === 'meeting' && clip === 'write_whiteboard') return;
+  return clip === motionCards.find(card => card.id === activity.motionCard)?.motion ? undefined : clip;
+}
 
 export function suggestMotionCard(tool: Tool): MotionCardId | null {
   for (const field of [tool.tool, tool.description]) {
@@ -175,8 +204,10 @@ export function serverMotionMapping(office: Office, server: string) {
 function cleanUnused(office: Office, id?: string) {
   if (!id || office.rules.some((r) => r.activity === id)) return;
   const activity = office.activities[id];
-  if (activity?.motionCard && JSON.stringify(activity) === JSON.stringify(cardActivity(activity.motionCard)))
-    delete office.activities[id];
+  if (!activity?.motionCard || !activity.motions?.working || cardWorkingOverride(activity)) return;
+  const generated = cardActivity(activity.motionCard);
+  generated.motions!.working = activity.motions.working;
+  if (JSON.stringify(activity) === JSON.stringify(generated)) delete office.activities[id];
 }
 
 /** Only materialize the selected card. Keep legacy rows and custom activities in place behind it. */

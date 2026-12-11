@@ -2,7 +2,7 @@ import * as T from 'three'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import type { Bounds, Office, SceneSnapshot } from '@agent-office/world/scene'
 import { officeObjectAction, officeObjectLabels } from './office-objects.js'
-import { deriveNavigation, itemBounds } from '@agent-office/world/scene'
+import { deriveNavigation, zoneOf, itemBounds } from '@agent-office/world/scene'
 import { buildSite } from './site.js'
 import { sceneLighting, type LightMode } from './lighting.js'
 export type { LightMode } from './lighting.js'
@@ -19,6 +19,7 @@ export interface SceneStatus {
   running: number
   phase: string
   place?: string
+  motion?: string
   suited?: boolean
   workLabel?: string
   teamActivity?: TeamActivity[]
@@ -362,6 +363,7 @@ export function createScene(
     },
     opts,
   )
+  const fabPlaces = Object.entries(office.world.items).filter(([, item]) => zoneOf(office, item.room) === 'cleanroom').map(([id]) => id)
   const attending = (id: string) => people.attending(id)
   const focusedHousing = (id: string) =>
     id === selected || id === hovered || state.lights[id] === 'run' || people.workingPlaces.has(id)
@@ -419,7 +421,7 @@ export function createScene(
     const status = {
       office: actors.length - fab,
       fab,
-      running: Object.values(state.lights).filter((s) => s === 'run').length,
+      running: fabPlaces.filter(id => state.lights[id] === 'run').length,
       phase:
         selected === 'entrance'
           ? (actors.find((actor) => actor.model.object.visible && actor.state.place === 'entrance')?.state

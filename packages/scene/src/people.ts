@@ -14,7 +14,7 @@ import type { OfficeMonitors } from './monitors.js'
 import { hasStationSeat } from './props/catalog.js'
 import { TeamCharacter } from './models.js'
 import { loadAvatarCatalog, savedLook, themeOutfit } from './avatar.js'
-import { suitAt, workAnimation } from './logic.js'
+import { suitAt, workAnimation, workProp } from './logic.js'
 
 export type Action = {
   phase: string
@@ -22,6 +22,7 @@ export type Action = {
   clip?: string
   duration?: number
   node?: string
+  seated?: boolean
   suit?: boolean
   yaw?: number
   place?: string
@@ -31,6 +32,7 @@ export interface PersonState {
   phase: string
   place?: string
   suited: boolean
+  motion?: string
 }
 
 export class People {
@@ -38,6 +40,7 @@ export class People {
   readonly actors = new Map<string, ReturnType<People['spawn']>>()
   private nav: ReturnType<typeof deriveNavigation>
   private assignments = new Map<string, Assignment>()
+  private latestByActor = new Map<string, Assignment>()
   private activeByActor = new Map<string, Assignment>()
   private claimedSpots = new Map<string, string>()
   private question?: TeamQuestion
@@ -134,6 +137,7 @@ export class People {
       state: { phase: '대기', suited: false } as PersonState,
       elapsed: 0,
       current: '',
+      held: undefined as Assignment | undefined,
       idle: id.length * 3,
       errand: false,
     }
@@ -243,19 +247,38 @@ export class People {
   }
   sync(assignments: Assignment[], initial: boolean) {
     this.activeByActor.clear()
+    this.latestByActor.clear()
     this.claimedSpots.clear()
     for (const job of assignments) {
+      if (job.spot) this.latestByActor.set(job.actor, job)
       if (!job.spot || !['running', 'started'].includes(job.status)) continue
       this.activeByActor.set(job.actor, job)
       this.claimedSpots.set(job.spot, job.actor)
     }
+    const previous = this.assignments
     this.assignments = new Map(assignments.map((a) => [a.id, a]))
     this.reservationsDirty = true
     for (const id of this.seen) if (!this.assignments.has(id)) this.seen.delete(id)
     for (const a of assignments) {
+      if (a.fabSession && previous.get(a.id)?.place !== a.place && this.seen.has(a.id)) {
+        const actor = this.actors.get(a.actor)
+        if (actor?.current === a.id && !actor.transit) {
+          // The desk job has become a fab job. Finish the current walking edge.
+          const edge = actor.queue[0]?.point ? actor.queue[0] : undefined
+          actor.queue = edge ? [edge] : []
+          actor.transit = !!edge
+          actor.elapsed = 0
+          actor.current = ''
+        }
+        if (!actor?.jobs.includes(a.id)) this.seen.delete(a.id)
+      }
+      // Native execute can briefly claim the desk before its nested MCP rows arrive.
+      // While the actor is in the fab, only dispatch a wrapper once it has independent finished work.
+      if (a.tool === 'execute' && a.status === 'running' && this.actors.get(a.actor)?.held) continue
       if (!a.actor.startsWith('agent/') || !a.spot || a.status === 'waiting' || this.seen.has(a.id)) continue
       this.seen.add(a.id)
-      if (initial && !['running', 'started'].includes(a.status)) continue
+      if (initial && !['running', 'started'].includes(a.status) &&
+          !(a.returnAt && a.returnAt > Date.now() && this.latestByActor.get(a.actor) === a)) continue
       if (!this.actors.has(a.actor)) this.actors.set(a.actor, this.spawn(a.actor))
       const actor = this.actors.get(a.actor)!
       if (!actor.model.object.visible && actor.node === 'entrance/outside') {
@@ -267,7 +290,10 @@ export class People {
   }
   private walk(from: string, to: string, gowning?: Assignment['gowning']): Action[] {
     const queue: Action[] = []
-    for (const next of this.nav.route(from, to, !!gowning)) {
+    // Between work spots in the same zone keep the entire walk on that side of the shower.
+    const local = this.nav.route(from, to, false)
+    const path = local.length || !gowning ? local : this.nav.route(from, to, true)
+    for (const next of path) {
       const chamber = this.chambers.get(next)
       const lock = chamber && from.startsWith(chamber[0] + '/') ? chamber : undefined
       const entering =
@@ -329,13 +355,14 @@ export class People {
       queue.push({
         phase: '작업',
         place,
-        clip: workAnimation(a, seated),
+        clip: workAnimation(a, seated, place),
         duration: place === a.place ? 2 : 1,
         yaw: MathUtils.degToRad(item.pose[3] + (spot?.yawDeg ?? 180)),
       })
-      if (place === a.place) queue.push({ phase: '작업 결과', place, duration: 1 })
+      if (place === a.place) queue.push({ phase: '작업 결과', place, seated, duration: 1 })
     }
-    walk(actor.home)
+    actor.held = a.fabSession ? a : undefined
+    if (!actor.held) walk(actor.home)
     actor.current = a.id
   }
   // Idle errands use real office work points. A native assignment takes priority at the next waypoint.
@@ -343,7 +370,7 @@ export class People {
     if (this.clock < this.nextBreak) return
     this.nextBreak = this.clock + 38
     const candidates = [...this.actors].filter(([id, a]) =>
-      a.resident && a.desk && !a.queue.length && !a.jobs.length && !this.poses.has(id))
+      a.resident && a.desk && !a.held && !a.queue.length && !a.jobs.length && !this.poses.has(id))
       .map(([, actor]) => actor)
     const places = Object.entries(this.office.world.items).filter(
       ([, i]) =>
@@ -414,7 +441,9 @@ export class People {
     if (time === undefined && !reduced) this.idleErrand()
     for (const [id, actor] of this.actors) {
       const { model, queue } = actor
-      const job = this.activeByActor.get(id)
+      const latest = this.latestByActor.get(id)
+      const held = reduced && latest?.returnAt && now < latest.returnAt ? latest : undefined
+      const job = this.activeByActor.get(id) ?? held
       const track = this.office.display.teamActivity === false ? undefined : this.tracks?.get(id)
       const spot = track?.legs.at(-1)?.node
       const claimed = spot && this.claimedSpots.has(spot) && this.claimedSpots.get(spot) !== id
@@ -422,7 +451,7 @@ export class People {
       if (native) this.teamActivity.push({ actor: id, kind: 'work', place: native.place ?? undefined, motion: native.motion })
       const reserved = claimed || (spot && this.turnSpots.has(spot)) ||
         (this.turnLocks.size > 0 && track?.locks.some(lock => this.turnLocks.has(lock)))
-      const eligible = time !== undefined && track && !native && !this.turnWorkers.has(id)
+      const eligible = time !== undefined && track && !actor.held && !native && !this.turnWorkers.has(id)
       // Yield native destinations and access chambers. A displaced preparer continues at their own desk.
       if (eligible && reserved && !reduced && this.poses.get(id)?.action)
         this.releasePreparation(id, actor, true)
@@ -444,7 +473,7 @@ export class People {
         model.object.position.set(pose.x, pose.y, pose.z)
         model.object.rotation.y = pose.yaw
         void model.setSuit(pose.suited)
-        void model.setProp(null)
+        void model.setProp(workProp(pose.motion))
         model.setState(pose.motion)
         const duration = model.getMotion(pose.motion)?.clip.duration
         model.tick(reduced ? 0 : dt, duration ? pose.elapsed % duration : undefined)
@@ -458,19 +487,26 @@ export class People {
         continue
       }
       if (reduced) {
+        actor.held = job?.fabSession ? job : undefined
         this.poses.delete(id)
         const node = job?.spot ?? actor.home
         actor.transit = false
         if (!replay) model.object.visible = actor.resident || !!job || Date.now() < actor.speakingUntil
         if (this.nav.nodes[node]) model.object.position.set(...this.nav.nodes[node])
         model.object.rotation.y = job?.place
-          ? MathUtils.degToRad(this.office.world.items[job.place].pose[3] + 180)
+          ? MathUtils.degToRad(this.office.world.items[job.place].pose[3] +
+              (this.office.world.items[job.place].workSpots.find(spot => job.spot === job.place + '/' + spot.id)?.yawDeg ?? 180))
           : actor.yaw
         void model.setSuit(!!job?.gowning)
-        void model.setProp(null)
-        model.setState(job?.motion ?? (actor.desk ? 'typing' : 'idle'))
+        const holding = !!held && job === held
+        const clip = holding && job?.place
+          ? hasStationSeat(this.office.world.items[job.place].type) ? 'read_screen' : 'standing:read_screen'
+          : job?.motion ?? (actor.desk ? 'typing' : 'idle')
+        void model.setProp(workProp(clip))
+        model.setState(clip)
         model.tick(0)
-        actor.state = { phase: job ? '작업' : '대기', place: job?.place ?? undefined, suited: !!job?.gowning }
+        actor.state = { motion: clip, phase: holding ? '후속 조회 대기' : job ? '작업' : '대기',
+          place: job?.place ?? (actor.desk ? actor.home.split('/')[0] : undefined), suited: !!job?.gowning }
         actor.node = node
         actor.elapsed = 0
         actor.current = job?.id ?? ''
@@ -494,7 +530,7 @@ export class People {
       if (!actor.transit && !actor.current && actor.jobs.length && actor.elapsed === 0) queue.length = 0
       if (
         !queue.length &&
-        !actor.resident &&
+        !actor.resident && !actor.held &&
         Date.now() >= actor.speakingUntil &&
         !actor.jobs.length &&
         actor.node !== 'entrance/outside' &&
@@ -502,6 +538,24 @@ export class People {
       ) {
         queue.push(...this.walkEntrance(actor.node, 'entrance/outside'))
         actor.transit = true
+      }
+      if (!queue.length && actor.held) {
+        const held = this.assignments.get(actor.held.id) ?? actor.held
+        while (actor.jobs.length && !this.assignments.get(actor.jobs[0])?.spot) actor.jobs.shift()
+        const next = this.assignments.get(actor.jobs[0])
+        if (next?.fabSession === held.fabSession) actor.held = undefined
+        else if (next || now >= (held.returnAt ?? Infinity)) {
+          actor.held = undefined
+          queue.push(...this.walk(actor.node, actor.home, held.gowning))
+          actor.transit = !!queue.length
+        } else {
+          const clip = held.place && hasStationSeat(this.office.world.items[held.place].type) ? 'read_screen' : 'standing:read_screen'
+          actor.state = { phase: '후속 조회 대기', place: held.place ?? undefined, motion: clip, suited: true }
+          model.setState(clip)
+          void model.setProp(null)
+          model.tick(dt)
+          continue
+        }
       }
       if (!queue.length && actor.jobs.length) {
         if (actor.node === 'entrance/outside') {
@@ -511,7 +565,7 @@ export class People {
           if (queue.length) continue
         }
         const job = this.assignments.get(actor.jobs.shift()!)
-        if (job) this.plan(actor, job)
+        if (job?.spot) this.plan(actor, job)
       }
       const action = queue[0]
       if (!action) {
@@ -521,7 +575,7 @@ export class People {
           this.actors.delete(id)
           continue
         }
-        actor.state = { phase: '대기', suited: false }
+        actor.state = { phase: '대기', place: actor.desk ? actor.home.split('/')[0] : undefined, suited: false }
         model.object.rotation.y = actor.yaw
         const clips = actor.desk
           ? ['typing', 'mouse_click', 'seated:take_notes', 'sit_idle']
@@ -565,8 +619,14 @@ export class People {
       }
       if (action.gate && (action.point || actor.elapsed >= 0.75)) this.openGates.add(action.gate)
       actor.elapsed += dt
-      void model.setProp(null)
+      void model.setProp(workProp(action.clip))
       const duration = action.duration ?? model.getMotion(action.clip ?? '')?.clip.duration ?? 3
+      let clip = action.clip
+      if (action.phase === '작업 결과') {
+        const outcome = this.assignments.get(actor.current)?.motion ?? 'idle'
+        clip = action.seated && model.getMotion('seated:' + outcome) ? 'seated:' + outcome : outcome
+      }
+      actor.state.motion = action.point ? 'walk' : clip
       actor.state.phase = action.phase
       actor.state.place = action.place
       let done = actor.elapsed >= duration
@@ -584,11 +644,7 @@ export class People {
         model.setState('walk')
       } else {
         if (action.yaw !== undefined) model.object.rotation.y = action.yaw
-        model.setState(
-          action.phase === '작업 결과'
-            ? (this.assignments.get(actor.current)?.motion ?? 'idle')
-            : (action.clip ?? 'idle'),
-        )
+        model.setState(clip ?? 'idle')
         if (
           action.suit !== undefined &&
           suitAt(actor.elapsed, duration, model.getMotion(action.clip!)?.suitSwapFrame)

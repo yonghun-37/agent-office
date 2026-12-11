@@ -122,7 +122,7 @@ test('v1 migration preserves authored settings and resolves duplicate eligible i
     sessionID: agent,
     kind: 'tool.start',
     created: 1,
-    tool: 'clickhouse_query',
+    tool: 'clickhouse_query', fabContext: true,
   })
   assert.equal(sim.apply(start('a')).assignments[0].place, 'instrument-terminal')
   assert.equal(sim.apply(start('b')).assignments[1].place, 'second')

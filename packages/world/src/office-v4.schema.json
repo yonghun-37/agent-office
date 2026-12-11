@@ -240,6 +240,16 @@
         "nightFollowsTheme": {
           "type": "boolean"
         },
+        "shortQueries": {
+          "type": "object",
+          "properties": {
+            "calls": { "type": "integer", "minimum": 1, "maximum": 100 },
+            "windowSeconds": { "type": "integer", "minimum": 1, "maximum": 3600 },
+            "longSeconds": { "type": "integer", "minimum": 1, "maximum": 3600 },
+            "idleSeconds": { "type": "integer", "minimum": 1, "maximum": 3600 }
+          },
+          "additionalProperties": false
+        },
         "teamActivity": { "type": "boolean" },
         "bubbles": { "enum": ["full", "compact", "off"] },
         "shareText": {

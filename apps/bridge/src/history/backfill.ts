@@ -1,6 +1,7 @@
 import { sameDirectory } from '@agent-office/opencode-adapter/files'
 import {
   captureToolEvidence,
+  namesFabContext,
   evidenceExcerpt,
   OpenCodeError,
   StepNormalizer,
@@ -118,6 +119,7 @@ function fallback(
           parentStep: nested ? parent : undefined,
           parentCallID: nested ? String(part.id) : undefined,
           errorMessage: evidenceExcerpt(record.error),
+          fabContext: namesFabContext(input) || undefined,
           ...known,
           directory: session.location.directory, evidence,
         })
