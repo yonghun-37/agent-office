@@ -70,7 +70,7 @@ class FurnitureBatch {
   }
 }
 
-export function floorTexture(finish: string) {
+export function floorTexture(finish: string, carpetTints?: readonly string[]) {
   const canvas = document.createElement('canvas')
   canvas.width = canvas.height = 256
   const ctx = canvas.getContext('2d')!
@@ -89,7 +89,7 @@ export function floorTexture(finish: string) {
   } else {
     const carpet = finish === 'carpet'
     const tints = carpet
-      ? ['#91a8a0', '#97aba4', '#95aaa2', '#90a59d']
+      ? carpetTints ?? ['#91a8a0', '#97aba4', '#95aaa2', '#90a59d']
       : ['#d9d9cd', '#deded1', '#dbdbd0', '#ddded2']
     for (let i = 0; i < 4; i++) {
       const x = (i % 2) * 128,

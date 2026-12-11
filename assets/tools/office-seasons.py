@@ -89,7 +89,7 @@ def rocket_shader(mat, label):
         mat.surface_render_method = "BLENDED"
 
 
-def rocket_mesh(name, vertices, faces, colors):
+def painted_mesh(name, vertices, faces, colors):
     mesh = bpy.data.meshes.new(name)
     mesh.from_pydata(vertices, [], faces)
     obj = bpy.data.objects.new(name, mesh)
@@ -115,7 +115,7 @@ def rocket_shell(name, profile, colors, fluted=()):
             j = (i+1)%count
             faces.append((low+i, low+j, low+count+j, low+count+i))
             paint.append(color if isinstance(color, str) else color[(i//2)%len(color)])
-    obj = rocket_mesh(name, vertices, faces, paint)
+    obj = painted_mesh(name, vertices, faces, paint)
     for poly in obj.data.polygons:
         poly.use_smooth = poly.index//count not in fluted
     return obj
@@ -130,7 +130,7 @@ def rocket_fin(angle):
         j = (i+1)%5
         faces.extend([(i,j,10), (i+5,11,j+5), (i,i+5,j+5,j)])
         colors.extend(["A2B1BC" if i in (1,2) else "E3E9E8", "CAD2D3", "667D8B"])
-    rocket_mesh("Swept stabilizer", vertices, faces, colors).rotation_euler.z = angle
+    painted_mesh("Swept stabilizer", vertices, faces, colors).rotation_euler.z = angle
 
 
 def rocket_text(body, location, size, color):
@@ -166,7 +166,7 @@ def rocket_flame():
             b = k*count+(i+1)%count
             faces.append((a,b,b+count,a+count))
             paint.append(color)
-    obj = rocket_mesh("Incandescent exhaust stream", vertices, faces, paint)
+    obj = painted_mesh("Incandescent exhaust stream", vertices, faces, paint)
     for poly in obj.data.polygons:
         poly.use_smooth = True
 
@@ -636,6 +636,62 @@ def lapel_pin(season):
         oval((0,0,.015),(.018,.015,.011),bark)
 
 
+def winter_sprig():
+    # A glazed bud vase with three short cedar cuttings and winterberries.
+    cone((0,0,.052),.060,.073,.104,"DFD6BD")
+    cone((0,0,.123),.073,.041,.038,"DFD6BD")
+    ring((0,0,.142),.039,.005,brass)
+    for i,(dx,dy,h) in enumerate(((-.088,.022,.345),(.075,.042,.303),(.012,-.043,.388))):
+        base,tip=Vector((0,0,.14)),Vector((dx,dy,h))
+        stem(base,tip,.006,bark,.002)
+        for j in range(6):
+            t=.28+j*.10
+            mid=base.lerp(tip,t)
+            for side in (-1,1):
+                span=(1-t)*.082*side
+                end=mid+Vector((span,.016*side,.036))
+                stem(mid,end,.011,[pine,"668873"][i%2],.001)
+    for x,y,z in ((-.043,-.031,.25),(-.060,-.022,.267),(.045,-.018,.236)):
+        stem((0,0,.17),(x,y,z),.003,bark)
+        oval((x,y,z),(.017,.017,.018),berry)
+
+
+def lounge_rug(season):
+    # A flatwoven field with contrasting selvedges and a lozenge band at each end.
+    # Border bands meet edge to edge.
+    field,edge,thread,accent={
+        "spring":("C89C9B","A27F81","ECDDC9","899E83"),
+        "summer":("78A9AA","547D85","DCE2CA","739996"),
+        "autumn":("B77C56","855D4D","E4CAA0","B58E53"),
+        "winter":("668378","425F56","E0D5B9","A15E54"),
+    }[season]
+    verts,faces,colors=[],[],[]
+    def patch(points,color):
+        at=len(verts)
+        verts.extend((x,y,0) for x,y in points)
+        faces.append(tuple(range(at,at+len(points))))
+        colors.append(color)
+    def rect(x,y,u,v,color):
+        patch([(x,y),(u,y),(u,v),(x,v)],color)
+    rect(-2.68,-1.86,2.68,1.86,field)
+    for s in (-1,1):
+        def strip(x,u,color):
+            a,b=sorted((s*x,s*u))
+            rect(a,-1.86,b,1.86,color)
+        strip(2.68,2.72,thread)
+        strip(2.72,2.91,accent)
+        strip(2.91,3,edge)
+        for i in range(9):
+            y=-1.7+i*.40
+            x=s*2.52
+            # Field accents are raised by a thread thickness after baking.
+            patch([(x-.095,y),(x,y-.117),(x+.095,y),(x,y+.117)],thread)
+            verts[-4:]=[(px,py,.003) for px,py,_ in verts[-4:]]
+        a,b=sorted((s*1.86,s*1.91)); rect(-3,a,3,b,thread)
+        a,b=sorted((s*1.91,s*2)); rect(-3,a,3,b,edge)
+    painted_mesh("Flatwoven lounge rug",verts,faces,colors)
+
+
 def runner():
     box((0,0,.004),(.32,1.04,.008),"AE7964",.001)
     for s in (-1,1):
@@ -717,7 +773,8 @@ def export(name, thumbnail=False):
 for name,build in {"blossoms":lambda:foliage("blossoms"),"spring-leaves":lambda:foliage("spring"),
     "palm":lambda:foliage("palm"),"maple":lambda:foliage("maple"),"fan":fan,"iced-cups":drinks,
     "harvest-bowl":harvest,"runner":runner,"tree":tree,"wreath":lambda:garland(True),
-    "garland":lambda:garland(False),"string-lights":lights,"shelf":shelf}.items():
+    "garland":lambda:garland(False),"string-lights":lights,"shelf":shelf,"winter-sprig":winter_sprig,
+    **{s+"-rug":lambda s=s:lounge_rug(s) for s in ("spring","summer","autumn","winter")}}.items():
     bpy.ops.wm.read_factory_settings(use_empty=True); build(); export(name)
 for season in ("spring","summer","autumn"):
     bpy.ops.wm.read_factory_settings(use_empty=True); lapel_pin(season); export(season+"-pin")
@@ -730,3 +787,9 @@ for name in ("query-launcher","wren"):
             bpy.context.preferences.filepaths.save_version = 0
             bpy.ops.wm.save_as_mainfile(filepath=str(out/(name+".blend")), compress=True)
         export(name+"-"+variant,True)
+
+# Use the same Blender originals for the panorama cards at all four light levels.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from season_park import SEASONS, render_park
+for season in SEASONS:
+    render_park(out, season)

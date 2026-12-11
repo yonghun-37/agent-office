@@ -122,6 +122,11 @@ test('winter tree lamps follow twilight and both rocket displays freeze their pl
   const meshes = [];
   scene.traverse(o => { if (o.isMesh) meshes.push(o); });
   const bulb = meshes.find(o => o.name === 'tree' && o.material.name === 'Warm bulbs');
+  const sprigs = meshes.filter(o => o.name === 'winter-sprig');
+  const sprigCount = themeAnchors(office, 'winter').filter(a => a.asset === 'winter-sprig').length;
+  assert.ok(sprigCount > 1);
+  assert.equal(sprigs.length, 1);
+  assert.equal(sprigs[0].count, sprigCount);
   const night = bulb.material.emissiveIntensity;
   decor.setLampPower(0);
   assert.ok(bulb.material.emissiveIntensity < night);
@@ -147,4 +152,67 @@ test('winter tree lamps follow twilight and both rocket displays freeze their pl
   const staticPose = snapshot();
   decor.update(1, true);
   assert.deepEqual(snapshot(), staticPose);
+});
+
+test('seasonal desk models clear the rendered workstation equipment, name card and mascots', async t => {
+  mockAssets(t);
+  const { buildFurnitureProp } = await import('../dist/furniture.js');
+  const { deskAccessories } = await import('../dist/props/catalog.js');
+  const { createDefaultOffice } = await import('@agent-office/world');
+  const { themeAnchors, local } = await import('@agent-office/world/scene');
+  const ids = new Map();
+  for (let i = 0; ids.size < 15 && i < 1000; i++) {
+    const id = 'agent/desk-' + i;
+    const { left, right } = deskAccessories(id);
+    ids.set(left + '/' + right, id);
+  }
+  assert.equal(ids.size, 15);
+  const office = createDefaultOffice([...ids.values()]);
+  const desks = Object.values(office.world.items).filter(item => item.deskOwner);
+  const equipment = new Map();
+  for (const desk of desks) {
+    const mount = new THREE.Group();
+    buildFurnitureProp(mount, { type: 'workstation' }, desk.deskOwner, {},
+      (w,h) => new THREE.Mesh(new THREE.PlaneGeometry(w,h)), new THREE.MeshStandardMaterial());
+    mount.updateMatrixWorld(true);
+    const props = [];
+    mount.traverse(mesh => {
+      if (!mesh.isMesh) return;
+      mesh.geometry.computeBoundingBox();
+      const count = mesh.isInstancedMesh ? mesh.count : 1;
+      for (let i = 0; i < count; i++) {
+        const matrix = new THREE.Matrix4();
+        if (mesh.isInstancedMesh) mesh.getMatrixAt(i, matrix);
+        const box = mesh.geometry.boundingBox.clone().applyMatrix4(matrix.premultiply(mesh.matrixWorld));
+        if (box.max.y > .856) props.push(box);
+      }
+    });
+    // Horizontal name card on the front left of each pod workstation.
+    props.push(new THREE.Box3(new THREE.Vector3(-1.19,.888,.315), new THREE.Vector3(-.21,.892,.525)));
+    equipment.set(desk, props);
+  }
+
+  for (const theme of ['spring','summer','autumn','winter']) {
+    const anchors = themeAnchors(office, theme);
+    for (const desk of desks) {
+      const onDesk = anchors.filter(a => {
+        const [x,y,z] = local(a.position, desk.pose, desk.scale);
+        return a.room === desk.room && Math.abs(y-.856)<.001 && Math.abs(x)<1.25 && Math.abs(z)<.565;
+      });
+      const bounds = [];
+      for (const a of onDesk) {
+        const model = await loadModel('/assets/seasons/'+a.asset+'.glb');
+        const scale = a.scale.map((n,i) => n/(desk.scale?.[i] ?? 1));
+        const position = local(a.position, desk.pose, desk.scale);
+        const box = new THREE.Box3().setFromObject(model.scene,true).applyMatrix4(
+          new THREE.Matrix4().makeScale(...scale).setPosition(...position));
+        bounds.push(box);
+        assert.ok(box.min.x >= -1.25 && box.max.x <= 1.25 && box.min.z >= -.565 && box.max.z <= .565,
+          a.asset+' overhangs '+desk.deskOwner);
+        assert.ok(equipment.get(desk).every(prop => !prop.intersectsBox(box)), a.asset+' intersects '+desk.deskOwner);
+      }
+      assert.ok(bounds.length === 1 || bounds.length === 2);
+      if (bounds.length === 2) assert.ok(!bounds[0].intersectsBox(bounds[1]), 'mascot overlaps seasonal item');
+    }
+  }
 });

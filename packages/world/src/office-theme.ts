@@ -107,19 +107,32 @@ export function themeAnchors(office: Office, theme: OfficeTheme, nav?: Walkways)
   const desks = items
     .filter(([, i]) => i.type === 'workstation' || i.type === 'desk')
     .sort((a, b) => Number(!!b[1].deskOwner) - Number(!!a[1].deskOwner))
-  for (const [index, [, item]] of desks.slice(0, 3).entries()) {
+  for (const [index, [, item]] of desks.entries()) {
     const h = item.type === 'desk' ? 1.028 : 0.856
-    if (dolls) doll(index, item.room, item.pose, [1.08, h, 0.36], item.scale)
-    if (theme === 'summer' && index === 0) on('fan', item, [-0.68, h, -0.32])
-    if (theme === 'spring' && index === 0) on('spring-leaves', item, [-0.69, h, -0.32])
+    if (dolls && index < 3) doll(index, item.room, item.pose, [1.08, h, 0.36], item.scale)
+    if (theme !== 'default') {
+      const asset = { spring: 'spring-leaves', summer: index % 2 ? 'iced-cups' : 'fan',
+        autumn: 'harvest-bowl', winter: 'winter-sprig' }[theme]
+      // Back left, between the stationery and rear rail. Keep the full canopy on the top.
+      const [sx, sy, sz] = item.scale ?? [1, 1, 1]
+      mount(asset, item.room, item.pose, [-.96, h, -.32], item.scale, [sx * .75, sy * .75, sz * .75])
+    }
   }
-  const greenery = { spring: 'blossoms', summer: 'palm', autumn: 'maple' } as const
-  if (theme === 'spring' || theme === 'summer' || theme === 'autumn') {
-    for (const [, i] of items.filter(([, i]) => i.type === 'meetingTable').slice(0, 1))
-      on(greenery[theme], i, [0.26, 0.881, -0.38])
+  if (theme !== 'default') {
+    const greenery = { spring: 'blossoms', summer: 'palm', autumn: 'maple', winter: 'winter-sprig' }[theme]
+    for (const [, i] of items.filter(([, i]) => i.type === 'meetingTable'))
+      on(greenery, i, [0.30, 0.881, -0.42])
+    for (const [room, entry] of Object.entries(rooms)) {
+      if (entry.kind !== 'lounge' || zoneOf(office, room) !== 'office') continue
+      const [l, n, r, s] = entry.bounds
+      const size = Math.min(1.4, (r - l) * .82 / 6, (s - n) * .82 / 4)
+      const floor = entry.parent ? .025 : -.005
+      result.push({ asset: theme + '-rug', room, yaw: 0,
+        position: [(l + r) / 2, floor, (n + s) / 2], scale: [size, 1, size] })
+    }
   }
   const tables = items.filter(([, i]) => i.type === 'coffeeTable' && rooms[i.room]?.kind === 'lounge')
-  for (const [, i] of tables.slice(0, 1)) {
+  for (const [, i] of tables) {
     if (theme === 'spring') on('blossoms', i, [0, 0.604, 0])
     if (theme === 'summer') on('iced-cups', i, [0, 0.604, 0])
     if (theme === 'autumn') {
@@ -165,10 +178,12 @@ export function themeAnchors(office: Office, theme: OfficeTheme, nav?: Walkways)
     mount('wreath', entrance.room, pose, [1.92, 0.65, 0.96])
     mount('garland', entrance.room, pose, [-2.58, 2.14, -0.74])
   }
-  for (const w of Object.values(walls)
+  const litWindows = Object.values(walls)
     .filter((w) => w.kind === 'window' && zoneOf(office, w.room) === 'office')
     .filter(w => Math.hypot(w.to[0] - w.from[0], w.to[1] - w.from[1]) >= 0.7)
-    .slice(0, 1)) {
+  const count = Math.min(6, litWindows.length)
+  for (let i = 0; i < count; i++) {
+    const w = litWindows[Math.floor((i + .5) * litWindows.length / count)]
     const dx = w.to[0] - w.from[0],
       dz = w.to[1] - w.from[1],
       len = Math.hypot(dx, dz)

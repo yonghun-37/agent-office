@@ -1,6 +1,6 @@
 import * as T from 'three'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
-import { officeExteriorSegments, siteAccess, subtractIntervals, zoneOf, type Interval, type Bounds, type Office } from '@agent-office/world/scene'
+import { officeExteriorSegments, siteAccess, subtractIntervals, zoneOf, type Interval, type Bounds, type Office, type OfficeTheme } from '@agent-office/world/scene'
 import { cityUniforms } from './lighting.js'
 import { cityPanorama } from './city-panorama.js'
 
@@ -14,6 +14,7 @@ function openings(wall: Wall): Interval[] {
 
 export function buildWalls(
   scene: T.Scene, office: Office, barriers: Bounds[], entrance?: ReturnType<typeof siteAccess>['entrance'],
+  theme: OfficeTheme = 'default', planting?: T.Texture,
 ) {
   const windows = cityUniforms()
   const glazing: T.BufferGeometry[] = [], apertures: T.BufferGeometry[] = [], daylight: T.BufferGeometry[] = []
@@ -203,7 +204,7 @@ export function buildWalls(
   }))
   if (apertures.length) {
     const radius = outline.getSize(new T.Vector2()).length() / 2 + 8
-    batch('office-city-panorama', apertures, cityPanorama(windows, outline.getCenter(new T.Vector2()), radius))
+    batch('office-city-panorama', apertures, cityPanorama(windows, outline.getCenter(new T.Vector2()), radius, theme, planting))
     batch('window-daylight', daylight, new T.ShaderMaterial({
       uniforms: windows, transparent: true, depthWrite: false, blending: T.AdditiveBlending,
       vertexShader: `
