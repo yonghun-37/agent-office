@@ -51,6 +51,7 @@
         ['connections', '연결 · 모델'],
         ['mcp', 'MCP 서버'],
         ['agents', '에이전트'],
+        ['skills', '스킬'],
         ['permissions', '권한'],
       ],
     },
@@ -192,8 +193,8 @@
       {:else if active[0] === 'notifications'}{#await import('./Notifications.svelte') then module}<module.default
             {password}
           />{/await}
-      {:else if ['connections', 'mcp', 'agents', 'permissions'].includes(active[0])}<RuntimeSettings
-          page={active[0] as 'connections' | 'mcp' | 'agents' | 'permissions'}
+      {:else if ['connections', 'mcp', 'agents', 'skills', 'permissions'].includes(active[0])}<RuntimeSettings
+          page={active[0]}
           writable={access.writable}
           {password}
           {office}

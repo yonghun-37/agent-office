@@ -43,8 +43,17 @@ export interface Tool extends PermissionTool {
   source: 'live' | 'history'
   description: string
 }
+export interface Skill {
+  id: string
+  name: string
+  description: string
+  source: 'project' | 'url' | 'global'
+  editable: boolean
+  agents: { id: string; effect: 'allow' | 'ask' }[]
+}
+export const skillSourceLabels = { project: '프로젝트', global: '전역', url: 'URL' }
 export interface Runtime {
-  agents: ({ id: string } & AgentMetadata)[]
+  agents: ({ id: string; hidden?: boolean } & AgentMetadata)[]
   models: { providerID: string; id: string; name?: string }[]
   mcp: { name: string; status: string }[]
   tools: Tool[]

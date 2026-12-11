@@ -75,6 +75,7 @@ export function needsFullConfirmation(
   }
   const relevantRule = (row: Rule) => deletionRule(row, knownTools)
   const relevant = next.filter(relevantRule)
+  const previousRelevant = previous?.filter(relevantRule)
   const fallback = relevant[0]
   if (fallback && global(fallback) && fallback.effect !== 'allow') {
     if (relevant.every((row) => row.effect !== 'allow')) return false
@@ -83,9 +84,10 @@ export function needsFullConfirmation(
     }
   }
   // A previous unconditional full grant already covered every destructive operation.
-  const alreadyFull = previous?.[0] && global(previous[0]) && previous.every((row) => row.effect === 'allow')
+  const alreadyFull = previousRelevant?.[0] && global(previousRelevant[0]) &&
+    previousRelevant.every((row) => row.effect === 'allow')
   if (alreadyFull) return false
-  const nowFull = next[0] && global(next[0]) && next.every((row) => row.effect === 'allow')
+  const nowFull = fallback && global(fallback) && relevant.every((row) => row.effect === 'allow')
   if (nowFull) return true
-  return !previous || !onlyRestricts(previous.filter(relevantRule), relevant)
+  return !previousRelevant || !onlyRestricts(previousRelevant, relevant)
 }

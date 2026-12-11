@@ -77,6 +77,7 @@ export async function runtime(
     agents: agents.map((a) => ({
       ...agentSettings(a),
       id: a.id,
+      hidden: a.hidden === true,
       model: modelSelection(a.model),
     })),
     registry: !!registry,

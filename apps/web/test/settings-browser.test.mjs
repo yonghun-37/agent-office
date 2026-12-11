@@ -10,6 +10,7 @@ const pages = {
   connections: '연결 · 모델',
   mcp: 'MCP 서버',
   agents: '에이전트',
+  skills: '스킬',
   permissions: '권한',
   animations: '애니메이션',
   space: '공간 꾸미기',
@@ -156,7 +157,7 @@ test('R3 settings on real opencode, stub provider and demo MCP', { timeout: 3300
       const workerFile = join(demo.project, '.opencode/agents/r3-worker.md')
       const workerMarkdown = await readFile(workerFile, 'utf8')
       await choose('agent/r3-worker')
-      await page.getByRole('button', { name: '외형', exact: true }).click()
+      await page.getByText('외형 · 자리', { exact: true }).click()
       await field('표시 이름').fill('수율 조사원')
       const assignedDesk = spare.ids[0]
       await field('자리').selectOption(assignedDesk)
@@ -294,7 +295,7 @@ test('R3 settings on real opencode, stub provider and demo MCP', { timeout: 3300
           await page.evaluate(() => document.fonts.ready)
           await page.screenshot({ path: join(shots, slug + '-' + theme + '.png'), animations: 'disabled' })
           if (slug === 'agents') {
-            await page.getByRole('button', { name: '외형', exact: true }).click()
+            await page.getByText('외형 · 자리', { exact: true }).click()
             await page.getByRole('img', { name: '캐릭터 3D 미리보기' }).waitFor()
             await page.screenshot({ path: join(shots, 'agents-appearance-' + theme + '.png') })
           }
@@ -323,14 +324,13 @@ test('R3 settings on real opencode, stub provider and demo MCP', { timeout: 3300
     const row = page.locator('[data-actor="' + key + '"]')
     await row.click()
     const section = (name) => page.getByRole('button', { name, exact: true }).click()
-    await section('외형')
+    await page.getByText('외형 · 자리', { exact: true }).click()
     await page.getByLabel('표시 이름', { exact: true }).fill('충돌 시험')
     const desk = page.getByLabel('자리', { exact: true })
     const deskId = await desk.locator('option').evaluateAll(options => options.find(option => option.value).value)
     await desk.selectOption(deskId)
     await section('에이전트 저장')
     await page.getByText('에이전트를 저장했습니다.', { exact: true }).waitFor()
-    await section('기본 정보')
     const assertAssignment = async () => {
       const current = await office()
       assert.equal(current.avatars[key]?.displayName, '충돌 시험')
@@ -396,7 +396,6 @@ test('R3 settings on real opencode, stub provider and demo MCP', { timeout: 3300
     const desk = Object.keys(before.world.items).find(id => before.world.items[id].deskOwner === key)
     assert.ok(desk)
     await page.locator('[data-actor="' + key + '"]').click()
-    await page.getByRole('button', { name: '기본 정보', exact: true }).click()
     page.once('dialog', dialog => dialog.accept())
     await page.getByRole('button', { name: '에이전트 삭제' }).click()
     await page.getByText('에이전트를 삭제했습니다.', { exact: true }).waitFor()

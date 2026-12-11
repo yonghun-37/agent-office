@@ -26,6 +26,13 @@ const lookup = [
   'opencode_list_mcp_resources',
   'opencode_read_mcp_resource',
 ]
+export const basicToolGroups = [
+  { id: 'read', label: '파일 읽기', actions: ['read', 'glob', 'grep'] },
+  { id: 'web', label: '웹 조회', actions: ['webfetch', 'websearch'] },
+  { id: 'edit', label: '파일 편집', actions: ['edit'] },
+  { id: 'shell', label: '셸 실행', actions: ['shell'] },
+] as const
+const basicToolActions = new Set<string>(basicToolGroups.flatMap(group => group.actions))
 const builtInActions = [
   '*', ...lookup, 'edit', 'shell', 'bash', 'write', 'patch', 'apply_patch', 'ls',
   'subagent', 'task', 'skill', 'question', 'todowrite', 'todoread', 'lsp', 'execute',
@@ -149,6 +156,68 @@ function sameRule(value: unknown, { action, resource, effect }: Rule) {
   return isRule(value) && value.action === action && value.resource === resource && value.effect === effect
 }
 
+const isNamedRule = (rule: Rule) => rule.action === 'subagent' || rule.action === 'skill'
+const isBasicToolOverride = (rule: Rule) =>
+  (rule.resource === '*' && basicToolActions.has(rule.action)) ||
+  (rule.action === 'shell' && rule.effect === 'deny' && destructiveCommands.includes(rule.resource))
+
+export function setNamedRules(
+  rules: Rule[], action: 'skill' | 'subagent', resources: readonly string[], effect: Rule['effect'],
+) {
+  // A native ID containing a wildcard cannot be targeted by an exact permission rule.
+  const selected = new Set(resources.filter(resource => resource && !/[*?\\]/.test(resource)))
+  return [
+    ...rules.filter(rule => rule.action !== action || !selected.has(rule.resource)),
+    ...[...selected].map(resource => ({ action, resource, effect })),
+  ]
+}
+
+function matchesNativePermission(value: string, pattern: string, ignoreCase: boolean) {
+  let escaped = pattern.replaceAll('\\', '/').replace(/[.+^${}()|[\]\\]/g, '\\$&')
+    .replaceAll('*', '.*').replaceAll('?', '.')
+  if (escaped.endsWith(' .*')) escaped = escaped.slice(0, -3) + '( .*)?'
+  return new RegExp('^' + escaped + '$', ignoreCase ? 'si' : 's').test(value.replaceAll('\\', '/'))
+}
+
+export function namedPermissionEffect(
+  rules: unknown, action: 'skill' | 'subagent', resource: string, ignoreCase = false,
+): Rule['effect'] | undefined {
+  if (!Array.isArray(rules)) return
+  for (let index = rules.length - 1; index >= 0; index--) {
+    const rule: unknown = rules[index]
+    if (isRule(rule) &&
+      matchesNativePermission(action, rule.action, ignoreCase) &&
+      matchesNativePermission(resource, rule.resource, ignoreCase))
+      return rule.effect
+  }
+}
+
+export function setBasicToolEffects(rules: Rule[], actions: readonly string[], effect: 'allow' | 'deny'): Rule[] {
+  const selected = new Set(actions.filter(action => basicToolActions.has(action)))
+  const managed = managedRules(rules, reservedActions([]))
+  const updates: Rule[] = [...selected].map(action => ({ action, resource: '*', effect }))
+  // A shell grant in a restricted preset keeps the work preset's command blocks.
+  const shellBlocks: Rule[] = effect === 'allow' && selected.has('shell') &&
+    managed?.level !== 'work' && !startsWithFullPermissions(rules)
+    ? destructiveCommands.map(resource => ({ action: 'shell', resource, effect: 'deny' }))
+    : []
+  const keep = (rule: Rule) => rule.resource !== '*' || !selected.has(rule.action)
+  if (managed) {
+    const { base, existing, extras } = managed
+    const report = extras.filter(rule => selected.has('edit') && sameRule(rule, reportEditRule))
+    const overrides = updates.filter(rule => !base.some(row => sameRule(row, rule)))
+    const unchanged = extras.filter(rule => keep(rule) && !report.includes(rule) &&
+      !(selected.has('shell') && rule.action === 'shell' && isBasicToolOverride(rule)))
+    return [...base, ...existing, ...unchanged, ...overrides, ...shellBlocks, ...report]
+  }
+  const restrictions = rules.filter(rule => effect === 'allow' && selected.has(rule.action) &&
+    rule.resource !== '*' && rule.effect !== 'allow' && !shellBlocks.some(block => sameRule(rule, block)))
+  return [
+    ...rules.filter(rule => keep(rule) && !restrictions.includes(rule) && !shellBlocks.some(block => sameRule(rule, block))),
+    ...updates, ...restrictions, ...shellBlocks,
+  ]
+}
+
 function managedRules(rules: readonly unknown[], reserved: ReadonlySet<string>) {
   // The work preset starts with the entire read preset.
   for (const level of ['work', 'read'] as const) {
@@ -158,7 +227,7 @@ function managedRules(rules: readonly unknown[], reserved: ReadonlySet<string>) 
     const extras: Rule[] = []
     for (const rule of rules.slice(base.length)) {
       if (!isRule(rule)) return null
-      if (rule.action === 'subagent' || sameRule(rule, reportEditRule)) extras.push(rule)
+      if (isNamedRule(rule) || isBasicToolOverride(rule) || sameRule(rule, reportEditRule)) extras.push(rule)
       else if (rule.resource === '*' && /^[A-Za-z0-9_-]+$/.test(rule.action) && !reserved.has(rule.action))
         existing.push(rule)
       else return null
@@ -201,7 +270,7 @@ export function setToolEffects(
   effect: Rule['effect'],
   inventory: readonly PermissionTool[],
 ): Rule[] {
-  if (startsWithFullPermissions(rules)) return rules
+  if (detectLevel(rules, inventory) === 'full') return rules
   const editable = editableToolActions(inventory)
   const actions = new Set(selected.filter(tool => tool.server && tool.tool)
     .map(nativePermissionAction).filter(action => editable.has(action)))
@@ -219,7 +288,9 @@ export function detectLevel(
   tools: readonly PermissionTool[] = [],
 ): PermissionLevel | 'custom' {
   if (!Array.isArray(rules)) return 'custom'
-  if (rules.length === 1 && startsWithFullPermissions(rules)) return 'full'
-  return managedRules(rules, reservedActions(tools))?.level ?? 'custom'
+  if (startsWithFullPermissions(rules) &&
+    rules.slice(1).every(rule => isRule(rule) && (isNamedRule(rule) || sameRule(rule, reportEditRule)))) return 'full'
+  const managed = managedRules(rules, reservedActions(tools))
+  return managed && !managed.extras.some(isBasicToolOverride) ? managed.level : 'custom'
 }
 

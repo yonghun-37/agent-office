@@ -17,18 +17,12 @@
     actor,
     writable,
     desks,
-    parts,
-    partId,
-    changePart,
     invalidDesk,
   }: {
     av: Appearance
     actor: string
     writable: boolean
     desks: [string, Office['world']['items'][string]][]
-    parts: Office['parts']
-    partId: string
-    changePart: (id: string) => void
     invalidDesk: boolean
   } = $props()
   let catalog = $state.raw<AvatarCatalog>(),
@@ -128,10 +122,6 @@
     <section class="form-card">
       <h3>현장 배정</h3>
       <div class="field-grid">
-        <label>표시 이름<input disabled={!writable} bind:value={av.displayName} placeholder={actor} /></label>
-        <label>소속 파트<select disabled={!writable} value={partId} onchange={(e) => changePart(e.currentTarget.value)}>
-          {#each parts as part}<option value={part.id}>{part.name}</option>{/each}
-        </select></label>
         <label
           >자리<select aria-label="자리" disabled={!writable} bind:value={av.desk} aria-invalid={invalidDesk}>
             <option value="">자동 배정</option>

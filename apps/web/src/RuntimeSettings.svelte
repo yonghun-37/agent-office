@@ -5,6 +5,7 @@
   import Catalog from './SettingsCatalog.svelte'
   import Mcp from './SettingsMcp.svelte'
   import Agents from './SettingsAgents.svelte'
+  import Skills from './SettingsSkills.svelte'
   import Permissions from './SettingsPermissions.svelte'
   import { emptyRuntime, type Config, type Runtime } from './runtime-forms'
   import { runtimeRequest, type RuntimeApi, type Source } from './runtime-api'
@@ -89,6 +90,7 @@
   }
   onMount(() => {
     if (!catalogPage) void load()
+    if (page === 'skills') return
     const update = () =>
       refresh().catch((e) => {
         runtimeError = e.message
@@ -122,7 +124,14 @@
         · 프로젝트 파일 <code>{source.path}</code>{/if}
     </div>
   {/if}
-  {#if catalogPage && !editing}
+  {#if page === 'skills'}
+    {#if files.length > 1}<label class="source-select">편집할 원본
+      <select value={source?.path} onchange={(e) => loadSource(e.currentTarget.value).catch((e) => (error = e.message))}>
+        {#each files as file}<option>{file}</option>{/each}
+      </select>
+    </label>{/if}
+    <Skills {api} {source} {writable} reloadSource={() => loadSource(source?.path)} />
+  {:else if catalogPage && !editing}
     <Catalog {page} {writable} {api} {runtime} {edit} />
   {:else if source && (inventoryReady || runtimeError || !['agents', 'permissions'].includes(page))}
     {#if files.length > 1 && page !== 'agents'}<label class="source-select"

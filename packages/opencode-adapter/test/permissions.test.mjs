@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { needsFullConfirmation } from '@agent-office/opencode-adapter/permissions-confirm'
-import { detectLevel, rulesForLevel, setToolEffects, syncToolRules } from '@agent-office/opencode-adapter/permissions'
+import { detectLevel, namedPermissionEffect, reportEditRule, rulesForLevel, setBasicToolEffects, setNamedRules, setToolEffects, syncToolRules } from '@agent-office/opencode-adapter/permissions'
 
 // OpenCode 2.3.x matches case-sensitive wildcards on Linux, with the final space-star optional.
 function matches(text, glob) {
@@ -223,7 +223,7 @@ test('sync skips full permissions, a modified prefix and custom rules', () => {
     [{ ...base[0], extra: true }, ...base.slice(1)],
     ...[
       { ...exact, action: 'catalog_*' }, { ...exact, resource: 'lot' },
-      { ...exact, action: 'shell' }, { ...exact, action: 'skill' },
+      { ...exact, action: 'shell', resource: 'custom command' },
       { ...exact, extra: true }, { ...exact, effect: 'invalid' }, null,
     ].map(rule => [...base, rule]),
   ]) assert.equal(syncToolRules(rules, inventory), null)
@@ -237,4 +237,55 @@ test('confirmation follows the effective full grant even with redundant or super
   assert.equal(needsFullConfirmation([], [deny, ...full, { ...deny, effect: 'allow' }]), true)
   assert.equal(needsFullConfirmation([], [...full, deny]), true)
   assert.equal(needsFullConfirmation([...full, deny], [...full, deny, { ...deny, effect: 'allow' }]), true)
+})
+
+test('managed skill rules survive MCP discovery and per-tool editing', () => {
+  const tools = [{ server: 'catalog', tool: 'search' }, { server: 'catalog', tool: 'delete' }]
+  const skill = { action: 'skill', resource: 'work-guide', effect: 'allow' }
+  const blocked = { action: 'skill', resource: 'other-*', effect: 'deny' }
+  const delegate = { action: 'subagent', resource: 'worker', effect: 'allow' }
+  for (const level of ['read', 'work']) {
+    const rules = [...rulesForLevel(level), skill, delegate, blocked]
+    assert.equal(detectLevel(rules, tools), level)
+    const synced = syncToolRules(rules, tools)
+    assert.deepEqual(synced.slice(-3), [skill, delegate, blocked])
+    const edited = setToolEffects(synced, tools.slice(1), 'ask', tools)
+    assert.deepEqual(edited.slice(-3), [skill, delegate, blocked])
+    assert.equal(detectLevel(edited, tools), level)
+    assert.equal(syncToolRules(edited, tools), null)
+  }
+  assert.equal(detectLevel([...rulesForLevel('full'), skill, blocked], tools), 'full')
+})
+
+test('named checkbox decisions stay exact and ordered after existing wildcard rules', () => {
+  const rules = [{ action: 'skill', resource: 'team-*', effect: 'allow' }]
+  const narrowed = setNamedRules(rules, 'skill', ['team-secret', 'team-*'], 'deny')
+  assert.equal(namedPermissionEffect(narrowed, 'skill', 'team-secret'), 'deny')
+  assert.equal(namedPermissionEffect(narrowed, 'skill', 'team-guide'), 'allow')
+  const restored = setNamedRules(narrowed, 'skill', ['team-secret'], 'allow')
+  assert.equal(restored.length, 2)
+  assert.equal(namedPermissionEffect(restored, 'skill', 'team-secret'), 'allow')
+})
+
+test('basic tool toggles preserve report-only edits and shell command blocks across multiple edits', () => {
+  const original = [...rulesForLevel('read'), reportEditRule]
+  const enabled = setBasicToolEffects(original, ['shell', 'edit'], 'allow')
+  const disabled = setBasicToolEffects(enabled, ['shell', 'edit'], 'deny')
+  const restored = setBasicToolEffects(disabled, ['shell'], 'allow')
+  assert.equal(effect(enabled, 'shell', 'ls'), 'allow')
+  assert.equal(effect(enabled, 'shell', 'rm file'), 'deny')
+  assert.equal(effect(disabled, 'edit', 'notes.md'), 'deny')
+  assert.equal(effect(disabled, 'edit', 'reports/notes.html'), 'allow')
+  assert.equal(effect(restored, 'shell', 'ls'), 'allow')
+  assert.equal(effect(restored, 'shell', 'rm file'), 'deny')
+  const inventory = [{ server: 'catalog', tool: 'list_notes' }]
+  assert.equal(effect(syncToolRules(restored, inventory), 'catalog_list_notes'), 'allow')
+})
+
+test('changing an exact skill rule on the full preset does not reauthorize destructive access', () => {
+  const full = rulesForLevel('full')
+  const skill = { action: 'skill', resource: 'yield-guide', effect: 'deny' }
+  const allowed = [...full, { ...skill, effect: 'allow' }]
+  assert.equal(needsFullConfirmation([...full, skill], allowed), false)
+  assert.equal(needsFullConfirmation([...rulesForLevel('read'), skill], allowed), true)
 })

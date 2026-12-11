@@ -1,6 +1,7 @@
 <script lang="ts">
   import {
     detectLevel,
+    reportEditRule,
     rulesForLevel,
     type PermissionLevel,
     type PermissionTool,
@@ -17,6 +18,7 @@
     api,
     target,
     etag,
+    preserveAssignments = false,
   }: {
     rules: Rule[]
     confirmationToken?: string
@@ -25,6 +27,7 @@
     api: RuntimeApi
     target: string
     etag: string
+    preserveAssignments?: boolean
   } = $props()
   const choices: { level: PermissionLevel; label: string; detail: string }[] = [
     {
@@ -42,14 +45,22 @@
   let level = $derived(detectLevel(rules, tools))
   let confirmation: ReturnType<typeof PermissionConfirmation>
   function pick(next: PermissionLevel) {
+    const preset = rulesForLevel(next, tools)
+    if (preserveAssignments) {
+      const afterReset = rules.findLastIndex(rule => /^\*+$/.test(rule.action) && /^\*+$/.test(rule.resource)) + 1
+      preset.push(...rules.slice(afterReset).filter(rule =>
+        rule.action === 'skill' || rule.action === 'subagent' ||
+        (rule.action === reportEditRule.action && rule.resource === reportEditRule.resource && rule.effect === reportEditRule.effect),
+      ))
+    }
     if (next === 'full') {
       confirmation.open(target, etag, (token) => {
         confirmationToken = token
-        rules = rulesForLevel('full', tools)
+        rules = preset
       })
     } else {
       confirmationToken = ''
-      rules = rulesForLevel(next, tools)
+      rules = preset
     }
   }
 </script>

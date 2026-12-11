@@ -284,26 +284,6 @@
   }
 }
 
-.r-sections {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 2px;
-  border-bottom: 1px solid var(--line);
-}
-.r-sections button {
-  min-height: 42px;
-  border: 0;
-  border-bottom: 3px solid transparent;
-  border-radius: 0;
-  background: transparent;
-  color: var(--soft);
-  padding: 7px 12px;
-}
-.r-sections button[aria-pressed='true'] {
-  border-color: var(--copper);
-  color: var(--ink);
-  font-weight: 600;
-}
 .r-detail .avatar-grid {
   grid-template-columns: minmax(0, 0.85fr) minmax(0, 1.3fr);
 }

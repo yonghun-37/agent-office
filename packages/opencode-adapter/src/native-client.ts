@@ -11,6 +11,12 @@ export interface Agent extends Fields {
   description?: string
   mode?: string
 }
+export interface NativeSkill {
+  id: string
+  name: string
+  description?: string
+  path: string
+}
 export interface Provider extends Fields {
   id: string
   name?: string
@@ -71,6 +77,7 @@ const endpoints = {
   location: ['GET', '/api/location'],
   rpc: ['POST', '/api/rpc/{rpcID}/{method}'],
   agents: ['GET', '/api/agent'],
+  skills: ['GET', '/api/skill'],
   config: ['GET', '/api/config'],
   providers: ['GET', '/api/provider'],
   models: ['GET', '/api/model'],
@@ -284,6 +291,9 @@ export class OpenCodeClient {
   }
   agents() {
     return this.list<Agent>('agents')
+  }
+  skills() {
+    return this.list<NativeSkill>('skills')
   }
   providers() {
     return this.list<Provider>('providers')
