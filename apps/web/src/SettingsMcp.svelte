@@ -1,6 +1,7 @@
 <script lang="ts">
   import { untrack } from 'svelte'
-  import { FieldError, mcpDraft, mcpEdits, type Runtime } from './runtime-forms'
+  import { FieldError, mcpDraft, mcpEdits, mcpStatusLabel, type Runtime } from './runtime-forms'
+  import McpTools from './McpTools.svelte'
   import type { RuntimeApi, Source } from './runtime-api'
   let {
     source,
@@ -25,17 +26,7 @@
     error = $state(''),
     bad = $state(''),
     busy = $state(false)
-  const status = (id: string) =>
-    (
-      ({
-        connected: '연결됨',
-        disabled: '비활성',
-        failed: '연결 실패',
-        pending: '연결 중',
-        needs_auth: '인증 필요',
-      }) as Record<string, string>
-    )[runtime.mcp.find((m) => m.name === id)?.status ?? ''] ?? '상태 미확인'
-  let tools = $derived(runtime.tools.filter((t) => t.server === selected))
+  const status = (id: string) => runtime.mcp.find(server => server.name === id)?.status
   function select(id: string) {
     selected = id
     draft = mcpDraft(id, source.config.mcp?.servers?.[id])
@@ -72,7 +63,7 @@
       throw new Error('변경한 설정을 먼저 저장하세요.')
     await api.request('native/mcp-test', 'POST', { id: selected, file: source.path })
     await api.refresh()
-    notice = '연결 확인 · ' + status(selected)
+    notice = '연결 확인 · ' + mcpStatusLabel(status(selected))
   }
   async function remove() {
     if (!confirm(selected + ' MCP 서버를 삭제할까요?')) return
@@ -96,7 +87,7 @@
         disabled={busy}
         onclick={() => select(id)}
         ><span class="r-monogram server-icon">{m.type === 'local' ? '⌘' : '↗'}</span><span
-          ><b>{id}</b><small>{m.type === 'local' ? '로컬' : '원격'} · {status(id)}</small></span
+          ><b>{id}</b><small>{m.type === 'local' ? '로컬' : '원격'} · {mcpStatusLabel(status(id))}</small></span
         ></button
       >{/each}
   </section>
@@ -183,16 +174,15 @@
     <section class="r-card">
       <div class="r-heading">
         <h3>도구 목록</h3>
-        <button disabled={!selected || busy || !writable} onclick={() => run(test)}>연결 확인</button>
+        <div class="r-actions">
+          <button disabled={!selected || busy} onclick={() => run(async () => { await api.refresh() })}>도구 새로고침</button>
+          <button disabled={!selected || busy || !writable} onclick={() => run(test)}>연결 확인</button>
+        </div>
       </div>
-      <p>
-        {selected
-          ? status(selected) + ' · 도구 ' + tools.length + '개'
-          : '서버를 저장한 뒤 연결을 확인하세요.'}
-      </p>
-      {#each tools as t}<div class="r-tool">
-          <b class="r-mono">{t.tool}</b><small>{t.description}</small>
-        </div>{/each}
+      {#if selected}
+        <p>{mcpStatusLabel(status(selected))}</p>
+        <McpTools {runtime} server={selected} status={status(selected)} />
+      {:else}<p>서버를 저장한 뒤 연결을 확인하세요.</p>{/if}
     </section>
     {#if selected}<div>
         <button disabled={!writable || busy} onclick={() => run(remove)}>서버 삭제</button>

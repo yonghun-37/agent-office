@@ -80,7 +80,10 @@ export async function historyRoute(
       end = to ? shift(midnight(to), 1) : history.now() + 1
     if (start >= end) throw new HttpError(400, '조회 기간을 확인하세요.')
     json(res, 200, {
-      rows: history.stats(start, end, group as Group, query.get('equipment') ?? undefined),
+      rows: history.stats(start, end, group as Group, query.get('equipment') ?? undefined, {
+        tool: query.get('tool') ?? undefined,
+        server: query.get('server') ?? undefined,
+      }),
     })
   }
   return true

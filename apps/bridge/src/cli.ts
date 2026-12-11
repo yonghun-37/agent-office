@@ -13,7 +13,8 @@ Set AGENT_OFFICE_ADMIN_PASSWORD to enable administrative writes. Without it the 
 AGENT_OFFICE_OPENCODE_URL,
 AGENT_OFFICE_PROJECT_DIR (or AGENT_OFFICE_PROJECT), AGENT_OFFICE_DIRECTORY, AGENT_OFFICE_STATIC_DIR,
 AGENT_OFFICE_PORT, AGENT_OFFICE_HOST, AGENT_OFFICE_OPENCODE_USERNAME and
-AGENT_OFFICE_OPENCODE_PASSWORD can be set in the service environment.`
+AGENT_OFFICE_OPENCODE_PASSWORD can be set in the service environment.
+AGENT_OFFICE_DEFAULT_TEAM=1 installs the default team on first use of an empty local project.`
 
 export async function main(argv: string[]) {
   const [command, ...args] = argv
@@ -82,6 +83,7 @@ export async function main(argv: string[]) {
       url: connection.url,
       project,
       directory: values.directory || process.env.AGENT_OFFICE_DIRECTORY || undefined,
+      installDefaultTeam: !demo && !!project && process.env.AGENT_OFFICE_DEFAULT_TEAM === '1',
       adminPassword: process.env.AGENT_OFFICE_ADMIN_PASSWORD ?? '',
       plugin: values.plugin ?? process.env.AGENT_OFFICE_PLUGIN === '1',
       staticDir: values.static ?? process.env.AGENT_OFFICE_STATIC_DIR,

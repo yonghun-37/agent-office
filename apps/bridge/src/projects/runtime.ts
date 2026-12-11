@@ -16,6 +16,7 @@ import {
   type Office,
 } from '@agent-office/world'
 import { memberIds, ProjectAgents } from './agents.js'
+import { defaultTeamPreview, installDefaultTeamIfEmpty, saveDefaultTeam } from './default-team.js'
 import { writeAgent } from './agent-edits.js'
 import { assembleEvidence } from '../history/evidence.js'
 import { savePartTeams } from './part-teams.js'
@@ -60,7 +61,7 @@ function officeDocument(files: ProjectFiles, stored: ReturnType<ProjectFiles['re
 }
 export async function openProject(
   project: Project,
-  options: ConnectionOptions & { project?: string },
+  options: ConnectionOptions & { project?: string; installDefaultTeam?: boolean },
   stateRoot: string,
   subscriptions: Subscriptions,
   adminPassword: string,
@@ -102,6 +103,11 @@ export async function openProject(
   const officeFiles = files ?? new ProjectFiles(privateDirectory(stateRoot))
   const agents = new ProjectAgents(client, location.directory, nativeFiles)
   await agents.refresh()
+  if (options.installDefaultTeam && nativeFiles && agents.view().ids.length === 0) {
+    const tools = (await toolRegistry(client))?.tools ?? []
+    installDefaultTeamIfEmpty(nativeFiles.root, tools)
+    agents.refreshFiles()
+  }
   const members = () => memberIds(agents.view().ids)
   let state = officeDocument(officeFiles, officeFiles.read(officePath), members(), !!nativeFiles)
   // An observed server has no writable upstream filesystem. Persist its floor in bridge-owned storage.
@@ -300,9 +306,29 @@ export async function openProject(
         if (method === 'POST' && url.pathname === '/api/native/permission-confirm')
           return await confirmPermissions(req, res, nativeFiles, adminPassword, confirmations)
         const permissionTools = async () => {
-          if (capabilities.plugin) return (await client.inventory()).tools
-          if (capabilities.rpc || capabilities.source === 'probe') return (await toolRegistry(client))?.tools ?? []
+          if (capabilities.plugin || capabilities.rpc || capabilities.source === 'probe')
+            return (await toolRegistry(client))?.tools ?? []
           return []
+        }
+        if (url.pathname === '/api/native/default-team') {
+          requireAdmin()
+          if (method === 'GET') {
+            agents.refreshFiles()
+            refresh()
+            const preview = defaultTeamPreview(state, agents.view())
+            return json(res, 200, preview, preview.etag)
+          }
+          if (method !== 'POST') throw new HttpError(405, '지원하지 않는 요청입니다.')
+          const expected = ifMatch(req)
+          const input = await body(req)
+          const tools = await permissionTools()
+          agents.refreshFiles()
+          refresh()
+          const saved = saveDefaultTeam(nativeFiles, state, agents.view(), expected, input.confirmed, tools, save)
+          agents.refreshFiles()
+          state = { office: saved.office, etag: saved.etag, members: JSON.stringify(members()) }
+          publish()
+          return json(res, 200, { created: saved.created, skipped: saved.skipped }, state.etag)
         }
         if (method === 'POST' && url.pathname === '/api/native/part-teams') {
           const expected = ifMatch(req)

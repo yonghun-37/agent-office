@@ -12,3 +12,9 @@ test('도움말은 현재 화면 안내를 먼저 보여주고 검색어를 제�
   assert.equal(searchGuide('/', '일출')[0].title, '사무실 테마')
   assert.deepEqual(searchGuide('/settings/privacy', '검색되지 않는 단어'), [])
 })
+
+test('기본 팀 도움말에서 에이전트 설정과 기본 인원수를 확인할 수 있다', () => {
+  const [topic] = searchGuide('/settings/agents', '기본 팀 만들기')
+  assert.equal(topic.link, '/settings/agents')
+  assert.match(topic.description, /5명/)
+})

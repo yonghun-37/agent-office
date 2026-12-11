@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { onMount } from 'svelte'
+  import type { Runtime, Tool } from '../runtime-forms'
   import { api } from '../api'
   import { day, projectLink, replayPath } from './routes'
   type Row = {
@@ -23,6 +25,18 @@
     rows = $state.raw<Row[]>([]),
     error = $state(''),
     loading = $state(true)
+  let tools = $state.raw<Tool[]>([]), selectedTool = $state<Tool | null>(null)
+  let inventoryError = $state('')
+  async function loadTools() {
+    inventoryError = ''
+    try {
+      const runtime = await api<Pick<Runtime, 'tools'>>('settings/runtime')
+      tools = runtime.tools
+    } catch (e) {
+      inventoryError = e instanceof Error ? e.message : '도구 목록을 불러오지 못했습니다.'
+    }
+  }
+  onMount(() => { void loadTools() })
   let filter = $derived(new URL(path, location.origin).searchParams.get('equipment') ?? '')
   const columns = [
     ['tool', '도구'],
@@ -57,7 +71,10 @@
     loading = true
     if (from && to && from <= to)
       api<{ rows: Row[] }>(
-        'stats?' + new URLSearchParams({ from, to, group, ...(filter && { equipment: filter }) }),
+        'stats?' + new URLSearchParams({
+          from, to, group, ...(filter && { equipment: filter }),
+          ...(selectedTool && { server: selectedTool.server ?? '', tool: selectedTool.tool }),
+        }),
       )
         .then((v) => {
           if (current) rows = v.rows
@@ -98,6 +115,13 @@
         ><option value="agent">에이전트별</option></select
       ></label
     >
+    <label>도구 선택<select bind:value={selectedTool}>
+      <option value={null}>전체 도구</option>
+      {#each tools as tool}
+        <option value={tool}>{tool.server ? tool.server + ':' : ''}{tool.tool}{tool.source === 'history' ? ' · 호출 기록' : ''}</option>
+      {/each}
+    </select></label>
+    {#if inventoryError}<span role="alert">{inventoryError} <button onclick={loadTools}>도구 목록 다시 읽기</button></span>{/if}
     {#if filter}<a href={projectLink('/stats')}>{filter} · 필터 해제</a>{/if}
   </div>
   <div class="table-scroll">

@@ -16,6 +16,8 @@
   import './operations/operations.css'
   import { officeObjectAction, type OfficeObjectAction } from '@agent-office/scene/office-objects'
   import Sidebar from './Sidebar.svelte'
+  import DefaultTeam from './DefaultTeam.svelte'
+  import { runtimeRequest } from './runtime-api'
   import ThemeMenu from './ThemeMenu.svelte'
   import Notifications from './Notifications.svelte'
   import HelpPanel from './HelpPanel.svelte'
@@ -93,6 +95,19 @@
       (a, b) => b.time.updated - a.time.updated,
     ),
   )
+  const teamRequest = runtimeRequest(() => password)
+  function updateOffice(layout: Office, etag: string) {
+    office = layout
+    layoutMissing = etag === '"missing"'
+  }
+  async function refreshTeamOffice() {
+    const response = await request('office')
+    updateOffice(await response.json(), response.headers.get('etag') ?? '')
+  }
+  async function authorizeTeam(action: () => void) {
+    if (password || await needsLogin()) guard(action)
+    else navigate('/settings/agents')
+  }
   async function loadProjects() {
     projects = (await api<{ projects: Project[] }>('projects')).projects
   }
@@ -745,6 +760,7 @@
       {navigate}
       login={() => guard(() => {})}
       {logout}
+      {updateOffice}
       changed={() => void loadProjects().catch(fail)}
     />{/if}
   </div>
@@ -885,6 +901,9 @@
             onclick={() => (tab = 'scene')}>3D 현장</button
           >
         </div>
+        {/if}
+        {#if info?.local && office && !themeMenu && !conversationLink}
+          <div class="team-entry"><DefaultTeam {office} request={teamRequest} authorize={authorizeTeam} refresh={refreshTeamOffice} /></div>
         {/if}
         <div class="workspace" data-tab={themeMenu ? 'record' : tab}>
           {#if office}<ScenePane
@@ -1051,6 +1070,7 @@
     .theme-menu-open .company-brand { display: none; }
   }
   .workspace { isolation: isolate; }
+  .team-entry:has(:global(.default-team)) { padding: 6px 16px; border-bottom: 1px solid var(--line); }
   .link-status { padding: 16px; }
   .help-button { background: transparent; border: 0; color: var(--soft); }
   @media (max-width: 959px) {

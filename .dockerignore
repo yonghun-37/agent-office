@@ -29,6 +29,9 @@
 !assets/runtime/
 !assets/runtime/**
 !opencode/
+!opencode/templates/
+!opencode/templates/default-team/
+!opencode/templates/default-team/**
 !opencode/demo/
 !opencode/demo/team.demo.json
 !scripts/

@@ -133,13 +133,17 @@ test(
     }
     const scoped = 'projects/' + id + '/'
     const office = await (await api(scoped + 'office')).json()
-    assert.ok(office.parts.some((p) => p.memberIds.includes('agent/starter')))
+    assert.equal(office.parts.length, 2)
+    for (const part of office.parts) {
+      assert.equal(part.leadAgent, 'agent/' + part.id + '-lead')
+      assert.equal(part.memberIds.length, 5)
+    }
     let agents = []
     try {
       await until(async () => {
         const runtime = await (await api(scoped + 'settings/runtime')).json()
         agents = runtime.agents?.map((a) => a.id) ?? []
-        return agents.includes('starter') && agents.includes('team-helper')
+        return office.parts.every(part => part.memberIds.every(key => agents.includes(key.slice(6)))) && agents.includes('team-helper')
       })
     } catch {
       assert.fail('Runtime agent ids: ' + JSON.stringify(agents))

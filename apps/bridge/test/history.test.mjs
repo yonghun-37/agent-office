@@ -140,6 +140,9 @@ test('reports aggregate per LOT, last root answer, workload and failures; stats 
     [row.calls, row.failureRate, row.p50, row.p95, row.lastFailure.message],
     [5, 0.2, 300, 500, '열기 실패'],
   )
+  assert.equal(store.stats(midnight, now + 1, 'agent', undefined, { server: 'catalog', tool: 'query' })[0].calls, 5)
+  assert.deepEqual(store.stats(midnight, now + 1, 'agent', undefined, { server: 'another', tool: 'query' }), [])
+  assert.deepEqual(store.stats(midnight, now + 1, 'agent', undefined, { server: 'catalog', tool: 'uncalled' }), [])
   assert.ok(store.markdown('2026-12-10', 'default', 'week').includes('결론'))
 })
 

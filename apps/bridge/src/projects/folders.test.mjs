@@ -67,16 +67,23 @@ test('manual project paths must be existing native directories, with symbolic li
   assert.throws(() => browseFolders(join(base, 'alias'), []), /링크/)
 })
 
-test('starter creates a native primary agent without overriding runtime configuration', (t) => {
+test('starter installs the two default teams with native, read-only roles and their own desks', (t) => {
   const base = fixture(t)
   createStarter(base)
   assert.deepEqual(JSON.parse(readFileSync(join(base, 'opencode.json'), 'utf8')), {})
   const agents = join(base, '.opencode/agents')
-  assert.deepEqual(readdirSync(agents), ['starter.md'])
-  assert.match(
-    readFileSync(join(agents, 'starter.md'), 'utf8'),
-    /^---\nmode: primary\ndescription: .+\n---\n\S/,
-  )
+  const office = JSON.parse(readFileSync(join(base, '.agent-office/office.json'), 'utf8'))
+  assert.equal(readdirSync(agents).length, 10)
+  for (const part of office.parts) {
+    assert.equal(part.leadAgent, 'agent/' + part.id + '-lead')
+    assert.equal(part.memberIds.length, 5)
+    for (const key of part.memberIds) {
+      const name = key.slice(6) + '.md'
+      assert.equal(readFileSync(join(agents, name), 'utf8'), readFileSync(
+        new URL('../../../../opencode/templates/default-team/agents/' + name, import.meta.url), 'utf8'))
+      assert.ok(Object.values(office.world.items).some(item => item.deskOwner === key && item.room === part.areaId))
+    }
+  }
   assert.throws(() => createStarter(base), /이미/)
 })
 

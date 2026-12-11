@@ -340,8 +340,8 @@ test('animation settings include uncalled registry tools and configured servers 
     factory: 'connected', archive: 'disabled', incoming: 'unknown',
   })
   assert.deepEqual(data.tools, [
-    { server: 'factory', tool: 'histogram', description: 'Yield distribution' },
-    { server: null, tool: 'read', description: 'Read a document' },
+    { server: 'factory', tool: 'histogram', description: 'Yield distribution', source: 'live' },
+    { server: null, tool: 'read', description: 'Read a document', source: 'live' },
   ])
   assert.doesNotMatch(JSON.stringify(data), /PRIVATE_/)
   upstream.config = async () => { throw new OpenCodeError(403, 'config') }

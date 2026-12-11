@@ -4,6 +4,8 @@
   import { previewTool, type Office } from '@agent-office/world/scene'
   import { ApiError } from './api'
   import type { AgentSources } from './part-roster'
+  import McpTools from './McpTools.svelte'
+  import DefaultTeam from './DefaultTeam.svelte'
   import AvatarForm from './AvatarForm.svelte'
   import { rulesForLevel, nativePermissionAction } from '@agent-office/opencode-adapter/permissions'
   import PermissionRules from './PermissionRules.svelte'
@@ -14,6 +16,8 @@
     allows,
     expandPrompt,
     modelChoices,
+    mcpServerNames,
+    mcpStatusLabel,
     nativeModel,
     ruleEffect,
     officeAppearance,
@@ -98,7 +102,6 @@
         return {
           id: nativePermissionAction(t),
           activity: office.activities[p.activity]?.label,
-          place: (p.place && office.world.items[p.place]?.label) || '담당자 자리',
         }
       }),
   )
@@ -223,6 +226,23 @@
   onMount(() => {
     void open()
   })
+  async function refreshTools() {
+    busy = true
+    error = ''
+    try {
+      await api.refresh()
+    } catch (e) {
+      error = e instanceof Error ? e.message : '도구 목록을 불러오지 못했습니다.'
+    } finally {
+      busy = false
+    }
+  }
+  async function refreshTeam() {
+    await refreshOffice()
+    await list()
+    if (!selected.id && entries[0]) await select(entries[0], 'basic', true)
+    await api.refresh()
+  }
   async function save() {
     if (!writable || busy || loading) return
     busy = true
@@ -310,6 +330,7 @@
         onclick={() => select({ id: '' }, 'basic', true)}>새 에이전트</button
       >
     </header>
+    <DefaultTeam {office} request={api.request} disabled={!writable || busy || loading} refresh={refreshTeam} />
     {#each entries as e, i (e.path ?? actorKey(e))}
       {@const a = runtime.agents.find((v) => v.id === e.id)}
       <button
@@ -416,22 +437,31 @@
         </details>
       </fieldset>
     {:else if section === 'tools'}
-      <fieldset class="r-card" disabled={locked || busy || loading}>
+      <section class="r-card" aria-label="MCP 도구">
         <div class="r-heading">
           <h3>MCP 도구</h3>
-          <small>허용 {checked.length} / {toolList.length}</small>
-        </div>
-        {#if toolList.length}<div class="r-tool-grid">
-            {#each toolList as t}
-              {@const decision = ruleEffect(effectiveRules, t.id)}
-              <div class="r-tool">
-                <span class="r-mono">{t.id}</span>
-                <small>{decision ? decisionLabels[decision] : '상속'} · {t.place}</small>
-              </div>
-            {/each}
+          <div class="r-actions">
+            <small>허용 {checked.length} / {toolList.length}</small>
+            <button disabled={busy || loading} onclick={refreshTools}>도구 새로고침</button>
           </div>
-        {:else}<p>현재 발견된 MCP 도구가 없습니다.</p>{/if}
-      </fieldset>
+        </div>
+        {#each mcpServerNames(runtime) as server (server)}
+          {@const status = runtime.mcp.find(entry => entry.name === server)?.status}
+          <section class="agent-server" aria-label={server}>
+            <div class="r-heading"><h3>{server}</h3><small>{mcpStatusLabel(status)}</small></div>
+            <McpTools {runtime} {server} {status}>
+              {#snippet detail(tool)}
+                {@const id = nativePermissionAction(tool)}
+                {@const decision = ruleEffect(effectiveRules, id)}
+                {@const p = previewTool(office, tool, draft.id)}
+                <b class="r-mono">{id}</b>
+                {#if tool.description}<small>{tool.description}</small>{/if}
+                <small>{decision ? decisionLabels[decision] : '상속'} · {(p.place && office.world.items[p.place]?.label) || '담당자 자리'}</small>
+              {/snippet}
+            </McpTools>
+          </section>
+        {:else}<p>현재 발견된 MCP 서버가 없습니다.</p>{/each}
+      </section>
     {:else if section === 'prompt'}
       <fieldset class="r-card" disabled={locked || busy || loading}>
         <label
@@ -487,3 +517,7 @@
       </div>{/if}
   </section>
 </div>
+
+<style>
+  .agent-server { display: grid; gap: 10px; border-top: 1px solid var(--line); padding-block-start: 12px; }
+</style>

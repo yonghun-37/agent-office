@@ -7,6 +7,7 @@
   import type { Office } from '@agent-office/world/scene'
   let {
     changed,
+    updateOffice,
     path,
     password,
     navigate,
@@ -16,6 +17,7 @@
     dark,
   }: {
     changed: () => void
+    updateOffice: (value: Office, etag: string) => void
     path: string
     password: string
     navigate: (p: string) => void
@@ -101,6 +103,7 @@
     if (opened === generation) {
       office = saved
       etag = response.headers.get('etag')!
+      updateOffice(saved, etag)
     }
   }
   async function saveOffice(next: Office, expected = etag, teamIds?: string[]) {

@@ -342,9 +342,13 @@ export class HistoryStore {
       this.callCache = { office, calls: toolCalls(steps, office) }
     return this.callCache.calls
   }
-  stats(from = this.cutoff(), to = this.now() + 1, group: Group = 'detail', equipment?: string) {
-    const calls = this.calls()
-    return statistics(equipment ? calls.filter((c) => c.equipment === equipment) : calls, from, to, group)
+  stats(from = this.cutoff(), to = this.now() + 1, group: Group = 'detail', equipment?: string,
+    { server, tool }: { server?: string; tool?: string } = {}) {
+    const calls = this.calls().filter(call =>
+      (!equipment || call.equipment === equipment) &&
+      (server === undefined || call.server === server) &&
+      (tool === undefined || call.tool === tool))
+    return statistics(calls, from, to, group)
   }
   close() {
     if (!this.closed) {

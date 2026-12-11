@@ -2,9 +2,10 @@
   import { onMount } from 'svelte'
   import {
     motionCardAvailable, motionPreviewActor, motionCards, motionMapping, serverMotionMapping, setMotionCard,
-    suggestMotionCard, type MotionCardId, type Office, type Tool,
+    suggestMotionCard, type MotionCardId, type Office,
   } from '@agent-office/world/scene'
   import { api } from './api'
+  import { mcpStatusLabel, type Runtime, type Tool } from './runtime-forms'
   import { projectLink } from './operations/routes'
   import ActivityAdvanced from './ActivityAdvanced.svelte'
   import MotionIllustration from './MotionIllustration.svelte'
@@ -15,7 +16,7 @@
     onpreview: (card: MotionCardId) => void
   } = $props()
 
-  type Inventory = { tools: Tool[]; mcp: { name: string; status: string }[]; registry: boolean }
+  type Inventory = Pick<Runtime, 'tools' | 'mcp' | 'registry'>
   type Mapping = ReturnType<typeof motionMapping>
   type ToolRow = { tool: Tool; key: string; mapping: Mapping; suggestion: MotionCardId | null }
   let inventory = $state.raw<Inventory | null>(null)
@@ -103,6 +104,7 @@
   <div class="tool-row">
     <div class="tool-name">
       <code>{inInbox || !tool.server ? row.key : row.key.slice(tool.server.length + 1)}</code>
+      {#if tool.source === 'history'}<small>호출 기록에서만 확인됨</small>{/if}
       {#if mapping.source === 'server'}
         <small>서버 기본 상속 · {label(mapping)}</small>
       {:else if mapping.source === 'legacy'}
@@ -147,12 +149,13 @@
       <div class="server-list">
         {#each groups as [server, tools] (server)}
           {@const name = server ?? 'OpenCode 내장'}
+          {@const status = inventory.mcp.find(entry => entry.name === server)?.status}
           {@const mapping = server !== null ? serverMotionMapping(draft, server) : null}
           <div class="server-row">
             <button type="button" class="disclosure" aria-label={name + ' 도구 목록'}
               aria-expanded={openServer === server} onclick={() => toggleServer(server)}>
               <span class="chevron" class:expanded={openServer === server} aria-hidden="true"></span>
-              <span><strong>{name}</strong><small>도구 {tools.length}개</small></span>
+              <span><strong>{name}</strong><small>{server ? mcpStatusLabel(status) + ' · ' : ''}도구 {tools.length}개</small></span>
             </button>
             {#if mapping}
               <label class="server-select">서버 기본 모션
@@ -170,7 +173,8 @@
               {#each tools as row (row.tool)}
                 {@render toolRow(row, false)}
               {:else}
-                <p>등록된 도구가 없습니다. 연결된 도구에는 서버 기본 모션이 적용됩니다.</p>
+                {#if status === 'connected' && inventory.registry}<p>연결됐지만 공개된 도구가 없습니다.</p>
+                {:else}<p>현재 확인된 도구가 없습니다.</p>{/if}
               {/each}
             </div>
           {/if}
@@ -180,7 +184,7 @@
       <p>등록된 서버나 도구가 없습니다. <a href={projectLink('/settings/mcp')}>MCP 서버 설정</a></p>
     {/if}
     {#if !inventory.registry}
-      <p>Agent Office 플러그인을 연결하면 OpenCode의 도구 목록을 함께 볼 수 있습니다.</p>
+      <p>OpenCode의 현재 도구 목록을 확인할 수 없습니다.</p>
     {/if}
     <div class="inbox">
       <div class="inbox-head">

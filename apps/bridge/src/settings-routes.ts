@@ -20,9 +20,22 @@ export async function toolRegistry(client: OpenCodeClient) {
   try {
     return await client.inventory()
   } catch (e) {
-    if (e instanceof OpenCodeError && [400, 404, 405, 415, 501, 503].includes(e.status)) return null
+    if (e instanceof OpenCodeError && [400, 401, 403, 404, 405, 415, 501, 503].includes(e.status)) return null
     throw e
   }
+}
+
+function mergeTools(live: InventoryTool[], observed: InventoryTool[]) {
+  const tools = new Map<string, InventoryTool & { source: 'live' | 'history' }>()
+  for (const source of ['live', 'history'] as const) {
+    for (const { server, tool, description, annotations } of source === 'live' ? live : observed) {
+      const key = JSON.stringify([server, tool])
+      if (!tools.has(key)) tools.set(key, {
+        server, tool, description, source, ...(annotations && { annotations }),
+      })
+    }
+  }
+  return [...tools.values()]
 }
 
 export async function runtime(
@@ -54,7 +67,7 @@ export async function runtime(
     [id, record(server).disabled === true ? 'disabled' : 'unknown'],
   ))
   for (const server of mcp) servers.set(server.name, server.status.status)
-  const tools = registry?.tools ?? observed
+  const tools = mergeTools(registry?.tools ?? [], observed)
   for (const { server } of tools) {
     if (server && !servers.has(server)) servers.set(server, 'unknown')
   }
@@ -67,12 +80,7 @@ export async function runtime(
       model: modelSelection(a.model),
     })),
     registry: !!registry,
-    tools: tools.map(({ server, tool, description, annotations }) => ({
-      server,
-      tool,
-      description,
-      ...(annotations && { annotations }),
-    })),
+    tools,
   }
 }
 
@@ -193,9 +201,11 @@ export async function testMcp(
   if (state.mcp.find((s) => s.name === id)?.status !== 'connected')
     throw new HttpError(422, 'MCP 서버에 연결할 수 없습니다. 명령 또는 URL을 확인하세요.')
   // MCP connect settles before opencode's tool registry finishes its next rebuild.
-  for (let n = 0; state.registry && !state.tools.some((t) => t.server === id) && n < 12; n++) {
+  for (let n = 0; state.registry && !state.tools.some(t => t.server === id && t.source === 'live') && n < 12; n++) {
     await delay(150)
-    state.tools = (await client.inventory()).tools
+    const registry = await toolRegistry(client)
+    state.registry = !!registry
+    state.tools = mergeTools(registry?.tools ?? [], observed)
   }
   return json(res, 200, state)
 }
