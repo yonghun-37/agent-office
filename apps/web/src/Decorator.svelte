@@ -26,6 +26,7 @@
     placeItems,
     repairOfficeWindows,
     repairShowerGates,
+    requireFabContact,
     removeItems,
     removeWindow,
     addSpace,
@@ -424,8 +425,8 @@
     if (!editEnabled || drag) return
     const mod = e.metaKey || e.ctrlKey,
       key = e.key.toLowerCase()
-    if (mode === 'walls' && mod && key === 'd') createSpace(true)
-    else if (mode === 'walls' && (key === 'delete' || key === 'backspace')) deleteSpace()
+    if (mode === 'walls' && mod && key === 'd' && activeSpace?.kind !== 'fab-group') createSpace(true)
+    else if (mode === 'walls' && (key === 'delete' || key === 'backspace') && activeSpace?.kind !== 'fab-group') deleteSpace()
     else if (mod && key === 'z') e.shiftKey ? redo() : undo()
     else if (mod && key === 'y') redo()
     else if (!mod && showMoveHandle && key.startsWith('arrow') && stage?.contains(e.target as Node)) {
@@ -456,6 +457,7 @@
     error = ''
     try {
       const next = draft
+      requireFabContact(next)
       const teamIds = pendingTeams.get(next) ?? []
       if (teamIds.length) {
         const names = next.parts.filter(p => teamIds.includes(p.id)).map(p => p.name)
@@ -565,8 +567,8 @@
   }
   function floorAt([x, z]: Point) {
     const size = ({ bounds: [l, n, r, s] }: { bounds: Bounds }) => (r - l) * (s - n)
-    return spaces.filter(({ id, bounds: [l, n, r, s] }) =>
-      canMoveRoom(draft, id) && x >= l && x <= r && z >= n && z <= s)
+    return spaces.filter(({ id, kind, bounds: [l, n, r, s] }) =>
+      kind !== 'fab-group' && canMoveRoom(draft, id) && x >= l && x <= r && z >= n && z <= s)
       .sort((a, b) => size(a) - size(b))[0]
   }
   function selectRoom(id: string) {
@@ -595,8 +597,9 @@
         return
       } else if (d?.kind === 'resize') {
         boundsPreview = proposed(d, p, e.altKey)
-        const resized = resizeSpace(draft, room, boundsPreview)
-        if (typeof draft.world.rooms[room]?.podSeats === 'number') {
+        roomPreview = undefined
+        const resized = resizeSpace(draft, room, boundsPreview, { preview: true })
+        if (typeof draft.world.rooms[room]?.podSeats === 'number' || activeSpace?.kind === 'cleanroom') {
           reason = podLimitMessage(draft, room, boundsPreview)
           boundsPreview = resized.world.rooms[room].bounds
           roomPreview = resized
@@ -756,7 +759,7 @@
   const edgeGroups = [[0], [1], [2], [3], [0, 1], [2, 1], [2, 3], [0, 3]]
   let handles = $derived.by(() => {
     void cameraVersion
-    if (!view || !roomBounds || activeSpace?.kind === 'gowning' || mode !== 'walls') return []
+    if (!view || !roomBounds || activeSpace?.kind === 'gowning' || activeSpace?.kind === 'fab-group' || mode !== 'walls') return []
     const [l, n, r, s] = roomBounds
     return [
       [l, (n + s) / 2],
@@ -772,7 +775,7 @@
   let namePoint = $derived.by(() => {
     void cameraVersion
     if (!view) return
-    if (mode === 'walls' && roomBounds)
+    if (mode === 'walls' && roomBounds && activeSpace?.kind !== 'fab-group')
       return view.screen((roomBounds[0] + roomBounds[2]) / 2, roomBounds[1], 0)
     if (mode === 'items' && selectedItem) return view.screen(selectedItem.pose[0], selectedItem.pose[2], 2)
   })
@@ -851,7 +854,9 @@
           focus()
         }}
       >
-        {#each spaces as s}<option value={s.id}>{s.label}</option>{/each}
+        {#each spaces as s}
+          <option value={s.id}>{s.label}{s.kind === 'cleanroom' ? ' · FAB' : s.kind === 'bay' ? ' · 라인' : ''}</option>
+        {/each}
       </select></label
     >
     <div class="seg">
@@ -1091,9 +1096,11 @@
                   }))}
               />테이블 함께 조절</label
             >{/if}
-          <button disabled={!editEnabled} onclick={() => rename(room)}>이름 변경</button>
-          <button disabled={!editEnabled} onclick={() => createSpace(true)}>공간 복제</button>
-          <button disabled={!editEnabled} onclick={deleteSpace}>공간 삭제</button>
+          {#if activeSpace?.kind !== 'fab-group'}
+            <button disabled={!editEnabled} onclick={() => rename(room)}>이름 변경</button>
+            <button disabled={!editEnabled} onclick={() => createSpace(true)}>공간 복제</button>
+            <button disabled={!editEnabled} onclick={deleteSpace}>공간 삭제</button>
+          {/if}
         {:else}
           <select
             aria-label="배치 항목 선택"
@@ -1122,7 +1129,9 @@
         {mode === 'windows'
           ? '창문을 끌거나 선택 후 방향키로 옮기세요. 옮기거나 삭제한 창문은 자동 배치에서 제외됩니다.'
           : mode === 'walls'
-          ? '벽 중앙이나 모서리를 끌어 방 크기를 바꾸세요.'
+          ? activeSpace?.kind === 'fab-group'
+            ? '영역 이동을 끌거나 방향키로 연결된 FAB를 함께 옮기세요.'
+            : '벽 중앙이나 모서리를 끌어 방 크기를 바꾸세요.'
           : '카탈로그에서 끌어 놓으세요. Shift로 다중 선택, Alt로 자유 배치합니다.'}
       </p>
     </div>

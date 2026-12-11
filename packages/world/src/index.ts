@@ -13,7 +13,7 @@ export {
 export { deriveNavigation } from './paths.js';
 export { deriveOht } from './oht.js';
 
-export { siteAccess } from './access.js';
+export { requireFabContact, siteAccess } from './access.js';
 
 export { migrateOffice, reconcileOfficeAgents } from './migrate.js';
 
@@ -23,6 +23,6 @@ export { previewOhtOptimization, type OhtPreview, type OhtMetrics } from './oht.
 export * from './layout.js';
 export * from './routing.js';
 
-export { repairShowerGates } from './shower-gates.js';
+export { prepareFabSave, repairShowerGates } from './shower-gates.js';
 
 export { repairOfficeWindows } from './office-windows.js';

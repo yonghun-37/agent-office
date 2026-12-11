@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs'
 import { stringify } from 'yaml'
 import { FileConflict, type Document, type ProjectFiles } from '@agent-office/opencode-adapter/files'
 import { rulesForLevel, type PermissionTool } from '@agent-office/opencode-adapter/permissions'
-import { assertOffice, assignPartDesks, reconcileOfficeAgents, repairOfficeWindows, type Office } from '@agent-office/world'
+import { assertOffice, assertOfficeShape, assignPartDesks, prepareFabSave, reconcileOfficeAgents, repairOfficeWindows, type Office } from '@agent-office/world'
 import { randomLook } from '@agent-office/world/avatar-random'
 import { partTeamMembers, type PartTeamMember } from '@agent-office/world/part-team'
 import { HttpError, type Fields } from '../transport.js'
@@ -75,11 +75,13 @@ export function savePartTeams(
   let team: ReturnType<typeof preparePartTeams>
   let next: Office
   try {
-    assertOffice(input.office)
-    const assigned = new Set(input.office.parts.flatMap(part => part.memberIds))
+    assertOfficeShape(input.office)
+    const layout = repairOfficeWindows(prepareFabSave(input.office, state.office), state.office).office
+    assertOffice(layout)
+    const assigned = new Set(layout.parts.flatMap(part => part.memberIds))
     if (memberIds(roster.ids).some(id => !assigned.has(id)))
       throw new HttpError(409, '프로젝트 구성원의 파트 배정이 변경되었습니다. 배치를 다시 확인하세요.')
-    team = preparePartTeams(repairOfficeWindows(input.office, state.office).office, ids, tools)
+    team = preparePartTeams(layout, ids, tools)
     for (const { id } of team.files) {
       if (reserved.has(id)) throw new HttpError(409, '이미 사용 중인 에이전트 ID입니다 · ' + id)
       reserved.add(id)
