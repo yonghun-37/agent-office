@@ -4,19 +4,20 @@
   import { previewTool, type Office } from '@agent-office/world/scene'
   import { ApiError } from './api'
   import type { AgentSources } from './part-roster'
-  import McpTools from './McpTools.svelte'
+  import CapabilityPicker from './CapabilityPicker.svelte'
+  import { projectLink } from './operations/routes'
   import DefaultTeam from './DefaultTeam.svelte'
   import AvatarForm from './AvatarForm.svelte'
   import {
-    basicToolGroups,
     detectLevel,
     editableToolActions,
     namedPermissionEffect,
     nativePermissionAction,
     rulesForLevel,
-    setBasicToolEffects,
     setNamedRules,
     setToolEffects,
+    toggleToolEffects,
+    toolSwitchEffect,
     type Rule,
   } from '@agent-office/opencode-adapter/permissions'
   import PermissionConfirmation from './PermissionConfirmation.svelte'
@@ -26,6 +27,9 @@
     agentDraft,
     agentEdits,
     allows,
+    builtInTools,
+    serverBlocked,
+    toolBlocked,
     expandPrompt,
     modelChoices,
     mcpServerNames,
@@ -43,6 +47,7 @@
   import type { RuntimeApi, Source } from './runtime-api'
   let {
     source,
+    createTeamLeader,
     runtime,
     writable,
     api,
@@ -53,6 +58,7 @@
     officeConflict,
   }: {
     source: Source
+    createTeamLeader: () => Promise<Office>
     runtime: Runtime
     writable: boolean
     api: RuntimeApi
@@ -106,22 +112,11 @@
   let locked = $derived(!writable || !!(selected.id && !selected.path))
   let confirmation: ReturnType<typeof PermissionConfirmation>
   let fullPermissions = $derived(detectLevel(draft.permissions, runtime.tools) === 'full')
-  const mcpServers = $derived(mcpServerNames(runtime))
   let skills = $state.raw<Skill[]>([])
   let skillError = $state('')
   let loadingSkills = $state(true)
-  let mcpQuery = $state('')
-  let basicQuery = $state('')
-  let skillQuery = $state('')
-  let delegationQuery = $state('')
-  const matches = (query: string, ...values: string[]) =>
-    values.some(value => value.toLowerCase().includes(query.trim().toLowerCase()))
+  let showTemplate = $state(false)
   const exactResource = (id: string) => !!id && !/[*?\\]/.test(id)
-  const filteredSkills = $derived(skills.filter(skill => matches(skillQuery, skill.id, skill.name, skill.description)))
-  const filteredServers = $derived(mcpServers.filter(server => matches(mcpQuery, server) ||
-    runtime.tools.some(tool => tool.server === server && matches(mcpQuery, tool.tool, tool.description)),
-  ))
-  const filteredBasic = $derived(basicToolGroups.filter(group => matches(basicQuery, group.label, ...group.actions)))
   const isLeader = $derived(office.routing.leaderAgent === actorKey(selected))
   const managedHead = $derived(!!office.routing.leaderAgent && office.parts.some(part => part.leadAgent === actorKey(selected)))
   const canDelegate = $derived(
@@ -134,25 +129,39 @@
     if (entry.id === selected.id || entry.id === draft.id || agent?.mode === 'primary' || agent?.hidden) return []
     return [{ id: entry.id, name: office.avatars[actorKey(entry)]?.displayName || entry.id }]
   }) : [])
-  const filteredWorkers = $derived(workers.filter(worker => matches(delegationQuery, worker.id, worker.name)))
-  const visibleMcpTools = $derived(runtime.tools.filter(tool => tool.server &&
-    filteredServers.includes(tool.server) && editableActions.has(nativePermissionAction(tool)),
-  ))
-  const selectedMcp = $derived(mcpServers.filter(server =>
-    runtime.tools.some(tool => tool.server === server && enabled(toolDecision(tool))),
-  ).length)
-  const selectedTools = $derived(new Set([
-    ...runtime.tools.filter(tool => tool.server && enabled(toolDecision(tool))).map(nativePermissionAction),
-    ...basicToolGroups.flatMap(group => group.actions).filter(action => enabled(ruleEffect(effectiveRules, action))),
-  ]).size)
-  const selectedSkills = $derived(skills.filter(skill => namedDecision('skill', skill.id) === 'allow').length)
-  const selectedWorkers = $derived(workers.filter(worker => namedDecision('subagent', worker.id) === 'allow').length)
-  let toolEditsDisabled = $derived(locked || busy || loading || fullPermissions)
+  let toolEditsDisabled = $derived(locked || busy || loading)
   let editableActions = $derived(editableToolActions(runtime.tools))
-  const toolDisclosures: Record<string, ReturnType<typeof McpTools> | undefined> = Object.create(null)
+  const builtin = $derived(builtInTools(runtime).flatMap(group => group.tools
+    .filter(tool => !['skill', 'subagent', 'task'].includes(tool.tool) && !toolBlocked(runtime, tool))
+    .map(tool => ({ ...tool, group: group.label }))))
+  const mcp = $derived(runtime.tools.filter(tool => tool.server &&
+    !toolBlocked(runtime, tool) && editableActions.has(nativePermissionAction(tool))))
+  const mcpServers = $derived(mcpServerNames(runtime).filter(server => !serverBlocked(runtime, server)).map(id => {
+    const tools = mcp.filter(tool => tool.server === id)
+    const attached = tools.filter(tool => enabled(toolDecision(tool))).length
+    return { id, label: id, tools, selected: !!tools.length && attached === tools.length,
+      mixed: attached > 0 && attached < tools.length, disabled: !tools.length,
+      detail: tools.length ? '도구 ' + tools.length + '개 · ' + tools.map(tool => tool.tool).join(', ') : '도구 목록 대기 중' }
+  }))
+  const availableSkills = $derived(skills.filter(skill => !skill.disabled))
+  const skillOptions = $derived(availableSkills.map(skill => ({
+    id: skill.id, label: skill.name, detail: skill.description || skillSourceLabels[skill.source],
+    selected: namedDecision('skill', skill.id) === 'allow', disabled: !exactResource(skill.id),
+  })))
+  const workerOptions = $derived((isLeader
+    ? office.parts.flatMap(part => part.leadAgent ? [{
+      id: part.leadAgent, label: office.avatars[part.leadAgent]?.displayName || part.leadAgent.slice(6),
+      detail: part.name + ' · 파트장', selected: true,
+    }] : [])
+    : workers.map(worker => ({ id: worker.id, label: worker.name, detail: worker.id,
+      selected: namedDecision('subagent', worker.id) === 'allow', disabled: !exactResource(worker.id) }))))
+  const selectedMcp = $derived(mcpServers.filter(server => server.selected || server.mixed).length)
+  const selectedTools = $derived(new Set([...mcp, ...builtin].filter(tool => enabled(toolDecision(tool))).map(nativePermissionAction)).size)
+  const selectedSkills = $derived(skillOptions.filter(skill => skill.selected).length)
+  const selectedWorkers = $derived(workerOptions.filter(worker => worker.selected).length)
   let toolList = $derived(
     runtime.tools
-      .filter((t) => t.server)
+      .filter((t) => t.server && !toolBlocked(runtime, t))
       .map((t) => {
         const p = previewTool(office, t, draft.id)
         return {
@@ -224,10 +233,7 @@
     notice = ''
     bad = ''
     query = ''
-    mcpQuery = ''
-    basicQuery = ''
-    skillQuery = ''
-    delegationQuery = ''
+    if (e.id !== selected.id) showPermissions = false
     try {
       let meta: AgentMetadata = {},
         prompt = '',
@@ -283,6 +289,8 @@
       const remembered = entries.find((e) => actorKey(e) === savedActor)
       const customized = requested === 'appearance' ? entries.find(e => office.avatars[actorKey(e)]) : undefined
       await select(remembered ?? customized ?? entries[0] ?? { id: '' }, !!savedActor && !remembered)
+      if (new URL(location.href).searchParams.get('template') === 'team-leader' && !office.routing.leaderAgent)
+        showTemplate = true
       if (requested) await jumpTo(requested)
     } catch (e) {
       error = e instanceof Error ? e.message : '목록을 불러오지 못했습니다.'
@@ -313,33 +321,32 @@
     draft.permissions = setNamedRules(draft.permissions, action, ids, checked ? 'allow' : 'deny')
     confirmationToken = ''
   }
-  function editBasic(actions: readonly string[], checked: boolean) {
-    draft.permissions = setBasicToolEffects(draft.permissions, actions, checked ? 'allow' : 'deny')
+  function toolDecision(tool: Tool) {
+    return ruleEffect(effectiveRules, nativePermissionAction(tool)) ?? 'ask'
+  }
+  function toggleTools(tools: readonly Tool[], on: boolean) {
+    if (toolEditsDisabled) return
+    draft.permissions = toggleToolEffects(draft.permissions, tools, on, runtime.tools)
     confirmationToken = ''
   }
-  async function refreshTools() {
-    busy = true
+  async function createLeader() {
+    if (!writable || busy) return
     error = ''
+    busy = true
     try {
+      const saved = await createTeamLeader()
+      await list()
+      const entry = entries.find(row => actorKey(row) === saved.routing.leaderAgent)
+      if (entry) await select(entry, true)
+      showTemplate = false
+      const url = new URL(location.href)
+      url.searchParams.delete('template')
+      history.replaceState(history.state, '', url)
+      notice = '팀 리더를 만들었습니다.'
       await api.refresh()
     } catch (e) {
-      error = e instanceof Error ? e.message : '도구 목록을 불러오지 못했습니다.'
-    } finally {
-      busy = false
-    }
-  }
-  function setAllToolsExpanded(expanded: boolean) {
-    for (const server of mcpServers) toolDisclosures[server]?.setExpanded(expanded)
-  }
-  function toolDecision(tool: Tool) {
-    return ruleEffect(effectiveRules, nativePermissionAction(tool))
-  }
-  function permissionSummary(tools: Tool[]) {
-    const counts = { allow: 0, ask: 0, deny: 0, inherited: 0 }
-    for (const tool of tools) counts[toolDecision(tool) ?? 'inherited']++
-    const decisions = toolDecisions.map(({ effect, label }) => label + ' ' + counts[effect])
-    if (counts.inherited) decisions.push('상속 ' + counts.inherited)
-    return decisions.join(' · ')
+      error = e instanceof Error ? e.message : '팀 리더를 만들 수 없습니다.'
+    } finally { busy = false }
   }
   async function refreshTeam() {
     await refreshOffice()
@@ -349,7 +356,7 @@
   }
   function editTools(tools: readonly Tool[], effect: Rule['effect']) {
     if (toolEditsDisabled) return
-    draft.permissions = setToolEffects(draft.permissions, tools, effect, runtime.tools)
+    draft.permissions = setToolEffects(draft.permissions, tools, effect, runtime.tools, true)
     confirmationToken = ''
   }
   async function save() {
@@ -442,11 +449,15 @@
   <section class="r-list" aria-label="에이전트 목록">
     <header class="r-heading">
       <h1>에이전트</h1>
-      <button
-        disabled={!writable || busy || loading}
-        onclick={() => select({ id: '' }, true)}>새 에이전트</button
-      >
+      <button disabled={!writable || busy || loading} aria-expanded={showTemplate}
+        onclick={() => showTemplate = !showTemplate}>새 에이전트</button>
     </header>
+    {#if showTemplate}
+      <div class="agent-templates" aria-label="에이전트 템플릿">
+        <button disabled={busy || loading} onclick={() => { showTemplate = false; void select({ id: '' }, true) }}>빈 에이전트</button>
+        <button disabled={busy || loading || !writable || !!office.routing.leaderAgent} onclick={createLeader}>팀 리더</button>
+      </div>
+    {/if}
     <DefaultTeam {office} request={api.request} disabled={!writable || busy || loading} refresh={refreshTeam} />
     {#each entries as e, i (e.path ?? actorKey(e))}
       {@const a = runtime.agents.find((v) => v.id === e.id)}
@@ -590,137 +601,53 @@
         </div>{/if}
       </div>
       <div class="builder-column">
-        <section class="r-card mcp-tool-card" aria-label="MCP 서버" id="tools">
-          <div class="r-heading">
-            <h3>MCP 서버</h3>
-            <div class="r-actions">
-              <small>허용 {fullPermissions ? toolList.length : checked.length} / {toolList.length}</small>
-              <button disabled={busy || loading} onclick={refreshTools}>도구 새로고침</button>
-            </div>
-          </div>
-          {#if mcpServers.length}
-            <label>MCP 서버 검색<input type="search" bind:value={mcpQuery} placeholder="서버 또는 도구 이름" /></label>
-            <div class="r-actions">
-              <button disabled={toolEditsDisabled || !visibleMcpTools.length}
-                onclick={() => editTools(visibleMcpTools, 'allow')}>결과 모두 선택</button>
-              <button disabled={toolEditsDisabled || !visibleMcpTools.length}
-                onclick={() => editTools(visibleMcpTools, 'deny')}>결과 선택 해제</button>
-              <button type="button" onclick={() => setAllToolsExpanded(true)}>모두 펼치기</button>
-              <button type="button" onclick={() => setAllToolsExpanded(false)}>모두 접기</button>
-            </div>
-          {/if}
-          {#if fullPermissions}<small>전체 권한은 모든 도구를 허용합니다.</small>{/if}
-          {#each filteredServers as server (server)}
-            {@const status = runtime.mcp.find(entry => entry.name === server)?.status}
-            {@const serverTools = runtime.tools.filter(tool => tool.server === server && editableActions.has(nativePermissionAction(tool)))}
-            {@const allAllowed = !!serverTools.length && serverTools.every(tool => toolDecision(tool) === 'allow')}
-            <section class="agent-server" aria-label={server}>
-              <div class="server-toggle">
-                <label class="server-check">
-                  <input type="checkbox" aria-label={server + ' 서버 허용'} checked={allAllowed}
-                    indeterminate={!allAllowed && serverTools.some(tool => enabled(toolDecision(tool)))}
-                    disabled={toolEditsDisabled || !serverTools.length}
-                    onchange={(e) => editTools(serverTools, e.currentTarget.checked ? 'allow' : 'deny')} />
-                </label>
-                <McpTools {runtime} {server} {status} view="agents" defaultExpanded={false} bind:this={toolDisclosures[server]}>
-                  {#snippet actions()}
-                    <button type="button" disabled={toolEditsDisabled || !serverTools.length} onclick={() => editTools(serverTools, 'allow')}>모두 허용</button>
-                    <button type="button" disabled={toolEditsDisabled || !serverTools.length} onclick={() => editTools(serverTools, 'deny')}>모두 거부</button>
-                  {/snippet}
-                  {#snippet summary(tools)}{permissionSummary(tools)}{/snippet}
-                  {#snippet detail(tool)}
-                    {@const id = nativePermissionAction(tool)}
-                    {@const decision = toolDecision(tool)}
-                    {@const p = previewTool(office, tool, draft.id)}
-                    <div class="tool-row">
-                      <div class="tool-info">
-                        <b class="r-mono">{id}</b>
-                        {#if tool.description}<small>{tool.description}</small>{/if}
-                        <small>{decision ? '' : '상속 · '}{(p.place && office.world.items[p.place]?.label) || '담당자 자리'}</small>
-                      </div>
-                      <div class="tool-decisions" role="group" aria-label={id + ' 권한'}>
-                        {#each toolDecisions as choice (choice.effect)}
-                          <button
-                            type="button"
-                            aria-pressed={decision === choice.effect}
-                            disabled={toolEditsDisabled || !editableActions.has(id)}
-                            onclick={() => editTools([tool], choice.effect)}
-                          >{choice.label}</button>
-                        {/each}
-                      </div>
-                    </div>
-                  {/snippet}
-                </McpTools>
-              </div>
-            </section>
-          {:else}<p>{mcpQuery ? '검색 결과가 없습니다.' : '현재 발견된 MCP 서버가 없습니다.'}</p>{/each}
+        <section class="r-card" aria-label="기능 할당" id="tools">
+          {#key actorKey(selected)}
+            <CapabilityPicker label="MCP" options={mcpServers} disabled={toolEditsDisabled}
+              manage={projectLink('/settings/capabilities?tab=mcp')}
+              toggle={(id, on) => toggleTools(mcpServers.find(server => server.id === id)?.tools
+                .filter(tool => enabled(toolDecision(tool)) !== on) ?? [], on)}
+              clear={() => toggleTools(mcp.filter(tool => enabled(toolDecision(tool))), false)} />
+            <CapabilityPicker label="도구" options={builtin.map(tool => ({ id: tool.tool, label: tool.tool,
+                detail: [tool.group, toolSwitchEffect(tool) === 'ask' ? '확인 필요' : '', tool.description].filter(Boolean).join(' · '),
+                selected: enabled(toolDecision(tool)) }))}
+              disabled={toolEditsDisabled} manage={projectLink('/settings/capabilities?tab=tools')}
+              toggle={(id, on) => toggleTools(builtin.filter(tool => tool.tool === id), on)}
+              clear={() => toggleTools(builtin.filter(tool => enabled(toolDecision(tool))), false)} />
+            {#if skillError}<p class="r-error" role="alert">{skillError} <button onclick={loadSkills}>다시 확인</button></p>{/if}
+            <CapabilityPicker label="스킬" options={skillOptions} disabled={toolEditsDisabled}
+              empty={loadingSkills ? '스킬 목록을 불러오는 중…' : '사용 가능한 스킬이 없습니다.'}
+              manage={projectLink('/settings/capabilities?tab=skills')}
+              toggle={(id, on) => editNamed('skill', [id], on)}
+              clear={() => editNamed('skill', skillOptions.filter(option => option.selected).map(option => option.id), false)} />
+            <CapabilityPicker label="위임 대상" options={workerOptions}
+              disabled={toolEditsDisabled || isLeader || !canDelegate}
+              manage={projectLink('/settings/organization')}
+              toggle={(id, on) => editNamed('subagent', [id], on)}
+              clear={() => editNamed('subagent', workerOptions.filter(option => option.selected).map(option => option.id), false)} />
+          {/key}
         </section>
-
-        <section class="r-card" aria-label="기본 도구">
-          <h3>기본 도구</h3>
-          <label>기본 도구 검색<input type="search" bind:value={basicQuery} placeholder="도구 이름" /></label>
-          <div class="r-actions">
-            <button disabled={locked || busy || loading || !filteredBasic.length}
-              onclick={() => editBasic(filteredBasic.flatMap(group => group.actions), true)}>결과 모두 선택</button>
-            <button disabled={locked || busy || loading || !filteredBasic.length}
-              onclick={() => editBasic(filteredBasic.flatMap(group => group.actions), false)}>결과 선택 해제</button>
-          </div>
-          {#each filteredBasic as group (group.id)}
-            {@const allAllowed = group.actions.every(action => ruleEffect(effectiveRules, action) === 'allow')}
-            <label class="r-check capability-option">
-              <input type="checkbox" checked={allAllowed}
-                indeterminate={!allAllowed && group.actions.some(action => enabled(ruleEffect(effectiveRules, action)))}
-                disabled={locked || busy || loading} onchange={(e) => editBasic(group.actions, e.currentTarget.checked)} />
-              <span><strong>{group.label}</strong><small>{group.actions.join(', ')}</small></span>
-            </label>
-          {:else}<small>검색 결과가 없습니다.</small>{/each}
-          <details id="permissions" bind:open={showPermissions}>
-            <summary>권한 단계 및 규칙</summary>
+        <details class="r-card" id="permissions" bind:open={showPermissions}>
+          <summary>고급 권한</summary>
+          {#if showPermissions}
             <PermissionRules bind:rules={draft.permissions} bind:confirmationToken tools={runtime.tools} {api}
               target={sourcePath || '.opencode/agents/' + draft.id + '.md'} {etag}
               disabled={locked || busy || loading || !draft.id} preserveAssignments />
-          </details>
-        </section>
-
-        <section class="r-card" aria-label="스킬">
-          <div class="r-heading">
-            <h3>스킬</h3>
-            <button disabled={loadingSkills} onclick={loadSkills}>스킬 새로고침</button>
-          </div>
-          {#if skillError}<p class="r-error" role="alert">{skillError}</p>{/if}
-          {#if skills.length}
-            <label>스킬 검색<input type="search" bind:value={skillQuery} placeholder="이름 또는 설명" /></label>
-            {@render bulkNamed('skill', filteredSkills)}
-            {#each filteredSkills as skill (skill.id)}
-              {@render namedOption('skill', skill.id, skill.name, skill.description || skillSourceLabels[skill.source])}
-            {:else}<small>검색 결과가 없습니다.</small>{/each}
-          {:else if !skillError}<small>{loadingSkills ? '스킬을 불러오는 중…' : '설정의 스킬 메뉴에서 등록할 수 있습니다.'}</small>{/if}
-        </section>
-
-        {#if isLeader}
-          <section class="r-card" aria-label="위임 대상">
-            <h3>위임 대상</h3>
-            <p>조직 · 파트에서 지정한 파트장에게 위임할 수 있습니다.</p>
-            {#each office.parts.filter(part => part.leadAgent) as part (part.id)}
-              {@const lead = part.leadAgent!}
-              <label class="r-check capability-option">
-                <input type="checkbox" checked disabled />
-                <span><strong>{office.avatars[lead]?.displayName || lead.slice(6)}</strong><small>{part.name} · 파트장</small></span>
-              </label>
-            {:else}<small>위임할 파트장이 없습니다.</small>{/each}
-          </section>
-        {:else if canDelegate}
-          <section class="r-card" aria-label="위임 대상">
-            <h3>위임 대상</h3>
-            {#if workers.length}
-              <label>위임 대상 검색<input type="search" bind:value={delegationQuery} placeholder="에이전트 이름 또는 ID" /></label>
-              {@render bulkNamed('subagent', filteredWorkers)}
-              {#each filteredWorkers as worker (worker.id)}
-                {@render namedOption('subagent', worker.id, worker.name, '')}
-              {:else}<small>검색 결과가 없습니다.</small>{/each}
-            {:else}<small>위임할 하위 에이전트가 없습니다.</small>{/if}
-          </section>
-        {/if}
+            {#each mcp as tool (JSON.stringify([tool.server, tool.tool]))}
+              {@const id = nativePermissionAction(tool)}
+              {@const decision = toolDecision(tool)}
+              <div class="tool-row">
+                <div class="tool-info"><b class="r-mono">{id}</b>{#if tool.description}<small>{tool.description}</small>{/if}</div>
+                <div class="tool-decisions" role="group" aria-label={id + ' 권한'}>
+                  {#each toolDecisions as choice (choice.effect)}
+                    <button type="button" aria-pressed={decision === choice.effect}
+                      disabled={toolEditsDisabled} onclick={() => editTools([tool], choice.effect)}>{choice.label}</button>
+                  {/each}
+                </div>
+              </div>
+            {/each}
+          {/if}
+        </details>
       </div>
     </div>
     <footer class="builder-summary">
@@ -737,26 +664,6 @@
   </section>
 </div>
 
-{#snippet bulkNamed(action: 'skill' | 'subagent', items: { id: string }[])}
-  {@const ids = items.map(item => item.id).filter(exactResource)}
-  <div class="r-actions">
-    <button disabled={locked || busy || loading || !ids.length} onclick={() => editNamed(action, ids, true)}>결과 모두 선택</button>
-    <button disabled={locked || busy || loading || !ids.length} onclick={() => editNamed(action, ids, false)}>결과 선택 해제</button>
-  </div>
-{/snippet}
-{#snippet namedOption(action: 'skill' | 'subagent', id: string, title: string, description: string)}
-  {@const effect = namedDecision(action, id)}
-  <label class="r-check capability-option">
-    <input type="checkbox" aria-label={title === id ? id : title + ' (' + id + ')'} checked={effect === 'allow'}
-      indeterminate={effect === 'ask'} disabled={locked || busy || loading || !exactResource(id)}
-      onchange={(e) => editNamed(action, [id], e.currentTarget.checked)} />
-    <span>
-      <strong>{title}</strong>
-      {#if title !== id}<small>{id}</small>{/if}
-      {#if description}<small>{description}</small>{/if}
-    </span>
-  </label>
-{/snippet}
 <PermissionConfirmation bind:this={confirmation} {api} title={fullPermissions ? '전체 권한 확인' : '도구 권한 확인'} />
 
 <style>
@@ -790,25 +697,14 @@
     background: var(--paper);
   }
   .builder-summary output { font-size: 13px; font-weight: 600; }
-  .capability-option { padding-block: 7px; border-top: 1px solid var(--line); }
-  .capability-option span { display: grid; gap: 2px; min-width: 0; }
-  .server-toggle { display: grid; grid-template-columns: 32px minmax(0, 1fr); align-items: start; }
-  .server-check { min-height: 44px; justify-content: center; align-items: center; cursor: pointer; }
-  .server-toggle :global(.tool-list) { grid-column: 1 / -1; }
+  .agent-templates { display: grid; gap: 5px; padding: 8px; border: 1px solid var(--line); border-radius: 7px; }
+  .agent-templates button { text-align: start; }
   .appearance :global(.avatar-grid) { grid-template-columns: minmax(0, 1fr); }
   .appearance :global(.avatar-panel) { position: static; }
   @media (max-width: 1200px) {
     .builder-columns { grid-template-columns: minmax(0, 1fr); }
   }
-  .agent-server {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr);
-    gap: 10px;
-    border-top: 1px solid var(--line);
-    padding-block-start: 12px;
-    overflow-wrap: anywhere;
-  }
-  .tool-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; }
+  .tool-row { padding-top: 8px; border-top: 1px solid var(--line); display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; }
   .tool-info { flex: 1 1 15rem; min-width: 0; }
   .tool-decisions { display: inline-flex; }
   .tool-decisions button {

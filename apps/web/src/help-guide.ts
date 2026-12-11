@@ -27,8 +27,8 @@ const topics: GuideTopic[] = [
     description: '에이전트의 이름, 소속 파트, 모델과 시스템 프롬프트를 입력하세요. 외형 · 자리에서 모습과 자리를 고르고, MCP 서버나 스킬을 선택한 뒤 에이전트 저장을 누르세요.' },
   { title: '조직 · 파트', screens: ['/settings/organization'], link: '/settings/organization',
     description: '파트 이름과 색상, 구성원, 파트장, 담당 팹 라인을 관리하세요. 저장하면 팀 리더의 파트 목록과 위임 대상도 갱신됩니다.' },
-  { title: '스킬 등록과 연결', screens: ['/settings/skills'], link: '/settings/skills',
-    description: '스킬 메뉴에서 새 프로젝트 스킬을 만들거나 OpenCode 스킬 저장소 URL을 등록하세요. 에이전트 편집 화면에서 사용할 스킬을 선택하고 에이전트 저장을 누르세요.' },
+  { title: '스킬 등록과 연결', screens: ['/settings/capabilities', '/settings/skills'], link: '/settings/capabilities?tab=skills',
+    description: '통합 도구의 스킬 탭에서 SKILL.md를 만들거나 가져오세요. 에이전트 편집에서 스킬 추가를 열어 원하는 항목을 켠 뒤 저장하세요.' },
   { title: '기본 팀 만들기', screens: ['/settings/agents', '/scene'], link: '/settings/agents',
     description: '현장이나 에이전트 설정에서 기본 팀 만들기를 선택하세요. 관리자가 파일 목록을 확인하면 팀 리더와 파트별 최대 5명의 구성원을 배치합니다. 기존 에이전트 파일은 보존합니다.' },
   { title: '권한', screens: ['/settings/permissions'], link: '/settings/permissions',
@@ -48,8 +48,8 @@ const topics: GuideTopic[] = [
     description: '관리자 설정의 공개 범위에서 대화 공개를 켜거나 끈 뒤 변경 저장을 누르세요. 끄면 질문과 응답, 조사 기록의 내용을 관리자로 로그인한 뒤 읽을 수 있습니다.' },
   { title: '연결과 모델', screens: ['/settings/connections'], link: '/settings/connections',
     description: '관리자 설정의 연결 · 모델에서 현재 프로젝트의 공급자와 사용할 모델을 확인하세요.' },
-  { title: 'MCP 서버', screens: ['/settings/mcp'], link: '/settings/mcp',
-    description: '관리자 설정의 MCP 서버에서 프로젝트에 연결한 서버와 서버가 제공하는 도구를 확인하세요.' },
+  { title: 'MCP 서버', screens: ['/settings/capabilities', '/settings/mcp'], link: '/settings/capabilities?tab=mcp',
+    description: '통합 도구의 MCP 서버 탭에서 서버를 등록하고 행을 펼쳐 도구를 확인하세요. 전역 사용을 끄면 모든 에이전트에서 해당 항목을 사용할 수 없습니다.' },
 ]
 
 export function guideScreen(path: string) {

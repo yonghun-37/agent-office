@@ -1,10 +1,11 @@
 import { posix } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import type { IncomingMessage, ServerResponse } from 'node:http'
-import { OpenCodeClient, OpenCodeError, type InventoryTool } from '@agent-office/opencode-adapter'
-import { parseConfig, ProjectFiles, locationPaths, isWithin } from '@agent-office/opencode-adapter/files'
+import { OpenCodeClient, OpenCodeError, remoteMcpInventory, type InventoryTool } from '@agent-office/opencode-adapter'
+import { parseConfig, ProjectFiles, locationPaths, isWithin, sameDirectory } from '@agent-office/opencode-adapter/files'
 import { agentSettings, select, settingsConfig } from './config-view.js'
-import { nativeConfig } from './native-catalog.js'
+import { capabilityDisabled, capabilityPolicy, nativePermissionAction } from '@agent-office/opencode-adapter/permissions'
+import { nativeConfig, runtimePolicies } from './native-catalog.js'
 import { configSource } from './project-routes.js'
 import { body, HttpError, isObject, json } from './transport.js'
 
@@ -25,11 +26,11 @@ export async function toolRegistry(client: OpenCodeClient) {
   }
 }
 
-function mergeTools(live: InventoryTool[], observed: InventoryTool[]) {
-  const tools = new Map<string, InventoryTool & { source: 'live' | 'history' }>()
-  for (const source of ['live', 'history'] as const) {
-    for (const { server, tool, description, annotations } of source === 'live' ? live : observed) {
-      const key = JSON.stringify([server, tool])
+function mergeTools(live: InventoryTool[], observed: InventoryTool[], previous: InventoryTool[] = [], declared: InventoryTool[] = []) {
+  const tools = new Map<string, InventoryTool & { source: 'live' | 'history' | 'registered' }>()
+  for (const [source, rows] of [['live', live], ['history', observed], ['registered', [...previous, ...declared]]] as const) {
+    for (const { server, tool, description, annotations } of rows) {
+      const key = JSON.stringify([server, nativePermissionAction({ server, tool })])
       if (!tools.has(key)) tools.set(key, {
         server, tool, description, source, ...(annotations && { annotations }),
       })
@@ -38,11 +39,30 @@ function mergeTools(live: InventoryTool[], observed: InventoryTool[]) {
   return [...tools.values()]
 }
 
+const remoteReads = new WeakMap<OpenCodeClient, Map<string, { url: string; until: number; read: Promise<InventoryTool[] | undefined> }>>()
+function readConnectedTools(client: OpenCodeClient, id: string, server: Fields) {
+  // Use the upstream RPC for authenticated, stdio and remote-hosted projects.
+  // A separate listing session is safe only for an unauthenticated HTTP registration.
+  if (server.type !== 'remote' || (server.oauth !== false && server.oauth !== undefined) || Object.keys(record(server.headers)).length ||
+    typeof server.url !== 'string' || !URL.canParse(server.url)) return undefined
+  const url = new URL(server.url)
+  if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.hash || url.search) return undefined
+  const reads = remoteReads.get(client) ?? new Map()
+  remoteReads.set(client, reads)
+  const current = reads.get(id)
+  if (current?.url === url.href && current.until > Date.now()) return current.read
+  const read = remoteMcpInventory(id, url).catch(() => undefined)
+  reads.set(id, { url: url.href, until: Date.now() + 30000, read })
+  return read
+}
+
 export async function runtime(
   client: OpenCodeClient,
   observed: InventoryTool[],
   directory: string,
   localRoot?: string,
+  files?: ProjectFiles,
+  previous: InventoryTool[] = [],
 ) {
   const optional = async <T>(read: Promise<T[]>) => {
     try {
@@ -56,23 +76,63 @@ export async function runtime(
     optional(client.mcp()),
     optional(client.models()),
     optional(client.agents()),
-    toolRegistry(client),
-    nativeConfig(client, directory, localRoot).then(sources => sources.config).catch((error) => {
+    toolRegistry(client).catch(error => {
+      if (error instanceof TypeError || (error instanceof Error && ['TimeoutError', 'AbortError'].includes(error.name))) return null
+      throw error
+    }),
+    nativeConfig(client, directory, localRoot).catch((error) => {
       // A restricted config endpoint can coexist with an accessible tool registry.
-      if (error instanceof OpenCodeError && [401, 403].includes(error.status)) return {} as Fields
+      if (error instanceof OpenCodeError && [401, 403].includes(error.status)) return undefined
       throw error
     }),
   ])
-  const servers = new Map(Object.entries(record(record(config.mcp).servers)).map(([id, server]) =>
+  const configured = record(record(config?.config.mcp).servers)
+  const policies = runtimePolicies(config?.documents ?? [], files)
+  const servers = new Map(Object.entries(configured).map(([id, server]) =>
     [id, record(server).disabled === true ? 'disabled' : 'unknown'],
   ))
-  for (const server of mcp) servers.set(server.name, server.status.status)
-  const tools = mergeTools(registry?.tools ?? [], observed)
+  for (const server of mcp) if (servers.get(server.name) !== 'disabled') servers.set(server.name, server.status.status)
+  const live = [...(registry?.tools ?? [])]
+  for (const { server } of live) if (server && !servers.has(server)) servers.set(server, 'unknown')
+  const registeredMcp = [...servers.keys()]
+  const listed = new Set(live.flatMap(tool => tool.server ? [tool.server] : []))
+  if (files && config?.readFrom === 'server') {
+    const localPaths = files.configs().map(path => locationPaths(directory).join(directory, path))
+    const results = await Promise.all(registeredMcp.map(async id => {
+      const origin = config.origins.mcp[id]?.path
+      if (!origin || !localPaths.some(path => sameDirectory(path, origin)) || servers.get(id) !== 'connected' || listed.has(id) ||
+        capabilityDisabled(policies, capabilityPolicy('mcp', id))) return
+      const tools = await readConnectedTools(client, id, record(configured[id]))
+      if (tools) listed.add(id)
+      return tools
+    }))
+    live.push(...results.flatMap(tools => tools ?? []))
+  }
+  const declared: InventoryTool[] = []
+  const prefixes = registeredMcp.map(server => ({ server, prefix: nativePermissionAction({ server, tool: '' }) }))
+    .sort((a, b) => b.prefix.length - a.prefix.length)
+  for (const agent of agents) {
+    if (!Array.isArray(agent.permissions)) continue
+    for (const rule of agent.permissions) {
+      if (typeof rule.action !== 'string' || !/^[A-Za-z0-9_-]+$/.test(rule.action)) continue
+      const owner = prefixes.find(({ prefix }) => rule.action.startsWith(prefix))
+      if (owner && !listed.has(owner.server) && rule.action.length > owner.prefix.length) declared.push({
+        server: owner.server, tool: rule.action.slice(owner.prefix.length), description: '',
+      })
+    }
+  }
+  const tools = mergeTools(live, observed, previous.filter(tool => !tool.server ||
+    (servers.has(tool.server) && !listed.has(tool.server))), declared)
   for (const { server } of tools) {
     if (server && !servers.has(server)) servers.set(server, 'unknown')
   }
   return {
-    mcp: [...servers].map(([name, status]) => ({ name, status })),
+    mcp: [...servers].map(([name, status]) => {
+      const disabled = capabilityDisabled(policies, capabilityPolicy('mcp', name))
+      return { name, status: disabled ? 'disabled' : status, ...(disabled && { disabled: true }) }
+    }),
+    registeredMcp,
+    ...(policies.length && { policies }),
     models: models.map(({ id, name, providerID }) => ({ id, name, providerID })),
     agents: agents.map((a) => ({
       ...agentSettings(a),
@@ -188,18 +248,31 @@ export async function testMcp(
   observed: InventoryTool[],
   onLiveTools: (tools: InventoryTool[]) => void,
 ) {
-  const { id, file } = await body(req)
+  const { id, file, url } = await body(req)
   if (typeof id !== 'string' || !/^[\w.-]+$/.test(id)) throw new HttpError(422, 'MCP 서버 ID를 확인하세요.')
+  if (url !== undefined) {
+    const address = typeof url === 'string' && URL.canParse(url) ? new URL(url) : null
+    if (!address || !['http:', 'https:'].includes(address.protocol) ||
+      address.username || address.password || address.hash || address.search)
+      throw new HttpError(422, '인증 정보가 없는 HTTP(S) 주소를 입력하세요.', 'url')
+    try {
+      const tools = await remoteMcpInventory(id, address)
+      return json(res, 200, { count: tools.length })
+    } catch {
+      throw new HttpError(422, 'MCP 서버에 연결할 수 없습니다. URL과 HTTP 전송 방식을 확인하세요.')
+    }
+  }
   const config = parseConfig(files.read(configSource(files, file)).text ?? '{}')
   const server = record(record(record(config.mcp).servers)[id])
-  if (!server.type || server.disabled) throw new HttpError(422, '먼저 서버를 저장하고 활성화하세요.')
+  if (server.disabled || (!server.type && !(await client.mcp()).some(row => row.name === id)))
+    throw new HttpError(422, '먼저 서버를 저장하고 활성화하세요.')
   // Native config watches are debounced. Wait for registration before requesting a connection.
   for (let n = 0; n < 20; n++) {
     if ((await client.mcp()).some((s) => s.name === id)) break
     await delay(150)
   }
   await client.connectMcp(id)
-  const state = await runtime(client, observed, files.root, files.root)
+  const state = await runtime(client, observed, files.root, files.root, files)
   if (state.mcp.find((s) => s.name === id)?.status !== 'connected')
     throw new HttpError(422, 'MCP 서버에 연결할 수 없습니다. 명령 또는 URL을 확인하세요.')
   // MCP connect settles before opencode's tool registry finishes its next rebuild.
@@ -207,8 +280,9 @@ export async function testMcp(
     await delay(150)
     const registry = await toolRegistry(client)
     state.registry = !!registry
-    state.tools = mergeTools(registry?.tools ?? [], observed)
+    state.tools = mergeTools(registry?.tools ?? [], observed, state.tools)
   }
-  if (state.registry) onLiveTools(state.tools.filter(tool => tool.source === 'live'))
+  const live = state.tools.filter(tool => tool.source === 'live')
+  if (live.length) onLiveTools(live)
   return json(res, 200, state)
 }

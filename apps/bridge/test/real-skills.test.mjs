@@ -113,4 +113,26 @@ test('OpenCode 2.3.2 discovers project, global and URL skills and enforces nativ
   assert.equal(denied.status, 'error', JSON.stringify(denied))
   assert.match(JSON.stringify(denied), /permission\.rejected|permission denied|unable to load skill/i)
   assert.ok(!JSON.stringify(denied).includes(marker))
+
+  const capability = 'native/capabilities'
+  const setGlobal = async enabled => {
+    const revision = (await api(capability)).headers.get('etag')
+    const result = await api(capability, 'PUT', { changes: [{ kind: 'skill', id: skillId, enabled }] }, revision)
+    assert.equal(result.status, 200, await result.text())
+    assert.equal((await demo.reload()).status, 204)
+  }
+  await setGlobal(false)
+  await t.waitFor(async () => {
+    assert.ok(!(await demo.client.skills()).some(skill => skill.id === skillId))
+  }, { timeout: 15000 })
+  const hidden = (await (await api('settings/skills')).json()).find(skill => skill.id === skillId)
+  assert.equal(hidden.disabled, true)
+  assert.deepEqual(hidden.agents, [])
+  assert.equal((await callSkill('skill-allowed')).status, 'error')
+  await setGlobal(true)
+  await t.waitFor(async () => {
+    assert.ok((await demo.client.skills()).some(skill => skill.id === skillId))
+  }, { timeout: 15000 })
+  assert.equal((await callSkill('skill-allowed')).status, 'completed')
+
 })

@@ -103,3 +103,25 @@ test('registry uses OpenCode IDs and effective agent rules and omits upstream pa
   assert.equal(rows[0].description, 'A local guide')
   assert.ok(rows.every(r => !('path' in r) && !('content' in r)))
 })
+
+test('imports a Markdown file or HTTP document and rejects unsafe destinations', async t => {
+  const files = await fixture(t)
+  const content = '---\nname: Review Yield\ndescription: Check the lot first\n---\n# Yield'
+  const remote = 'https://skills.example.test/SKILL.md'
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    assert.equal(url.href, remote)
+    assert.equal(options.redirect, 'error')
+    return new Response(content)
+  })
+  const route = '/api/native/skills/import'
+  await call(files, route, 'POST', { id: 'http-guide', url: remote })
+  await call(files, route, 'POST', { id: 'file-guide', content })
+  for (const id of ['http-guide', 'file-guide']) {
+    const saved = await call(files, '/api/native/skills/' + id)
+    assert.equal(saved.data.description, 'Check the lot first')
+    assert.equal(saved.data.markdown, '# Yield')
+  }
+  await assert.rejects(call(files, route, 'POST', { id: '../outside', content }), { status: 422 })
+  await assert.rejects(call(files, route, 'POST', { id: 'unsafe', url: 'file:///tmp/secret' }), { status: 422 })
+  await assert.rejects(call(files, route, 'POST', { id: 'file-guide', content }), { status: 412 })
+})

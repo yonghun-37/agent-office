@@ -16,7 +16,6 @@
     office,
     writable,
     saveOffice,
-    createTeamLeader,
     navigate,
   }: {
     page: string
@@ -24,7 +23,6 @@
     office: Office
     writable: boolean
     saveOffice: (o: Office) => Promise<unknown>
-    createTeamLeader: () => Promise<Office>
     navigate: (path: string) => void
   } = $props()
   let draft = $state<Office>(structuredClone(untrack(() => office))),
@@ -82,27 +80,6 @@
       busy = false
     }
   }
-  async function createLeader() {
-    if (!writable || busy) return
-    fault = ''
-    notice = ''
-    busy = true
-    try {
-      const before = $state.snapshot(draft.routing)
-      const hasEdits = dirty
-      const saved = await createTeamLeader()
-      draft = structuredClone(saved)
-      if (hasEdits) {
-        draft.routing.rules = before.rules
-        draft.routing.defaultPartId = before.defaultPartId
-      }
-      notice = '팀 리더를 만들었습니다.'
-    } catch (e) {
-      fault = (e as Error).message
-    } finally {
-      busy = false
-    }
-  }
   async function openSpace(path: string) {
     if (!dirty || await save()) navigate(path)
     else if (fault) document.getElementById('office-save-error')?.focus()
@@ -147,7 +124,7 @@
   {#if fault}<p id="office-save-error" tabindex="-1" role="alert" class="field-error">{fault}</p>{:else if notice}<p role="status">
       {notice}
     </p>{/if}
-  {#if page === 'routing'}<RoutingForm {draft} {writable} {busy} {createLeader} />
+  {#if page === 'routing'}<RoutingForm {draft} {writable} {busy} />
   {:else if page === 'organization'}<OrganizationForm {draft} writable={writable && !busy} />
   {:else if page === 'animations'}<ActivityForm {draft} {writable} {dirty} {openSpace} onpreview={(request) => (preview = { request: $state.snapshot(request), office: $state.snapshot(draft) })} />
   {:else if page === 'privacy'}

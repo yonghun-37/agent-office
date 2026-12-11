@@ -15,6 +15,13 @@ export function currentPath() {
   let search = location.search
   let hash = oldAppearance ? '#appearance' : location.hash
   let canonical = oldAppearance ? '/settings/agents' : pathname.replace(/^\/settings\/activities\/?$/, '/settings/animations')
+  const previousRegistry = /^\/settings\/(mcp|skills)\/?$/.exec(pathname)
+  if (previousRegistry) {
+    canonical = '/settings/capabilities'
+    const params = new URLSearchParams(search)
+    params.set('tab', previousRegistry[1])
+    search = '?' + params
+  }
   if (/^\/settings\/(?:parts|routing\/parts|routing)\/?$/.test(pathname)) {
     const params = new URLSearchParams(search)
     const partTab = /^(parts|part-configuration|organization)$/

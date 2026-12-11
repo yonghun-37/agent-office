@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 import { join, resolve } from 'node:path'
 import type { IncomingMessage, ServerResponse } from 'node:http'
-import { OpenCodeClient, evidenceExcerpt, type ConnectionOptions } from '@agent-office/opencode-adapter'
+import { OpenCodeClient, OpenCodeError, evidenceExcerpt, type ConnectionOptions, type InventoryTool } from '@agent-office/opencode-adapter'
 import { failureDetail, failureKind } from '@agent-office/opencode-adapter/failure'
 import { FileConflict, ProjectFiles, parseConfig, sameDirectory, locationPaths, localLocation } from '@agent-office/opencode-adapter/files'
 import {
@@ -29,9 +29,10 @@ import { turnCaptures } from '../artifacts/capture.js'
 import { ConversationRouting } from '../conversation-routing.js'
 import { Feed } from '../feed.js'
 import { confirmPermissions, ifMatch, projectRoute } from '../project-routes.js'
+import { capabilityRoute } from '../capability-routes.js'
 import { skillCatalog, skillRoute } from '../skill-routes.js'
 import { PermissionConfirmations } from '../permission-confirmation.js'
-import { nativeCatalog } from '../native-catalog.js'
+import { nativeCatalog, nativeConfig, runtimePolicies } from '../native-catalog.js'
 import { runtime, remoteView, testProvider, testMcp, toolRegistry } from '../settings-routes.js'
 import { updateJsonText } from '../native-edits.js'
 import { conversationRoute } from '../conversation-routes.js'
@@ -116,7 +117,21 @@ export async function openProject(
     installDefaultTeamIfEmpty(nativeFiles.root, registry?.tools)
     agents.refreshFiles()
   }
-  if (registry) agents.syncToolPermissions(registry.tools)
+  const knownSkills: NonNullable<Parameters<typeof skillCatalog>[4]> = new Map()
+  const lastTools = new Map((registry?.tools ?? []).map(tool => [JSON.stringify([tool.server, tool.tool]), tool]))
+  function rememberTools(tools: InventoryTool[]) {
+    for (const tool of tools) {
+      const key = JSON.stringify([tool.server, tool.tool])
+      const destructive = lastTools.get(key)?.annotations?.destructiveHint
+      lastTools.set(key, destructive && tool.annotations?.destructiveHint === undefined
+        ? { ...tool, annotations: { ...tool.annotations, destructiveHint: true } } : tool)
+    }
+  }
+  function syncTools(tools: InventoryTool[]) {
+    rememberTools(tools)
+    agents.syncToolPermissions(tools)
+  }
+  if (registry) syncTools(registry.tools)
   const members = () => memberIds(agents.view().ids)
   let state = officeDocument(officeFiles, officeFiles.read(officePath), members(), !!nativeFiles)
   // An observed server has no writable upstream filesystem. Persist its floor in bridge-owned storage.
@@ -200,7 +215,7 @@ export async function openProject(
       inventoryRunning = true
       try {
         const registry = await toolRegistry(client)
-        if (registry && !abort.signal.aborted) agents.syncToolPermissions(registry.tools)
+        if (registry && !abort.signal.aborted) syncTools(registry.tools)
       } catch {
         // Keep the current rules and retry on the next inventory event.
       } finally {
@@ -242,9 +257,10 @@ export async function openProject(
     return nativeFiles ? saveWithLeaderSync(nativeFiles, office, () => save(office, expected)) : save(office, expected)
   }
   const permissionTools = async () => {
-    if (capabilities.plugin || capabilities.rpc || capabilities.source === 'probe')
-      return (await toolRegistry(client))?.tools ?? []
-    return []
+    const live = capabilities.plugin || capabilities.rpc || capabilities.source === 'probe'
+      ? (await toolRegistry(client))?.tools ?? [] : []
+    // A partial RPC result can omit a server whose destructive hints are still known.
+    return [...live, ...lastTools.values()]
   }
   const visible = () => {
     refresh()
@@ -360,8 +376,12 @@ export async function openProject(
         })
       if (url.pathname === '/api/settings/catalog' && method === 'GET')
         return json(res, 200, await nativeCatalog(client, location.directory, nativeFiles?.root))
-      if (url.pathname === '/api/settings/runtime' && method === 'GET')
-        return json(res, 200, await runtime(client, feed.tools(), location.directory, nativeFiles?.root))
+      if (url.pathname === '/api/settings/runtime' && method === 'GET') {
+        const catalog = await runtime(client, feed.tools(), location.directory, nativeFiles?.root, nativeFiles,
+          [...lastTools.values()])
+        rememberTools(catalog.tools.filter(tool => tool.source === 'live'))
+        return json(res, 200, catalog)
+      }
       if (url.pathname === '/api/office/calendar' && method === 'GET') {
         const now = new Date(), date = localDate(now)
         return json(res, 200, { date, refreshAfterMs: shift(midnight(date), 1) - now.getTime() })
@@ -420,8 +440,19 @@ export async function openProject(
         publish()
         return json(res, 200, saved, saved.etag)
       }
-      if (url.pathname === '/api/settings/skills' && method === 'GET')
-        return json(res, 200, await skillCatalog(client, location.directory, nativeFiles))
+      if (url.pathname === '/api/native/capabilities') {
+        requireAdmin()
+        if (!nativeFiles) throw new HttpError(403, '로컬 OpenCode 프로젝트에서 통합 도구를 편집할 수 있습니다.')
+        return await capabilityRoute(req, res, url, nativeFiles)
+      }
+      if (url.pathname === '/api/settings/skills' && method === 'GET') {
+        const configs = await nativeConfig(client, location.directory, nativeFiles?.root).catch(error => {
+          if (error instanceof OpenCodeError && [401, 403].includes(error.status)) return undefined
+          throw error
+        })
+        return json(res, 200, await skillCatalog(client, location.directory, nativeFiles,
+          runtimePolicies(configs?.documents ?? [], nativeFiles), knownSkills))
+      }
       if (url.pathname === '/api/native/skills' || url.pathname.startsWith('/api/native/skills/')) {
         requireAdmin()
         if (!nativeFiles) throw new HttpError(403, '로컬 OpenCode 프로젝트에서 스킬을 편집할 수 있습니다.')
@@ -437,7 +468,7 @@ export async function openProject(
           return await testProvider(req, res, nativeFiles)
         if (method === 'POST' && url.pathname === '/api/native/mcp-test')
           return await testMcp(req, res, client, nativeFiles, feed.tools(), tools => {
-            if (!abort.signal.aborted) agents.syncToolPermissions(tools)
+            if (!abort.signal.aborted) syncTools(tools)
           })
         if (method === 'POST' && url.pathname === '/api/native/permission-confirm')
           return await confirmPermissions(req, res, nativeFiles, adminPassword, confirmations)

@@ -32,6 +32,11 @@ export const basicToolGroups = [
   { id: 'edit', label: '파일 편집', actions: ['edit'] },
   { id: 'shell', label: '셸 실행', actions: ['shell'] },
 ] as const
+export const extraToolGroups = [
+  { id: 'delegation', label: '위임', actions: ['subagent', 'task'] },
+  { id: 'workflow', label: '작업 관리', actions: ['question', 'todowrite', 'todoread', 'execute', 'skill'] },
+  { id: 'resources', label: '리소스', actions: ['opencode_list_mcp_resources', 'opencode_read_mcp_resource', 'lsp'] },
+] as const
 const basicToolActions = new Set<string>(basicToolGroups.flatMap(group => group.actions))
 const builtInActions = [
   '*', ...lookup, 'edit', 'shell', 'bash', 'write', 'patch', 'apply_patch', 'ls',
@@ -192,8 +197,9 @@ export function namedPermissionEffect(
   }
 }
 
-export function setBasicToolEffects(rules: Rule[], actions: readonly string[], effect: 'allow' | 'deny'): Rule[] {
-  const selected = new Set(actions.filter(action => basicToolActions.has(action)))
+export function setBasicToolEffects(rules: Rule[], actions: readonly string[], effect: Rule['effect']): Rule[] {
+  const selected = new Set(actions.filter(action => /^[A-Za-z0-9_-]+$/.test(action)))
+  if (!selected.size) return rules
   const managed = managedRules(rules, reservedActions([]))
   const updates: Rule[] = [...selected].map(action => ({ action, resource: '*', effect }))
   // A shell grant in a restricted preset keeps the work preset's command blocks.
@@ -269,8 +275,9 @@ export function setToolEffects(
   selected: readonly PermissionTool[],
   effect: Rule['effect'],
   inventory: readonly PermissionTool[],
+  allowFull = false,
 ): Rule[] {
-  if (detectLevel(rules, inventory) === 'full') return rules
+  if (!allowFull && detectLevel(rules, inventory) === 'full') return rules
   const editable = editableToolActions(inventory)
   const actions = new Set(selected.filter(tool => tool.server && tool.tool)
     .map(nativePermissionAction).filter(action => editable.has(action)))
@@ -294,3 +301,59 @@ export function detectLevel(
   return managed && !managed.extras.some(isBasicToolOverride) ? managed.level : 'custom'
 }
 
+
+// OpenCode routes these file-mutation tools through its shared edit permission.
+export function toolPermissionAction(tool: Pick<PermissionTool, 'server' | 'tool'>) {
+  return !tool.server && ['write', 'patch', 'apply_patch', 'opencode_worktree_remove'].includes(tool.tool)
+    ? 'edit' : nativePermissionAction(tool)
+}
+
+export interface CapabilityPolicy {
+  action: 'mcp.use' | 'tool.use' | 'skill.use'
+  resource: string
+  effect: 'allow' | 'deny'
+}
+
+export function capabilityPolicy(kind: 'mcp' | 'tool' | 'skill', id: string, server: string | null = null): CapabilityPolicy {
+  return {
+    action: kind === 'mcp' ? 'mcp.use' : kind === 'skill' ? 'skill.use' : 'tool.use',
+    resource: kind === 'tool' ? toolPermissionAction({ server, tool: id }) + ':*' : id,
+    effect: 'deny',
+  }
+}
+
+export function setCapabilityPolicy(policies: readonly unknown[], targets: readonly CapabilityPolicy[], enabled: boolean) {
+  const retained = policies.filter(policy => !targets.some(target => {
+    if (!policy || typeof policy !== 'object') return false
+    const row = policy as Partial<CapabilityPolicy>
+    return row.action === target.action && row.resource === target.resource && row.effect === 'deny'
+  }))
+  return enabled ? retained : [...retained, ...targets]
+}
+
+export function capabilityDisabled(policies: readonly CapabilityPolicy[], target: CapabilityPolicy) {
+  const resource = target.action === 'tool.use' ? target.resource.slice(0, -1) : target.resource
+  for (let index = policies.length - 1; index >= 0; index--) {
+    const policy = policies[index]
+    if (policy.action === target.action && matchesNativePermission(resource, policy.resource, false))
+      return policy.effect === 'deny'
+  }
+  return false
+}
+
+export function toolSwitchEffect(tool: PermissionTool): 'allow' | 'ask' {
+  return tool.annotations?.destructiveHint === true || hasDestructiveName(tool.tool) ||
+    hasDestructiveName(tool.description ?? '') ||
+    (!tool.server && ['edit', 'shell', 'bash', 'execute', 'write', 'apply_patch'].includes(tool.tool))
+    ? 'ask' : 'allow'
+}
+
+export function toggleToolEffects(rules: Rule[], selected: readonly PermissionTool[], on: boolean, inventory: readonly PermissionTool[]) {
+  let next = rules
+  for (const effect of ['allow', 'ask', 'deny'] as const) {
+    const tools = selected.filter(tool => (on ? toolSwitchEffect(tool) : 'deny') === effect)
+    next = setToolEffects(next, tools, effect, inventory, true)
+    next = setBasicToolEffects(next, tools.filter(tool => !tool.server).map(toolPermissionAction), effect)
+  }
+  return next
+}

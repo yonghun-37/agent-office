@@ -289,3 +289,24 @@ test('changing an exact skill rule on the full preset does not reauthorize destr
   assert.equal(needsFullConfirmation([...full, skill], allowed), false)
   assert.equal(needsFullConfirmation([...rulesForLevel('read'), skill], allowed), true)
 })
+
+test('capability switches preserve stored permissions and map destructive tools to confirmation', async () => {
+  const { capabilityPolicy, setCapabilityPolicy, toggleToolEffects } = await import('@agent-office/opencode-adapter/permissions')
+  const safe = { server: 'plant.lab', tool: 'find_lot' }
+  const destructive = { server: 'plant.lab', tool: 'delete_lot' }
+  const original = rulesForLevel('read')
+  const enabled = toggleToolEffects(original, [safe, destructive], true, [safe, destructive])
+  assert.deepEqual(enabled.slice(-2), [
+    { action: 'plant_lab_delete_lot', resource: '*', effect: 'ask' },
+    { action: 'plant_lab_find_lot', resource: '*', effect: 'allow' },
+  ])
+  const unrelated = { action: 'provider.use', resource: 'internal', effect: 'deny' }
+  const skill = capabilityPolicy('skill', 'guide')
+  const tool = capabilityPolicy('tool', safe.tool, safe.server)
+  assert.deepEqual(tool, { action: 'tool.use', resource: 'plant_lab_find_lot:*', effect: 'deny' })
+  assert.deepEqual(capabilityPolicy('tool', 'write'), { action: 'tool.use', resource: 'edit:*', effect: 'deny' })
+  const policies = setCapabilityPolicy([unrelated], [skill, tool], false)
+  assert.deepEqual(policies, [unrelated, skill, tool])
+  assert.deepEqual(setCapabilityPolicy(policies, [skill, tool], true), [unrelated])
+  assert.deepEqual(original, rulesForLevel('read'))
+})
