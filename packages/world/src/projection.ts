@@ -143,7 +143,7 @@ function eligiblePool(office: Office, a: Activity, bays?: Set<string>) {
   return !a.motionCard && bays && !pool.length ? selected(office, a, ['cap:inspect'], bays) : pool;
 }
 
-function deskFirstQuery(office: Office, activity: string) {
+export function deskFirstQuery(office: Office, activity: string) {
   const a = office.activities[activity];
   // A v4 advanced rule can explicitly repurpose a query activity for a different zone or machine.
   const query = a.motionCard ? a.motionCard === 'query' : activity === 'terminal';
@@ -151,11 +151,15 @@ function deskFirstQuery(office: Office, activity: string) {
     (!a.main || a.main === 'type:queryTool' || office.world.items[a.main]?.type === 'queryTool');
 }
 
-export function assignmentPlaces(office: Office, assignment: Assignment) {
-  const a = office.activities[assignment.activity];
-  if (deskFirstQuery(office, assignment.activity)) return assignment.tour;
+export function assignmentWorkPlaces(office: Office, assignment: Assignment) {
+  const activity = office.activities[assignment.activity];
   const part = office.parts.find(p => p.id === assignment.partId);
-  const pool = eligiblePool(office, a, activityBays(a, activityLines(office, a, part)));
+  return eligiblePool(office, activity, activityBays(activity, activityLines(office, activity, part)));
+}
+
+export function assignmentPlaces(office: Office, assignment: Assignment) {
+  if (deskFirstQuery(office, assignment.activity)) return assignment.tour;
+  const pool = assignmentWorkPlaces(office, assignment);
   return pool.length ? pool : assignment.place ? [assignment.place] : [];
 }
 
