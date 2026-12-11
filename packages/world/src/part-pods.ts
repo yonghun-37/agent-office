@@ -114,6 +114,8 @@ export function sameFurniture(item: Item, expected: Item) {
   // Labels and owners follow native-agent renames. All geometry, style and tags are authored data.
   return Object.keys({ ...item, ...expected }).every(key => {
     const field = key as keyof Item
+    // Translating a pod and deriving its seats again can group additions differently.
+    if (field === 'pose') return item.pose.every((value, axis) => Math.abs(value - expected.pose[axis]) < 1e-8)
     return field === 'deskOwner' || field === 'label' || JSON.stringify(item[field]) === JSON.stringify(expected[field])
   })
 }

@@ -64,6 +64,7 @@ export function createPlanEditor(host: HTMLElement, changed: () => void): Editor
     preview: Bounds[] = [],
     invalid = false,
     pending = 0
+  let partLabels: { id: string; bounds: Bounds }[] = []
   const abort = new AbortController()
   const scale = () =>
     (zoom *
@@ -188,6 +189,7 @@ export function createPlanEditor(host: HTMLElement, changed: () => void): Editor
       symbol(ctx, i, selection.includes(id), Math.max(0.03, (selection.includes(id) ? 2.3 : 1) / m))
       ctx.restore()
     }
+    partLabels = []
     for (const [id, r] of [...Object.entries(world.world.rooms), ...Object.entries(world.world.bays)]) {
       if ((r.bounds[2] - r.bounds[0]) * m < 55) continue
       ctx.font = 11 / m + 'px sans-serif'
@@ -196,8 +198,10 @@ export function createPlanEditor(host: HTMLElement, changed: () => void): Editor
       const label = part?.name ?? [r.label, ...lines.filter((line) => line !== r.label)].join(' · ')
       const [x, z, right] = r.bounds
       const max = right - x - 6 / m
+      const width = Math.min(max, ctx.measureText(label).width + 7 / m)
       ctx.fillStyle = part?.color ?? (dark ? '#486169' : '#e8efed')
-      ctx.fillRect(x + 1 / m, z + 1 / m, Math.min(max, ctx.measureText(label).width + 7 / m), 17 / m)
+      ctx.fillRect(x + 1 / m, z + 1 / m, width, 17 / m)
+      if (part) partLabels.unshift({ id, bounds: [x + 1 / m, z + 1 / m, x + 1 / m + width, z + 18 / m] })
       ctx.fillStyle = part ? signInk(part.color) : dark ? '#ffffff' : '#354a49'
       ctx.fillText(label, x + 4 / m, z + 14 / m, max - 4 / m)
     }
@@ -299,6 +303,9 @@ export function createPlanEditor(host: HTMLElement, changed: () => void): Editor
     ground,
     pick(x, y) {
       const p = ground(x, y)
+      const label = partLabels.find(({ bounds: [l, n, r, s] }) =>
+        p[0] >= l && p[0] <= r && p[1] >= n && p[1] <= s)
+      if (label) return label.id
       for (const [id, i] of Object.entries(world.world.items).reverse()) {
         const [lx, , lz] = local([p[0], 0, p[1]], i.pose, i.scale),
           [l, n, r, s] = footprint(i)

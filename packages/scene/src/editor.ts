@@ -166,10 +166,13 @@ export function createEditorView(host: HTMLElement, changed: () => void, onFailu
       aim(x, y)
       const items = [...site.entities].filter(([id]) => world.world.items[id] || world.world.bays[id])
       const hit = ray.intersectObjects(
-        items.map(([, obj]) => obj),
+        [...items.map(([, obj]) => obj), ...site.partAreas.values()],
         true,
       )[0]
-      return hit && pickedEntity(hit.object)
+      if (!hit) return
+      for (let obj: T.Object3D | null = hit.object; obj; obj = obj.parent)
+        if (typeof obj.userData.areaId === 'string') return obj.userData.areaId
+      return pickedEntity(hit.object)
     },
     ground(x: number, y: number): Point | undefined {
       aim(x, y)
