@@ -68,7 +68,14 @@ export class People {
   private lockHolders = new Map<string, string>()
 
   private members?: Set<string>
-  constructor(office: Office, private badgeMaterial?: Material, private monitors?: OfficeMonitors, private theme: OfficeTheme = 'default', navigation = deriveNavigation(office)) {
+  constructor(
+    office: Office,
+    private badgeMaterial?: Material,
+    private monitors?: OfficeMonitors,
+    private theme: OfficeTheme = 'default',
+    navigation = deriveNavigation(office),
+    previousResidents?: ReadonlySet<string>,
+  ) {
     this.office = office
     for (const [id, item] of Object.entries(office.world.items)) {
       if (item.gateFor && item.gateSide) this.showerGates.set(item.gateFor + '/' + item.gateSide, id)
@@ -76,9 +83,11 @@ export class People {
         for (const spot of item.workSpots) this.chambers.set(id + '/' + spot.id, [id, item])
     }
     this.nav = navigation
-    for (const id of residentActorIds(office)) this.actors.set(id, this.spawn(id))
+    for (const id of residentActorIds(office)) {
+      this.actors.set(id, this.spawn(id, previousResidents !== undefined && !previousResidents.has(id)))
+    }
   }
-  private spawn(id: string) {
+  private spawn(id: string, enter = false) {
     const avatar = this.office.avatars[id] ?? {}
     const role = avatar.preset ?? 'generic'
     const asset = (name: string) => '/assets/characters/' + name + '.glb'
@@ -121,8 +130,9 @@ export class People {
     model.object.userData.entity = id
     if (!this.members || this.members.has(id)) this.group.add(model.object)
     const outside = this.nav.nodes['entrance/outside']
-    const arrivals = outside && home ? this.walkEntrance('entrance/outside', home) : []
+    const arrivals = enter && outside && home ? this.walkEntrance('entrance/outside', home) : []
     if (arrivals.length) model.object.position.set(...outside)
+    else model.setState(desk ? 'sit_idle' : 'idle')
     return {
       model,
       home,
@@ -175,17 +185,12 @@ export class People {
     }
     return queue
   }
-  speaker(id: string, time: number) {
+  speaker(id: string, time: number, initial = false) {
     if (!id.startsWith('agent/')) return
-    if (!this.actors.has(id)) this.actors.set(id, this.spawn(id))
+    if (!this.actors.has(id)) this.actors.set(id, this.spawn(id, !initial))
     const actor = this.actors.get(id)!
     if (actor.speakingUntil >= time + 6500) return
     actor.speakingUntil = time + 6500
-    if (!actor.model.object.visible && actor.node === 'entrance/outside' && !actor.queue.length) {
-      actor.queue = this.walkEntrance(actor.node, actor.home)
-      actor.transit = true
-      actor.model.object.visible = true
-    }
   }
   showReplayActors(present: Set<string>) {
     for (const id of present)
@@ -245,7 +250,7 @@ export class People {
     const name = this.office.avatars[id]?.displayName ?? id.slice(6)
     return name + ' · ' + (this.workLabel(id) ?? actor.state.phase)
   }
-  sync(assignments: Assignment[], initial: boolean) {
+  sync(assignments: Assignment[], initial: boolean, replay = false) {
     this.activeByActor.clear()
     this.latestByActor.clear()
     this.claimedSpots.clear()
@@ -279,13 +284,8 @@ export class People {
       this.seen.add(a.id)
       if (initial && !['running', 'started'].includes(a.status) &&
           !(a.returnAt && a.returnAt > Date.now() && this.latestByActor.get(a.actor) === a)) continue
-      if (!this.actors.has(a.actor)) this.actors.set(a.actor, this.spawn(a.actor))
-      const actor = this.actors.get(a.actor)!
-      if (!actor.model.object.visible && actor.node === 'entrance/outside') {
-        actor.queue = this.walkEntrance(actor.node, actor.home)
-        actor.transit = true
-      }
-      actor.jobs.push(a.id)
+      if (!this.actors.has(a.actor)) this.actors.set(a.actor, this.spawn(a.actor, !initial && !replay))
+      this.actors.get(a.actor)!.jobs.push(a.id)
     }
   }
   private walk(from: string, to: string, gowning?: Assignment['gowning']): Action[] {
@@ -557,13 +557,15 @@ export class People {
           continue
         }
       }
-      if (!queue.length && actor.jobs.length) {
-        if (actor.node === 'entrance/outside') {
-          queue.push(...this.walkEntrance(actor.node, actor.home))
+      if (!queue.length && actor.node === 'entrance/outside' &&
+          (actor.jobs.length || Date.now() < actor.speakingUntil)) {
+        queue.push(...this.walkEntrance(actor.node, actor.home))
+        if (queue.length) {
           actor.transit = true
           model.object.visible = true
-          if (queue.length) continue
         }
+      }
+      if (!queue.length && actor.jobs.length) {
         const job = this.assignments.get(actor.jobs.shift()!)
         if (job?.spot) this.plan(actor, job)
       }

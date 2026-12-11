@@ -1,7 +1,7 @@
 <script lang="ts">
   import { officeThemeView } from './office-theme.svelte'
   import { tick, untrack } from 'svelte'
-  import type { Office } from '@agent-office/world/scene'
+  import { residentActorIds, type Office } from '@agent-office/world/scene'
   import type { Bubble, LightMode, SceneStatus, SiteView } from '@agent-office/scene'
   import { officeObjectAction, officeObjectLabels, type OfficeObjectAction } from '@agent-office/scene/office-objects'
   import { teamQuestion } from './team-question'
@@ -59,17 +59,17 @@
     failed = $state(false),
     status = $state<SceneStatus>({ office: 0, fab: 0, running: 0, phase: '' })
   const themedOffice = officeThemeView(() => office)
+  let previousResidents: ReadonlySet<string> | undefined
   $effect(() => {
     const layout = themedOffice()
     if (!layout) return
-    const initial = untrack(() => scene),
-      initialTime = untrack(() => at)
     let disposed = false,
       current: SiteView | undefined
     failed = false
     import('@agent-office/scene')
       .then(({ createScene }) => {
         if (disposed) return
+        const initialTime = untrack(() => at)
         current = createScene(
           host,
           layout,
@@ -79,8 +79,10 @@
           bubbleClick,
           true,
           import.meta.env.AGENT_OFFICE_TEST_RENDER === 'light' && !new URLSearchParams(location.search).has('fullRender'),
+          initialTime === undefined ? previousResidents : undefined,
         )
-        current.setState(initial, initialTime)
+        current.setState(untrack(() => scene), initialTime)
+        previousResidents = residentActorIds(layout)
         view = current
       })
       .catch(() => {
