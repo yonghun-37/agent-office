@@ -32,6 +32,7 @@ import { hasStationSeat } from './props/catalog.js'
 import { Airlock } from './airlock.js'
 import { SpeedGate } from './speed-gate.js'
 import { seasonalDecor } from './season-decor.js'
+import { buildSiteGround } from './site-ground.js'
 import { buildWalls } from './windows.js'
 import { CleanroomLight } from './cleanroom-light.js'
 import { practicalLights } from './practical-lights.js'
@@ -109,6 +110,7 @@ export function buildSite(scene: T.Scene, office: Office, shadowChanged: () => v
   const mark = office.brand && companyMark(office.brand, shadowChanged)
   const lineBoards = new Map<string, T.Group>()
   const { barriers, entrance } = siteAccess(office)
+  const ground = buildSiteGround(scene, office, entrance, theme)
   const planting = theme === 'default' ? undefined : new T.TextureLoader().load(
     '/assets/seasons/' + theme + '-park.webp', () => { if (!disposed) shadowChanged() },
   )
@@ -378,6 +380,7 @@ export function buildSite(scene: T.Scene, office: Office, shadowChanged: () => v
     },
     dispose() {
       disposed = true
+      ground.dispose()
       planting?.dispose()
       overlay.dispose()
       mark?.dispose()
