@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { Office } from '@agent-office/world/scene'
-  import { activityStatus, agentName, type AgentActivity } from './agent-activity'
+  import { activityStatus, agentName, showActivitySceneLine, type AgentActivity } from './agent-activity'
   import { failureMessage } from '@agent-office/opencode-adapter/failure'
   import { placeLabel } from './place-labels'
   import FailureDetail from './FailureDetail.svelte'
@@ -109,7 +109,7 @@
       {:else if !activity.failure}
         <p class="muted">대기 중</p>
       {/if}
-      {#if office.display.shareText && activity.status !== 'idle' && activity.status !== 'error' && (position || phase)}
+      {#if office.display.shareText && showActivitySceneLine(activity.status, scenePhase, motion) && (position || phase)}
         <small class="position">{phase.includes('에어샤워') ? '' : (position ?? '')} {work ?? ''} {phase}</small>
       {/if}
     </section>

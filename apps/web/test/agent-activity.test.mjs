@@ -132,7 +132,23 @@ test('a failed tool is an error until a later step advances execution', () => {
   assert.equal(deriveAgentActivity(scene([execute, started, failed, answer, done]), office, member).status, 'idle')
 })
 
-test('the panel renders a fixed failure duration and no preparation line when failed or idle', async () => {
+test('the panel shows the live scene phase for an idle tool status', async () => {
+  const { render } = await vite.ssrLoadModule('svelte/server')
+  const { default: Panel } = await vite.ssrLoadModule('/src/AgentActivity.svelte')
+  const layout = { ...office, world: {
+    items: { 'meeting-table': { type: 'meetingTable', label: '회의 테이블' } }, bays: {}, rooms: {},
+  } }
+  const display = scene([])
+  display.assignments[0].place = 'meeting-table'
+  const activity = deriveAgentActivity(display, layout, member)
+  const { body } = render(Panel, { props: {
+    actor: member, office: layout, activity, phase: '에어샤워 중', scenePhase: 'shower',
+    place: 'meeting-table', at: 100000, close() {}, select() {},
+  } })
+  assert.match(body, /에어샤워 중/)
+})
+
+test('the panel keeps failure first and hides the preparation line', async () => {
   const { render } = await vite.ssrLoadModule('svelte/server')
   const { default: Panel } = await vite.ssrLoadModule('/src/AgentActivity.svelte')
   const layout = { ...office, world: {
@@ -140,7 +156,7 @@ test('the panel renders a fixed failure duration and no preparation line when fa
   } }
   const failure = step('error', 4030, { ...child, status: 'failed', failure: 'mcp' })
   for (const [timeline, expected] of [
-    [[execute, started, failure], /MCP 서버 또는 도구 사용 불가/],
+    [[execute, started, failure], /실패: MCP 서버 또는 도구 사용 불가/],
     [[], /대기 중/],
   ]) {
     const display = scene(timeline)
@@ -151,7 +167,8 @@ test('the panel renders a fixed failure duration and no preparation line when fa
       place: 'meeting-table', at: 100000, close() {}, select() {},
     } })
     assert.match(body, expected)
-    assert.doesNotMatch(body, /회의 테이블.*준비 중/)
+    if (timeline.length) assert.doesNotMatch(body, /class="position/)
+    else assert.doesNotMatch(body, /회의 테이블.*준비 중/)
     if (timeline.length) {
       assert.match(body, /4초 경과/)
       assert.match(body, /마지막 작업 · 데이터 조회 · 회의 테이블/)
