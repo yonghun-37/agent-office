@@ -204,7 +204,11 @@ export async function openProject(
             refresh()
             if (step.id.startsWith('artifact/receipt/')) { history.append(step); return }
             const { evidence, ...visibleStep } = step
-            const equipment = feed.apply(visibleStep)
+            const input = evidence?.input
+            const equipment = feed.apply({
+              ...visibleStep,
+              evidence: input && history.canShareArtifacts(evidence.observed ?? step.created) ? { input } : undefined,
+            })
             if (history.append(step, equipment)) {
               void notify.observe(step).catch(() => {})
               if (capabilities.messages) captures.completed(step)

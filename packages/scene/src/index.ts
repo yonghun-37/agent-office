@@ -306,7 +306,7 @@ export function createScene(
       if (start && !drag && e.button === 0) {
         aimPointer(e.clientX, e.clientY)
         const id = pick(false)
-        if (id) onPick(id)
+        if (id || selected.startsWith('agent/')) onPick(id)
       }
       start = undefined
     },

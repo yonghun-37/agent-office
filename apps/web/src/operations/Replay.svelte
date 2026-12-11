@@ -163,6 +163,13 @@
       {selected}
       {dark}
       {bubbles}
+      {showEvidence}
+      openChat={async (_root, row, fallback) => {
+        selected = ''
+        tab = 'record'
+        await tick()
+        void recordPanel?.reveal(row, fallback)
+      }}
       bubbleClick={(bubble) => {
         selected = bubble.actor
         tab = 'record'
@@ -190,7 +197,7 @@
       bind:draft
       busy={false}
       canCompact={false}
-      pick={(row) => (selected = row.place ?? row.actor)}
+      pick={(row) => (selected = row.actor.startsWith('agent/') ? row.actor : row.place ?? '')}
       send={() => {}}
       compact={() => {}}
       {session}

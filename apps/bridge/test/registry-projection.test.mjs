@@ -90,3 +90,20 @@ test('a running query promotes on the live clock and a delayed short completion 
   assert.equal(office.world.items[job().place].deskOwner, 'agent/owner')
   assert.equal(job().status, 'succeeded')
 })
+
+test('live activity publishes only the input excerpt and clears it across privacy changes', t => {
+  const office = createDefaultOffice(['agent/owner'])
+  const feed = new Feed(office)
+  t.after(() => feed.close())
+  const detail = { id: 'input', stepId: 'query', kind: 'tool.detail', sessionID: 's', created: 1,
+    tool: 'clickhouse_query', evidence: { input: 'SELECT 1', output: 'private result', filePath: '/private/path' } }
+  feed.apply(detail)
+  assert.deepEqual(feed.snapshot().scene.timeline[0].evidence, { input: 'SELECT 1' })
+  office.display.shareText = false
+  feed.update(office)
+  feed.apply({ ...detail, id: 'private', evidence: { input: 'SELECT 2' } })
+  office.display.shareText = true
+  feed.update(office)
+  assert.deepEqual(feed.snapshot().scene.timeline.map(step => step.tool), ['clickhouse_query', 'clickhouse_query'])
+  assert.ok(feed.snapshot().scene.timeline.every(step => step.evidence === undefined))
+})

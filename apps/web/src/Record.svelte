@@ -122,11 +122,14 @@
       if (!frozen) frozen = thread
     } else frozen = null
   }
-  export async function reveal(id: string) {
+  export async function reveal(id: string, fallback?: string) {
     frozen = null
-    chosen = id
+    const row = shown.find(row => row.id === id || row.calls?.some(call => call.id === id))
+      ?? shown.find(row => row.id === fallback)
+    chosen = row?.id ?? id
     await tick()
-    list?.querySelector('.chosen')?.scrollIntoView({ block: 'nearest' })
+    const target = list?.querySelector(`[data-row-id="${CSS.escape(chosen)}"]`) ?? list?.querySelector('.chosen')
+    target?.scrollIntoView({ block: 'nearest' })
   }
   function showNew() {
     frozen = null
@@ -158,12 +161,19 @@
         class="chat-entry"
         data-kind={r.kind}
         data-actor={r.actor}
+        data-row-id={r.id}
         class:continuation={isAgent(r) && !showName}
       >
         {#if showTime}<time class="minute" datetime={new Date(r.time).toISOString()}
             >{clock.format(r.time)}</time
           >{/if}
-        {#if showName}<span class="chat-author"><i style:background-color={dot(r)}></i>{r.who}</span>{/if}
+        {#if showName}
+          {#if r.actor.startsWith('agent/')}
+            <button class="chat-author" aria-label={r.who + ' 활동 보기'} onclick={() => select(r)}>
+              <i style:background-color={dot(r)}></i>{r.who}
+            </button>
+          {:else}<span class="chat-author"><i style:background-color={dot(r)}></i>{r.who}</span>{/if}
+        {/if}
         {#if r.kind === 'question'}
           <div class="chat-question" role="group" aria-label={'사용자 ' + questionLabel}>{r.what}</div>
         {:else if r.kind === 'reply'}
@@ -245,6 +255,8 @@
 </aside>
 
 <style>
+  button.chat-author { align-self: flex-start; min-height: 26px; padding: 0; border: 0; background: transparent; }
+  button.chat-author:hover { text-decoration: underline; }
   .evidence-button { min-height: 30px; padding: 2px 10px; font-size: 12px; }
   @media (max-width: 959px) { .evidence-button { min-height: 44px; } }
   .file-answer { color: var(--soft); font-size: 12px; }

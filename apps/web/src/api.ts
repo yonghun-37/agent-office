@@ -15,16 +15,19 @@ export interface Step {
   parentSessionID?: string
   messageID?: string
   callID?: string
+  parentCallID?: string
   stepId?: string
   agent?: string
   partId?: string
   childAgent?: string
+  childSessionID?: string
   tool?: string
   server?: string
   timelineKind?: string
   status?: string
   phase?: string
   text?: string
+  evidence?: { input?: string }
   created: number
   lot?: string
   tokens?: Tokens

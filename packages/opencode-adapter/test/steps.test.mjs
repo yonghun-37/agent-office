@@ -74,7 +74,10 @@ test('evidence pairs actual called arguments with the matching terminal result, 
   const event = (type, data) => n.normalize({id: String(++seq), created: seq, type,
     data: {sessionID: 'root', assistantMessageID: 'm', id: 'call', ...data}})
   event('session.tool.input.started', {name:'catalog_search'})
-  event('session.tool.called', {input: {query:'wafer', apiKey:'do-not-store', nested:{password:'do-not-store'}}})
+  const [running] = event('session.tool.called', {input: {query:'wafer', apiKey:'do-not-store', nested:{password:'do-not-store'}}})
+  assert.equal(running.kind, 'tool.detail')
+  assert.match(running.evidence.input, /wafer/)
+  assert.doesNotMatch(running.evidence.input, /do-not-store/)
   const [end] = event('session.tool.success', {content:[
     {type:'text', text:'Authorization: Bearer do-not-store\nresult: wafer ' + 'x'.repeat(6000)},
     {type:'resource', resource:{uri:'mcp://catalog/wafer'}},

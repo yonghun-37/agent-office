@@ -69,7 +69,7 @@ test('replies render escaped Markdown, with a single timestamp and author per mi
   assert.match(body, /href="https:\/\/example.org"/)
   assert.doesNotMatch(body, /<img|href="javascript:/)
   assert.equal((body.match(/<time /g) ?? []).length, 2)
-  assert.equal((body.match(/class="chat-author"/g) ?? []).length, 2)
+  assert.equal((body.match(/aria-label="구조 분석 활동 보기"/g) ?? []).length, 2)
 })
 
 test('long replies expose a readable Markdown preview and preserve unquoted tool identifiers', () => {
