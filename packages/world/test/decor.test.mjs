@@ -226,11 +226,12 @@ test('each catalog space can be created independently, copied, named, removed an
   )
 })
 
-test('shrinking a fab keeps the shared wall attached to its airshower and opening', async () => {
+test('shrinking away from the shared wall removes the old air shower', () => {
   const o = catalogLayout()
   o.world.items = { airlock: o.world.items.airlock }
   o.world.bays = {}
   const before = o.world.rooms.cleanroom.bounds
   const edited = resizeRoom(o, 'cleanroom', [before[0] + 3, before[1], before[2], before[3]])
-  assert.equal(edited.world.rooms.cleanroom.bounds[0], o.world.items.airlock.pose[0])
+  assert.equal(edited.world.rooms.cleanroom.bounds[0], before[0] + 3)
+  assert.equal(edited.world.items.airlock, undefined)
 })

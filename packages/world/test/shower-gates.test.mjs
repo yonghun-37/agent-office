@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import * as world from '../dist/index.js'
-import { addSpace, moveItems, placeItems, removeItems, removeSpace, rotateItems } from '../dist/decor.js'
+import { addSpace, moveItems, placeItems, removeItems, removeSpace, resizeSpace, rotateItems } from '../dist/decor.js'
 import { transform } from '../dist/geometry.js'
 
 function fixture() {
@@ -136,4 +136,17 @@ test('repair preserves an existing OHT dock alongside the shower', () => {
   assert.deepEqual(repaired.added, ['shower-gate-entry'])
   assert.match(repaired.warnings.join(' '), /OHT/)
   world.assertOffice(repaired.office)
+})
+
+test('FAB resize relocates the gate pair when its old position blocks an OHT dock', () => {
+  const office = fixture()
+  office.world.rooms.fab.ohtRouting = 'process'
+  office.world.items.stocker = {
+    type: 'stocker', room: 'fab', label: '스토커', tags: [], capabilities: [], oht: true,
+    pose: [5.5, 0, 1.5, 0], workSpots: [], footprint: [-0.5, -0.5, 0.5, 0.5],
+  }
+  const edited = resizeSpace(office, 'fab', [0,-16,20,17])
+  assert.equal(linked(edited, 'shower').length, 2)
+  assert.notEqual(edited.world.items.shower.pose[2], 0)
+  world.assertOffice(edited)
 })

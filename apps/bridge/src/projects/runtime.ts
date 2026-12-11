@@ -13,6 +13,7 @@ import {
   reconcileOfficeAgents,
   repairOfficeWindows,
   repairShowerGates,
+  prepareFabSave,
   type Office,
 } from '@agent-office/world'
 import { memberIds, ProjectAgents } from './agents.js'
@@ -283,8 +284,10 @@ export async function openProject(
         refresh()
         let next: Office
         try {
-          assertOffice(value)
-          next = reconcileOfficeAgents(repairOfficeWindows(value, state.office).office, members())
+          assertOfficeShape(value)
+          const layout = repairOfficeWindows(prepareFabSave(value, state.office), state.office).office
+          assertOffice(layout)
+          next = reconcileOfficeAgents(layout, members())
         } catch (error) {
           throw new HttpError(422, error instanceof Error ? error.message : 'Invalid office document')
         }

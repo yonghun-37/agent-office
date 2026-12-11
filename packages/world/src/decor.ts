@@ -1,6 +1,7 @@
 import { repairOfficeWindows } from './office-windows.js'
+import { fabGeometryChanged } from './access.js'
 export { moveWindow, removeWindow, repairOfficeWindows } from './office-windows.js'
-import { checkShower, placeShower, repairShowerGates, snapShowerMove } from './shower-gates.js'
+import { checkShower, placeShower, repairFabAccess, repairShowerGates, snapShowerMove } from './shower-gates.js'
 export { repairShowerGates } from './shower-gates.js'
 import { isAgentDesk, markPodCustom } from './part-pods.js'
 import { equipmentDock } from './oht.js'
@@ -269,7 +270,7 @@ export function removeItems(office: Office, ids: string[]) {
 export function resizeRoom(office: Office, id: string, bounds: Bounds, pod?: {
   replace: ReadonlySet<string>
   layout: (bounds: Bounds) => Record<string, Item>
-}): Office {
+}, { preview = false } = {}): Office {
   const { rooms, walls, items } = office.world,
     room = rooms[id],
     old = room.bounds
@@ -293,7 +294,8 @@ export function resizeRoom(office: Office, id: string, bounds: Bounds, pod?: {
   for (const b of Object.values(office.world.bays)) if (b.room === id) fit(b.bounds)
   for (const [key, i] of Object.entries(items))
     if (i.room === id) {
-      if (pod?.replace.has(key) || (room.scaleTable && i.type === 'meetingTable')) continue
+      if (pod?.replace.has(key) || (room.scaleTable && i.type === 'meetingTable') ||
+          (!room.parent && room.kind === 'cleanroom' && (i.gateFor || i.capabilities.includes('gown')))) continue
       fit(itemBounds(i))
       const dock = equipmentDock(key, i)
       if (dock)
@@ -305,18 +307,6 @@ export function resizeRoom(office: Office, id: string, bounds: Bounds, pod?: {
         fit([x, z, x, z])
       }
     }
-  if (room.kind === 'cleanroom') {
-    for (const gate of Object.values(items)) {
-      if (!gate.capabilities.includes('gown')) continue
-      const exit = gate.workSpots.find((s) => s.use === 'exit')
-      if (!exit) continue
-      const [x, , z] = transform(exit.offset, gate.pose, gate.scale)
-      if (!contains(old, x, z)) continue
-      // The exit lies on this floor but the gate itself belongs to its office.
-      fit([gate.pose[0], gate.pose[2], gate.pose[0], gate.pose[2]])
-      fit([x, z, x, z])
-    }
-  }
   const nextRooms = { ...rooms, [id]: { ...room, bounds } }
   let child = nextRooms[id]
   while (child.parent) {
@@ -376,8 +366,11 @@ export function resizeRoom(office: Office, id: string, bounds: Bounds, pod?: {
     for (const key of pod.replace) delete nextItems[key]
     Object.assign(nextItems, pod.layout(bounds))
   }
-  return repairOfficeWindows({ ...office, world: { ...office.world, rooms: nextRooms, walls: nextWalls, items: nextItems } }).office
+  const resized = { ...office, world: { ...office.world, rooms: nextRooms, walls: nextWalls, items: nextItems } }
+  return repairOfficeWindows(fabGeometryChanged(office, resized) ? repairFabAccess(resized, office, { preview }) : resized).office
 }
+
+export { requireFabContact } from './access.js'
 
 export {
   canMoveRoom,

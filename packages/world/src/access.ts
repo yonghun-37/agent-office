@@ -1,5 +1,5 @@
-import { contains, itemBounds, showerFootprint } from './geometry.js'
-import type { Bounds, Office, Position } from './types.js'
+import { contains, itemBounds, showerFootprint, transform } from './geometry.js'
+import type { Bounds, Item, Office, Position } from './types.js'
 
 export function wallPieces(w: Office['world']['walls'][string]): Bounds[] {
   const [x, z] = w.from,
@@ -27,55 +27,105 @@ export function wallPieces(w: Office['world']['walls'][string]): Bounds[] {
   return pieces
 }
 
+export function sharedFace(a: Bounds, b: Bounds) {
+  for (const axis of [0, 1] as const) {
+    const along = axis === 0 ? 1 : 0
+    const min = Math.max(a[along], b[along]), max = Math.min(a[along + 2], b[along + 2])
+    if (max <= min) continue
+    const forward = Math.abs(a[axis + 2] - b[axis]) <= 1e-8
+    if (forward || Math.abs(a[axis] - b[axis + 2]) <= 1e-8)
+      return { axis, along, min, max, forward, boundary: forward ? a[axis + 2] : a[axis] }
+  }
+}
+
+export function fabContacts(office: Office) {
+  const roots = Object.entries(office.world.rooms).filter(([, room]) => !room.parent)
+  return roots.filter(([, r]) => r.kind !== 'cleanroom').flatMap(([room, a]) =>
+    roots.filter(([, r]) => r.kind === 'cleanroom').flatMap(([fab, b]) => {
+      const face = sharedFace(a.bounds, b.bounds)
+      return face ? [{ ...face, room, fab }] : []
+    }))
+}
+
+export function fabGeometryChanged(before: Office, after: Office) {
+  const fabs = (office: Office) => Object.entries(office.world.rooms)
+    .filter(([, r]) => !r.parent && r.kind === 'cleanroom')
+    .map(([id, r]) => [id, r.bounds])
+  return JSON.stringify(fabs(before)) !== JSON.stringify(fabs(after)) ||
+    JSON.stringify(fabContacts(before)) !== JSON.stringify(fabContacts(after))
+}
+
+type ContactPart = ReturnType<typeof fabContacts>[number]
+export type FabContact = ContactPart & { officeRooms: string[] }
+
+/** Merge contiguous office frontage for a single FAB face. */
+export function fabContactFaces(office: Office) {
+  const faces: FabContact[] = []
+  for (const edge of fabContacts(office).sort((a, b) => a.min - b.min)) {
+    const face = faces.find(f => f.fab === edge.fab && f.axis === edge.axis && f.forward === edge.forward &&
+      f.boundary === edge.boundary && edge.min <= f.max)
+    if (face) {
+      face.max = Math.max(face.max, edge.max)
+      face.officeRooms.push(edge.room)
+    } else faces.push({ ...edge, officeRooms: [edge.room] })
+  }
+  return faces
+}
+
+export function showerOnContact(office: Office, shower: Item, face: FabContact) {
+  const center = shower.pose[face.along * 2]
+  if (Math.abs(shower.pose[face.axis * 2] - face.boundary) > 1e-8 ||
+      center <= face.min || center >= face.max) return false
+  return (['entry', 'exit'] as const).every(side => {
+    const spot = shower.workSpots.find(s => s.use === side)
+    if (!spot) return false
+    const [x, , z] = transform(spot.offset, shower.pose, shower.scale)
+    const offset = (face.axis === 0 ? x : z) - face.boundary
+    const direction = face.forward === (side === 'exit') ? 1 : -1
+    const rooms = side === 'entry' ? face.officeRooms : [face.fab]
+    return offset * direction > 0.01 && rooms.some(id => contains(office.world.rooms[id].bounds, x, z))
+  })
+}
+
+export function requireFabContact(office: Office) {
+  if (Object.values(office.world.rooms).some(r => !r.parent && r.kind === 'cleanroom') && !fabContacts(office).length)
+    throw Error('FAB가 사무실과 맞닿는 면이 없습니다. 한 면을 사무실 경계에 맞추세요.')
+}
+
 /** Access geometry is derived from the edited floors so the renderer and router use the same openings. */
 export function siteAccess(office: Office) {
   const roots = Object.entries(office.world.rooms).filter(([, room]) => !room.parent)
   const officeFloors = roots.filter(([, room]) => room.kind !== 'cleanroom')
-  const fabFloors = roots.filter(([, room]) => room.kind === 'cleanroom')
   const items = Object.values(office.world.items)
   const barriers: Bounds[] = []
-  for (const [, { bounds: a }] of officeFloors) {
-    for (const [, { bounds: b }] of fabFloors) {
-      for (const axis of [0, 1] as const) {
-        const along = axis === 0 ? 1 : 0
-        const boundary =
-          a[axis] < b[axis] && a[axis + 2] >= b[axis] - 0.02
-            ? b[axis]
-            : a[axis + 2] > b[axis + 2] && a[axis] <= b[axis + 2] + 0.02
-              ? b[axis + 2]
-              : undefined
-        if (boundary === undefined) continue
-        let start = Math.max(a[along], b[along])
-        const end = Math.min(a[along + 2], b[along + 2])
-        const segment = (to: number) => {
-          if (to <= start) return
-          barriers.push(
-            axis === 0
-              ? [boundary - 0.13, start, boundary + 0.13, to]
-              : [start, boundary - 0.13, to, boundary + 0.13],
-          )
-        }
-        const locks = items
-          .filter((i) => i.capabilities.includes('gown') && Math.abs(i.pose[axis * 2] - boundary) < 1)
-          .map((i) => {
-            const yaw = i.pose[3] * Math.PI / 180
-            const vx = Math.abs(axis === 0 ? Math.sin(yaw) : Math.cos(yaw))
-            const vz = Math.abs(axis === 0 ? Math.cos(yaw) : Math.sin(yaw))
-            // Intersect the shared edge through the chamber with its local X/Z rectangle.
-            const half = 0.03 + Math.min(
-              showerFootprint[2] * (i.scale?.[0] ?? 1) / vx,
-              showerFootprint[3] * (i.scale?.[2] ?? 1) / vz,
-            )
-            return [i.pose[along * 2] - half, i.pose[along * 2] + half]
-          })
-          .sort(([left], [right]) => left - right)
-        for (const [left, right] of locks) {
-          segment(Math.min(end, left))
-          start = Math.max(start, right)
-        }
-        segment(end)
-      }
+  for (const face of fabContactFaces(office)) {
+    const { axis, along, boundary, min, max } = face
+    let start = min
+    const segment = (to: number) => {
+      if (to <= start) return
+      barriers.push(axis === 0
+        ? [boundary - 0.13, start, boundary + 0.13, to]
+        : [start, boundary - 0.13, to, boundary + 0.13])
     }
+    const locks = items
+      .filter(i => i.capabilities.includes('gown') && showerOnContact(office, i, face))
+      .map(i => {
+        const yaw = i.pose[3] * Math.PI / 180
+        const vx = Math.abs(axis === 0 ? Math.sin(yaw) : Math.cos(yaw))
+        const vz = Math.abs(axis === 0 ? Math.cos(yaw) : Math.sin(yaw))
+        // Intersect the shared edge through the chamber with its local X/Z rectangle.
+        const half = 0.03 + Math.min(
+          showerFootprint[2] * (i.scale?.[0] ?? 1) / vx,
+          showerFootprint[3] * (i.scale?.[2] ?? 1) / vz,
+        )
+        return [i.pose[along * 2] - half, i.pose[along * 2] + half]
+      })
+      .sort(([left], [right]) => left - right)
+    for (const [left, right] of locks) {
+      segment(Math.min(max, left))
+      start = Math.max(start, right)
+    }
+    segment(max)
   }
   const obstacles = [
     ...items.filter((i) => i.footprint).map(itemBounds),

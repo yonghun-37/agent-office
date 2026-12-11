@@ -10,7 +10,7 @@ import { previewOhtOptimization } from './oht.js'
 import { bayPresets, measureGrid } from './presets/index.js'
 import type { Bounds, Item, Office, OfficePart } from './types.js'
 import { assertOffice } from './validate.js'
-import { repairShowerGates } from './shower-gates.js'
+import { repairFabAccess } from './shower-gates.js'
 
 // Catalog fixtures retain the authored furniture and instrument geometry independently of installed layouts.
 export const catalogOffice = catalogFloor as unknown as Office
@@ -460,6 +460,7 @@ export function generateOfficeLayout(source: Office, recipe: LayoutRecipe): Offi
   office.routing.rules = office.routing.rules.filter((r) => partIds.has(r.partId))
   buildOfficeRooms(office, recipe)
   buildFab(office, recipe)
+  office.world = repairFabAccess(office, source, { keepPrevious: true }).world
   // Authored activities may name an exact cabinet on the previous floor.
   const selector = (s: string) =>
     !Object.hasOwn(office.world.items, s) && Object.hasOwn(source.world.items, s)
@@ -481,7 +482,7 @@ export function generateOfficeLayout(source: Office, recipe: LayoutRecipe): Offi
         office.world.walls[id] = structuredClone(manual)
     }
   }
-  const result = repairOfficeWindows(repairShowerGates(office).office).office
+  const result = repairOfficeWindows(office).office
   assertOffice(result)
   return result
 }
