@@ -307,6 +307,11 @@ export class OpenCodeClient {
       parentID: query.parentID === null ? 'null' : query.parentID,
     })
   }
+  async activeSessionIDs() {
+    if (!(await this.detect()).active) return undefined
+    const { data } = await this.operation<{ data: Record<string, unknown> }>('active')
+    return new Set(Object.keys(data))
+  }
   async session(id: string) {
     return (await this.operation<{ data: Session }>('session', id)).data
   }
@@ -451,9 +456,7 @@ export class OpenCodeClient {
         try {
           connection++
           if (caps.sessions) {
-            const active = caps.active
-              ? (await this.operation<{ data: Record<string, unknown> }>('active')).data
-              : {}
+            const active = await this.activeSessionIDs()
             const recover: Session[] = []
             let cursor: string | undefined
             do {
@@ -465,7 +468,7 @@ export class OpenCodeClient {
                 const normalizer = await context(client)
                 const changed = updated.get(session.id) !== session.time.updated
                 const needsHistory =
-                  Object.hasOwn(active, session.id) || (reconnect && (changed || positions.has(session.id)))
+                  active?.has(session.id) || (reconnect && (changed || positions.has(session.id)))
                 directories.set(session.id, session.location.directory)
                 normalizer.seedSession(session.id, session.agent, session.parentID, session.metadata)
                 updated.set(session.id, session.time.updated)

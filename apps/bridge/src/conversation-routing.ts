@@ -40,7 +40,7 @@ export class ConversationRouting {
   ) {}
 
   // Native metadata, agent selection and admission must agree for concurrent browser tabs.
-  private async exclusive<T>(id: string, run: (session: Session) => Promise<T>) {
+  async exclusive<T>(id: string, run: (session: Session) => Promise<T>) {
     const previous = this.pending.get(id)
     const task = Promise.resolve(previous)
       .catch(() => {})

@@ -43,7 +43,24 @@
   import { isOfficeAgent } from './agent-activity'
 
   let office = $state.raw<Office>(),
-    scene = $state.raw<Display>({ assignments: [], timeline: [], lights: {}, chat: [] })
+    liveScene = $state.raw<Display>({ assignments: [], timeline: [], lights: {}, chat: [] })
+  let deleted = $state.raw(new Set<string>())
+  let scene = $derived.by(() => {
+    if (!deleted.size) return liveScene
+    const hidden = new Set(deleted)
+    const timeline = liveScene.timeline.filter(step => {
+      if (!deleted.has(step.rootSessionID ?? step.sessionID)) return true
+      hidden.add(step.sessionID)
+      if (step.childSessionID) hidden.add(step.childSessionID)
+      return false
+    })
+    return {
+      ...liveScene,
+      timeline,
+      chat: liveScene.chat.filter(line => !hidden.has(line.session)),
+      assignments: liveScene.assignments.filter(job => !hidden.has(job.session)),
+    }
+  })
   let info = $state.raw<Snapshot>(),
     sessions = $state.raw<Session[]>([]),
     detail = $state.raw<Details>()
@@ -52,6 +69,7 @@
     draft = $state(''),
     notice = $state(''),
     busy = $state(false),
+    stopping = $state(''),
     online = $state(false)
   let overridePart = $state(''),
     layoutMissing = $state(false)
@@ -93,10 +111,11 @@
     return detail?.id === linkedId ? '' : '대화를 불러오는 중…'
   })
   let listed = $derived(
-    [...sessions, ...archived.filter((a) => !sessions.some((s) => s.id === a.id))].sort(
-      (a, b) => b.time.updated - a.time.updated,
-    ),
+    [...sessions, ...archived.filter((a) => !sessions.some((s) => s.id === a.id))]
+      .filter(s => !deleted.has(s.id))
+      .sort((a, b) => b.time.updated - a.time.updated),
   )
+  let activeSession = $derived(sessions.find(s => s.id === active) ?? (detail?.id === active ? detail : undefined))
   const teamRequest = runtimeRequest(() => password)
   function updateOffice(layout: Office, etag: string) {
     office = layout
@@ -116,8 +135,9 @@
   let metricsRevision = 0
   async function loadOperations() {
     const rev = ++metricsRevision
-    const h = await api<{ sessions: { id: string; title: string; started: number; ended: number }[] }>('history')
+    const h = await api<{ sessions: { id: string; title: string; started: number; ended: number }[]; deleted?: string[] }>('history')
     if (rev !== metricsRevision || stopped) return
+    removeDeleted(h.deleted ?? [])
     archived = h.sessions.map((s) => ({
       id: s.id,
       title: s.title,
@@ -130,7 +150,8 @@
     modal = $state<'login' | 'rename' | 'delete' | 'places' | ''>(''),
     field = $state(''),
     error = $state(''),
-    target = $state<Session>()
+    targets = $state.raw<Session[]>([])
+  let headerMenu = $state<HTMLElement>(), headerMenuOpen = $state(false)
   let afterLogin: (() => void) | undefined
   let listRevision = 0,
     detailRevision = 0,
@@ -143,6 +164,16 @@
   let steps = $derived(
     scene.timeline.filter((s) => (active ? s.rootSessionID === active || s.sessionID === active : !fresh)),
   )
+  let running = $derived.by(() => {
+    if (!active) return false
+    const executions = new Map<string, Display['timeline'][number]>()
+    for (const step of steps) {
+      if (step.timelineKind !== 'execution' && !(step.timelineKind === 'session' && step.status === 'cancelled')) continue
+      if ((executions.get(step.sessionID)?.created ?? -Infinity) <= step.created) executions.set(step.sessionID, step)
+    }
+    return [...executions.values()].some(step => step.status === 'started' || step.status === 'running')
+  })
+  let stopAvailable = $derived(!!info?.local && !!active && (running || stopping === active))
   let artifactRoots = $derived(active || fresh ? [] : [...new Set(steps.map(s => s.rootSessionID ?? s.sessionID))])
   const answerEvent = (step: Display['timeline'][number]) => step.timelineKind === 'execution' || step.timelineKind === 'speech' || step.kind === 'text'
   let artifactEvent = $derived(steps.findLast(answerEvent)?.id)
@@ -243,7 +274,7 @@
       data.push(...page.data)
       cursor = page.cursor.next
     } while (cursor && revision === listRevision)
-    if (revision === listRevision) sessions = data.sort((a, b) => b.time.updated - a.time.updated)
+    if (revision === listRevision) sessions = data.filter(s => !deleted.has(s.id)).sort((a, b) => b.time.updated - a.time.updated)
   }
   async function loadDetail(id: string) {
     const rev = ++detailRevision
@@ -291,7 +322,7 @@
       layoutMissing = response.headers.get('etag') === '"missing"'
       if (stopped) return
       info = snap
-      scene = snap.scene
+      liveScene = snap.scene
       sequence = snap.sequence
       if (JSON.stringify(office) !== JSON.stringify(layout)) office = layout
       if (!layout.display.shareText && !password) {
@@ -321,7 +352,7 @@
             recover()
             return
           }
-          scene = applyPatch(scene, data.patch)
+          liveScene = applyPatch(liveScene, data.patch)
           sequence = data.sequence
           refreshHistory()
         } catch {
@@ -420,6 +451,7 @@
     if (currentPath().startsWith('/settings'))
       void needsLogin().then((ask) => { if (ask) guard(() => {}) }).finally(() => (checkingInitialAccess = false))
     function localLink(event: MouseEvent) {
+      if (headerMenuOpen && event.target instanceof Node && !headerMenu?.contains(event.target)) headerMenuOpen = false
       if (
         event.defaultPrevented ||
         event.button !== 0 ||
@@ -493,6 +525,7 @@
     return true
   }
   function navigate(p: string) {
+    headerMenuOpen = false
     objectPanel = undefined
     if (settings && p === '/') void loadOperations().catch(fail)
     if (linkedId && linkedId === conversationId(p)) {
@@ -633,7 +666,7 @@
     })
   }
   async function send() {
-    if (!draft.trim() || busy) return
+    if (!draft.trim() || busy || stopAvailable) return
     if (!password) {
       guard(() => void send())
       return
@@ -670,28 +703,75 @@
       busy = false
     }
   }
-  function edit(s: Session, mode: 'rename' | 'delete') {
+  function stopConversation() {
+    const id = active
+    if (!stopAvailable || stopping) return
+    guard(async () => {
+      if (stopping || deleted.has(id)) return
+      stopping = id
+      notice = ''
+      try {
+        await api(conv(id) + '/abort', 'POST', {}, password)
+        refreshHistory()
+      } catch (e) {
+        if (e instanceof ApiError && e.status === 401) password = ''
+        if (active === id) fail(e)
+      } finally {
+        stopping = ''
+      }
+    })
+  }
+  function removeDeleted(ids: string[]) {
+    const newlyDeleted = new Set(ids.filter(id => !deleted.has(id)))
+    if (!newlyDeleted.size) return
+    const before = sessions
+    deleted = new Set([...deleted, ...newlyDeleted])
+    sessions = before.filter(s => !deleted.has(s.id))
+    archived = archived.filter(s => !deleted.has(s.id))
+    const open = replay ? decodeURIComponent(path.split('?')[0].slice('/replay/'.length)) : active
+    if (!newlyDeleted.has(open)) return
+    if (conversationLink || replay) {
+      history.replaceState(null, '', projectLink('/'))
+      path = currentPath()
+    }
+    const index = before.findIndex(s => s.id === open)
+    const next = before.slice(index + 1).find(s => !deleted.has(s.id)) ?? sessions.at(-1)
+    if (next) void choose(next.id, false)
+    else newChat()
+  }
+  function edit(items: Session[], mode: 'rename' | 'delete') {
+    if (!info?.local || !items.length) return
     guard(() => {
-      target = s
-      void openModal(mode, mode === 'rename' ? s.title : '')
+      targets = items.filter(s => !deleted.has(s.id))
+      if (targets.length) void openModal(mode, mode === 'rename' ? targets[0].title : '')
     })
   }
   async function saveSession() {
-    if (busy || (modal === 'rename' && !field.trim())) return
+    if (busy || !targets.length || (modal === 'rename' && !field.trim())) return
     busy = true
+    error = ''
     try {
-      await api(
-        conv(target!.id),
-        modal === 'rename' ? 'PATCH' : 'DELETE',
-        modal === 'rename' ? { title: field.trim() } : undefined,
-        password,
-      )
-      if (modal === 'delete' && active === target!.id) {
-        if (linkedId) navigate('/')
-        newChat()
+      if (modal === 'rename') {
+        await api(conv(targets[0].id), 'PATCH', { title: field.trim() }, password)
+        dismiss()
+        await loadList().catch(fail)
+      } else {
+        const removed: string[] = []
+        const failures: Session[] = []
+        for (const session of targets) {
+          try {
+            await api(conv(session.id), 'DELETE', undefined, password)
+            removed.push(session.id)
+          } catch (e) {
+            failures.push(session)
+            error ||= e instanceof Error ? e.message : '대화를 삭제하지 못했습니다.'
+          }
+        }
+        removeDeleted(removed)
+        targets = failures
+        if (!failures.length) dismiss()
+        if (removed.length) refreshHistory()
       }
-      dismiss()
-      await loadList()
     } catch (e) {
       error = e instanceof Error ? e.message : '변경하지 못했습니다.'
     } finally {
@@ -829,8 +909,9 @@
         }}
         settings={() => void openSettings()}
         {toggle}
-        rename={(s) => edit(s, 'rename')}
-        remove={(s) => edit(s, 'delete')}
+        manageable={info?.local ? sessions : []}
+        rename={(s) => edit([s], 'rename')}
+        remove={(items) => edit(items, 'delete')}
       />
     {/if}
     <main class="viewer" class:theme-menu-open={themeMenu}>
@@ -867,6 +948,21 @@
             <h1>{title}</h1>
           </div>
           <div class="views">
+            {#if info?.local && activeSession && !themeMenu && !linkStatus}
+              <div class="conversation-menu" bind:this={headerMenu}>
+                <button class="icon" type="button" aria-label="대화 메뉴" title="대화 메뉴"
+                  aria-expanded={headerMenuOpen} onclick={() => (headerMenuOpen = !headerMenuOpen)}>⋯</button>
+                {#if headerMenuOpen}
+                  <div class="conversation-menu-items">
+                    <button class="danger-action" type="button" onclick={() => {
+                      headerMenuOpen = false
+                      headerMenu?.querySelector('button')?.focus()
+                      edit([activeSession!], 'delete')
+                    }}><Icon name="delete" size={15} />대화 삭제</button>
+                  </div>
+                {/if}
+              </div>
+            {/if}
             {#if layoutMissing && info?.local}<button
                 class="fresh-layout"
                 onclick={() => openSettings('/settings/space?wizard=1')}>레이아웃 만들기</button
@@ -903,11 +999,11 @@
           </div>
         {/if}
       </header>
-      {#if report}{#key office?.display.shareText}{#await import('./operations/Report.svelte') then module}<module.default
+      {#if report}{#key `${office?.display.shareText}/${deleted.size}`}{#await import('./operations/Report.svelte') then module}<module.default
               {path}
               {password}
             />{/await}{/key}
-      {:else if stats}{#key office?.display.shareText}{#await import('./operations/Stats.svelte') then module}<module.default
+      {:else if stats}{#key `${office?.display.shareText}/${deleted.size}`}{#await import('./operations/Stats.svelte') then module}<module.default
               {path}
               {password}
               shared={office?.display.shareText ?? false}
@@ -946,6 +1042,7 @@
               {bubbleClick}
               openChat={(session, row, fallback) => void revealChat(session, row, '', fallback)}
               {showEvidence}
+              {activityActions}
             />{:else}<section class="site"></section>{/if}
           {#if themeMenu}
             {#if office}<ThemeMenu {office} {password} {guard} applied={value => (office = value)} />{/if}
@@ -975,6 +1072,8 @@
                 questionLabel={office?.display.titles.stage1}
                 bind:draft
                 {busy}
+                stop={stopAvailable ? stopConversation : undefined}
+                stopping={stopping === active && !!active}
                 {usage}
                 limit={detail?.contextLimit}
                 canCompact={!!active && !!info?.capabilities.compact}
@@ -1023,9 +1122,25 @@
 <HelpPanel bind:this={helpPanel} path={path === '/' && tab === 'scene' ? '/scene' : path}
   kind={settings ? 'admin' : 'viewer'} go={followGuideLink} restart={() => startTour(settings ? 'admin' : 'viewer')} />
 {#if tour}<CoachTour kind={tour} prepare={prepareTourStep} finish={finishTour} />{/if}
+{#snippet activityActions(root: string | undefined)}
+  {#if stopAvailable && root === active && !themeMenu}
+    <button class="activity-stop danger-action" type="button" title="현재 대화 중단"
+      disabled={stopping === active} onclick={stopConversation}>중단</button>
+  {/if}
+{/snippet}
+<svelte:window onkeydown={(event) => {
+  if (event.key !== 'Escape' || event.defaultPrevented || !headerMenuOpen) return
+  event.preventDefault()
+  headerMenuOpen = false
+  headerMenu?.querySelector('button')?.focus()
+}} />
 <dialog
   bind:this={dialog}
-  oncancel={() => {
+  oncancel={(event) => {
+    if (busy && (modal === 'delete' || modal === 'rename')) {
+      event.preventDefault()
+      return
+    }
     modal = ''
     field = ''
     afterLogin = undefined
@@ -1081,10 +1196,21 @@
       {:else if modal === 'rename'}<label
           >대화 이름<input bind:value={field} maxlength="256" required /></label
         >
-      {:else}<p>‘{target?.title}’ 대화를 삭제할까요?</p>{/if}
+      {:else}
+        {#if targets.length === 1}
+          <p>‘{targets[0].title || '새 대화'}’ 대화를 삭제할까요?</p>
+        {:else}
+          <p>선택한 대화 {targets.length}개를 삭제할까요?</p>
+          <ul class="delete-list">
+            {#each targets as session (session.id)}<li>{session.title || '새 대화'}</li>{/each}
+          </ul>
+        {/if}
+        <p class="delete-note">실행 중인 작업은 먼저 중단됩니다. 이미 내보냈거나 생성된 리포트 파일은 보관됩니다.</p>
+      {/if}
       {#if error}<p role="alert">{error}</p>{/if}
       <div class="actions">
-        <button type="button" onclick={dismiss}>취소</button><button class="primary" disabled={busy}
+        <button type="button" disabled={busy} onclick={dismiss}>취소</button><button
+          class:primary={modal !== 'delete'} class:danger-action={modal === 'delete'} disabled={busy}
           >{modal === 'login' ? '로그인' : modal === 'rename' ? '저장' : '삭제'}</button
         >
       </div>
@@ -1105,6 +1231,17 @@
   .team-entry:has(:global(.default-team)) { padding: 6px 16px; border-bottom: 1px solid var(--line); }
   .link-status { padding: 16px; }
   .help-button { background: transparent; border: 0; color: var(--soft); }
+  .conversation-menu { position: relative; }
+  .conversation-menu-items {
+    position: absolute; z-index: 4; inset-inline-end: 0; top: calc(100% + 6px);
+    padding: 4px; border: 1px solid var(--line); border-radius: 8px; background: var(--paper);
+    box-shadow: 0 6px 18px #10273524;
+  }
+  .conversation-menu-items button { display: flex; align-items: center; gap: 8px; white-space: nowrap; }
+  .activity-stop { min-height: 30px; padding: 2px 10px; }
+  .danger-action { color: var(--warning-ink); background: var(--warning-paper); }
+  .delete-list { max-height: min(32dvh, 260px); overflow: auto; padding-inline-start: 24px; overflow-wrap: anywhere; }
+  .delete-note { color: var(--soft); font-size: 13px; }
   @media (max-width: 959px) {
     .help-button { min-width: 44px; min-height: 44px; }
   }

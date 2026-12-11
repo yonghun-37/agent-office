@@ -1,6 +1,7 @@
 import { failureKind, failureText, openCodeFailure } from '@agent-office/opencode-adapter/failure'
 import { sameDirectory } from '@agent-office/opencode-adapter/files'
 import type { IncomingMessage, ServerResponse } from 'node:http'
+import { setTimeout as delay } from 'node:timers/promises'
 import { OpenCodeError, type OpenCodeClient, type Session, type Message, type Location } from '@agent-office/opencode-adapter'
 import { ConversationRouting, newConversationMetadata, routingHistory } from './conversation-routing.js'
 import { body, HttpError, isObject, json, string } from './transport.js'
@@ -11,6 +12,47 @@ const scope = (session: Session, location: Location) =>
   !session.parentID &&
   !session.fork &&
   session.metadata?.['agent-office'] === true
+
+async function interruptTree(client: OpenCodeClient, root: Session, location: Location) {
+  const deadline = performance.now() + 15_000
+  let interrupted = false
+  for (let active = await client.activeSessionIDs(); active?.size !== 0; active = await client.activeSessionIDs()) {
+    const visited = new Set<string>()
+    let matched = false
+    async function interrupt(session: Session) {
+      if (visited.has(session.id)) return
+      visited.add(session.id)
+      if (!active || active.has(session.id)) {
+        matched = true
+        try {
+          // Interrupt targets one session. With no active endpoint, idle calls are safe no-ops.
+          const result = await client.abort(session.id)
+          interrupted ||= result.interrupted
+        } catch (error) {
+          if (session.id !== root.id && error instanceof OpenCodeError && error.status === 404) return
+          throw error
+        }
+      }
+      const children: Session[] = []
+      let cursor: string | undefined
+      do {
+        const page = await client.sessions({ parentID: session.id, directory: location.directory, cursor })
+        children.push(...page.data.filter(child => child.parentID === session.id && !child.fork &&
+          child.projectID === root.projectID && sameDirectory(child.location.directory, location.directory)))
+        cursor = page.cursor.next
+      } while (cursor)
+      const results = await Promise.allSettled(children.map(interrupt))
+      for (const result of results) if (result.status === 'rejected') throw result.reason
+    }
+    await interrupt(root)
+    if (!active || !matched) break
+    // OpenCode returns before cancellation settles. A child's final report can wake its parent.
+    if (performance.now() >= deadline) throw new HttpError(409, '작업을 중단하는 중입니다. 잠시 뒤 다시 시도하세요.')
+    await delay(100)
+  }
+  return interrupted
+}
+
 function summarize(s: Session, shareTitle = true) {
   const history = routingHistory(s)
   return {
@@ -63,6 +105,7 @@ export async function conversationRoute(
   routing: ConversationRouting,
   archiveMessages: (session: Session, messages: Message[]) => void,
   canShare: (created: number) => boolean,
+  hideConversation: (id: string) => void,
 ) {
   const canRead = () => {
     if (!admin && !visible()) throw new HttpError(403, 'Conversations are private')
@@ -95,6 +138,28 @@ export async function conversationRoute(
     return json(res, 201, summarize(created))
   }
   if (!id) throw new HttpError(405, 'Unsupported method')
+  const deleting = !op && req.method === 'DELETE'
+  if (deleting || (op === 'abort' && req.method === 'POST')) {
+    const interrupted = await routing.exclusive(id, async session => {
+      if (session.id !== id || !scope(session, location)) throw new HttpError(404, 'Conversation not found')
+      const interrupted = await interruptTree(client, session, location)
+      if (deleting) {
+        try {
+          await client.delete(id)
+        } catch (error) {
+          // Native removal can commit before its response is lost. Only reconcile a verified missing root.
+          const missing = await client.session(id).then(() => false,
+            failure => failure instanceof OpenCodeError && failure.status === 404)
+          if (!missing) throw error
+        }
+        hideConversation(id)
+      }
+      return interrupted
+    })
+    if (!deleting) return json(res, 200, { interrupted })
+    res.writeHead(204, { 'cache-control': 'no-store' })
+    return res.end()
+  }
   const session = await client.session(id)
   if (session.id !== id || !scope(session, location)) throw new HttpError(404, 'Conversation not found')
   if (!op && req.method === 'GET') {
@@ -126,8 +191,7 @@ export async function conversationRoute(
       return json(res, 200, { routing: decision })
     }
     await client.rename(id, string(input.title, 256))
-  } else if (!op && req.method === 'DELETE') await client.delete(id)
-  else if (req.method === 'POST' && op === 'prompt') {
+  } else if (req.method === 'POST' && op === 'prompt') {
     const input = await body(req)
     const result = await routing.prompt(
       id,
@@ -141,9 +205,6 @@ export async function conversationRoute(
       throw new HttpError(kind === 'quota' ? 429 : 502, failureText(kind), 'execution')
     })
     return json(res, 202, { id: result.id, routing: 'routing' in result ? result.routing : undefined })
-  } else if (req.method === 'POST' && op === 'abort') {
-    const result = await client.abort(id)
-    return json(res, 200, { interrupted: result.interrupted })
   } else if (req.method === 'POST' && op === 'compact') {
     const result = await client.compact(id)
     return json(res, 202, { id: result.id })

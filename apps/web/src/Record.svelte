@@ -28,6 +28,8 @@
     questionLabel = '질문',
     draft = $bindable(),
     busy,
+    stop,
+    stopping = false,
     usage,
     limit,
     canCompact,
@@ -53,6 +55,8 @@
     question?: string
     draft: string
     busy: boolean
+    stop?: () => void
+    stopping?: boolean
     usage?: number
     limit?: number
     canCompact: boolean
@@ -111,6 +115,9 @@
       chosen = ''
       showFiles = false
     }
+  })
+  $effect(() => {
+    if (stopping) frozen = null
   })
   $effect(() => {
     thread
@@ -213,7 +220,8 @@
           <ChatWork row={r} chosen={active === r.id} {select} />
         {:else}
           <button class="event-chip row" class:chosen={active === r.id} onclick={() => select(r)}>
-            {#if r.kind === 'error'}<b>!</b>{/if}{r.what}
+            {#if r.kind === 'error'}<b aria-hidden="true">!</b>{/if}
+            <span>{r.failure?.kind === 'cancelled' ? '사용자가 중단함' : r.what}</span>
           </button>
         {/if}
         {#if r.failure}
@@ -239,6 +247,12 @@
   {#if observing && !replay}<small class="ops-message">이 현장은 관찰 전용입니다.</small
     >{:else if !replay}<div class="compose">
       {#if notice}<small role="status">{notice}</small>{/if}
+      {#if stop}
+        <div class="chat-progress" role="group" aria-label="대화 진행">
+          <span role="status">{stopping ? '중단 요청 중…' : '조사 진행 중'}</span>
+          <button class="chat-stop" type="button" disabled={stopping} onclick={stop}>중단</button>
+        </div>
+      {/if}
       <div class="meter">
         <span>컨텍스트</span><span class="track"
           ><i style:width={(usage && limit ? Math.min(100, (100 * usage) / limit) : 0) + '%'}></i></span
@@ -251,7 +265,7 @@
       <form
         onsubmit={(e) => {
           e.preventDefault()
-          send()
+          if (!stop) send()
         }}
       >
         <textarea
@@ -260,13 +274,20 @@
           placeholder={session ? '이 대화에 이어서 질문하기' : '조사할 내용을 입력하세요'}
           bind:value={draft}
           onkeydown={(e) => {
-            if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && e.keyCode !== 229) {
+            if (e.isComposing || e.keyCode === 229) return
+            if (e.key === 'Escape' && !draft.trim() && stop && !stopping) {
+              e.preventDefault()
+              stop()
+            } else if (e.key === 'Enter' && !e.shiftKey && !stop) {
               e.preventDefault()
               send()
             }
           }}
         ></textarea>
-        <button class="primary" disabled={busy || !draft.trim()}>보내기</button>
+        <button class:primary={!stop} class:chat-stop={!!stop} type={stop ? 'button' : 'submit'}
+          disabled={stop ? stopping : busy || !draft.trim()} onclick={stop}>
+          {#if stop}<span aria-hidden="true">■</span> 중단{:else}보내기{/if}
+        </button>
       </form>
     </div>{/if}
 </aside>
@@ -279,6 +300,10 @@
 {/if}
 
 <style>
+  .chat-progress { display: flex; align-items: center; justify-content: space-between; gap: 8px; color: var(--soft); }
+  .chat-progress button { min-height: 30px; padding: 2px 10px; }
+  .chat-stop { color: var(--warning-ink); background: var(--warning-paper); white-space: nowrap; }
+  .chat-stop span { font-size: 11px; }
   .chat-failure-next { display: block; margin-top: 4px; color: var(--soft); }
   button.chat-author { align-self: flex-start; min-height: 26px; padding: 0; border: 0; background: transparent; }
   button.chat-author:hover { text-decoration: underline; }

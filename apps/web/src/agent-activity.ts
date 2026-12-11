@@ -246,6 +246,7 @@ export function deriveAgentActivity(scene: Display, office: Office, actor: strin
     .sort(newest).slice(0, 8).map(describe)
   return {
     status,
+    root: context?.root,
     started: current ? current.started : waiting ? waiting.started : failed ? run?.started ?? attempted?.started : run?.started,
     ended: failed?.step.created,
     failure: failed && stepFailure(failed.step, shared),

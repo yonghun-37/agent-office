@@ -35,7 +35,7 @@ export async function historyRoute(
   )
     return false
   if (req.method !== 'GET') throw new HttpError(405, 'Unsupported method')
-  if (path === '/api/history') json(res, 200, { sessions: history.sessions() })
+  if (path === '/api/history') json(res, 200, { sessions: history.sessions(), deleted: history.deletedConversations() })
   else if (path.startsWith('/api/history/')) {
     const id = decodeURIComponent(path.slice('/api/history/'.length))
     const steps = history.session(id, query.get('lot') ?? undefined).filter((s) => !s.id.startsWith('artifact/'))
