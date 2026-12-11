@@ -16,12 +16,16 @@ export interface Artifact {
   reveal?: boolean
 }
 export type Card = Artifact & { root: string }
+export type ReportReference = Pick<Card, 'id' | 'root' | 'name' | 'member' | 'sessionID' | 'messageID' | 'created'>
 export interface ArtifactList {
   artifacts: Artifact[]
   localActions: boolean
 }
 
 export const artifactPath = (root: string) => 'artifacts/' + encodeURIComponent(root)
+export const artifactResource = (file: Pick<Card, 'root' | 'id'>) =>
+  artifactPath(file.root) + '/' + encodeURIComponent(file.id)
+export const isHtmlArtifact = (name: string) => /\.html?$/i.test(name)
 
 const answerId = (file: Card) => JSON.stringify([file.sessionID, file.messageID, 'message'])
 

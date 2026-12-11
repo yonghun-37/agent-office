@@ -110,7 +110,7 @@ test(
       ['조사 요약.md', 'text/markdown'],
       ['summary.py', 'text/x-python'],
     ]) {
-      const link = card(name).getByRole('link', { name: '열기', exact: true })
+      const link = card(name).getByRole('link', { name: mime === 'text/html' ? '다운로드' : '열기', exact: true })
       const url = new URL(await link.getAttribute('href'), page.url())
       const res = await page.request.get(url.href)
       assert.equal(res.status(), 200)

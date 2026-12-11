@@ -183,6 +183,7 @@
       shared={office.display.shareText}
       cutoff={current?.created ?? -Infinity}
       memberName={(member) => office.avatars['agent/' + member]?.displayName ?? member}
+      parts={office.parts}
       {rows}
       {selected}
       question={latestQuestion(scene.timeline, []) ?? ''}

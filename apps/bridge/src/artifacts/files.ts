@@ -75,6 +75,8 @@ const mime: Record<string, string> = {
 const typeOf = (suffix: string) => (Object.hasOwn(mime, suffix) ? mime[suffix] : '')
 const ext = (name: string) => extname(name).slice(1).toLowerCase()
 export const artifactType = (name: string) => ext(name).toUpperCase() || '파일'
+export const isHtmlArtifact = (name: string) => typeOf(ext(name)) === 'text/html'
+const htmlPolicy = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; script-src 'none'; base-uri 'none'; form-action 'none'; sandbox"
 
 function allowedName(name: string) {
   // Exclude bridge/OpenCode state, configuration, secret files and Windows alternate data streams.
@@ -239,7 +241,8 @@ export async function describeArtifact(root: string | undefined, source: Artifac
   }
 }
 
-export async function readArtifact(root: string | undefined, source: ArtifactSource, download: boolean) {
+export async function readArtifact(root: string | undefined, source: ArtifactSource, download: boolean, viewHtml = false) {
+  if (viewHtml && !isHtmlArtifact(source.name)) throw unavailable()
   const { bytes, size } = await load(root, source, true)
   const suffix = ext(source.name)
   let type = typeOf(suffix)
@@ -252,6 +255,10 @@ export async function readArtifact(root: string | undefined, source: ArtifactSou
       type = (type || 'text/plain') + '; charset=utf-8'
       inline = ['txt', 'log'].includes(suffix)
     }
+  }
+  if (viewHtml) {
+    if (type !== 'text/html; charset=utf-8') throw unavailable()
+    inline = true
   }
   // RFC 6266 ASCII fallback plus the real UTF-8 filename for modern clients.
   const fallback = source.name.replace(/[^A-Za-z0-9 ._-]/g, '_')
@@ -266,7 +273,7 @@ export async function readArtifact(root: string | undefined, source: ArtifactSou
       'content-disposition': `${inline && !download ? 'inline' : 'attachment'}; filename="${fallback}"; filename*=UTF-8''${encoded}`,
       'content-length': String(size),
       'x-content-type-options': 'nosniff',
-      'content-security-policy': inline ? "default-src 'none'" : "sandbox; default-src 'none'",
+      'content-security-policy': viewHtml ? htmlPolicy : inline ? "default-src 'none'" : "sandbox; default-src 'none'",
       'cache-control': 'no-store',
     },
   }

@@ -7,6 +7,9 @@ export interface Rule {
 
 export type PermissionLevel = 'read' | 'work' | 'full'
 
+// Native write and edit both check the project-relative resource under "edit".
+export const reportEditRule = { action: 'edit', resource: 'reports/*.html', effect: 'allow' } as const
+
 export interface PermissionTool {
   server: string | null
   tool: string
@@ -152,15 +155,15 @@ function managedRules(rules: readonly unknown[], reserved: ReadonlySet<string>) 
     const base = baseRules(level)
     if (!base.every((rule, i) => sameRule(rules[i], rule))) continue
     const existing: Rule[] = []
-    const subagents: Rule[] = []
+    const extras: Rule[] = []
     for (const rule of rules.slice(base.length)) {
       if (!isRule(rule)) return null
-      if (rule.action === 'subagent') subagents.push(rule)
+      if (rule.action === 'subagent' || sameRule(rule, reportEditRule)) extras.push(rule)
       else if (rule.resource === '*' && /^[A-Za-z0-9_-]+$/.test(rule.action) && !reserved.has(rule.action))
         existing.push(rule)
       else return null
     }
-    return { level, base, existing, subagents }
+    return { level, base, existing, extras }
   }
   return null
 }
@@ -175,10 +178,10 @@ export function syncToolRules(rules: unknown, tools: readonly PermissionTool[]):
   const reserved = reservedActions(tools)
   const managed = managedRules(rules, reserved)
   if (!managed) return null
-  const { level, base, existing, subagents } = managed
+  const { level, base, existing, extras } = managed
   const actions = new Set(existing.map(rule => rule.action))
   const added = toolRules(level, tools, reserved).filter(rule => !actions.has(rule.action))
-  const next = [...base, ...orderedToolRules([...existing, ...added]), ...subagents]
+  const next = [...base, ...orderedToolRules([...existing, ...added]), ...extras]
   return next.length === rules.length && next.every((rule, i) => sameRule(rules[i], rule)) ? null : next
 }
 
@@ -207,8 +210,8 @@ export function setToolEffects(
   const unchanged = (rule: Rule) => rule.resource !== '*' || !actions.has(rule.action)
   const managed = managedRules(rules, reservedActions(inventory))
   if (!managed) return [...rules.filter(unchanged), ...updates]
-  const { base, existing, subagents } = managed
-  return [...base, ...orderedToolRules([...existing.filter(unchanged), ...updates]), ...subagents]
+  const { base, existing, extras } = managed
+  return [...base, ...orderedToolRules([...existing.filter(unchanged), ...updates]), ...extras]
 }
 
 export function detectLevel(

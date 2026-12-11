@@ -4,9 +4,11 @@
   import type { Office } from '@agent-office/world/scene'
   import type { Session } from '../api'
   import EvidenceViewer from '../evidence/EvidenceViewer.svelte'
+  import ReportViewer from '../artifacts/ReportViewer.svelte'
+  import type { ReportReference } from '../artifacts/cards'
   import OutputPanel from './OutputPanel.svelte'
 
-  let { mode, board, sessions, active, answer, office, password, revision, close, switchBoard, locate }: {
+  let { mode, board, sessions, active, answer, office, password, revision, close, switchBoard, locate, showEvidence }: {
     mode: OfficeObjectAction
     board: boolean
     sessions: Session[]
@@ -18,8 +20,14 @@
     close: () => void
     switchBoard: (mode: 'dashboard' | 'evidence') => void
     locate: (id: string) => void
+    showEvidence: (root: string, answer: { sessionID: string; messageID: string }) => void
   } = $props()
-  const titles = { dashboard: '회의실 대시보드', library: '문서 라이브러리', evidence: '근거 보기' }
+  const titles = { dashboard: '회의실 대시보드', library: '문서 라이브러리', evidence: '근거 보기', reports: '리포트 보드' }
+  const memberName = (member: string) => office.avatars['agent/' + member.replace(/^agent\//, '')]?.displayName ?? member
+  let selected = $state.raw<{ report: ReportReference; part?: string }>()
+  $effect(() => {
+    if (!office.display.shareText) selected = undefined
+  })
   let dialog: HTMLDialogElement
   onMount(() => {
     dialog.showModal()
@@ -42,15 +50,20 @@
     {#key office.display.shareText}
       {#if mode === 'evidence'}
         {#if active}
-          <EvidenceViewer root={active} shared={office.display.shareText} {answer} {locate} {revision}
-            memberName={(member) => office.avatars['agent/' + member]?.displayName ?? member} />
+          <EvidenceViewer root={active} shared={office.display.shareText} {answer} {locate} {revision} {memberName} />
         {:else}<p>확인할 대화가 없습니다.</p>{/if}
       {:else}
-        <OutputPanel {mode} {sessions} {active} shared={office.display.shareText} {revision} {password} />
+        <OutputPanel {mode} {sessions} {active} shared={office.display.shareText} {revision} {password}
+          viewReport={(report, part) => (selected = { report, part })} />
       {/if}
     {/key}
   </div>
 </dialog>
+{#if selected && office.display.shareText}
+  <ReportViewer report={selected.report} part={selected.part}
+    author={selected.report.member && memberName(selected.report.member)}
+    close={() => (selected = undefined)} {showEvidence} />
+{/if}
 
 <style>
   dialog.office-object-dialog {

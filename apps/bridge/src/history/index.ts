@@ -49,7 +49,7 @@ export async function historyRoute(
     }
   } else if (path === '/api/reports') {
     if (query.get('view') === 'library') {
-      json(res, 200, reportLibrary(history.steps(), history.office().parts))
+      json(res, 200, reportLibrary(history.steps(), history.office().parts, created => history.canShareArtifacts(created)))
       return true
     }
     const session = query.get('session')

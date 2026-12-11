@@ -937,6 +937,7 @@
                 {artifactRoots}
                 artifactRevision={[detail, artifactEvent]}
                 memberName={(member) => office?.avatars['agent/' + member]?.displayName ?? member}
+                parts={office?.parts}
                 {rows}
                 {selected}
                 {question}
@@ -984,7 +985,7 @@
   {#await import('./objects/ObjectDialog.svelte') then module}
     <module.default mode={objectPanel.mode} active={objectPanel.root} board={objectPanel.board}
       answer={objectPanel.answer} {office} {password} sessions={listed} revision={projectAnswerEvent}
-      close={() => (objectPanel = undefined)} locate={locateEvidence}
+      close={() => (objectPanel = undefined)} locate={locateEvidence} {showEvidence}
       switchBoard={(mode) => { if (objectPanel) objectPanel.mode = mode }} />
   {/await}
 {/if}

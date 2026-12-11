@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{리포트 제목}}</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --paper: #f8faf9;
+      --ink: #182b2c;
+      --muted: #465e61;
+      --line: #bdcecb;
+      --panel: #eaf1ef;
+      --accent: #12695f;
+      font: 100%/1.65 system-ui, "Malgun Gothic", sans-serif;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --paper: #152322;
+        --ink: #ecf4f2;
+        --muted: #b7cdca;
+        --line: #486360;
+        --panel: #203633;
+        --accent: #7fdbca;
+      }
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: var(--paper); color: var(--ink); overflow-wrap: anywhere; }
+    main { max-width: 68rem; margin-inline: auto; padding: clamp(1rem, 4vw, 3rem); }
+    header { padding-block: 1rem 1.25rem; border-block-start: 5px solid var(--accent); border-block-end: 1px solid var(--line); }
+    h1, h2, h3, p, dl, figure { margin: 0; }
+    h1 { font-size: clamp(1.65rem, 4vw, 2.8rem); line-height: 1.25; }
+    h2 { font-size: 1.25rem; margin-block-end: .75rem; }
+    h3, figcaption { font-size: 1rem; font-weight: 700; margin-block-end: .4rem; }
+    section { margin-block-start: 1.75rem; }
+    section > p + p { margin-block-start: .6rem; }
+    .scope { display: grid; gap: .5rem 1.2rem; grid-template-columns: max-content minmax(0, 1fr); margin-block-start: 1rem; }
+    dt, small { color: var(--muted); }
+    dd { margin: 0; }
+    .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr)); gap: .75rem; margin-block: .85rem; }
+    .kpis > div { padding: .8rem 1rem; background: var(--panel); border-block-start: 2px solid var(--accent); }
+    .kpis strong { font-size: 1.6rem; color: var(--accent); font-variant-numeric: tabular-nums; }
+    .kpis small { display: block; }
+    table { width: 100%; border-collapse: collapse; table-layout: fixed; margin-block: .75rem 1.25rem; }
+    caption { text-align: start; font-weight: 700; }
+    th, td { padding: .5rem .6rem; text-align: start; border-block-end: 1px solid var(--line); }
+    thead th { background: var(--panel); }
+    .number { text-align: end; font-variant-numeric: tabular-nums; }
+    .bars { list-style: none; padding: 0; margin: 0; }
+    .bars li { display: grid; grid-template-columns: minmax(4ch, 1fr) minmax(3rem, 3fr) auto; gap: .7rem; align-items: center; margin-block: .4rem; }
+    .track { background: var(--panel); border: 1px solid var(--line); height: .8rem; }
+    .bar { display: block; background: var(--accent); width: clamp(0%, var(--value), 100%); height: 100%; }
+    ol { padding-inline-start: 1.5rem; }
+    pre { white-space: pre-wrap; overflow-wrap: anywhere; padding: .75rem; background: var(--panel); font-size: .85rem; }
+    @page { margin: 15mm; }
+    @media print {
+      :root { color-scheme: light; --paper: #fff; --ink: #182b2c; --muted: #465e61; --line: #bdcecb; --panel: #eaf1ef; --accent: #12695f; font-size: 10pt; }
+      main { max-width: none; padding: 0; print-color-adjust: exact; }
+      h1, h2, h3, caption { break-after: avoid; }
+      tr, figure, .kpis > div { break-inside: avoid; }
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <h1>{{리포트 제목}}</h1>
+      <dl class="scope">
+        <dt>질문</dt><dd>{{분석 질문}}</dd>
+        <dt>기간</dt><dd>{{분석 기간과 데이터 시점}}</dd>
+        <dt>비교 기준</dt><dd>{{기준군, 모집단과 지표 정의}}</dd>
+      </dl>
+    </header>
+    <section>
+      <h2>핵심 요약</h2>
+      <p>{{관측 결과와 핵심 판단}}</p>
+      <dl class="kpis">
+        <div><dt>{{지표명}}</dt><dd><strong>{{값과 단위}}</strong><small>{{분모·표본 수 또는 비교 기준}}</small></dd></div>
+      </dl>
+    </section>
+    <section>
+      <h2>분석</h2>
+      <h3>{{비교 항목}}</h3>
+      <p>{{비교 결과와 해석}}</p>
+      <table>
+        <caption>{{표의 비교 단위}}</caption>
+        <thead><tr><th scope="col">구분</th><th scope="col" class="number">관측값</th><th scope="col" class="number">비교값</th></tr></thead>
+        <tbody><tr><th scope="row">{{비교군}}</th><td class="number">{{관측값}}</td><td class="number">{{비교값}}</td></tr></tbody>
+      </table>
+      <figure>
+        <figcaption>{{비교 지표와 막대 축 범위}}</figcaption>
+        <ul class="bars">
+          <!-- --value는 막대 축에서 차지하는 비율로 바꾼다. 관측값과 단위는 텍스트로도 적는다. -->
+          <li><span>{{비교군}}</span><span class="track" aria-hidden="true"><span class="bar" style="--value: 0%"></span></span><strong>{{관측값과 단위}}</strong></li>
+        </ul>
+      </figure>
+    </section>
+    <section>
+      <h2>근거 및 출처</h2>
+      <ol><li>{{MCP 도구와 조회 시점}}<pre>{{실제 쿼리 또는 조회 입력}}</pre></li></ol>
+    </section>
+    <section>
+      <h2>한계</h2>
+      <p>{{누락 데이터, 표본 범위, 추가 확인 항목}}</p>
+    </section>
+  </main>
+</body>
+</html>
