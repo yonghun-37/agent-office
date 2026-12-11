@@ -690,7 +690,9 @@ test('confirmed team save installs a native primary with four scoped delegates, 
     assert.match(prompt, /HBM/)
     assert.equal(metadata.mode, key === part.leadAgent ? 'primary' : 'subagent')
     assert.ok(metadata.permissions.some(r => r.action === '*' && r.resource === '*' && r.effect === 'deny'))
-    assert.ok(!metadata.permissions.some(r => ['edit', 'shell'].includes(r.action) && r.effect === 'allow'))
+    // Only the lead may write HTML reports, and only under reports/.
+    const writes = metadata.permissions.filter(r => ['edit', 'shell'].includes(r.action) && r.effect === 'allow')
+    assert.deepEqual(writes, key === part.leadAgent ? [{ action: 'edit', resource: 'reports/*.html', effect: 'allow' }] : [])
     const delegates = metadata.permissions.filter(r => r.action === 'subagent' && r.effect === 'allow')
     assert.deepEqual(delegates.map(r => r.resource), key === part.leadAgent ? part.memberIds.slice(1).map(id => id.slice(6)) : [])
     assert.equal(Object.values(next.world.items).filter(item => item.room === part.areaId && item.deskOwner === key).length, 1)
