@@ -8,12 +8,19 @@ import type { cityUniforms } from './lighting.js'
 // looking down into the cutaway. No off-screen pass or per-window texture.
 const seasons = { default: 0, spring: 1, summer: 2, autumn: 3, winter: 4 } as const
 
+// Linear-sRGB swatches for the park outside the windows.
+const parkGrass = {
+  default: new T.Color(.29, .39, .25), spring: new T.Color(.27, .45, .24),
+  summer: new T.Color(.105, .30, .17), autumn: new T.Color(.44, .30, .15),
+  winter: new T.Color(.75, .83, .87),
+}
+
 export function cityPanorama(uniforms: ReturnType<typeof cityUniforms>, center: T.Vector2, radius: number,
   theme: OfficeTheme = 'default', planting?: T.Texture) {
   return new T.ShaderMaterial({
     uniforms: {
       ...uniforms, center: { value: center }, radius: { value: radius },
-      season: { value: seasons[theme] }, planting: { value: planting ?? null },
+      season: { value: seasons[theme] }, grass: { value: parkGrass[theme] }, planting: { value: planting ?? null },
     },
     vertexShader: `
       varying vec3 worldPoint;
@@ -24,7 +31,7 @@ export function cityPanorama(uniforms: ReturnType<typeof cityUniforms>, center: 
     fragmentShader: `
       uniform vec2 center, lightBearing;
       uniform float radius, night, dusk, dawn, season;
-      uniform vec3 horizon, zenith;
+      uniform vec3 horizon, zenith, grass;
       uniform sampler2D planting;
       varying vec3 worldPoint;
       const float tau = 6.2831853;
@@ -61,8 +68,6 @@ export function cityPanorama(uniforms: ReturnType<typeof cityUniforms>, center: 
 
         vec3 ambient = mix(vec3(1.),vec3(.19,.25,.39),night)
           * mix(vec3(1.),vec3(.95,.69,.52),dusk) * mix(vec3(1.),vec3(.83,.83,.95),dawn);
-        vec3 grass = season==1. ? vec3(.27,.45,.24) : season==2. ? vec3(.105,.30,.17)
-          : season==3. ? vec3(.44,.30,.15) : vec3(.75,.83,.87);
         vec3 ground = grass, leaves = tree.rgb;
         float aa = max(fwidth(height),.002);
         if (foreground) {

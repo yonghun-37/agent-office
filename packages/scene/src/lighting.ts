@@ -66,10 +66,10 @@ function palette(
   }
 }
 const palettes = {
-  day: palette('#70b7e7', '#eff7ef', '#dce8ea', '#f2f7ff', '#fff0d6', 1.64, 1.72, [-0.28, 1.45, -0.96], 0),
-  sunset: palette('#865da1', '#ffb269', '#b08083', '#efb7b0', '#ffb06b', 1.12, 2.25, [-0.85, 0.32, -0.53], 0.48),
-  night: palette('#101e48', '#345178', '#222e44', '#a0b6dc', '#c3d9ff', 0.62, 0.39, [-0.21, 0.88, -0.98], 1),
-  dawn: palette('#788cc5', '#f5c3b0', '#a3aac8', '#c8c8ed', '#ffdab4', 1.25, 1.57, [0.78, 0.45, -0.62], 0.4),
+  day: palette('#70b7e7', '#eff7ef', '#cbdad5', '#f2f7ff', '#fff0d6', 1.64, 1.72, [-0.28, 1.45, -0.96], 0),
+  sunset: palette('#865da1', '#ffb269', '#af8f84', '#efb7b0', '#ffb06b', 1.12, 2.25, [-0.85, 0.32, -0.53], 0.48),
+  night: palette('#101e48', '#345178', '#283744', '#a0b6dc', '#c3d9ff', 0.62, 0.39, [-0.21, 0.88, -0.98], 1),
+  dawn: palette('#788cc5', '#f5c3b0', '#a7adbf', '#c8c8ed', '#ffdab4', 1.25, 1.57, [0.78, 0.45, -0.62], 0.4),
 }
 
 export const cityUniforms = () => ({
