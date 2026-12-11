@@ -1,13 +1,16 @@
-import { repairOfficeWindows } from './office-windows.js'
+import { repairOfficeWindows, reseatAuthoredWalls } from './office-windows.js'
 import { gateApproach, contains, itemBounds, showerFootprint, transform, zoneOf } from './geometry.js'
-import { fabContacts, requireFabContact, sharedFace, siteAccess, wallPieces } from './access.js'
+import { fabGeometryChanged, fabContacts, requireFabContact, sharedFace, siteAccess, wallPieces } from './access.js'
 import { officeWalkingComponents, unreachableWorkSpot } from './paths.js'
 import { isAgentDesk, isPodPartition, podDepth, podItems, podWidth, staffedPodItems } from './part-pods.js'
 import { registerBayLine } from './lines.js'
 import { disconnectedDocks, equipmentDock } from './oht.js'
 import { OHT_CLEARANCE } from './rail-network.js'
 import { placeShower, repairFabAccess, repairShowerGates } from './shower-gates.js'
-import { resizeRoom, snap } from './decor.js'
+import { seasonalEntry } from './seasonal-items.js'
+import { gridOffsets } from './nearest-placement.js'
+import { assertOffice } from './validate.js'
+import { nudgeItemInSpace, resizeRoom, snap } from './decor.js'
 import type { Bounds, Item, Office, Point, Room, Zone } from './types.js'
 
 export const spaceKinds = {
@@ -168,10 +171,10 @@ function available(o: Office, parent: string | undefined, w: number, d: number, 
   return found
 }
 
-function grow(o: Office, parent: string, b: Bounds) {
+function grow(o: Office, parent: string, b: Bounds, geometryOnly = false) {
   const old = o.world.rooms[parent].bounds
   if (contains(old, b[0], b[1]) && contains(old, b[2], b[3])) return o
-  return resizeRoom(o, parent, union(old, b))
+  return resizeRoom(o, parent, union(old, b), undefined, { geometryOnly })
 }
 function starter(o: Office, room: string, kind: string, defaults: Office) {
   const type = (
@@ -315,7 +318,27 @@ export function canMoveRoom(office: Office, id: string) {
     !['entrance', 'corridor'].some(kind => room.kind === kind || room.tags?.includes(kind))
 }
 
-export function moveRoom(source: Office, id: string, dx: number, dz: number, { preview = false } = {}): Office {
+// Move authored contents rigidly. The shared passage belongs to both floors and
+// must be re-seated after the final geometry (including any resize) is known.
+function translateContents(source: Office, moving: Set<string>, bayId: string | undefined, dx: number, dz: number): Office {
+  if (!dx && !dz) return source
+  const rooms = { ...source.world.rooms }, bays = { ...source.world.bays }
+  const items = { ...source.world.items }, walls = { ...source.world.walls }
+  const point = ([x, z]: Point): Point => [x + dx, z + dz]
+  const pose = ([x, y, z, yaw]: Item['pose']): Item['pose'] => [x + dx, y, z + dz, yaw]
+  for (const id of moving) rooms[id] = { ...rooms[id], bounds: translate(rooms[id].bounds, dx, dz) }
+  for (const [id, bay] of Object.entries(bays))
+    if (id === bayId || moving.has(bay.room))
+      bays[id] = { ...bay, bounds: translate(bay.bounds, dx, dz), ...(bay.signPose && { signPose: pose(bay.signPose) }) }
+  for (const [id, item] of Object.entries(items))
+    if (!item.gateFor && !item.capabilities.includes('gown') && (moving.has(item.room) || (bayId && item.bay === bayId)))
+      items[id] = { ...item, pose: pose(item.pose) }
+  for (const [id, w] of Object.entries(walls))
+    if (moving.has(w.room) && !w.auto) walls[id] = { ...w, from: point(w.from), to: point(w.to) }
+  return { ...source, world: { ...source.world, rooms, bays, items, walls } }
+}
+
+export function moveRoom(source: Office, id: string, dx: number, dz: number, { preview = false, followFixtures = false } = {}): Office {
   if (!canMoveRoom(source, id)) throw Error('이동할 공간을 선택하세요.')
   if (!Number.isFinite(dx) || !Number.isFinite(dz)) throw Error('올바른 좌표를 입력하세요.')
   dx = snap(dx, false)
@@ -345,33 +368,14 @@ export function moveRoom(source: Office, id: string, dx: number, dz: number, { p
     const [x, , z] = transform(spot.offset, item.pose, item.scale)
     return areaAround(x, z, 0.18)
   })
-  const point = ([x, z]: Point): Point => [x + dx, z + dz]
-  const pose = ([x, y, z, yaw]: Item['pose']): Item['pose'] => [x + dx, y, z + dz, yaw]
-  const nextRooms = { ...rooms }, nextItems = { ...items }, nextWalls = { ...walls }, nextBays = { ...bays }
-  const occupied: Bounds[] = []
-  for (const key of moving) {
-    const r = rooms[key]
-    nextRooms[key] = { ...r, bounds: translated(r.bounds) }
-    occupied.push(nextRooms[key].bounds)
-  }
-  for (const [key, item] of Object.entries(items)) {
-    if (!movingItem(item)) continue
-    nextItems[key] = { ...item, pose: pose(item.pose) }
-    occupied.push(footprint(nextItems[key]), ...workSpots(nextItems[key]))
-  }
-  for (const [key, wall] of Object.entries(walls)) {
-    if (!moving.has(wall.room) || wall.auto) continue
-    nextWalls[key] = { ...wall, from: point(wall.from), to: point(wall.to) }
-    if (!wall.generatedEnclosure) occupied.push(...wallPieces(nextWalls[key]))
-  }
-  for (const [key, bay] of Object.entries(bays)) {
-    if (!movingBay(key)) continue
-    nextBays[key] = { ...bay, bounds: translated(bay.bounds) }
-    if (bay.signPose) nextBays[key].signPose = pose(bay.signPose)
-    occupied.push(nextBays[key].bounds)
-  }
-
-  const moved = { ...source, world: { ...source.world, rooms: nextRooms, items: nextItems, walls: nextWalls, bays: nextBays } }
+  const moved = translateContents(source, moving, bay ? id : undefined, dx, dz)
+  const { rooms: nextRooms, items: nextItems, bays: nextBays, walls: nextWalls } = moved.world
+  const occupied: Bounds[] = [
+    ...[...moving].map(key => nextRooms[key].bounds),
+    ...Object.values(nextItems).filter(movingItem).flatMap(item => [footprint(item), ...workSpots(item)]),
+    ...Object.entries(nextBays).filter(([key]) => movingBay(key)).map(([, b]) => b.bounds),
+    ...Object.values(nextWalls).filter(w => moving.has(w.room) && !w.auto && !w.generatedEnclosure).flatMap(wallPieces),
+  ]
   if (fab) {
     for (const key of roots) {
       const conflict = Object.entries(rooms).find(([other, r]) =>
@@ -384,7 +388,7 @@ export function moveRoom(source: Office, id: string, dx: number, dz: number, { p
     // A building can share its neighbour's passage if the two FAB floors still meet.
     const affected = adjoiningFabs(source, roots)
     if ([...affected].some(key => !connected.has(key))) throw Error('FAB 바닥과 사무실 사이의 연결이 끊깁니다.')
-    const next = repairOfficeWindows(repairFabAccess(moved, source, { preview })).office
+    const next = repairOfficeWindows(repairFabAccess(moved, source, { preview, followFixtures })).office
     if (!preview) verifyFabMove(next)
     return next
   }
@@ -665,13 +669,13 @@ export function restoreAutomaticPod(office: Office, id: string): Office {
   return next
 }
 
-export function resizeSpace(o: Office, id: string, bounds: Bounds, { preview = false } = {}): Office {
+export function resizeSpace(o: Office, id: string, bounds: Bounds, { preview = false, geometryOnly = false } = {}): Office {
   const room = o.world.rooms[id]
   if (room) {
     const count = automaticSeats(room)
     if (count === undefined) {
-      const resized = resizeRoom(o, id, bounds, undefined, { preview })
-      if (room.parent || room.kind !== 'cleanroom') return resized
+      const resized = resizeRoom(o, id, bounds, undefined, { preview, geometryOnly })
+      if (geometryOnly || room.parent || room.kind !== 'cleanroom') return resized
       const conflict = resizeConflict(o, resized, id)
       if (conflict) throw Error(conflict.message)
       return resized
@@ -686,18 +690,19 @@ export function resizeSpace(o: Office, id: string, bounds: Bounds, { preview = f
         for (const key of replace) layout[key] = { ...items[key], pose: layout[key].pose }
         return layout
       },
-    })
+    }, { preview, geometryOnly })
   }
   const b = o.world.bays[id]
   if (!b) throw Error('크기를 조절할 바닥을 선택하세요.')
   let next: Bounds = [...bounds]
-  for (const i of Object.values(o.world.items)) if (i.bay === id) next = union(next, itemBounds(i))
+  if (!geometryOnly)
+    for (const i of Object.values(o.world.items)) if (i.bay === id) next = union(next, itemBounds(i))
   for (const axis of [0, 1])
     if (next[axis + 2] - next[axis] < 0.5) {
       if (bounds[axis] === b.bounds[axis]) next[axis + 2] = next[axis] + 0.5
       else next[axis] = next[axis + 2] - 0.5
     }
-  const grown = grow(o, b.room, next)
+  const grown = grow(o, b.room, next, geometryOnly)
   return { ...grown, world: { ...grown.world, bays: { ...grown.world.bays, [id]: { ...b, bounds: next } } } }
 }
 
@@ -729,4 +734,192 @@ export function resizeConflict(before: Office, after: Office, id: string) {
     }
   }
   if (conflicts.length) return { message: conflicts.join(', ') + ' 바닥과 겹칩니다.', bounds: fixed }
+}
+
+const inside = (outer: Bounds, inner: Bounds) =>
+  contains(outer, inner[0], inner[1]) && contains(outer, inner[2], inner[3])
+const noSpace = () => Error('가까운 곳에 연결 가능한 빈 공간이 없어 기존 배치를 유지했습니다.')
+
+/** Filter rectangles before rebuilding walls or doing route searches for a potential drop. */
+function spaceSearch(source: Office, id: string, box: Bounds, resizing: boolean) {
+  const { rooms, bays } = source.world
+  const group = id.startsWith(fabGroupPrefix) ? fabGroups(source).get(id) : undefined
+  const roots = group ?? [id]
+  const parent = rooms[id]?.parent ?? bays[id]?.room
+  const movingBoxes = group ? group.map(key => rooms[key].bounds) : [box]
+  const neighbours = [...Object.entries(rooms).filter(([key, r]) =>
+    !roots.includes(key) && r.parent === parent).map(([, r]) => r.bounds),
+    ...Object.entries(bays).filter(([key, b]) => key !== id && b.room === parent).map(([, b]) => b.bounds)]
+  if (parent) {
+    const owned = rooms[id] ? subtree(source, id) : new Set<string>()
+    const original = (rooms[id] ?? bays[id]).bounds
+    for (const item of Object.values(source.world.items)) {
+      if (owned.has(item.room) || item.bay === id) continue
+      const body = itemBounds(item.capabilities.includes('gown') ? { ...item, footprint: showerFootprint } : item)
+      // Some hand-authored bay markings already contain unrelated furniture.
+      if (!resizing || !overlap(body, original)) neighbours.push(body)
+      for (const spot of item.workSpots) {
+        const [x,,z] = transform(spot.offset, item.pose, item.scale)
+        const pad: Bounds = [x - 0.18, z - 0.18, x + 0.18, z + 0.18]
+        if (!resizing || !overlap(pad, original)) neighbours.push(pad)
+      }
+    }
+  }
+  const buildings = Object.entries(rooms).filter(([, r]) => !r.parent)
+  const outer = parent ? rooms[rootOf(source, parent)].bounds : undefined
+  const otherBuildings = buildings.filter(([key]) => key !== (parent && rootOf(source, parent)))
+  return (dx: number, dz: number) => {
+    const translated = movingBoxes.map(b => translate(b, dx, dz))
+    if (translated.some(b => neighbours.some(peer => overlap(peer, b)))) return false
+    if (!parent)
+      return buildings.length === roots.length ||
+        translated.some(b => neighbours.some(peer => !!sharedFace(b, peer)))
+    if (!resizing) return inside(rooms[parent].bounds, translated[0])
+    return !otherBuildings.some(([, r]) => overlap(r.bounds, union(outer!, translated[0])))
+  }
+}
+
+/** Project a drag onto the nearest feasible grid point. Only the selected subtree moves. */
+export function resolveSpaceMove(source: Office, id: string, dx: number, dz: number): Office {
+  if (!canMoveRoom(source, id) || !Number.isFinite(dx) || !Number.isFinite(dz)) throw noSpace()
+  const box = spaceList(source).find(s => s.id === id)!.bounds
+  const possible = spaceSearch(source, id, box, false)
+  const x = snap(dx, false), z = snap(dz, false)
+  for (const [ox, oz] of gridOffsets(48)) {
+    const tx = x + ox, tz = z + oz
+    if (!tx && !tz) return source
+    if (!possible(tx, tz)) continue
+    try {
+      const moved = moveRoom(source, id, tx, tz, { followFixtures: true })
+      assertOffice(moved)
+      return moved
+    } catch { /* Keep searching when a wall, walking route or rail rules out this pose. */ }
+  }
+  throw noSpace()
+}
+
+function childFits(office: Office, id: string, parent: string, container: Bounds): Office {
+  const { rooms, bays } = office.world
+  const box = (rooms[id] ?? bays[id]).bounds
+  if (inside(container, box)) return office
+  if (box[2] - box[0] > container[2] - container[0] || box[3] - box[1] > container[3] - container[1])
+    throw noSpace()
+  const peers = [
+    ...Object.entries(rooms).filter(([key, r]) => key !== id && r.parent === parent).map(([, r]) => r.bounds),
+    ...Object.entries(bays).filter(([key, b]) => key !== id && b.room === parent).map(([, b]) => b.bounds),
+  ]
+  for (const [dx, dz] of gridOffsets(24)) {
+    const b = translate(box, dx, dz)
+    if (inside(container, b) && !peers.some(peer => overlap(b, peer)))
+      return translateContents(office, rooms[id] ? subtree(office, id) : new Set(), bays[id] ? id : undefined, dx, dz)
+  }
+  throw noSpace()
+}
+
+function furnishingsConflict(a: Item, b: Item) {
+  const first = itemBounds(a), second = itemBounds(b)
+  const blocksSpot = (bounds: Bounds, item: Item) => item.workSpots.some(spot => {
+    const [x,,z] = transform(spot.offset, item.pose, item.scale)
+    return contains(bounds, x, z)
+  })
+  return overlap(first, second) || blocksSpot(first, b) || blocksSpot(second, a)
+}
+
+function resizeContents(source: Office, id: string, target: Bounds, dx: number, dz: number) {
+  const { rooms, bays } = source.world
+  const members = rooms[id] ? subtree(source, id) : new Set<string>()
+  let next = translateContents(source, members, bays[id] ? id : undefined, dx, dz)
+  const children = [
+    ...Object.keys(rooms).filter(key => rooms[key].parent === id),
+    ...Object.keys(bays).filter(key => bays[key].room === id),
+  ]
+  for (const child of children) next = childFits(next, child, id, target)
+  const beforeReflow = next.world.items
+  next = resizeSpace(next, id, target, { geometryOnly: true })
+  // A fitted table or automatic pod layout owns its new pose. Loose furniture
+  // gives way if the reflow introduces a collision inside the same bounds.
+  const anchors = Object.entries(next.world.items).filter(([key, item]) => item !== beforeReflow[key])
+  const bounds = (next.world.rooms[id] ?? next.world.bays[id]).bounds
+  // Existing catalog layouts may overhang their marked bay. Keep those precise
+  // poses unless this edit newly crosses an edge or a displaced child.
+  const previously = (rooms[id] ?? bays[id]).bounds
+  const oldBox = translate(previously, dx, dz)
+  const narrowed = [0, 1].some(axis => bounds[axis] > oldBox[axis] || bounds[axis + 2] < oldBox[axis + 2])
+  const displaced = children.filter(key => {
+    const a = (rooms[key] ?? bays[key]).bounds, b = (next.world.rooms[key] ?? next.world.bays[key]).bounds
+    return a[0] + dx !== b[0] || a[1] + dz !== b[1]
+  }).map(key => (next.world.rooms[key] ?? next.world.bays[key]).bounds)
+  for (const [key, item] of Object.entries(next.world.items)) {
+    if (item.gateFor || item.capabilities.includes('gown') || (bays[id] ? item.bay !== id : item.room !== id)) continue
+    const box = itemBounds(item)
+    const spots = item.workSpots.map(s => transform(s.offset, item.pose, item.scale))
+    const fits = inside(bounds, box) && spots.every(([x,,z]) => contains(bounds, x, z))
+    const dock = equipmentDock(key, item)
+    const dockFits = !dock || [dock.position, dock.approach].every(([x,,z]) => inside(bounds,
+      [x - OHT_CLEARANCE, z - OHT_CLEARANCE, x + OHT_CLEARANCE, z + OHT_CLEARANCE]))
+    const decoration = seasonalEntry(item)
+    const displacedByAnchor = beforeReflow[key] === item && !(decoration && item.type.endsWith('-rug')) &&
+      anchors.some(([other, anchor]) => anchor.room === item.room && furnishingsConflict(item, anchor) &&
+        (!beforeReflow[other] || !furnishingsConflict(item, beforeReflow[other])))
+    if ((narrowed && (!fits || !dockFits)) || displacedByAnchor || displaced.some(b => overlap(box, b)))
+      next = nudgeItemInSpace(next, key, bounds, undefined, displaced)
+  }
+  return reseatAuthoredWalls(next, source)
+}
+
+function finishResize(source: Office, next: Office) {
+  if (fabGeometryChanged(source, next)) {
+    requireFabContact(next)
+    const reachable = adjoiningFabs(next, fabContacts(next).map(face => face.fab))
+    if (fabRooms(next).some(([key]) => !reachable.has(key))) throw noSpace()
+    next = repairFabAccess(next, source, { followFixtures: true })
+  }
+  next = repairOfficeWindows(next).office
+  assertOffice(next)
+  return next
+}
+
+export function resolveSpaceResize(source: Office, id: string, requested: Bounds): Office {
+  const space = source.world.rooms[id] ?? source.world.bays[id]
+  if (!space || !requested.every(Number.isFinite)) throw noSpace()
+  const old = space.bounds
+  const count = automaticSeats(source.world.rooms[id])
+  const bounds: Bounds = count !== undefined ? clampPodBounds(requested, old, count) : [...requested]
+  for (const axis of [0, 1]) {
+    if (bounds[axis + 2] - bounds[axis] < 0.5) {
+      if (bounds[axis] === old[axis]) bounds[axis + 2] = bounds[axis] + 0.5
+      else bounds[axis] = bounds[axis + 2] - 0.5
+    }
+  }
+  if (bounds.every((v, i) => v === old[i])) return source
+  // A child wider than its parent can never fit, regardless of translation.
+  const children = [...Object.values(source.world.rooms).filter(r => r.parent === id),
+    ...Object.values(source.world.bays).filter(b => b.room === id)]
+  if (children.some(c => [0, 1].some(a => c.bounds[a + 2] - c.bounds[a] > bounds[a + 2] - bounds[a] + 1e-8)))
+    throw noSpace()
+  const possible = spaceSearch(source, id, bounds, true)
+  let checkedContents = false
+  for (const [dx, dz] of gridOffsets(24)) {
+    if (!possible(dx, dz)) continue
+    const target = translate(bounds, dx, dz)
+    const tx = target[0] - old[0], tz = target[1] - old[1]
+    let next: Office
+    try {
+      next = resizeContents(source, id, target, tx, tz)
+    } catch {
+      // Moving the rectangle cannot fix an impossible packing of its own
+      // contents. Test that shape once, without the surrounding obstacles.
+      if (!checkedContents) {
+        checkedContents = true
+        const owned = source.world.rooms[id] ? subtree(source, id) : new Set<string>()
+        const items = Object.fromEntries(Object.entries(source.world.items).filter(([, i]) =>
+          !i.gateFor && !i.capabilities.includes('gown') && (owned.has(i.room) || i.bay === id)))
+        const walls = Object.fromEntries(Object.entries(source.world.walls).filter(([, w]) => owned.has(w.room)))
+        resizeContents({ ...source, world: { ...source.world, items, walls } }, id, target, tx, tz)
+      }
+      continue
+    }
+    try { return finishResize(source, next) } catch { /* Keep searching if a route or a gate is blocked. */ }
+  }
+  throw noSpace()
 }

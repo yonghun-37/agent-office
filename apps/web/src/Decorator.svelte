@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { solvePlacement, type Placement, type PlacementRequest } from './layout-placement'
+  import type { PlacementReply } from './layout-placement.worker'
   import { furnitureLabels } from './place-labels'
   import { officeThemeView } from './office-theme.svelte'
   import { apiUrl } from "./operations/routes"
@@ -8,7 +10,7 @@
   import LayoutWizard from './LayoutWizard.svelte'
   import BayLayoutPreview from './BayLayoutPreview.svelte'
   import {
-    itemBounds, matches, motionCards,
+    matches, motionCards,
     seasonalEntry, seasonalTemplates,
     zoneOf,
     type Bounds,
@@ -20,13 +22,8 @@
     LayoutHistory,
     scaleSeasonalItem,
     optionalEquipmentTemplates,
-    nearbyPlacement,
     duplicateItems,
-    moveItems,
     canMoveRoom,
-    moveRoom,
-    moveWindow,
-    placeItems,
     repairOfficeWindows,
     repairShowerGates,
     requireFabContact,
@@ -36,14 +33,11 @@
     duplicateSpace,
     removeSpace,
     renameSpace,
-    podResizeLimit,
-    resizeSpace,
-    resizeConflict,
     restoreAutomaticPod,
     spaceKinds,
     spaceList,
     type SpaceKind,
-    rotateItems,
+    resolveRotateItems,
     snap,
   } from '@agent-office/world/decor'
   import { createPlanEditor, planThumbnail } from '@agent-office/scene/plan-editor'
@@ -89,7 +83,7 @@
   let kind = $state<SpaceKind>('meeting')
   let spaces = $derived(spaceList(draft))
   let activeSpace = $derived(spaces.find((s) => s.id === room))
-  let warning = $state<{ message: string; fixLabel?: string; fix?: () => void }>()
+  let notice = $state('')
   let renaming = $state(''),
     label = $state('')
   let siteHost: HTMLDivElement, stage: HTMLDivElement
@@ -102,9 +96,9 @@
     saving = $state(false)
   let templates = $state.raw<Office>(initial),
     thumbnails = $state<Record<string, string>>({})
-  let hover = $state<{ point: Point; client: Point; error?: string; boxes: Bounds[] }>(),
+  let hover = $state<{ point: Point; client: Point; message?: string; boxes: Bounds[] }>(),
     boundsPreview = $state<Bounds>()
-  let roomPreview = $state.raw<Office>()
+  let placementPreview = $state.raw<Office>()
   let roomBounds = $derived(boundsPreview ?? activeSpace?.bounds)
   const groups = ['사무 가구', '마스코트', '시즌 장식', 'PKG', 'HBM', '테스트·신뢰성', '계측', '분석']
   function category(i: Item) {
@@ -162,7 +156,6 @@
   )
   let selectedItem = $derived(selected.length === 1 && draft.world.items[selected[0]])
   let windowId = $state('')
-  let windowShift = $state<Point>([0, 0])
   let windowWalls = $derived(Object.entries(draft.world.walls).filter(([, wall]) => wall.kind === 'window'))
   let selectedWindow = $derived(draft.world.walls[windowId])
   const windowLabel = (wall: Office['world']['walls'][string]) =>
@@ -198,7 +191,8 @@
     void draft
     return history.canRedo
   })
-  let editEnabled = $derived(writable && !saving)
+  let applyingPlacement = $state(false)
+  let editEnabled = $derived(writable && !saving && !applyingPlacement)
   let showMoveHandle = $derived(editEnabled && mode !== 'windows' && !armed &&
     (mode === 'walls' || !selected.length) && canMoveRoom(draft, room))
 
@@ -211,7 +205,7 @@
     base = next
     history = new LayoutHistory(next)
     draft = next
-    warning = undefined
+    notice = ''
     if (!spaceList(next).some((s) => s.id === room)) room = spaceList(next)[0]?.id ?? ''
     selected = selected.filter((id) => next.world.items[id])
   }
@@ -227,6 +221,7 @@
     theme.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] })
     return () => {
       viewTicket++
+      clearPlacementWorker()
       abort.abort()
       theme.disconnect()
       view?.dispose()
@@ -234,13 +229,13 @@
   })
   $effect(() => {
     const world = plan ? draft : themedOffice()
-    if (world) view?.setWorld(roomPreview ? { ...world, world: roomPreview.world } : world)
+    if (world) view?.setWorld(placementPreview ? { ...world, world: placementPreview.world } : world)
   })
   let highlighted = $derived(Object.keys(draft.world.items).filter(id => {
     const owner = draft.world.items[id].gateFor
     return selected.includes(id) || (!!owner && selected.includes(owner))
   }))
-  $effect(() => view?.highlight(highlighted, hover?.boxes, !!hover?.error))
+  $effect(() => view?.highlight(highlighted, hover?.boxes))
   $effect(() => {
     const v = view,
       rows = visible
@@ -306,8 +301,9 @@
     focus(bay?.[0] ?? room)
   }
   function sync() {
+    cancelDrag()
     draft = history.current
-    warning = undefined
+    notice = ''
     if (!spaceList(draft).some((s) => s.id === room)) room = spaceList(draft)[0]?.id ?? ''
     selected = selected.filter((id) => draft.world.items[id])
     saved = false
@@ -365,30 +361,80 @@
     change(() => removeSpace(draft, room))
     focus()
   }
-  function podLimitMessage(office: Office, id: string, bounds: Bounds) {
-    const limit = podResizeLimit(office, id, bounds)
-    return limit ? `파트 영역은 최소 ${metres(limit.width)}×${metres(limit.depth)} m 이상이어야 합니다` : ''
+  // Only the newest pointer target waits behind an in-flight solve.
+  let placementWorker: Worker | undefined
+  let pendingReply: ((reply?: PlacementReply) => void) | undefined
+  let work: Promise<PlacementReply | undefined> = Promise.resolve(undefined)
+  let lastPlacement: { draft: Office; key: string; reply: Promise<PlacementReply | undefined> } | undefined
+  let previewVersion = 0
+
+  function clearPlacementWorker() {
+    lastPlacement = undefined
+    previewVersion++
+    placementWorker?.terminate()
+    placementWorker = undefined
+    pendingReply?.()
+    pendingReply = undefined
   }
-  function resize(bounds: Bounds) {
-    const before = draft,
-      id = room
-    change(() => resizeSpace(draft, id, bounds))
-    if (draft === before) return
-    const issue = resizeConflict(before, draft, id)
-    const minimum = podLimitMessage(before, id, bounds)
-    if (issue)
-      warning = {
-        message: [minimum, issue.message].filter(Boolean).join(' · '),
-        fixLabel: '겹친 경계 맞추기',
-        fix: () => {
-          change(() => resizeSpace(before, id, issue.bounds))
-        },
-      }
-    else if (minimum) warning = { message: minimum }
+  function requestPlacement(request: PlacementRequest) {
+    const source = draft, key = JSON.stringify(request)
+    if (lastPlacement?.draft === source && lastPlacement.key === key) return lastPlacement.reply
+    const reply = work.then(() => {
+      if (lastPlacement?.draft !== source || lastPlacement.key !== key) return
+      return new Promise<PlacementReply | undefined>((done) => {
+        pendingReply = done
+        placementWorker ??= new Worker(new URL('./layout-placement.worker.ts', import.meta.url), { type: 'module' })
+        placementWorker.onmessage = ({ data }: MessageEvent<PlacementReply>) => {
+          pendingReply = undefined
+          if ('result' in data && data.unchanged) data.result.office = source
+          done(data)
+        }
+        placementWorker.onerror = () => {
+          placementWorker?.terminate()
+          placementWorker = undefined
+          pendingReply = undefined
+          done({ message: '배치를 계산할 수 없습니다. 다시 시도해 주세요.' })
+        }
+        placementWorker.postMessage({ draft: source, request })
+      })
+    }).catch(() => ({ message: '배치를 계산할 수 없습니다. 다시 시도해 주세요.' }))
+    lastPlacement = { draft: source, key, reply }
+    work = reply
+    return reply
+  }
+  function applyResult(result: Placement) {
+    change(() => result.office)
+    if (result.selection) {
+      selected = result.selection
+      armed = ''
+    }
+    notice = result.notice
+  }
+  function applyPlacement(request: PlacementRequest) {
+    if (!editEnabled) return
+    try {
+      applyResult(solvePlacement(draft, request))
+    } catch (e) {
+      notice = e instanceof Error ? e.message : '가까운 곳에 배치할 자리가 없습니다.'
+      error = ''
+    }
+  }
+  async function dropPlacement(request: PlacementRequest) {
+    if (!editEnabled) return
+    const source = draft
+    applyingPlacement = true
+    const reply = await requestPlacement(request)
+    applyingPlacement = false
+    if (!reply || source !== draft || !editEnabled) return
+    if ('result' in reply) applyResult(reply.result)
+    else { notice = reply.message; error = '' }
   }
   function rotate(direction: number) {
     const increment = selected.some(id => draft.world.items[id].capabilities.includes('gown')) ? 15 : 90
-    if (selected.length) change(() => rotateItems(draft, selected, direction * increment))
+    if (selected.length) {
+      change(() => resolveRotateItems(draft, selected, direction * increment))
+      if (error) { notice = error; error = '' }
+    }
   }
   function remove() {
     if (selected.length) change(() => removeItems(draft, selected))
@@ -410,6 +456,7 @@
     )
       return
     if (e.key === 'Escape') {
+      clearPlacementWorker()
       armed = ''
       hover = undefined
       cancelDrag()
@@ -424,18 +471,18 @@
     else if (mod && key === 'y') redo()
     else if (!mod && showMoveHandle && key.startsWith('arrow') && stage?.contains(e.target as Node)) {
       const step = e.shiftKey ? 1 : 0.25
-      change(() => moveRoom(draft, room,
-        key === 'arrowleft' ? -step : key === 'arrowright' ? step : 0,
-        key === 'arrowup' ? -step : key === 'arrowdown' ? step : 0))
+      applyPlacement({ kind: 'room', id: room,
+        dx: key === 'arrowleft' ? -step : key === 'arrowright' ? step : 0,
+        dz: key === 'arrowup' ? -step : key === 'arrowdown' ? step : 0 })
     }
     else if (mode === 'windows') {
       if (!selectedWindow) return
       if (key === 'delete' || key === 'backspace') deleteWindow()
       else if (key.startsWith('arrow') && stage.contains(e.target as Node)) {
         const step = e.shiftKey ? 1 : 0.25
-        change(() => moveWindow(draft, windowId,
-          key === 'arrowleft' ? -step : key === 'arrowright' ? step : 0,
-          key === 'arrowup' ? -step : key === 'arrowdown' ? step : 0))
+        applyPlacement({ kind: 'window', id: windowId,
+          dx: key === 'arrowleft' ? -step : key === 'arrowright' ? step : 0,
+          dz: key === 'arrowup' ? -step : key === 'arrowdown' ? step : 0 })
       } else return
     }
     else if (mod && key === 'd') copy()
@@ -477,27 +524,6 @@
     error = ''
     saved = false
   }
-  function place(type: string, p: Point, free: boolean) {
-    const t = catalog.get(type)
-    if (!t) return
-    const drop = (dx: number, dz: number) => placeItems(draft, t, p[0] + dx, p[1] + dz, free)
-    const apply = (result: ReturnType<typeof drop>) => {
-      selected = result.ids
-      armed = ''
-      return result.office
-    }
-    change(() => apply(drop(0, 0)))
-    if (error) {
-      warning = {
-        message: error,
-        fixLabel: '가까운 빈 곳에 배치',
-        fix: () => {
-          change(() => apply(nearbyPlacement(drop)))
-        },
-      }
-      error = ''
-    }
-  }
   type Drag = {
     id: number
     start: Point
@@ -506,16 +532,15 @@
     kind: 'place' | 'move' | 'resize' | 'window' | 'room'
     ids: string[]
     edges: number[]
-    offset?: Point
   }
   let drag: Drag | undefined
   let floorPick: { pointer: number; pixel: Point; room: string } | undefined
   function cancelDrag() {
-    if (drag && stage.hasPointerCapture(drag.id)) stage.releasePointerCapture(drag.id)
+    if (drag && stage?.hasPointerCapture(drag.id)) stage.releasePointerCapture(drag.id)
+    previewVersion++
     drag = undefined
     floorPick = undefined
-    roomPreview = undefined
-    windowShift = [0, 0]
+    placementPreview = undefined
     boundsPreview = undefined
     hover = undefined
   }
@@ -543,6 +568,7 @@
     if (window) windowId = window
     if (!edges && !armed && item && (e.shiftKey || !selected.includes(item))) choose(item, e.shiftKey)
     const kind = moveArea ? 'room' : window ? 'window' : edges ? 'resize' : armed ? 'place' : 'move'
+    previewVersion++
     drag = {
       id: e.pointerId,
       start,
@@ -576,74 +602,45 @@
     for (const edge of d.edges) b[edge] = snap(b[edge] + p[edge % 2] - d.start[edge % 2], free)
     return b
   }
-  function preview(e: MouseEvent, type = armed) {
+  function requestAt(p: Point, free: boolean, type: string, d?: Drag): PlacementRequest | undefined {
+    if (!d || d.kind === 'place') {
+      const template = catalog.get(type)
+      if (template) return { kind: 'place', template, free, point: [snap(p[0], free), snap(p[1], free)] }
+      return
+    }
+    if (d.kind === 'resize') return { kind: 'resize', id: room, bounds: proposed(d, p, free) }
+    const dx = p[0] - d.start[0], dz = p[1] - d.start[1]
+    if (d.kind === 'move') {
+      const primary = draft.world.items[d.ids[0]]
+      if (primary) return { kind: 'move', ids: d.ids, free,
+        dx: snap(primary.pose[0] + dx, free) - primary.pose[0], dz: snap(primary.pose[2] + dz, free) - primary.pose[2] }
+      return
+    }
+    return { kind: d.kind, id: d.kind === 'room' ? room : windowId,
+      dx: snap(dx, free && d.kind === 'window'), dz: snap(dz, free && d.kind === 'window') }
+  }
+  async function preview(e: MouseEvent, type = armed) {
+    if (!editEnabled) return
     const p = view?.ground(e.clientX, e.clientY)
     if (!p) return
-    const d = drag,
-      rect = stage.getBoundingClientRect()
-    let point: Point = [snap(p[0], e.altKey), snap(p[1], e.altKey)]
-    let boxes: Bounds[] = [],
-      reason = ''
-    try {
-      if (d?.kind === 'window') {
-        windowShift = [snap(p[0] - d.start[0], e.altKey), snap(p[1] - d.start[1], e.altKey)]
-        return
-      } else if (d?.kind === 'resize') {
-        boundsPreview = proposed(d, p, e.altKey)
-        roomPreview = undefined
-        const resized = resizeSpace(draft, room, boundsPreview, { preview: true })
-        if (typeof draft.world.rooms[room]?.podSeats === 'number' || activeSpace?.kind === 'cleanroom') {
-          reason = podLimitMessage(draft, room, boundsPreview)
-          boundsPreview = resized.world.rooms[room].bounds
-          roomPreview = resized
-        }
-      } else if (d?.kind === 'room') {
-        const dx = snap(p[0] - d.start[0], false), dz = snap(p[1] - d.start[1], false)
-        if (d.offset?.[0] === dx && d.offset[1] === dz) return
-        d.offset = [dx, dz]
-        const [l, n, r, s] = activeSpace!.bounds
-        boundsPreview = [l + dx, n + dz, r + dx, s + dz]
-        boxes = [boundsPreview]
-        roomPreview = undefined
-        roomPreview = moveRoom(draft, room, dx, dz, { preview: true })
-      } else if (d?.kind === 'move' && d.ids.length) {
-        const item = draft.world.items[d.ids[0]],
-          dx = p[0] - d.start[0],
-          dz = p[1] - d.start[1]
-        const sx = snap(item.pose[0] + dx, e.altKey) - item.pose[0],
-          sz = snap(item.pose[2] + dz, e.altKey) - item.pose[2]
-        point = [item.pose[0] + sx, item.pose[2] + sz]
-        boxes = d.ids.map((id) => {
-          const b = itemBounds(draft.world.items[id])
-          return [b[0] + sx, b[1] + sz, b[2] + sx, b[3] + sz]
-        })
-        const moved = moveItems(draft, d.ids, dx, dz, e.altKey, { preview: true })
-        point = [moved.world.items[d.ids[0]].pose[0], moved.world.items[d.ids[0]].pose[2]]
-        boxes = Object.entries(moved.world.items)
-          .filter(([id, i]) => d.ids.includes(id) || (i.gateFor && d.ids.includes(i.gateFor)))
-          .map(([, i]) => itemBounds(i))
-      } else {
-        const item = catalog.get(type)
-        if (!item) return
-        boxes = [itemBounds({ ...item, pose: [point[0], item.pose[1], point[1], 0] })]
-        const placed = placeItems(draft, item, ...p, e.altKey, { preview: true })
-        const primary = placed.office.world.items[placed.ids[0]]
-        point = [primary.pose[0], primary.pose[2]]
-        boxes = Object.entries(placed.office.world.items)
-          .filter(([id, i]) => id === placed.ids[0] || i.gateFor === placed.ids[0])
-          .map(([, i]) => itemBounds(i))
-      }
-    } catch (e) {
-      reason = e instanceof Error ? e.message : String(e)
-    }
+    const request = requestAt(p, e.altKey, type, drag)
+    if (!request) return
+    const version = previewVersion, source = draft
+    const reply = await requestPlacement(request)
+    if (!reply || version !== previewVersion || source !== draft || !editEnabled) return
+    const result = 'result' in reply ? reply.result : undefined
+    const message = 'message' in reply ? reply.message : result?.previewMessage
+    boundsPreview = result?.roomBounds
+    placementPreview = result?.office
+    const rect = stage.getBoundingClientRect()
     hover = {
-      point,
-      boxes,
+      point: result?.point ?? p,
+      boxes: result?.boxes ?? [],
       client: [
         Math.max(4, Math.min(rect.width - 175, e.clientX - rect.left + 10)),
         Math.max(4, Math.min(rect.height - 52, e.clientY - rect.top + 12)),
       ],
-      error: reason,
+      message,
     }
   }
   function pointerMove(e: PointerEvent) {
@@ -663,27 +660,9 @@
     const d = drag,
       p = view?.ground(e.clientX, e.clientY)
     if (!d || e.pointerId !== d.id) return
+    const request = p && (d.moving || d.kind === 'place') ? requestAt(p, e.altKey, armed, d) : undefined
     cancelDrag()
-    if (!p) return
-    if (d.moving && d.kind === 'room')
-      change(() => moveRoom(draft, room, p[0] - d.start[0], p[1] - d.start[1]))
-    if (d.moving && d.kind === 'window')
-      change(() => moveWindow(draft, windowId, snap(p[0] - d.start[0], e.altKey), snap(p[1] - d.start[1], e.altKey)))
-    if (d.kind === 'place') place(armed, p, e.altKey)
-    if (d.moving && d.kind === 'move' && d.ids.length) {
-      const move = (x: number, z: number) =>
-        moveItems(draft, d.ids, p[0] - d.start[0] + x, p[1] - d.start[1] + z, e.altKey)
-      change(() => move(0, 0))
-      if (error && !d.ids.some((id) => draft.world.items[id].capabilities.includes('gown'))) {
-        warning = {
-          message: error,
-          fixLabel: '가까운 빈 곳으로 이동',
-          fix: () => change(() => nearbyPlacement(move)),
-        }
-        error = ''
-      }
-    }
-    if (d.moving && d.kind === 'resize') resize(proposed(d, p, e.altKey))
+    if (request) void dropPlacement(request)
     e.stopPropagation()
   }
   const mime = 'application/x-agent-office-item'
@@ -706,8 +685,9 @@
       p = view?.ground(e.clientX, e.clientY)
     if (!editEnabled || !type || !p) return
     e.preventDefault()
-    hover = undefined
-    place(type, p, e.altKey)
+    cancelDrag()
+    const request = requestAt(p, e.altKey, type)
+    if (request) void dropPlacement(request)
     stage.focus()
   }
   function target(id: string) {
@@ -783,9 +763,9 @@
     if (!view || mode !== 'windows') return []
     const camera = view
     return windowWalls.map(([id, wall]) => {
-      const [dx, dz] = id === windowId ? windowShift : [0, 0]
-      const project = ([x, z]: Point) => camera.screen(x + dx, z + dz, plan ? 0 : 2)
-      const [x, y] = project(wall.from), [right, bottom] = project(wall.to)
+      const shown = placementPreview?.world.walls[id] ?? wall
+      const project = ([x, z]: Point) => camera.screen(x, z, plan ? 0 : 2)
+      const [x, y] = project(shown.from), [right, bottom] = project(shown.to)
       return { id, label: windowLabel(wall), x: (x + right) / 2, y: (y + bottom) / 2,
         width: Math.max(12, Math.hypot(right - x, bottom - y)), angle: Math.atan2(bottom - y, right - x) }
     })
@@ -798,7 +778,7 @@
     e.preventDefault()
     const b: Bounds = [...activeSpace!.bounds]
     for (const edge of edges) b[edge] = snap(b[edge] + (edge % 2 ? dz : dx) * (e.shiftKey ? 1 : 0.25), false)
-    resize(b)
+    applyPlacement({ kind: 'resize', id: room, bounds: b })
   }
   const metres = (n: number) => Number(n.toFixed(2)).toLocaleString('ko-KR')
 </script>
@@ -947,7 +927,7 @@
             data-type={i.type}
             ondragstart={(e) => dragStart(e, i)}
             ondragend={() => {
-              hover = undefined
+              cancelDrag()
               armed = ''
             }}
             onclick={() => {
@@ -982,7 +962,7 @@
         ondrop={drop}
         ondblclick={openName}
         onpointerleave={() => {
-          if (!drag) hover = undefined
+          if (!drag) cancelDrag()
         }}
       >
         <div class="surface" bind:this={siteHost}></div>
@@ -997,7 +977,7 @@
             3D 보기를 열 수 없습니다. 브라우저의 WebGL 설정을 확인하세요.
           </p>{/if}
         {#if mode === 'walls' && handles.length}
-          <svg aria-hidden="true" class="guides">
+          <svg aria-hidden="true" class="guides" class:resolved={!!boundsPreview}>
             <polygon
               points={handles
                 .slice(4)
@@ -1060,7 +1040,6 @@
           </form>{/if}
         {#if hover}<div
             class="cursor"
-            class:invalid={!!hover.error}
             style:left={hover.client[0] + 'px'}
             style:top={hover.client[1] + 'px'}
           >
@@ -1068,7 +1047,7 @@
                 roomBounds[3] - roomBounds[1],
               )} m
             {:else}X {metres(hover.point[0])} · Z {metres(hover.point[1])} m{/if}
-            {#if hover.error}<small>{hover.error}</small>{/if}
+            {#if hover.message}<small>{hover.message}</small>{/if}
           </div>{/if}
         <div class="zoom">
           <button aria-label="지도 확대" onclick={() => view?.zoom(1.3)}>+</button><button
@@ -1077,6 +1056,7 @@
           >
         </div>
       </div>
+      {#if notice}<div class="warning" role="status">{notice}</div>{/if}
       <div class="inspector">
         {#if mode === 'windows'}
           {#if selectedWindow}
@@ -1152,10 +1132,7 @@
       </p>
     </div>
   </div>
-  {#if warning}<div class="warning" role="status">
-      <span>{warning.message}</span>
-      {#if warning.fix}<button disabled={!editEnabled} onclick={warning.fix}>{warning.fixLabel}</button>{/if}
-    </div>{:else if missingPassage}
+  {#if !notice && missingPassage}
     <div class="warning" role="status">
       <span>사무실과 팹 사이에 환복 통로가 없습니다.</span>
       <button
@@ -1175,7 +1152,7 @@
   {/if}
   <footer>
     <span role="status" class:bad={!!error}
-      >{error || (dirty ? '저장하지 않은 배치' : saved ? '배치를 저장했습니다.' : '0.25 m 격자')}</span
+      >{error || (applyingPlacement ? '배치 위치를 찾는 중…' : dirty ? '저장하지 않은 배치' : saved ? '배치를 저장했습니다.' : '0.25 m 격자')}</span
     >
     {#if dirty && office !== base}<button
         onclick={() => {
@@ -1380,6 +1357,7 @@
     stroke: #a66034;
     stroke-width: 2;
   }
+  .guides.resolved polygon { stroke: #16805f; }
   .handle,
   .window-marker,
   .move-room,
@@ -1467,15 +1445,10 @@
   .cursor small {
     display: block;
   }
-  .invalid,
   .bad {
     color: #a64131;
   }
-  .cursor.invalid {
-    border-color: #ad4935;
-  }
-  :global(:root[data-theme='dark']) .bad,
-  :global(:root[data-theme='dark']) .invalid {
+  :global(:root[data-theme='dark']) .bad {
     color: #ffb7a1;
   }
   .zoom {

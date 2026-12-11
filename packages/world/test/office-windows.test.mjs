@@ -260,3 +260,25 @@ test('a panel moved into the office can slide past its neighbour while its origi
   assert.deepEqual(moved.world.omittedWindowSlots, [id])
   assert.deepEqual(moved.world.walls[id].from, [original.from[0] + .5, .25])
 })
+
+test('window drag snaps clear of a crossing pane and preserves its requested length', () => {
+  const base = world.createDefaultOffice()
+  base.world = { rooms: { office: floor('office', [0, 0, 20, 20]) }, items: {}, bays: {}, walls: {
+    pane: { room: 'office', kind: 'window', from: [2, 4], to: [4, 4], openings: [] },
+    fixed: { room: 'office', kind: 'window', from: [7, 4], to: [9, 4], openings: [] },
+  } }
+  base.parts = []
+  base.lines = []
+  base.routing = { defaultPartId: '', rules: [] }
+  base.activities = { other: { label: '작업', verb: '작업', zone: 'office', places: [] } }
+  base.rules = []
+  world.assertOffice(base)
+  const edited = decor.resolveWindowMove(base, 'pane', 5, 0)
+  world.assertOffice(edited)
+  const pane = edited.world.walls.pane
+  assert.equal(pane.from[0], 7)
+  assert.equal(Math.abs(pane.from[1] - 4), 0.25)
+  assert.deepEqual(pane.to, [9, pane.from[1]])
+  assert.deepEqual(edited.world.walls.fixed, base.world.walls.fixed)
+  assert.deepEqual(base.world.walls.pane.from, [2, 4])
+})

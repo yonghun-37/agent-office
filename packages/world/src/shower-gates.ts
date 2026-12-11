@@ -191,6 +191,8 @@ function hasGatePair(office: Office, id: string, face: FabContact) {
 /** A shower spans two floor types. A drop picks the nearest available point on their shared edge. */
 export function placeShower(office: Office, template: Item, preferred?: Point, options: GateOptions & {
   contact?: FabContact
+  maxDistance?: number
+  nearest?: boolean
   id?: string
   reservedIds?: ReadonlySet<string>
   accept?: (office: Office, chamberOnly: Office) => boolean
@@ -213,6 +215,13 @@ export function placeShower(office: Office, template: Item, preferred?: Point, o
     if (max < min) continue
     const target = Math.max(min, Math.min(max, preferred?.[along] ?? min))
     const positions = new Set([target, min, max])
+    // Gate readers need more room than the chamber. Probe the neighbouring
+    // grid points as well as obstacle ends when following an edited floor.
+    if (options.nearest) {
+      const start = Math.ceil(Math.max(min, target - 24) * 4)
+      const end = Math.floor(Math.min(max, target + 24) * 4)
+      for (let i = start; i <= end; i++) positions.add(i / 4)
+    }
     const priorities = new Map<number, number>()
     if (options.contact) {
       const reach = Math.max(...template.workSpots.map(s => Math.abs(s.offset[0]))) * (template.scale?.[0] ?? 1) + 1.26
@@ -244,8 +253,9 @@ export function placeShower(office: Office, template: Item, preferred?: Point, o
     const yaw = axis === 0 ? (forward ? 0 : 180) : (forward ? 270 : 90)
     for (const v of positions) {
       const x = axis === 0 ? boundary : v, z = axis === 0 ? v : boundary
+      if (options.maxDistance !== undefined && preferred && Math.hypot(x - preferred[0], z - preferred[1]) > options.maxDistance) continue
       const room = edge.officeRooms.find(id => contains(office.world.rooms[id].bounds, x, z)) ?? edge.room
-      candidates.push({ room, pose: [x, 0, z, yaw], distance: options.contact ? priorities.get(v) ?? priorities.size * 2 + Math.abs(v - (min + max) / 2) :
+      candidates.push({ room, pose: [x, 0, z, yaw], distance: options.contact && !options.nearest ? priorities.get(v) ?? priorities.size * 2 + Math.abs(v - (min + max) / 2) :
         preferred ? Math.hypot(x - preferred[0], z - preferred[1]) : v - min })
     }
   }
@@ -254,7 +264,7 @@ export function placeShower(office: Office, template: Item, preferred?: Point, o
   const id = options.id ?? 'airlock-' + n
   for (const { room, pose } of candidates.sort((a, b) => a.distance - b.distance)) {
     const item = { ...template, label: options.id ? template.label : '에어샤워 ' + n, room, pose }
-    delete item.omittedGateSides
+    if (!options.id || options.restoreOmitted) delete item.omittedGateSides
     delete item.bay
     const next = { ...office, world: { ...office.world, items: { ...office.world.items, [id]: item } } }
     try { checkShower(next, id, !!options.contact) } catch { continue }
@@ -283,7 +293,7 @@ function fitsFace(office: Office, shower: Item, face: FabContact) {
 }
 
 /** Reconcile the chambers after editing building geometry. Gate placement reuses the R19 lane checks. */
-export function repairFabAccess(source: Office, previous = source, { keepPrevious = false, preview = false } = {}) {
+export function repairFabAccess(source: Office, previous = source, { keepPrevious = false, preview = false, followFixtures = false, preserveSeated = false } = {}) {
   const entries = Object.entries(source.world.items)
   const oldFaces = fabContactFaces(previous)
   const showers = (keepPrevious ? [...entries, ...Object.entries(previous.world.items)] : entries)
@@ -316,11 +326,29 @@ export function repairFabAccess(source: Office, previous = source, { keepPreviou
     return { preview: true, restoreOmitted: true, previous: gates }
   }
 
-  for (const face of fabContactFaces(source)) {
+  function originalFab(id: string, item: Item) {
+    return oldFaces.find(face => showerOnContact(previous, previous.world.items[id] ?? item, face))?.fab
+  }
+
+  function preferredPosition(id: string, item: Item): Point {
+    const original = previous.world.items[id] ?? item
+    const owner = originalFab(id, item)
+    const before = owner && previous.world.rooms[owner], after = owner && source.world.rooms[owner]
+    return before && after
+      ? [original.pose[0] + after.bounds[0] - before.bounds[0], original.pose[2] + after.bounds[1] - before.bounds[1]]
+      : [original.pose[0], original.pose[2]]
+  }
+
+  const faces = fabContactFaces(source)
+  for (const face of faces) {
     const available = showers.filter(([id]) => !used.has(id) && !Object.hasOwn(layoutItems, id))
     let installed = false
     for (const [id, item] of available) {
       if (!fitsFace(source, item, face)) continue
+      if (followFixtures) {
+        const [x, z] = preferredPosition(id, item)
+        if (x !== item.pose[0] || z !== item.pose[2]) continue
+      }
       const bounds = source.world.rooms[item.room]?.bounds
       const shower = bounds && contains(bounds, item.pose[0], item.pose[2]) ? item : { ...item, room: face.room }
       const next = { ...office, world: { ...office.world, items: { ...office.world.items, [id]: shower } } }
@@ -335,16 +363,49 @@ export function repairFabAccess(source: Office, previous = source, { keepPreviou
     if (installed) continue
     const { fab } = face
     // Retain the identifier and gate labels when a building's previous passage needs a new position.
-    const replacement = available.find(([, item]) =>
-      oldFaces.some(old => old.fab === fab && showerOnContact(previous, item, old)))
+    const sameFab = available.find(([id, item]) => originalFab(id, item) === fab)
+    // When another building in the group takes over the only office contact,
+    // hand its wall the existing passage before creating an additional one.
+    const distance = (entry: [string, Item]) => {
+      const p = preferredPosition(...entry)
+      return Math.hypot(p[face.axis] - face.boundary, p[face.along] - Math.max(face.min, Math.min(face.max, p[face.along])))
+    }
+    const replacement = sameFab ?? (followFixtures ? available.filter(([id, item]) =>
+      !faces.some(edge => edge.fab === originalFab(id, item))).sort((a, b) => distance(a) - distance(b))[0] : undefined)
     const id = replacement?.[0]
     try {
-      office = placeShower(office, replacement?.[1] ?? defaultShower, undefined, {
-        ...gateOptions(id), contact: face, id, reservedIds, accept: keepsRoutes,
+      office = placeShower(office, replacement?.[1] ?? defaultShower, followFixtures && replacement ? preferredPosition(...replacement) : undefined, {
+        ...gateOptions(id), contact: face, nearest: followFixtures, id, reservedIds, accept: keepsRoutes,
       }).office
       if (id) used.add(id)
     } catch {
       throw Error(source.world.rooms[fab].label + ' · 맞닿는 면에 에어샤워와 스피드게이트를 놓을 공간이 없습니다.')
+    }
+  }
+  if (followFixtures) {
+    // A face may have multiple user-installed showers; preserve every ID.
+    for (const [id, shower] of showers) {
+      if (used.has(id) || office.world.items[id]) continue
+      const preferred = preferredPosition(id, shower)
+      office = placeShower(office, shower, preferred, {
+        ...gateOptions(id), nearest: true, id, reservedIds,
+        accept: (candidate, chamber) => {
+          const pair = Object.values(candidate.world.items).filter(i => i.gateFor === id)
+          return pair.length === 2 && keepsRoutes(candidate, chamber)
+        },
+      }).office
+      used.add(id)
+    }
+  }
+  if (preserveSeated) {
+    // Submitted layouts may contain several valid passages on a single face.
+    // Keep those chambers; the legacy repair still removes a stale passage.
+    for (const [id, shower] of showers) {
+      if (office.world.items[id] || !faces.some(face => fitsFace(source, shower, face))) continue
+      const next = { ...office, world: { ...office.world, items: { ...office.world.items, [id]: shower } } }
+      try { checkShower(next, id) } catch { continue }
+      const result = repairShowerGates(next, [id], gateOptions(id))
+      if (!result.warnings.length && keepsRoutes(result.office, next)) office = result.office
     }
   }
   const removed = new Set(entries.filter(([id]) => !office.world.items[id]).map(([id]) => id))
@@ -370,7 +431,7 @@ export function repairFabAccess(source: Office, previous = source, { keepPreviou
 export function prepareFabSave(office: Office, previous: Office) {
   requireFabContact(office)
   if (!fabGeometryChanged(previous, office)) return office
-  const repaired = repairFabAccess(office, previous)
+  const repaired = repairFabAccess(office, previous, { preserveSeated: true })
   // Save-time window reconciliation needs the submitted panes to distinguish moves from deletions.
   return { ...repaired, world: { ...repaired.world, walls: office.world.walls } }
 }

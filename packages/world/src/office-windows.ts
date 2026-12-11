@@ -1,7 +1,9 @@
 import { reconcileRoomEnclosures } from './room-enclosures.js'
+import { gridOffsets } from './nearest-placement.js'
+import { assertOffice } from './validate.js'
 import { siteAccess } from './access.js'
 import { contains, gateApproach, itemBounds, showerFootprint, subtractIntervals, transform, zoneOf, type Interval } from './geometry.js'
-import type { Bounds, Office, Point } from './types.js'
+import type { Bounds, Item, Office, Point } from './types.js'
 
 type Wall = Office['world']['walls'][string]
 const panelPitch = 1.5
@@ -59,23 +61,24 @@ function wallBlocksPane(wall: Wall, from: Point, to: Point) {
   })
 }
 
-function reservedAreas(office: Office, entrance: ReturnType<typeof siteAccess>['entrance']) {
+function itemReservations(item: Item, includeSmallItems = false) {
   const blocked: Bounds[] = []
-  for (const item of Object.values(office.world.items)) {
-    if (item.capabilities.includes('gown')) {
-      blocked.push(itemBounds({ ...item, footprint: showerFootprint }))
-    } else if (item.footprint || item.type.toLowerCase().includes('partition') || item.gateFor) {
-      blocked.push(itemBounds(item))
-    }
-    for (const spot of item.workSpots) {
-      const [x, , z] = transform(spot.offset, item.pose, item.scale)
-      blocked.push(around([x, z], 0.25))
-    }
-    if (item.gateFor) {
-      const [x, , z] = gateApproach(item)
-      blocked.push(around([x, z], 0.4))
-    }
+  if (item.capabilities.includes('gown')) blocked.push(itemBounds({ ...item, footprint: showerFootprint }))
+  else if (includeSmallItems || item.footprint || item.type.toLowerCase().includes('partition') || item.gateFor)
+    blocked.push(itemBounds(item))
+  for (const spot of item.workSpots) {
+    const [x, , z] = transform(spot.offset, item.pose, item.scale)
+    blocked.push(around([x, z], 0.25))
   }
+  if (item.gateFor) {
+    const [x, , z] = gateApproach(item)
+    blocked.push(around([x, z], 0.4))
+  }
+  return blocked
+}
+
+function reservedAreas(office: Office, entrance: ReturnType<typeof siteAccess>['entrance']) {
+  const blocked = Object.values(office.world.items).flatMap(item => itemReservations(item))
   if (entrance) blocked.push(around([entrance.x, entrance.z], 1.65))
   return blocked
 }
@@ -318,30 +321,129 @@ export function repairOfficeWindows(office: Office, previous?: Office) {
   return { office, added, updated, removed }
 }
 
-function editWindow(office: Office, id: string, delta?: Point) {
-  const original = office.world.walls[id]
-  if (original?.kind !== 'window') throw Error('창문을 선택하세요.')
-  const walls = { ...office.world.walls }
-  if (delta) {
-    if (!delta.every(Number.isFinite)) throw Error('올바른 좌표를 입력하세요.')
-    if (!delta[0] && !delta[1]) return office
-    const moved = (p: Point): Point => [precision(p[0] + delta[0]), precision(p[1] + delta[1])]
-    const wall = { ...original, from: moved(original.from), to: moved(original.to) }
-    delete wall.auto
-    const bounds = office.world.rooms[original.room].bounds
+function movedPane(wall: Wall, dx: number, dz: number): Wall {
+  const point = ([x, z]: Point): Point => [precision(x + dx), precision(z + dz)]
+  const moved = { ...wall, from: point(wall.from), to: point(wall.to) }
+  delete moved.auto
+  return moved
+}
+
+function paneObstacles(office: Office, id: string) {
+  const bounds = office.world.rooms[office.world.walls[id].room].bounds
+  const others = Object.entries(office.world.walls).filter(([key]) => key !== id).map(([, wall]) => wall)
+  const areas = reservedAreas(office, siteAccess(office).entrance)
+  return (wall: Wall) => {
     if ([wall.from, wall.to].some(([x, z]) => !contains(bounds, x, z)))
-      throw Error('창문을 사무실 바닥 안에 놓으세요.')
-    if (Object.entries(walls).some(([key, other]) => key !== id && wallBlocksPane(other, wall.from, wall.to)))
-      throw Error('다른 벽이나 창문과 겹칩니다.')
-    if (reservedAreas(office, siteAccess(office).entrance).some(area => intersects(wall, area))) throw Error('출입구 또는 작업 위치를 막습니다.')
-    walls[id] = wall
-  } else {
-    delete walls[id]
+      return '창문을 사무실 바닥 안에 놓으세요.'
+    if (others.some(other => wallBlocksPane(other, wall.from, wall.to))) return '다른 벽이나 창문과 겹칩니다.'
+    if (areas.some(area => intersects(wall, area))) return '출입구 또는 작업 위치를 막습니다.'
   }
+}
+
+// A resize can leave a short, authored wall beyond the new edge even though
+// both endpoints originally sat inside the room. Generated panes and partitions
+// are rebuilt from the final walls and do not reserve a slot here.
+export function reseatAuthoredWalls(office: Office, previous: Office): Office {
+  const walls = { ...office.world.walls }
+  const authored = Object.keys(walls).filter(id => !walls[id].auto && !walls[id].generatedEnclosure)
+  if (!authored.length) return office
+  const obstacles = (layout: Office) => {
+    const areas = Object.entries(layout.world.items).map(([id, item]) =>
+      [id, itemReservations(item, true)] as const)
+    const entrance = siteAccess(layout).entrance
+    if (entrance) areas.push(['\0entrance', [around([entrance.x, entrance.z], 1.65)]])
+    return areas
+  }
+  const before = obstacles(previous), after = obstacles(office)
+  const hits = (id: string, pane: Wall, areas: typeof before, fixed: typeof walls) => {
+    const blocked = new Set<string>()
+    for (const [key, boxes] of areas)
+      if (boxes.some(b => intersects(pane, b))) blocked.add('item/' + key)
+    for (const key of authored)
+      if (key !== id && fixed[key] && wallBlocksPane(fixed[key], pane.from, pane.to)) blocked.add('wall/' + key)
+    return blocked
+  }
+  let changed = false
+  for (const id of authored) {
+    const original = previous.world.walls[id], wall = walls[id], room = office.world.rooms[wall.room]
+    if (!original || room === previous.world.rooms[wall.room]) continue
+    const fits = [wall.from, wall.to].every(([x, z]) => contains(room.bounds, x, z))
+    const oldHits = hits(id, original, before, previous.world.walls)
+    if (fits && [...hits(id, wall, after, walls)].every(key => oldHits.has(key))) continue
+    const length = Math.hypot(wall.to[0] - wall.from[0], wall.to[1] - wall.from[1])
+    const candidates: { wall: Wall; distance: number; parallel: boolean }[] = []
+    for (const { along, across, high } of sides) {
+      const line = room.bounds[across + (high ? 2 : 0)]
+      const min = room.bounds[along], max = room.bounds[along + 2] - length
+      if (max < min - 1e-8 || !length) continue
+      const target = Math.max(min, Math.min(max, (wall.from[along] + wall.to[along] - length) / 2))
+      const starts = new Set([target, min, max])
+      for (let cell = Math.ceil(Math.max(min, target - 24) * 4); cell <= Math.min(max, target + 24) * 4; cell++)
+        starts.add(cell / 4)
+      for (const start of starts) {
+        const ends = wall.from[along] <= wall.to[along] ? [start, start + length] : [start + length, start]
+        const point = (v: number): Point => along === 0 ? [precision(v), line] : [line, precision(v)]
+        const from = point(ends[0]), to = point(ends[1])
+        const distance = (from[0] - wall.from[0]) ** 2 + (from[1] - wall.from[1]) ** 2 +
+          (to[0] - wall.to[0]) ** 2 + (to[1] - wall.to[1]) ** 2
+        candidates.push({ wall: { ...wall, from, to }, distance, parallel: wall.from[across] === wall.to[across] })
+      }
+    }
+    candidates.sort((a, b) => a.distance - b.distance || Number(b.parallel) - Number(a.parallel))
+    const found = candidates.find(c => !hits(id, c.wall, after, walls).size)
+    if (!found) throw Error('가까운 벽면에 출입구나 창문을 놓을 공간이 없습니다.')
+    walls[id] = found.wall
+    changed = true
+  }
+  return changed ? { ...office, world: { ...office.world, walls } } : office
+}
+
+function updatePane(office: Office, id: string, pane?: Wall) {
+  const walls = { ...office.world.walls }
+  if (pane) walls[id] = pane
+  else delete walls[id]
   const world = { ...office.world, walls }
-  if (original.auto) world.omittedWindowSlots = [...new Set([...(world.omittedWindowSlots ?? []), id])]
+  if (office.world.walls[id].auto)
+    world.omittedWindowSlots = [...new Set([...(world.omittedWindowSlots ?? []), id])]
   return repairOfficeWindows({ ...office, world }).office
 }
 
-export const moveWindow = (office: Office, id: string, dx: number, dz: number) => editWindow(office, id, [dx, dz])
-export const removeWindow = (office: Office, id: string) => editWindow(office, id)
+function requirePane(office: Office, id: string) {
+  const pane = office.world.walls[id]
+  if (pane?.kind !== 'window') throw Error('창문을 선택하세요.')
+  return pane
+}
+
+export function moveWindow(office: Office, id: string, dx: number, dz: number) {
+  const original = requirePane(office, id)
+  if (![dx, dz].every(Number.isFinite)) throw Error('올바른 좌표를 입력하세요.')
+  if (!dx && !dz) return office
+  const pane = movedPane(original, dx, dz)
+  const problem = paneObstacles(office, id)(pane)
+  if (problem) throw Error(problem)
+  return updatePane(office, id, pane)
+}
+
+export function resolveWindowMove(office: Office, id: string, dx: number, dz: number) {
+  const original = requirePane(office, id)
+  if (![dx, dz].every(Number.isFinite)) throw Error('올바른 좌표를 입력하세요.')
+  const blocked = paneObstacles(office, id)
+  for (const [x, z] of gridOffsets(12)) {
+    if (dx + x === 0 && dz + z === 0) return office
+    const pane = movedPane(original, dx + x, dz + z)
+    if (blocked(pane)) continue
+    const next = updatePane(office, id, pane)
+    try {
+      assertOffice(next)
+      return next
+    } catch {
+      // The window can clear its wall yet block a route through the room.
+    }
+  }
+  throw Error('가까운 곳에 창문을 놓을 자리가 없습니다.')
+}
+
+export function removeWindow(office: Office, id: string) {
+  requirePane(office, id)
+  return updatePane(office, id)
+}
