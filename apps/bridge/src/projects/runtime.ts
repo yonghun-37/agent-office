@@ -3,7 +3,8 @@ import { createHash } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 import { join, resolve } from 'node:path'
 import type { IncomingMessage, ServerResponse } from 'node:http'
-import { OpenCodeClient, type ConnectionOptions } from '@agent-office/opencode-adapter'
+import { OpenCodeClient, evidenceExcerpt, type ConnectionOptions } from '@agent-office/opencode-adapter'
+import { failureDetail, failureKind } from '@agent-office/opencode-adapter/failure'
 import { FileConflict, ProjectFiles, parseConfig, sameDirectory, locationPaths, localLocation } from '@agent-office/opencode-adapter/files'
 import {
   assertOffice,
@@ -110,14 +111,15 @@ export async function openProject(
     agents.refreshFiles()
   }
   if (registry) agents.syncToolPermissions(registry.tools)
+  await agents.refreshRegistry()
   const members = () => memberIds(agents.view().ids)
   let state = officeDocument(officeFiles, officeFiles.read(officePath), members(), !!nativeFiles)
   // An observed server has no writable upstream filesystem. Persist its floor in bridge-owned storage.
   if (!files && state.etag === '"missing"')
     state.etag = officeFiles.write(officePath, state.etag, JSON.stringify(state.office) + '\n').etag
-  const routing = new ConversationRouting(client, () => state.office)
   const name = project.name || locationPaths(location.directory).basename(location.directory)
   const feed = new Feed(state.office)
+  feed.setMissingAgents(agents.missing())
   const history = new HistoryStore(
     join(stateRoot, '.agent-office'),
     () => state.office,
@@ -145,7 +147,21 @@ export async function openProject(
   let inventoryTimer: NodeJS.Timeout | undefined
   let inventoryRunning = false
   let inventoryPending = false
-  const toolsChanged = () => {
+  const checkRegistry = async () => {
+    if (!nativeFiles || abort.signal.aborted) return
+    await agents.refreshRegistry()
+    if (!abort.signal.aborted) feed.setMissingAgents(agents.missing())
+  }
+  const toolsChanged = (event?: string) => {
+    if (event === 'config.updated') {
+      try {
+        agents.refreshFiles()
+        refresh()
+      } catch {
+        // A partially saved declaration will be checked again by the watcher.
+      }
+      void checkRegistry()
+    }
     if (abort.signal.aborted) return
     inventoryPending = true
     if (inventoryRunning) return
@@ -177,7 +193,14 @@ export async function openProject(
       state = officeDocument(officeFiles, stored, ids, !!nativeFiles)
       publish()
     }
+    feed.setMissingAgents(agents.missing())
   }
+  const routing = new ConversationRouting(client, () => state.office, async id => {
+    if (!agents.missing().includes(id)) return false
+    // The restart might have completed before the watcher or event stream caught up.
+    await checkRegistry()
+    return agents.missing().includes(id)
+  })
   function save(office: Office, expected: string) {
     const old = officeFiles.read(officePath)
     if (old.etag !== expected) throw new FileConflict(old.etag)
@@ -200,13 +223,17 @@ export async function openProject(
         {
           client,
           toolsChanged: nativeFiles ? toolsChanged : undefined,
+          connected: nativeFiles ? () => void checkRegistry() : undefined,
           apply(step) {
             refresh()
             if (step.id.startsWith('artifact/receipt/')) { history.append(step); return }
             const { evidence, ...visibleStep } = step
             const input = evidence?.input
+            const failure = failureKind(step, false)
+            const privateFailure = failure && !history.canShareArtifacts(step.created)
             const equipment = feed.apply({
               ...visibleStep,
+              ...(privateFailure && { failure, errorMessage: undefined, text: undefined }),
               evidence: input && history.canShareArtifacts(evidence.observed ?? step.created) ? { input } : undefined,
             })
             if (history.append(step, equipment)) {
@@ -228,6 +255,7 @@ export async function openProject(
   const stopWatching = agents.watchFiles(() => {
     agents.refreshFiles()
     refresh()
+    void checkRegistry()
     if (nativeFiles) toolsChanged()
   })
   return {
@@ -246,6 +274,17 @@ export async function openProject(
         await agents.refresh()
       refresh()
       if (url.pathname === '/api/native/agents' && method === 'GET') return json(res, 200, agents.view())
+      if (url.pathname === '/api/settings/agent-registry' && method === 'GET') {
+        requireAdmin()
+        return json(res, 200, { missing: agents.missing() })
+      }
+      if (url.pathname === '/api/failure-detail' && method === 'GET') {
+        requireAdmin()
+        const id = url.searchParams.get('id')
+        const session = url.searchParams.get('session')
+        const step = visible() && id && session && history.session(session).find(step => step.id === id)
+        return json(res, 200, { message: step && failureKind(step) ? evidenceExcerpt(failureDetail(step)) : undefined })
+      }
       const evidence = /^\/api\/evidence\/([^/]+)$/.exec(url.pathname)
       if (evidence && method === 'GET') {
         const root = decodeURIComponent(evidence[1])

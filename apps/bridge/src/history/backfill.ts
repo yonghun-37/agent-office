@@ -1,3 +1,4 @@
+import { openCodeFailure } from '@agent-office/opencode-adapter/failure'
 import { sameDirectory } from '@agent-office/opencode-adapter/files'
 import {
   captureToolEvidence,
@@ -110,6 +111,7 @@ function fallback(
         if (!status) return
         const known = calls.get(JSON.stringify([m.id, callID]))
         if (known?.evidence) return
+        const failure = status === 'failed' ? openCodeFailure(record.error) : undefined
         const identity = normalizer.toolIdentity(name)
         const evidence = captureToolEvidence(identity.tool, identity.server, input, record.content ?? record.output ?? record.error)
         history.append({
@@ -118,7 +120,8 @@ function fallback(
           stepId: nested ? callID : parent,
           parentStep: nested ? parent : undefined,
           parentCallID: nested ? String(part.id) : undefined,
-          errorMessage: evidenceExcerpt(record.error),
+          failure: failure?.kind,
+          errorMessage: evidenceExcerpt(failure?.message ?? record.error),
           fabContext: namesFabContext(input) || undefined,
           ...known,
           directory: session.location.directory, evidence,

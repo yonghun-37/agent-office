@@ -1,3 +1,4 @@
+import type { FailureKind } from '@agent-office/opencode-adapter/failure'
 import type { Channel, Settings } from './settings.js'
 import { sendMail } from './smtp.js'
 
@@ -13,6 +14,8 @@ export interface Notice {
   agent?: string
   durationMs?: number
   deliverables?: number
+  failure?: FailureKind
+  detailId?: string
   link?: string
   date?: string
 }

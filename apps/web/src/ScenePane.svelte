@@ -18,6 +18,7 @@
     bubbleClick,
     playbackRate = 0,
     at,
+    password = '',
     openChat,
     showEvidence,
   }: {
@@ -30,6 +31,7 @@
     bubbleClick?: (b: Bubble) => void
     playbackRate?: number
     at?: number
+    password?: string
     openChat?: (root: string, row: string, fallback?: string) => void
     showEvidence?: (root: string, answer: { sessionID: string; messageID: string }) => void
   } = $props()
@@ -220,7 +222,7 @@
   </div>
   {#if activity}
     <AgentActivity actor={selected} {office} {activity} place={status.place} {phase} scenePhase={status.phase}
-      work={status.workLabel} motion={status.motion} suited={status.suited} {at}
+      work={status.workLabel} motion={status.motion} suited={status.suited} {at} {password}
       close={closeActivity} select={selectAgent} {openChat} {showEvidence} />
   {/if}
 </section>

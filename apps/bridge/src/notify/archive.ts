@@ -1,3 +1,4 @@
+import { failureKind } from '@agent-office/opencode-adapter/failure'
 import type { ProjectFiles } from '@agent-office/opencode-adapter/files'
 import type { Report } from '../reports/aggregate.js'
 import { localDate, midnight, shift } from '../history/dates.js'
@@ -12,7 +13,10 @@ function activityOnly(report: Report): Report {
     })),
     questions: report.questions.map(({ text: _, ...row }) => row),
     conclusions: report.conclusions.map(({ text: _, ...row }) => row),
-    failures: report.failures.map(({ text: _, ...row }) => row),
+    failures: report.failures.map(row => ({
+      session: row.session, lot: row.lot, at: row.at, status: row.status,
+      failure: failureKind(row, false),
+    })),
   }
 }
 

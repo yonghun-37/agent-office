@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { furnitureLabels } from './place-labels'
   import { officeThemeView } from './office-theme.svelte'
   import { apiUrl } from "./operations/routes"
   import { onMount, untrack } from 'svelte'
@@ -99,34 +100,6 @@
   let roomPreview = $state.raw<Office>()
   let roomBounds = $derived(boundsPreview ?? activeSpace?.bounds)
   const groups = ['사무 가구', '마스코트', '시즌 장식', 'PKG', 'HBM', '테스트·신뢰성', '계측', '분석']
-  const names: Record<string, string> = {
-    meetingTable: '회의 테이블',
-    screen: '회의용 화면',
-    sofa: '소파',
-    tea: '티 바',
-    coffeeTable: '커피 테이블',
-    chartBoard: '차트 보드',
-    wallClock: '벽시계',
-    waferPrint: '웨이퍼 포스터',
-    binderBookcase: '바인더 책장',
-    fileCabinet: '서류함',
-    serverRack: '서버 랙',
-    pinPartition: '게시판 파티션',
-    officeCopier: '복합기',
-    recycleBins: '분리수거함',
-    vendingMachine: '자판기',
-    floorLamp: '플로어 램프',
-    loungeChair: '라운지 의자',
-    staffLockers: '사물함',
-    waterPurifier: '정수기',
-    coatRack: '옷걸이',
-    umbrellaStand: '우산꽂이',
-    tallPalm: '야자 화분',
-    plant: '화분',
-    workstation: '워크스테이션',
-    officeChair: '사무용 의자',
-    desk: '책상',
-  }
   function category(i: Item) {
     if (i.tags.includes('mascot')) return '마스코트'
     if (seasonalEntry(i)) return '시즌 장식'
@@ -152,7 +125,7 @@
           draft.world.rooms[i.room] && zoneOf(draft, i.room) === zone
             ? i.room
             : Object.keys(draft.world.rooms).find((key) => zoneOf(draft, key) === zone)
-        if (roomId) entries.set(i.type, { ...i, room: roomId, label: names[i.type] ?? i.label })
+        if (roomId) entries.set(i.type, { ...i, room: roomId, label: furnitureLabels[i.type] ?? i.label })
       }
     }
     const cleanroom = Object.keys(draft.world.rooms).find((id) => draft.world.rooms[id].kind === 'cleanroom')

@@ -1,7 +1,20 @@
+import { failureKind, failureMessage, type FailureKind } from '@agent-office/opencode-adapter/failure'
 import { eventActorId, type Office } from '@agent-office/world/scene'
 import type { Bubble } from '@agent-office/scene'
 import type { Display, Message, Step } from './api'
+type Failure = { kind: FailureKind; session?: string; detailId?: string }
+
+export function stepFailure(step: Step, shared: boolean): Failure | undefined {
+  const kind = failureKind(step, shared)
+  if (kind) return {
+    kind,
+    session: step.rootSessionID ?? step.sessionID,
+    detailId: shared && step.hasErrorDetail ? step.id : undefined,
+  }
+}
+
 export interface Row {
+  failure?: Failure
   evidenceAnswer?: { sessionID: string; messageID: string }
   artifactRoot?: string
   kind: 'question' | 'reply' | 'attachment' | 'delegation' | 'work' | 'activity' | 'error'
@@ -91,6 +104,13 @@ export function records(
   }
   const nativeMessages = new Map(messages.filter((m) => m.text).map((m) => [m.id, m]))
   const speech = new Map<string, string[]>()
+  const nativeId = (step: Step) => step.id.replace(/\/\d+$/, '')
+  const companion = new Set(steps.filter(step => step.kind === 'error').map(nativeId))
+  function putError(id: string, actor: string, step: Step, extra: Partial<Entry> = {}) {
+    const failure = stepFailure(step, shared)
+    if (failure)
+      put(id, actor, failureMessage(failure.kind).cause, step.created, step.sessionID, 'error', { ...extra, failure })
+  }
   for (const s of steps) {
     const assignment = scene.assignments.find((a) => a.id === s.stepId && a.session === s.sessionID)
     const speaker = speakerId(s.agent)
@@ -107,7 +127,11 @@ export function records(
     const id = stepRecordId(s)
     const tool = [s.server, s.tool].filter(Boolean).join('.')
     if (s.timelineKind === 'prompt') {
-      if (s.parentSessionID || s.phase === 'cancelled') continue
+      if (s.parentSessionID) continue
+      if (s.phase === 'cancelled') {
+        putError(id + '/error', actor, s)
+        continue
+      }
       const possible =
         scope === session
           ? [...questions].filter((m) => m.id === s.messageID || !s.text || m.text === s.text)
@@ -139,15 +163,7 @@ export function records(
       const request = recipient ? who + ' → ' + recipient + '에게 요청' : '작업 위임'
       if (recipient || !entries.has(id))
         put(id, speaker, request, s.created, scope, 'delegation', { bubble: bubble('작업 위임', request) })
-      if (s.phase === 'failed' || s.phase === 'cancelled')
-        put(
-          id + '/error',
-          speaker,
-          s.phase === 'failed' ? '위임 실패' : '위임 취소',
-          s.created,
-          scope,
-          'error',
-        )
+      putError(id + '/error', speaker, s)
     } else if (s.kind === 'tool.start' || s.kind === 'tool.end') {
       const label = workLabel(office, assignment?.activity)
       const activity =
@@ -159,30 +175,10 @@ export function records(
         place: assignment?.place,
         bubble: bubble(activity, [target, activity + ' 중'].filter(Boolean).join(' · '), assignment?.id),
       })
-      if (s.status === 'failed' || s.status === 'cancelled') {
-        put(
-          id + '/error',
-          actor,
-          s.status === 'failed' ? '도구 실행 실패' : '도구 실행 취소',
-          s.created,
-          scope,
-          'error',
-          { tool, place: assignment?.place },
-        )
-      }
-    } else if (
-      s.timelineKind === 'error' ||
-      s.kind === 'error' ||
-      (s.timelineKind === 'execution' && ['failed', 'cancelled'].includes(s.phase ?? ''))
-    ) {
-      put(
-        id,
-        actor,
-        (shared && s.text) || (s.phase === 'cancelled' ? '실행 취소' : '실행 오류'),
-        s.created,
-        scope,
-        'error',
-      )
+      putError(id + '/error', actor, s, { tool, place: assignment?.place })
+    } else if (s.timelineKind === 'error' || s.kind === 'error' || s.timelineKind === 'execution') {
+      if (s.timelineKind !== 'execution' || !companion.has(nativeId(s)))
+        putError(id, actor, s)
     } else if (['todo', 'compaction', 'gap'].includes(s.timelineKind ?? '')) {
       const labels: Record<string, string> = {
         todo: '할 일 확인',
@@ -204,8 +200,11 @@ export function records(
           running: t.status === 'running',
           tool: t.name,
         })
-      if (t.status === 'error')
-        put(id + '/error', actor, '도구 실행 실패', m.created ?? 0, session, 'error', { tool: t.name })
+      if (t.failure || t.status === 'error') {
+        const kind = failureKind({ status: 'failed', failure: t.failure }, shared) ?? 'unknown'
+        put(id + '/error', actor, failureMessage(kind).cause, m.created ?? 0, session, 'error',
+          { tool: t.name, failure: { kind } })
+      }
     }
     if (!m.text || (m.type === 'user' && !questions.has(m))) continue
     const key = answerRecordId(session, m.id)

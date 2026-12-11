@@ -1,7 +1,10 @@
 <script lang="ts">
+  import { failureMessage, type FailureKind } from '@agent-office/opencode-adapter/failure'
+  import FailureDetail from '../FailureDetail.svelte'
   import { api } from '../api'
   import { day, apiUrl, projectLink, replayPath } from './routes'
-  type EventRow = { session: string; lot?: string; at: number; text?: string; status?: string }
+  type EventRow = { session: string; lot?: string; at: number; text?: string }
+  type FailureRow = Omit<EventRow, 'text'> & { status: string; failure?: FailureKind; detailId?: string }
   type Investigation = { session: string; lot?: string; started: number; ended: number; durationMs?: number }
   type Report = {
     date: string
@@ -11,10 +14,10 @@
     agents: { agent: string; steps: number; calls: number; sessions: string[] }[]
     artifacts?: { session: string; artifacts: { name: string; type: string; member?: string; created?: number }[] }[]
     conclusions: EventRow[]
-    failures: EventRow[]
+    failures: FailureRow[]
     longest: Investigation[]
   }
-  let { path }: { path: string } = $props()
+  let { path, password }: { path: string; password: string } = $props()
   let date = $state(day()),
     period = $state('day'),
     data = $state.raw<Report>(),
@@ -81,22 +84,33 @@
           <small>{label}</small><b>{count}</b>
         </div>{/each}
     </div>
-    {#each [{ title: '질문', entries: data.questions }, { title: '조사 결론', entries: data.conclusions }, { title: '실패 · 중단', entries: data.failures }] as section}
+    {#each [{ title: '질문', entries: data.questions }, { title: '조사 결론', entries: data.conclusions }] as section}
       <section>
         <h2>{section.title}</h2>
-        {#each section.entries as r}<a class="report-line" href={link(r)}
-            ><time>{time(r.at)}</time><span
-              >{r.text ||
-                (r.status === 'cancelled'
-                  ? '실행 중단'
-                  : r.status === 'failed'
-                    ? '실행 실패'
-                    : '내용 비공개')}</span
-            ><small>다시 보기 ↗</small></a
-          >
+        {#each section.entries as r}
+          <a class="report-line" href={link(r)}>
+            <time>{time(r.at)}</time><span>{r.text || '내용 비공개'}</span><small>다시 보기 ↗</small>
+          </a>
         {:else}<p>기록이 없습니다.</p>{/each}
       </section>
     {/each}
+    <section>
+      <h2>실패 · 중단</h2>
+      {#each data.failures as r}
+        {@const message = failureMessage(r.failure ?? (r.status === 'cancelled' ? 'cancelled' : 'unknown'))}
+        <div class="report-line">
+          <time>{time(r.at)}</time>
+          <div class="failure-copy">
+            <strong>{message.cause}</strong>
+            <small>{message.next}</small>
+            {#if password && r.detailId}
+              <FailureDetail {password} id={r.detailId} session={r.session} />
+            {/if}
+          </div>
+          <a href={link(r)}>다시 보기 ↗</a>
+        </div>
+      {:else}<p>기록이 없습니다.</p>{/each}
+    </section>
     {#if data.artifacts?.length}
       <section>
         <h2>산출물</h2>
@@ -135,3 +149,8 @@
     </section>
   {:else}<p role="status">리포트를 불러오는 중…</p>{/if}
 </div>
+
+<style>
+  .failure-copy { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+  .failure-copy > small { display: block; }
+</style>

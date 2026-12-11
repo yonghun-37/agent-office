@@ -1,3 +1,4 @@
+import { failureKind, failureText } from '@agent-office/opencode-adapter/failure'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { parseConfig, ProjectFiles } from '@agent-office/opencode-adapter/files'
 import type { Step } from '@agent-office/opencode-adapter'
@@ -58,10 +59,16 @@ export class ProjectNotifications {
   refreshPrivacy(now = new Date()) {
     const shared = this.source.shareText()
     this.archive.maintain(now, this.source.retentionDays(), shared)
-    if (!shared && this.recent.some((n) => n.question && n.question !== '대화 1건')) {
-      this.recent = this.recent.map((n) =>
-        n.question ? { ...n, question: '대화 1건', body: '대화 1건' + n.body.slice(n.question.length) } : n,
-      )
+    if (!shared && this.recent.some(n => n.question &&
+      (n.question !== '대화 1건' || n.detailId || n.failure !== failureKind(n, false)))) {
+      this.recent = this.recent.map(n => {
+        if (!n.question) return n
+        const failure = failureKind(n, false)
+        let body = '대화 1건' + n.body.slice(n.question.length)
+        if (n.failure && failure && n.failure !== failure)
+          body = body.replace('\n' + failureText(n.failure) + '\n', '\n' + failureText(failure) + '\n')
+        return { ...n, question: '대화 1건', body, failure, detailId: undefined }
+      })
       this.pushHistory()
     }
   }

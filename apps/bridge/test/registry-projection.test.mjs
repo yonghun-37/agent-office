@@ -107,3 +107,20 @@ test('live activity publishes only the input excerpt and clears it across privac
   assert.deepEqual(feed.snapshot().scene.timeline.map(step => step.tool), ['clickhouse_query', 'clickhouse_query'])
   assert.ok(feed.snapshot().scene.timeline.every(step => step.evidence === undefined))
 })
+
+test('feed publishes a friendly code and masks it on a privacy transition', t => {
+  const office = createDefaultOffice(['agent/owner'])
+  const feed = new Feed(office)
+  t.after(() => feed.close())
+  const error = { id: 'failure', kind: 'error', sessionID: 's', created: 1,
+    agent: 'owner', errorMessage: 'Agent not found: "private-agent"', text: 'legacy diagnostic' }
+  feed.apply(error)
+  assert.equal(feed.snapshot().scene.timeline[0].failure, 'agent')
+  assert.doesNotMatch(JSON.stringify(feed.snapshot()), /private-agent|legacy diagnostic/)
+  office.display.shareText = false
+  feed.update(office)
+  assert.equal(feed.snapshot().scene.timeline[0].failure, 'environment')
+  office.display.shareText = true
+  feed.update(office)
+  assert.equal(feed.snapshot().scene.timeline[0].failure, 'environment')
+})

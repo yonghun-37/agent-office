@@ -1,3 +1,4 @@
+import { failureDetail, failureKind, failureText } from '@agent-office/opencode-adapter/failure'
 import type { Step } from '@agent-office/opencode-adapter'
 import { reportArtifacts } from '../artifacts/report.js'
 import type { Notice } from './delivery.js'
@@ -31,6 +32,8 @@ export function answerNotice(
   )
   if (!prompt) return
   const success = step.status === 'succeeded'
+  const recorded = turn.find(event => event.id === step.id) ?? step
+  const failure = success ? undefined : failureKind(recorded, shareText)
   const partId = prompt.partId ?? step.partId
   const rules = config.rules
   const parts = success ? rules.finishedParts : rules.runErrorParts
@@ -61,6 +64,8 @@ export function answerNotice(
     created: step.created,
     sessionID: step.sessionID,
     lot: step.lot,
-    body: [question, details.join(' · '), link].join('\n'),
+    failure,
+    detailId: shareText && failure && failureDetail(recorded) ? recorded.id : undefined,
+    body: [question, details.join(' · '), ...(failure ? [failureText(failure)] : []), link].join('\n'),
   }
 }

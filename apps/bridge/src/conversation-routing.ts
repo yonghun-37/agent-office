@@ -1,4 +1,5 @@
 import { OpenCodeError, type OpenCodeClient, type Session } from '@agent-office/opencode-adapter'
+import { failureText } from '@agent-office/opencode-adapter/failure'
 import { matchQuestion, type Office, type RoutingDecision } from '@agent-office/world'
 import { HttpError, isObject } from './transport.js'
 
@@ -35,6 +36,7 @@ export class ConversationRouting {
   constructor(
     private readonly client: OpenCodeClient,
     private readonly office: () => Office,
+    private readonly missingAgent?: (id: string) => Promise<boolean>,
   ) {}
 
   // Native metadata, agent selection and admission must agree for concurrent browser tabs.
@@ -94,12 +96,19 @@ export class ConversationRouting {
       return entry
     })
   }
+  private async checkAgent(agent?: string) {
+    if (agent && await this.missingAgent?.(agent))
+      throw new HttpError(409, failureText('agent'))
+  }
   prompt(id: string, text: string, override?: string) {
     return this.exclusive(id, async (session) => {
       const history = routingHistory(session),
         previous = history.at(-1)
       const routing = await this.select(session, previous, text, override)
-      if (!routing) return this.client.prompt(id, text)
+      if (!routing) {
+        await this.checkAgent(session.agent)
+        return this.client.prompt(id, text)
+      }
       const part = this.office().parts.find((part) => part.id === routing.partId)
       const original = session.metadata?.[originalAgent]
       const lead = part?.leadAgent?.startsWith('agent/')
@@ -107,6 +116,7 @@ export class ConversationRouting {
         : typeof original === 'string'
           ? original
           : session.agent
+      await this.checkAgent(lead)
       const switched = lead && lead !== session.agent
       if (switched) await this.client.switchAgent(id, lead)
       const changed = routing !== previous

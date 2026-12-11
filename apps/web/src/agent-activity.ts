@@ -1,6 +1,7 @@
 import { eventActorId, type Office } from '@agent-office/world/scene'
 import type { Display, Step } from './api'
-import { answerRecordId, stepRecordId, workLabel } from './records'
+import { placeLabel } from './place-labels'
+import { answerRecordId, stepFailure, stepRecordId, workLabel } from './records'
 
 export const activityStatus = {
   idle: '대기',
@@ -60,11 +61,13 @@ export function deriveAgentActivity(scene: Display, office: Office, actor: strin
     childSession?: string
     caller: string
     open: boolean
+    closedBy?: Step
   }
   type Run = { entry: Entry; status: Status; started?: number }
   const prompts = new Map<string, Step>()
   const lastPrompt = new Map<string, string>()
   const runs = new Map<string, Run>()
+  const turnStarts = new Map<string, number>()
   const calls = new Map<string, Entry>()
   const history = new Map<string, Entry>()
   const delegation = new Map<string, Entry>()
@@ -72,15 +75,21 @@ export function deriveAgentActivity(scene: Display, office: Office, actor: strin
   const assignments = new Map(scene.assignments.map(job => [JSON.stringify([job.session, job.id]), job]))
   const steps = [...scene.timeline].sort((a, b) => a.created - b.created)
   const closeWork = (session: string, step: Step) => {
-    const status = step.status === 'failed' ? 'failed' : 'cancelled'
+    const failure = stepFailure(step, shared)
+    const status = failure ? failure.kind === 'cancelled' ? 'cancelled' : 'failed' : undefined
     for (const [id, call] of calls) {
       if (call.step.sessionID !== session || !call.open) continue
-      calls.set(id, { ...call, open: false, step: { ...call.step, status, created: step.created } })
+      calls.set(id, {
+        ...call, open: false, closedBy: failure ? step : undefined,
+        step: { ...call.step, status, created: step.created },
+      })
     }
-    if (step.status === 'failed' || step.status === 'cancelled') {
+    if (failure) {
       for (const [id, entry] of delegation) {
         if (!entry.open || entry.step.sessionID !== session) continue
-        const closed = { ...entry, open: false, step: { ...entry.step, status, created: step.created } }
+        const closed = {
+          ...entry, open: false, closedBy: step, step: { ...entry.step, status, created: step.created },
+        }
         delegation.set(id, closed)
         if (closed.caller === actor) history.set(stepRecordId(closed.step), closed)
       }
@@ -102,6 +111,14 @@ export function deriveAgentActivity(scene: Display, office: Office, actor: strin
     const job = assignments.get(id)
     const caller = job?.actor ?? eventActorId(office, step.agent) ?? ''
     const entry = { step, root, turn, caller, open: false }
+    const failure = stepFailure(step, shared)
+    const turnKey = JSON.stringify([session, turn])
+    const fail = (attempt: Entry) => {
+      runs.set(session, {
+        entry: attempt, status: 'error',
+        started: turnStarts.get(turnKey) ?? attempt.started,
+      })
+    }
     if (step.kind === 'delegation') {
       const previous = delegation.get(callId)
       const next = {
@@ -114,27 +131,38 @@ export function deriveAgentActivity(scene: Display, office: Office, actor: strin
       }
       delegation.set(callId, next)
       if (!next.open && next.caller === actor) history.set(id, next)
+      if (failure) fail(next)
     } else if (step.kind === 'tool.start' || step.kind === 'tool.end' || step.kind === 'tool.detail') {
       const previous = calls.get(callId)
       const input = (shared && showInputs && step.evidence?.input) || previous?.input
       if (step.kind === 'tool.detail') {
         if (previous && input) calls.set(callId, { ...previous, input })
       } else {
-        calls.set(callId, {
+        const call = {
           ...entry,
           caller: job?.actor ?? previous?.caller ?? caller,
           input,
           started: previous?.started ?? (step.kind === 'tool.start' ? step.created : undefined),
           open: step.kind === 'tool.start',
-        })
+        }
+        calls.set(callId, call)
         const run = runs.get(session)
-        if (run?.status === 'answer' || (step.kind === 'tool.end' && run?.status === 'thinking'))
-          runs.set(session, { entry, status: 'thinking', started: step.created })
+        if (failure) fail(call)
+        else if (run?.status === 'answer' || run?.status === 'thinking' && step.kind === 'tool.end' ||
+            run?.status === 'error' && (step.kind === 'tool.start' || run.entry.step.kind === 'tool.end'))
+          runs.set(session, { entry: call, status: 'thinking', started: step.created })
       }
     } else if (step.timelineKind === 'execution' || (step.timelineKind === 'session' && step.status === 'cancelled')) {
-      const status = pending(step) ? 'thinking' : step.status === 'failed' ? 'error' : 'idle'
-      runs.set(session, { entry, status, started: status === 'idle' ? undefined : step.created })
-      if (status !== 'thinking') closeWork(session, step)
+      if (pending(step)) {
+        turnStarts.set(turnKey, step.created)
+        runs.set(session, { entry, status: 'thinking', started: step.created })
+      } else {
+        if (failure && step.timelineKind === 'execution') {
+          fail(entry)
+          if (caller === actor) history.set(id, entry)
+        } else runs.set(session, { entry, status: 'idle' })
+        closeWork(session, step)
+      }
     } else if (step.kind === 'text' || (step.timelineKind === 'speech' && pending(step))) {
       const current = runs.get(session)
       if (step.kind === 'text') {
@@ -143,10 +171,14 @@ export function deriveAgentActivity(scene: Display, office: Office, actor: strin
           ...entry, started: current?.status === 'answer' ? current.started : undefined,
         })
       }
-      if (current && current.status !== 'idle' && current.status !== 'error')
+      if (current && current.status !== 'idle' &&
+          (current.status !== 'error' || current.entry.step.kind === 'tool.end' || current.entry.step.kind === 'delegation'))
         runs.set(session, { entry, status: step.kind === 'text' ? 'thinking' : 'answer', started: step.created })
     } else if (step.kind === 'error' || step.timelineKind === 'error') {
-      runs.set(session, { entry, status: 'error', started: step.created })
+      const terminal = runs.get(session)?.entry.step
+      if (terminal?.timelineKind === 'execution' && terminal.id.replace(/\/\d+$/, '') === step.id.replace(/\/\d+$/, ''))
+        history.delete(stepRecordId(terminal))
+      fail(entry)
       closeWork(session, { ...step, status: 'failed' })
       if (caller === actor) history.set(id, entry)
     }
@@ -154,11 +186,12 @@ export function deriveAgentActivity(scene: Display, office: Office, actor: strin
 
   const newest = (a: Entry, b: Entry) => b.step.created - a.step.created
   const own = [...calls.values()].filter(entry => entry.caller === actor).sort(newest)
-  const current = own.find(entry => entry.open && !own.some(child =>
+  const current = own.find(entry => entry.open && runs.get(entry.step.sessionID)?.status !== 'error' && !own.some(child =>
     child.open && child.step.sessionID === entry.step.sessionID &&
     child.step.parentCallID && child.step.parentCallID === entry.step.callID))
   const delegated = [...delegation.values()]
-  const waiting = delegated.filter(entry => entry.open && entry.caller === actor).sort(newest)[0]
+  const waiting = delegated.filter(entry => entry.open && entry.caller === actor &&
+    runs.get(entry.step.sessionID)?.status !== 'error').sort(newest)[0]
   const ownRuns = [...runs.values()].filter(run => run.entry.caller === actor)
     .sort((a, b) => newest(a.entry, b.entry))
   const run = ownRuns.find(run => run.status === 'thinking' || run.status === 'answer') ?? ownRuns[0]
@@ -168,6 +201,11 @@ export function deriveAgentActivity(scene: Display, office: Office, actor: strin
   const relations = shared && context ? delegated.filter(entry => entry.turn === context.turn) : []
   const selectable = (ids: string[]) => [...new Set(ids.filter(id => id && id !== actor))]
   const status: Status = current ? 'tool' : waiting ? 'delegation' : run?.status ?? 'idle'
+  const failed = status === 'error' ? run?.entry : undefined
+  const attempted = failed && [...own, ...delegated, ...answers]
+    .filter(entry => entry.caller === actor && entry.step.sessionID === failed.step.sessionID &&
+      entry.turn === failed.turn && entry.step.created <= failed.step.created).sort(newest)[0]
+  const displayed = current ?? attempted ?? failed
   const describe = (entry: Entry) => {
     const { step } = entry
     const job = assignments.get(stepRecordId(step))
@@ -175,31 +213,37 @@ export function deriveAgentActivity(scene: Display, office: Office, actor: strin
     const isAnswer = step.kind === 'text'
     const label = isTool
       ? workLabel(office, job?.activity) ?? job?.label ?? nativeLabels.get(step.tool ?? '') ?? step.tool ?? '도구 실행'
-      : step.kind === 'delegation' ? '작업 위임' : isAnswer ? '답변' : '실행 오류'
+      : step.kind === 'delegation' ? '작업 위임' : isAnswer ? '답변' : '실행'
     const answer = shared && !entry.open && (isAnswer ? entry : answers.find(candidate =>
       candidate.turn === entry.turn && candidate.step.sessionID === step.sessionID &&
         candidate.step.created >= step.created))
     const evidence = answer ? { sessionID: answer.step.sessionID, messageID: answer.step.messageID ?? answer.step.id } : undefined
     return {
       id: isAnswer ? answerRecordId(step.sessionID, step.messageID ?? step.id) : stepRecordId(step),
+      failure: stepFailure(entry.closedBy ?? step, shared),
+      place: placeLabel(office, job?.place),
       root: entry.root,
       label,
       server: step.server,
       tool: isTool ? step.tool : undefined,
       input: keyInput(entry.input),
-      status: step.status ?? (step.kind === 'error' ? 'failed' : step.kind === 'tool.end' || isAnswer ? 'succeeded' : undefined),
+      status: step.status ?? (step.kind === 'error' || step.phase === 'failed' ? 'failed'
+        : step.kind === 'tool.end' || isAnswer ? 'succeeded' : undefined),
       time: step.created,
       duration: !entry.open && entry.started !== undefined ? step.created - entry.started : undefined,
       evidence,
       answerRow: evidence && answerRecordId(evidence.sessionID, evidence.messageID),
     }
   }
-  const recent = [...own.filter(entry => !entry.open), ...(shared ? history.values() : [])]
+  const recent = [...own.filter(entry => !entry.open),
+    ...[...history.values()].filter(entry => shared || stepFailure(entry.step, shared))]
     .sort(newest).slice(0, 8).map(describe)
   return {
     status,
-    started: current ? current.started : waiting ? waiting.started : run?.started,
-    current: current && describe(current),
+    started: current ? current.started : waiting ? waiting.started : failed ? run?.started ?? attempted?.started : run?.started,
+    ended: failed?.step.created,
+    failure: failed && stepFailure(failed.step, shared),
+    current: displayed && describe(displayed),
     recent,
     question: shared && context ? prompts.get(context.turn)?.text : undefined,
     delegators: selectable(relations.filter(entry => entry.childSession

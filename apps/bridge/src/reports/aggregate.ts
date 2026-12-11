@@ -1,4 +1,5 @@
 import type { Step } from '@agent-office/opencode-adapter'
+import { failureDetail, failureKind, type FailureKind } from '@agent-office/opencode-adapter/failure'
 import { reportArtifacts } from '../artifacts/report.js'
 import { periodBounds } from '../history/dates.js'
 
@@ -10,6 +11,11 @@ export interface Entry {
   lot?: string
   at: number
   text?: string
+}
+export interface FailureEntry extends Omit<Entry, 'text'> {
+  status: string
+  failure?: FailureKind
+  detailId?: string
 }
 export interface Investigation {
   session: string
@@ -23,13 +29,16 @@ export function aggregate(steps: Step[], date: string, period: 'day' | 'week' | 
   const { from, to } = period === 'conversation' ? { from: -Infinity, to: Infinity } : periodBounds(date, period)
   const inside = (stamp: number) => stamp >= from && stamp < to
   const questions: Entry[] = []
-  const failures: (Entry & { status: string })[] = []
+  const failures: FailureEntry[] = []
   const work = new Map<string, { agent: string; steps: number; calls: number; sessions: Set<string> }>()
   const investigations = new Map<string, Investigation>()
   const lastAnswer = new Map<string, Entry>()
   const confirmed = new Map<string, Entry>()
   const lastMessage = new Map<string, string | undefined>()
   const failedRuns = new Set<string>()
+  const nativeId = (step: Step) => step.id.replace(/\/\d+$/, '')
+  const companionErrors = new Map(steps.filter(step => step.kind === 'error' && failureDetail(step))
+    .map(step => [nativeId(step), step]))
   for (const s of steps) {
     if (s.id.startsWith('artifact/')) continue
     const key = lotKey(s)
@@ -71,10 +80,16 @@ export function aggregate(steps: Step[], date: string, period: 'day' | 'week' | 
       (s.status === 'failed' || s.status === 'cancelled' || s.kind === 'error')
     ) {
       // The normalizer emits a companion error for a failed execution.
-      const nativeID = s.id.replace(/\/\d+$/, '')
+      const nativeID = nativeId(s)
       if (s.kind === 'error' && failedRuns.has(nativeID)) continue
       if (s.timelineKind === 'execution') failedRuns.add(nativeID)
-      failures.push({ ...entry(s), status: s.status ?? 'failed', text: s.errorMessage ?? s.text })
+      const source = s.timelineKind === 'execution' && !failureDetail(s) ? companionErrors.get(nativeID) ?? s : s
+      failures.push({
+        session, lot: s.lot, at: s.created,
+        status: s.status ?? s.phase ?? 'failed',
+        failure: failureKind(source),
+        detailId: failureDetail(source) ? source.id : undefined,
+      })
     }
   }
   const lots = [...investigations.values()].filter((l) => l.ended >= from && l.started < to && l.lot)

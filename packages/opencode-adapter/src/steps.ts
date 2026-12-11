@@ -1,4 +1,5 @@
 import { captureToolEvidence, evidenceExcerpt, type ToolEvidence } from './evidence.js'
+import { openCodeFailure, type FailureKind } from './failure.js'
 import { mutationPaths } from './artifact-paths.js'
 import { modelRef, number, object, string, tokenTotal } from './protocol.js'
 
@@ -55,6 +56,7 @@ export interface Step {
   parentStep?: string
   resultChars?: number
   errorMessage?: string
+  failure?: FailureKind
   tokens?: Usage
   todo?: { status: string; content?: string }[]
   childSessionID?: string
@@ -552,23 +554,19 @@ export class StepNormalizer {
         step.parentCallID = step.callID
         step.callID = item.stepId
       }
-      if (this.publicText && step.status === 'failed' && (kind === 'tool.end' || kind === 'error')) {
+      if (step.status === 'failed' || step.status === 'cancelled') {
         const nested = item.parentStep && item.stepId.startsWith(item.parentStep + ':')
         const rows = object(d.metadata).toolCalls
         const index = nested ? Number(item.stepId.slice(item.parentStep!.length + 1)) : -1
         const row = Array.isArray(rows) && index >= 0 ? object(rows[index]) : d
-        const error = object(row.error)
         const failureContent =
           !nested && object(d.metadata).error === true && Array.isArray(d.content)
             ? d.content.find((part) => object(part).type === 'text')
             : undefined
-        const msg =
-          string(error.message) ??
-          string(object(error.data).message) ??
-          string(row.error) ??
-          (nested ? string(row.output) : string(d.message)) ??
-          string(object(failureContent).text)
-        if (msg) step.errorMessage = evidenceExcerpt(msg)?.slice(0, 1000)
+        const { kind, message } = openCodeFailure(row.error,
+          (nested ? string(row.output) : string(d.message)) ?? string(object(failureContent).text))
+        step.failure = step.status === 'cancelled' ? 'cancelled' : kind
+        if (this.publicText && message) step.errorMessage = evidenceExcerpt(message)?.slice(0, 1000)
       }
       steps.push(step)
     }

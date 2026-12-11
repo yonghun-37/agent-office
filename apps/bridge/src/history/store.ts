@@ -1,3 +1,4 @@
+import { failureKind } from '@agent-office/opencode-adapter/failure'
 import { openRegular, openSubdirectory, type LocalDirectory } from '@agent-office/opencode-adapter/files'
 import { retainedEvidence } from './evidence.js'
 import { retainedSources, recoveredMutationSources, publicStep } from '../artifacts/archive.js'
@@ -68,6 +69,7 @@ function project(s: HistoryStep, shared: boolean, normalizeLocal?: LocationNorma
     description: shared ? s.description : undefined,
     text: publicText ? s.text : undefined,
     errorMessage: publicText ? s.errorMessage : undefined,
+    failure: failureKind(s, publicText),
     tokens: s.tokens && {
       input: s.tokens.input,
       output: s.tokens.output,

@@ -109,3 +109,52 @@ test('the replay cursor retains step state and timing while omitting inputs', ()
   assert.equal(after.recent[0].duration, 40)
   assert.equal(after.recent[0].input, undefined)
 })
+
+test('an execution failure freezes elapsed time and identifies the last attempted tool', () => {
+  const failed = step('session.status', 120, { ...child, timelineKind: 'execution', status: 'failed', failure: 'network' })
+  const error = step('error', 120, { ...child, timelineKind: 'error', status: 'failed', failure: 'network' })
+  const activity = deriveAgentActivity(scene([execute, started, ended, failed, error]), office, member)
+  assert.equal(activity.status, 'error')
+  assert.equal(activity.started, 30)
+  assert.equal(activity.ended, 120)
+  assert.equal(activity.failure.kind, 'network')
+  assert.equal(activity.current.tool, 'clickhouse_query')
+  assert.ok(activity.recent.some(entry => entry.failure?.kind === 'network'))
+})
+
+test('a failed tool is an error until a later step advances execution', () => {
+  const failed = step('tool.end', 80, { ...tool, status: 'failed', failure: 'permission' })
+  const activity = deriveAgentActivity(scene([execute, started, failed]), office, member)
+  assert.equal(activity.status, 'error')
+  assert.equal(activity.ended, 80)
+  assert.equal(activity.current.tool, 'clickhouse_query')
+  assert.equal(activity.failure.kind, 'permission')
+  assert.equal(deriveAgentActivity(scene([execute, started, failed, answer, done]), office, member).status, 'idle')
+})
+
+test('the panel renders a fixed failure duration and no preparation line when failed or idle', async () => {
+  const { render } = await vite.ssrLoadModule('svelte/server')
+  const { default: Panel } = await vite.ssrLoadModule('/src/AgentActivity.svelte')
+  const layout = { ...office, world: {
+    items: { 'meeting-table': { type: 'meetingTable', label: 'meeting-table' } }, bays: {}, rooms: {},
+  } }
+  const failure = step('error', 4030, { ...child, status: 'failed', failure: 'mcp' })
+  for (const [timeline, expected] of [
+    [[execute, started, failure], /MCP 서버 또는 도구 사용 불가/],
+    [[], /대기 중/],
+  ]) {
+    const display = scene(timeline)
+    display.assignments[0].place = 'meeting-table'
+    const activity = deriveAgentActivity(display, layout, member)
+    const { body } = render(Panel, { props: {
+      actor: member, office: layout, activity, phase: '준비 중', scenePhase: '준비 중',
+      place: 'meeting-table', at: 100000, close() {}, select() {},
+    } })
+    assert.match(body, expected)
+    assert.doesNotMatch(body, /회의 테이블.*준비 중/)
+    if (timeline.length) {
+      assert.match(body, /4초 경과/)
+      assert.match(body, /마지막 작업 · 데이터 조회 · 회의 테이블/)
+    }
+  }
+})
