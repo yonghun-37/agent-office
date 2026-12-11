@@ -347,14 +347,17 @@ test('a failed nested MCP call can show its parent error without leaking the mes
       tool: 'execute',
       stepId: 'parent',
       callID: 'outer',
-      errorMessage: 'unknown table',
+      text: 'no such table',
     }),
     null,
   )
   assert.match(
     store.stats().find((row) => row.tool === 'query').lastFailure.message,
-    /상위 호출 오류.*unknown table/,
+    /상위 호출 오류.*no such table/,
   )
+  assert.equal(store.stats().find((row) => row.tool === 'query').lastFailure.detailId, 'outer')
   office.display.shareText = false
-  assert.equal(store.stats().find((row) => row.tool === 'query').lastFailure.message, undefined)
+  const failure = store.stats().find((row) => row.tool === 'query').lastFailure
+  assert.equal(failure.message, undefined)
+  assert.equal(failure.detailId, undefined)
 })

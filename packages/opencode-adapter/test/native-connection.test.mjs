@@ -152,6 +152,9 @@ test('directory-less config updates refresh MCP names for nested execute calls',
     ] },
   })
   const live = sse(
+    { id: 'connected', type: 'server.connected', data: {} },
+    { id: 'shutdown', type: 'location.shutdown', data: {}, location: { directory: '/p' } },
+    { id: 'foreign', type: 'server.instance.disposed', data: { directory: '/foreign' } },
     event('wrapper', 1, 'session.tool.input.started', { assistantMessageID: 'm', id: 'wrapper', name: 'execute' }),
     { id: 'config', type: 'config.updated', data: {}, created: 2 },
     nestedStart,
@@ -191,7 +194,12 @@ test('directory-less config updates refresh MCP names for nested execute calls',
     }
   }
   assert.equal(mcpReads, 2)
-  assert.deepEqual(notifications, [[undefined, 'config.updated']])
+  assert.deepEqual(notifications, [
+    [undefined, 'server.connected'],
+    ['/p', 'location.shutdown'],
+    ['/foreign', 'server.instance.disposed'],
+    [undefined, 'config.updated'],
+  ])
   assert.ok(steps.some((step) => step.tool === 'clickhouse_query' && step.server === 'plant'))
 })
 

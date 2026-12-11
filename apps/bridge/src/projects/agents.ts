@@ -8,6 +8,7 @@ import { HttpError, isObject } from '../transport.js'
 
 // OpenCode 2.3.2 does not mark its built-in agents in the registry.
 const builtIns = new Set(['build', 'plan', 'general', 'explore', 'compaction', 'title', 'summary'])
+const confirmationDelay = 1500
 export const projectAgent = (id: string) => typeof id === 'string' && !!id && !builtIns.has(id)
 export const agentFileId = (path: string) => path.replace(/^\.opencode\/agents?\//, '').slice(0, -3)
 export const memberIds = (ids: string[]) =>
@@ -16,9 +17,12 @@ export const memberIds = (ids: string[]) =>
 function sources(configs: Record<string, unknown>[], markdown = new Map<string, boolean>()) {
   const enabled = new Map<string, boolean>()
   for (const config of configs) {
-    if (!isObject(config.agents)) continue
-    for (const [id, settings] of Object.entries(config.agents)) {
-      if (isObject(settings)) enabled.set(id, settings.disabled !== true)
+    for (const declarations of [config.agent, config.agents]) {
+      if (!isObject(declarations)) continue
+      for (const [id, settings] of Object.entries(declarations)) {
+        if (!isObject(settings)) continue
+        enabled.set(id, (settings.disabled ?? settings.disable) !== true)
+      }
     }
   }
   const configured = [...enabled.keys()]
@@ -61,7 +65,8 @@ async function optional<T>(read: Promise<T[]> | undefined) {
 
 export class ProjectAgents {
   private runtime: string[] = []
-  private loaded?: Set<string>
+  private firstMissing = new Map<string, number>()
+  private confirmedMissing = new Set<string>()
   private registryCheck = 0
   private declared = sources([])
 
@@ -91,25 +96,54 @@ export class ProjectAgents {
   }
 
   async refreshRegistry() {
-    if (!this.files) return
     const check = ++this.registryCheck
+    if (!this.files || !this.client.agents || !this.declared.ids.length) return
+    const started = performance.now()
     try {
-      const agents = await this.client.agents?.()
-      if (agents && check === this.registryCheck)
-        this.loaded = new Set(agents.filter(agent => agent.disabled !== true).map(agent => agent.id))
-    } catch {
+      const agents = await this.client.agents()
+      if (check !== this.registryCheck) return null
+      const loaded = new Set(agents.filter(agent => (agent.disabled ?? agent.disable) !== true).map(agent => agent.id))
+      const now = performance.now()
+      let delay = Infinity
+      // Confirm each ID separately so a new declaration cannot inherit an
+      // observation made about a different agent during the reload.
+      for (const id of this.declared.ids) {
+        if (loaded.has(id)) {
+          this.firstMissing.delete(id)
+          this.confirmedMissing.delete(id)
+        } else if (!this.confirmedMissing.has(id)) {
+          const first = this.firstMissing.get(id) ?? now
+          const remaining = confirmationDelay - (started - first)
+          if (remaining <= 0) {
+            this.firstMissing.delete(id)
+            this.confirmedMissing.add(id)
+          } else {
+            this.firstMissing.set(id, first)
+            delay = Math.min(delay, first + confirmationDelay - now)
+          }
+        }
+      }
+      if (Number.isFinite(delay)) return Math.max(0, Math.ceil(delay))
+    } catch (error) {
+      if (check !== this.registryCheck) return null
       // A transport failure does not establish that OpenCode unloaded any agents.
+      if (!(error instanceof OpenCodeError && error.status === 501)) return 'retry'
     }
+    if (this.confirmedMissing.size) return 'retry'
   }
 
   missing() {
-    const loaded = this.loaded
-    return loaded ? this.declared.ids.filter(id => !loaded.has(id)) : []
+    return this.declared.ids.filter(id => this.confirmedMissing.has(id))
   }
 
   refreshFiles() {
     // A partially edited declaration cannot establish that someone left the project.
-    if (this.files) this.declared = localAgentSources(this.files, true)
+    if (!this.files) return
+    this.declared = localAgentSources(this.files, true)
+    for (const id of this.firstMissing.keys())
+      if (!this.declared.ids.includes(id)) this.firstMissing.delete(id)
+    for (const id of this.confirmedMissing)
+      if (!this.declared.ids.includes(id)) this.confirmedMissing.delete(id)
   }
 
   syncToolPermissions(tools: readonly InventoryTool[]) {

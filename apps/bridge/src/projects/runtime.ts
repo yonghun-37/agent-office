@@ -111,7 +111,6 @@ export async function openProject(
     agents.refreshFiles()
   }
   if (registry) agents.syncToolPermissions(registry.tools)
-  await agents.refreshRegistry()
   const members = () => memberIds(agents.view().ids)
   let state = officeDocument(officeFiles, officeFiles.read(officePath), members(), !!nativeFiles)
   // An observed server has no writable upstream filesystem. Persist its floor in bridge-owned storage.
@@ -119,7 +118,6 @@ export async function openProject(
     state.etag = officeFiles.write(officePath, state.etag, JSON.stringify(state.office) + '\n').etag
   const name = project.name || locationPaths(location.directory).basename(location.directory)
   const feed = new Feed(state.office)
-  feed.setMissingAgents(agents.missing())
   const history = new HistoryStore(
     join(stateRoot, '.agent-office'),
     () => state.office,
@@ -147,12 +145,37 @@ export async function openProject(
   let inventoryTimer: NodeJS.Timeout | undefined
   let inventoryRunning = false
   let inventoryPending = false
+  let registryTimer: NodeJS.Timeout | undefined
+  let registryDue = 0
+  let registryBackoff = 2000
   const checkRegistry = async () => {
     if (!nativeFiles || abort.signal.aborted) return
-    await agents.refreshRegistry()
-    if (!abort.signal.aborted) feed.setMissingAgents(agents.missing())
+    const next = await agents.refreshRegistry()
+    if (abort.signal.aborted || next === null) return
+    feed.setMissingAgents(agents.missing())
+    if (next === undefined) {
+      clearTimeout(registryTimer)
+      registryTimer = undefined
+      registryBackoff = 2000
+      return
+    }
+    const delay = next === 'retry' ? registryBackoff : next
+    const due = performance.now() + delay
+    if (registryTimer && registryDue <= due) return
+    clearTimeout(registryTimer)
+    registryDue = due
+    registryTimer = setTimeout(() => {
+      registryTimer = undefined
+      if (next === 'retry') registryBackoff = Math.min(registryBackoff * 2, 30_000)
+      void checkRegistry()
+    }, delay)
+    registryTimer.unref()
   }
-  const toolsChanged = (event?: string) => {
+  const runtimeChanged = (event?: string) => {
+    if (event === 'location.shutdown' || event === 'server.instance.disposed' || event === 'global.disposed' || event === 'server.connected') {
+      void checkRegistry()
+      return
+    }
     if (event === 'config.updated') {
       try {
         agents.refreshFiles()
@@ -176,7 +199,7 @@ export async function openProject(
         // Keep the current rules and retry on the next inventory event.
       } finally {
         inventoryRunning = false
-        if (inventoryPending) toolsChanged()
+        if (inventoryPending) runtimeChanged()
       }
     }, 150)
     inventoryTimer.unref()
@@ -222,7 +245,7 @@ export async function openProject(
         upstream ?? new OpenCodeClient({ ...options, directory: undefined, plugin: false }),
         {
           client,
-          toolsChanged: nativeFiles ? toolsChanged : undefined,
+          runtimeChanged: nativeFiles ? runtimeChanged : undefined,
           connected: nativeFiles ? () => void checkRegistry() : undefined,
           apply(step) {
             refresh()
@@ -256,8 +279,9 @@ export async function openProject(
     agents.refreshFiles()
     refresh()
     void checkRegistry()
-    if (nativeFiles) toolsChanged()
+    if (nativeFiles) runtimeChanged()
   })
+  await checkRegistry()
   return {
     name,
     editable: !!nativeFiles,
@@ -276,6 +300,7 @@ export async function openProject(
       if (url.pathname === '/api/native/agents' && method === 'GET') return json(res, 200, agents.view())
       if (url.pathname === '/api/settings/agent-registry' && method === 'GET') {
         requireAdmin()
+        await checkRegistry()
         return json(res, 200, { missing: agents.missing() })
       }
       if (url.pathname === '/api/failure-detail' && method === 'GET') {
@@ -451,6 +476,7 @@ export async function openProject(
       stopWatching()
       abort.abort()
       clearTimeout(inventoryTimer)
+      clearTimeout(registryTimer)
       notify.close()
       feed.close()
       await Promise.all([unsubscribe(), recovered])

@@ -18,7 +18,7 @@
     lastFailure: { at: number; failure?: FailureKind; detailId?: string; session: string; lot?: string } | null
     trend: number[]
   }
-  let { path, password }: { path: string; password: string } = $props()
+  let { path, password, shared }: { path: string; password: string; shared: boolean } = $props()
   const week = new Date()
   week.setDate(week.getDate() - 6)
   let from = $state(day(week)),
@@ -154,7 +154,7 @@
                 <a href={projectLink(replayPath(failure.session, failure.lot, failure.at))}>{message.cause} ↗</a>
                 <small>{message.next}</small>
                 <small>{new Date(failure.at).toLocaleString('ko-KR')}</small>
-                {#if password && failure.detailId}
+                {#if shared && password && failure.detailId}
                   <FailureDetail {password} id={failure.detailId} session={failure.session} />
                 {/if}
               {:else}—{/if}</td

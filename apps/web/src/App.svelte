@@ -910,6 +910,7 @@
       {:else if stats}{#key office?.display.shareText}{#await import('./operations/Stats.svelte') then module}<module.default
               {path}
               {password}
+              shared={office?.display.shareText ?? false}
             />{/await}{/key}
       {:else if replay}{#if office}{#await import('./operations/Replay.svelte') then module}<module.default
               bind:this={replayPane}
