@@ -1,34 +1,25 @@
 <script lang="ts">
-  import { onMount } from 'svelte'
   import type { Office } from '@agent-office/world/scene'
-  import { addPartMember, matchQuestion, removePartMember } from '@agent-office/world/routing'
-  import { nextEntityId, memberName, nativeMembers } from './part-roster'
-  let { draft, writable }: { draft: Office; writable: boolean } = $props()
-  let selected = $state(''),
-    sample = $state(''),
-    native = $state<string[]>([]),
-    rosterError = $state('')
-  onMount(() => {
-    nativeMembers()
-      .then((ids) => (native = ids))
-      .catch((e) => (rosterError = e.message))
-  })
-  let part = $derived(draft.parts.find((p) => p.id === selected) ?? draft.parts[0])
-  let result = $derived.by(() => {
-    if (!sample.trim()) return
-    try {
-      return matchQuestion(draft, sample)
-    } catch {
-      return
-    }
-  })
-  function toggleMember(id: string, checked: boolean) {
-    const target = checked ? part : draft.parts.find(p => p.id === draft.routing.defaultPartId)
-    for (const p of draft.parts) {
-      if (p === target) addPartMember(draft, p, id)
-      else removePartMember(draft, p, id)
-    }
-  }
+  import { routeQuestion, routingMode } from '@agent-office/world/routing'
+  import { memberName, nextEntityId } from './part-roster'
+  import { projectLink } from './operations/routes'
+
+  let { draft, writable, busy, createLeader }: {
+    draft: Office
+    writable: boolean
+    busy: boolean
+    createLeader: () => Promise<void>
+  } = $props()
+  const modes = [
+    { value: 'leader', label: '팀 리더 배분', detail: '팀 리더가 질문을 검토하고 담당 파트장에게 위임합니다.' },
+    { value: 'rules-first', label: '규칙 우선 후 팀 리더', detail: '규칙이 일치하면 해당 파트장이 바로 받고, 그 외에는 팀 리더가 배분합니다.' },
+    { value: 'rules-only', label: '규칙만', detail: '일치하는 규칙을 적용하고, 일치하는 규칙이 없으면 기본 파트가 받습니다.' },
+  ] as const
+  let sample = $state('')
+  let leader = $derived(draft.routing.leaderAgent)
+  let mode = $derived(routingMode(draft))
+  let result = $derived(sample.trim() && draft.parts.length ? routeQuestion(draft, sample) : undefined)
+
   function move(index: number, offset: number) {
     const rules = [...draft.routing.rules]
     rules.splice(index + offset, 0, rules.splice(index, 1)[0])
@@ -36,66 +27,44 @@
   }
 </script>
 
-{#if !part}
-  <section class="form-card">
-    <p>공간 꾸미기에서 사무 공간을 만든 뒤 담당 파트를 지정할 수 있습니다.</p>
-  </section>
-{:else}
-  <section class="form-card">
-    <h2>파트 구성</h2>
-    <label
-      >편집할 파트<select value={part.id} onchange={(e) => (selected = e.currentTarget.value)}>
-        {#each draft.parts as p}<option value={p.id}>{p.name}</option>{/each}
-      </select></label
-    >
-    <fieldset disabled={!writable}>
-      <div class="field-grid">
-        <label>파트 이름<input required maxlength="64" bind:value={part.name} /></label>
-        <label>파트 색상<input type="color" bind:value={part.color} /></label>
-      </div>
-      <label>파트 설명<textarea maxlength="600" rows="2" bind:value={part.description}></textarea></label>
-      <h3>구성원</h3>
-      {#if draft.parts.length > 1}<p>선택한 구성원은 이 파트로 이동합니다. 선택을 해제하면 기본 파트로 돌아갑니다.</p>{/if}
-      {#if rosterError}<p role="alert">{rosterError}</p>{/if}
-      <div class="checks">
-        {#each native as id}
-          <label
-            ><input
-              type="checkbox"
-              checked={part.memberIds.includes(id)}
-              disabled={part.id === draft.routing.defaultPartId && part.memberIds.includes(id)}
-              onchange={(e) => toggleMember(id, e.currentTarget.checked)}
-            />
-            {memberName(draft, id)}</label
-          >
-        {/each}
-      </div>
-      <label
-        >파트 리드<select
-          value={part.leadAgent ?? ''}
-          onchange={(e) => {
-            if (e.currentTarget.value) part.leadAgent = e.currentTarget.value
-            else delete part.leadAgent
-          }}
-        >
-          <option value="">기본 에이전트</option
-          >{#each part.memberIds.filter((m) => native.includes(m)) as id}
-            <option value={id}>{memberName(draft, id)}</option>{/each}
-        </select></label
-      >
-      <h3>담당 팹 라인</h3>
-      <p>여러 라인을 선택할 수 있습니다. 선택을 비우면 모든 라인을 방문합니다.</p>
-      <div class="checks">
-        {#each draft.lines as line}<label
-            ><input type="checkbox" value={line.id} bind:group={part.lineIds} />{line.name}</label
-          >{/each}
-      </div>
-    </fieldset>
-  </section>
+<section class="form-card">
+  <h2>배분 설정</h2>
+  <div class="leader-setting">
+    <div>
+      <strong>팀 리더</strong>
+      {#if leader}
+        <span>{memberName(draft, leader)} <code>{leader}</code></span>
+      {:else}
+        <p>팀 리더를 만들면 파트장에게 업무를 위임할 수 있습니다.</p>
+      {/if}
+    </div>
+    {#if leader}
+      <a href={projectLink('/settings/agents?actor=' + encodeURIComponent(leader))}>팀 리더 편집</a>
+    {:else}
+      <button type="button" disabled={!writable || busy} onclick={createLeader}>팀 리더 만들기</button>
+    {/if}
+  </div>
+  <label>배분 방식
+    <select value={mode} disabled={!writable || busy || !leader} onchange={(e) => {
+      const choice = modes.find(option => option.value === e.currentTarget.value)
+      if (choice) draft.routing.mode = choice.value
+    }} aria-describedby="routing-mode-help">
+      {#each modes as option (option.value)}
+        <option value={option.value} disabled={!leader && option.value !== 'rules-only'}>{option.label}</option>
+      {/each}
+    </select>
+  </label>
+  <p id="routing-mode-help">{modes.find(option => option.value === mode)?.detail}</p>
+  {#if leader && draft.parts.length && !draft.parts.some(part => part.leadAgent)}
+    <p><a href={projectLink('/settings/organization')}>조직 · 파트</a>에서 위임받을 파트장을 지정하세요.</p>
+  {/if}
+</section>
+
+{#if draft.parts.length}
   <section class="form-card">
     <h2>질문 라우팅 규칙</h2>
-    <p>새 대화의 첫 질문에 위에서부터 처음 일치하는 규칙을 적용합니다.</p>
-    <fieldset disabled={!writable}>
+    <p>규칙을 사용하는 배분 방식에서는 새 대화의 첫 질문과 위에서부터 처음 일치하는 규칙을 적용합니다.</p>
+    <fieldset disabled={!writable || busy}>
       {#each draft.routing.rules as r, i (r.id)}
         <div class="routing-row">
           <label
@@ -150,37 +119,53 @@
             id: nextEntityId('rule-', new Set(draft.routing.rules.map((r) => r.id))),
             kind: 'keyword',
             pattern: '',
-            partId: part.id,
+            partId: draft.routing.defaultPartId,
           })}>규칙 추가</button
       >
-      <div class="default-part">
-        <label
-          >기본 파트<select bind:value={draft.routing.defaultPartId}
-            >{#each draft.parts as p}<option value={p.id}>{p.name}</option>{/each}</select
-          ></label
-        >
-        <label class="check"><input type="checkbox" bind:checked={draft.routing.llmFallback} />LLM 분류</label
-        >
-      </div>
-      <p>
-        LLM 분류를 켜면 일치하는 규칙이 없을 때 기본 모델에 질문과 파트 설명을 보냅니다. 분류할 수 없으면 기본
-        파트가 받습니다.
-      </p>
+      <label>기본 파트
+        <select bind:value={draft.routing.defaultPartId}>
+          {#each draft.parts as part (part.id)}<option value={part.id}>{part.name}</option>{/each}
+        </select>
+      </label>
+      <p>규칙만 모드에서 일치하는 규칙이 없을 때 사용합니다.</p>
     </fieldset>
   </section>
   <section class="form-card">
     <h2>라우팅 테스트</h2>
     <label>예시 질문<input bind:value={sample} placeholder="오늘 HBM OO 제품 불량 현황 요약해줘" /></label>
-    {#if result}<output aria-live="polite"
-        >{#if result.source === 'default' && draft.routing.llmFallback}일치하는 규칙 없음 · 전송 시 LLM 분류{:else}→
-          {draft.parts.find((p) => p.id === result.partId)?.name} · {result.source === 'rule'
-            ? '규칙: ' + result.pattern
-            : '기본 파트'}{/if}</output
-      >{/if}
+    <output aria-live="polite">
+      {#if sample.trim()}
+        {#if result}
+          → {draft.parts.find(p => p.id === result.partId)?.name} · {result.source === 'rule' ? '규칙: ' + result.pattern : '기본 파트'}
+        {:else}
+          → 팀 리더 · 전송 시 담당 파트에 배분
+        {/if}
+      {/if}
+    </output>
+  </section>
+{:else}
+  <section class="form-card">
+    <p><a href={projectLink('/settings/space')}>공간 꾸미기</a>에서 사무 공간을 만든 뒤 라우팅을 설정할 수 있습니다.</p>
   </section>
 {/if}
 
 <style>
+  .leader-setting {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 0.75rem;
+    padding-bottom: 0.85rem;
+    border-bottom: 1px solid var(--line);
+  }
+  .leader-setting > div {
+    display: grid;
+    gap: 0.2rem;
+  }
+  .leader-setting code {
+    margin-inline-start: 0.3rem;
+  }
   fieldset {
     border: 0;
     margin: 0;
@@ -189,29 +174,15 @@
     gap: 0.6rem;
     min-width: 0;
   }
-  .checks,
-  .tools,
-  .default-part {
+  .tools {
     display: flex;
     flex-wrap: wrap;
     gap: 0.55rem;
     align-items: center;
   }
-  .checks label,
-  .form-card .check {
-    display: flex;
-    align-items: center;
-    flex-direction: row;
-    gap: 0.3rem;
-  }
-  .checks label {
-    padding: 0.3rem 0.5rem;
-    border: 1px solid var(--line);
-    border-radius: 5px;
-  }
   .routing-row {
     display: grid;
-    grid-template-columns: 1fr 1.2fr 1.2fr auto;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr) minmax(0, 1.2fr) auto;
     gap: 0.45rem;
     align-items: end;
     border-bottom: 1px solid var(--line);
@@ -220,19 +191,12 @@
   fieldset > button {
     justify-self: start;
   }
-  .default-part {
-    margin-top: 0.5rem;
-  }
-  .default-part label:first-child {
-    flex: 1;
-  }
-  h3 {
-    font-size: 0.92rem;
-    margin: 0.4rem 0 0;
-  }
   output {
     font-weight: 600;
     color: var(--blue);
+  }
+  output:empty {
+    display: none;
   }
   @media (max-width: 1000px) {
     .routing-row {

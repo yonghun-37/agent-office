@@ -11,6 +11,7 @@ import { bayPresets, measureGrid } from './presets/index.js'
 import type { Bounds, Item, Office, OfficePart } from './types.js'
 import { assertOffice } from './validate.js'
 import { repairFabAccess } from './shower-gates.js'
+import { isTeamLeaderDesk } from './routing.js'
 
 // Catalog fixtures retain the authored furniture and instrument geometry independently of installed layouts.
 export const catalogOffice = catalogFloor as unknown as Office
@@ -64,6 +65,41 @@ function placePartDesk(office: Office, room: string) {
         // The candidate intersects furniture, an opening or another work spot.
       }
     }
+}
+
+function placeTeamLeaderDesk(office: Office, leader: string): Office {
+  const label = (office.avatars[leader]?.displayName ?? '팀 리더') + ' 책상'
+  const lobby = office.world.rooms.office
+  if (lobby?.kind === 'office') {
+    const [, , right, south] = lobby.bounds
+    try {
+      const next = placeItems(office, { ...catalog[officeTemplate.desk], room: 'office' }, right - 8, south - 2.3, true)
+      const desk = next.office.world.items[next.ids[0]]
+      if (isTeamLeaderDesk(next.office, desk)) {
+        desk.label = label
+        desk.deskOwner = leader
+        return next.office
+      }
+    } catch {
+      // Customized lobbies can already have furniture in the entrance spot.
+    }
+  }
+  const spare = Object.values(office.world.items).find(item => !item.deskOwner && isTeamLeaderDesk(office, item))
+  if (spare) {
+    spare.deskOwner = leader
+    return office
+  }
+  for (const room of Object.keys(office.world.rooms)) {
+    if (!isTeamLeaderDesk(office, { ...catalog[officeTemplate.desk], room })) continue
+    const next = placePartDesk(office, room)
+    if (next) {
+      const desk = next.office.world.items[next.ids[0]]
+      desk.label = label
+      desk.deskOwner = leader
+      return next.office
+    }
+  }
+  throw new DeskCapacityError('팀 리더의 책상을 놓을 사무 공간이 부족합니다.')
 }
 
 function appendCustomDesk(office: Office, room: string) {
@@ -141,9 +177,13 @@ export function assignPartDesks(source: Office, mode: 'edit' | 'reconcile' = 'ed
   let office = structuredClone(source)
   let geometryChanged = false
   const needed = new Map(office.parts.flatMap((p) => p.memberIds.map((id) => [id, p.areaId] as const)))
-  for (const item of Object.values(office.world.items))
-    if (item.deskOwner && (needed.get(item.deskOwner) !== item.room || !isAgentDesk(item)))
+  const leader = office.routing.leaderAgent
+  for (const item of Object.values(office.world.items)) {
+    if (item.deskOwner && (item.deskOwner === leader
+      ? !isTeamLeaderDesk(office, item)
+      : needed.get(item.deskOwner) !== item.room || !isAgentDesk(item)))
       delete item.deskOwner
+  }
   const fixedPlaces = new Set(Object.values(office.activities).flatMap(a => [
     a.main, ...a.places, ...(a.indicators ?? []).flatMap(i => [i.at, ...i.targets]),
   ]))
@@ -224,6 +264,8 @@ export function assignPartDesks(source: Office, mode: 'edit' | 'reconcile' = 'ed
       seat.deskOwner = id
     }
   }
+  if (leader && !Object.values(office.world.items).some(item => item.deskOwner === leader))
+    office = placeTeamLeaderDesk(office, leader)
   if (geometryChanged) office = repairOfficeWindows(office).office
   assertOffice(office)
   return office
@@ -454,7 +496,11 @@ export function generateOfficeLayout(source: Office, recipe: LayoutRecipe): Offi
   office.lines = []
   const partIds = new Set(office.parts.map((p) => p.id))
   if (!source.parts.some(p => partIds.has(p.id)) && authored.parts.every(p => partIds.has(p.id))) {
-    office.routing = structuredClone(authored.routing) as Office['routing']
+    office.routing = {
+      ...office.routing,
+      defaultPartId: authored.routing.defaultPartId,
+      rules: structuredClone(authored.routing.rules) as Office['routing']['rules'],
+    }
   }
   if (!partIds.has(office.routing.defaultPartId)) office.routing.defaultPartId = office.parts[0].id
   office.routing.rules = office.routing.rules.filter((r) => partIds.has(r.partId))
@@ -482,7 +528,9 @@ export function generateOfficeLayout(source: Office, recipe: LayoutRecipe): Offi
         office.world.walls[id] = structuredClone(manual)
     }
   }
-  const result = repairOfficeWindows(office).office
+  const result = repairOfficeWindows(office.routing.leaderAgent
+    ? placeTeamLeaderDesk(office, office.routing.leaderAgent)
+    : office).office
   assertOffice(result)
   return result
 }

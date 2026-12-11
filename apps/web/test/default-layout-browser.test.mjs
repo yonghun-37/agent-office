@@ -5,8 +5,8 @@ import { join } from 'node:path'
 import { launchBrowser, testDpr } from './browser.mjs'
 import { startDemo } from './demo.mjs'
 
-test('a fresh project shows both production lines and sends an HBM question to the S.PKG lead', { timeout: 120000 }, async t => {
-  const demo = await startDemo('default-layout-browser', { partTeams: true, finalText: '조회 결과를 확인했습니다.' })
+test('a fresh project shows both production lines and a keyword shortcut sends HBM work directly to the S.PKG lead', { timeout: 120000 }, async t => {
+  const demo = await startDemo('default-layout-browser', { partTeams: true, routingMode: 'rules-first', finalText: '조회 결과를 확인했습니다.' })
   t.after(() => demo.close())
   const browser = await launchBrowser()
   t.after(() => browser.close())

@@ -6,10 +6,18 @@ import type { Step } from './api'
 export function teamQuestion(timeline: readonly Step[], office: Office): TeamQuestion | undefined {
   const turns = new Map<string, TeamQuestion>()
   const delegations = new Map<string, Set<string>>()
+  const leaderTurns = new Set<string>()
   let latestFinished: TeamQuestion | undefined
   for (const step of timeline) {
     if (!step.lot) continue
     const turn = turns.get(step.lot)
+    if (turn && leaderTurns.has(step.lot) && step.partId &&
+      ((step.timelineKind === 'session' && step.status === 'started' && step.parentSessionID === step.rootSessionID) ||
+        (step.kind === 'delegation' && !step.parentSessionID && step.childSessionID && step.status === 'running')) &&
+      turn.partId !== step.partId) {
+      turn.partId = step.partId
+      turn.startedAt = step.created
+    }
     if (turn && (step.kind === 'tool.start' || step.kind === 'tool.end' || step.kind === 'delegation')) {
       const id = step.stepId ?? JSON.stringify([step.sessionID, step.messageID ?? '', step.callID ?? step.id])
       const ids = turn.workIds ??= []
@@ -24,9 +32,10 @@ export function teamQuestion(timeline: readonly Step[], office: Office): TeamQue
     if (step.kind !== 'session.status' || step.parentSessionID ||
       (step.rootSessionID && step.rootSessionID !== step.sessionID)) continue
     if (step.timelineKind === 'prompt' && step.status === 'started') {
+      if (step.leaderRouting) leaderTurns.add(step.lot)
       turns.set(step.lot, {
         id: step.lot,
-        partId: step.partId ?? office.routing.defaultPartId,
+        partId: step.partId ?? (step.leaderRouting ? '' : office.routing.defaultPartId),
         startedAt: step.created,
       })
     } else if (step.timelineKind === 'execution' || step.timelineKind === 'prompt') {
@@ -36,6 +45,7 @@ export function teamQuestion(timeline: readonly Step[], office: Office): TeamQue
       if (turn && !(step.status === 'succeeded' && delegations.get(step.lot)?.size)) {
         latestFinished = { ...turn, finishedAt: step.created }
         turns.delete(step.lot)
+        leaderTurns.delete(step.lot)
       }
     }
   }

@@ -34,3 +34,11 @@ test('a leader yielding to native delegates is active until the final root run e
   assert.equal(end.finishedAt, 50)
   assert.deepEqual(end.workIds, ['task'])
 })
+
+test('a leader-routed turn waits for the assigned part, then starts that part at handoff', () => {
+  const awaiting = { ...prompt, partId: undefined, leaderRouting: true }
+  assert.equal(teamQuestion([awaiting], office).partId, '')
+  const child = { ...awaiting, id: 'child', sessionID: 'sub', parentSessionID: 'root', rootSessionID: 'root',
+    timelineKind: 'session', partId: 'spkg', created: 20 }
+  assert.deepEqual(teamQuestion([awaiting, child], office), { id: prompt.lot, partId: 'spkg', startedAt: 20 })
+})

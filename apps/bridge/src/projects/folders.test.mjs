@@ -70,10 +70,10 @@ test('manual project paths must be existing native directories, with symbolic li
 test('starter installs the two default teams with native, read-only roles and their own desks', (t) => {
   const base = fixture(t)
   createStarter(base)
-  assert.deepEqual(JSON.parse(readFileSync(join(base, 'opencode.json'), 'utf8')), {})
+  assert.deepEqual(JSON.parse(readFileSync(join(base, 'opencode.json'), 'utf8')), { experimental: { subagent_depth: 2 } })
   const agents = join(base, '.opencode/agents')
   const office = JSON.parse(readFileSync(join(base, '.agent-office/office.json'), 'utf8'))
-  assert.equal(readdirSync(agents).length, 10)
+  assert.equal(readdirSync(agents).length, 11)
   for (const part of office.parts) {
     assert.equal(part.leadAgent, 'agent/' + part.id + '-lead')
     assert.equal(part.memberIds.length, 5)

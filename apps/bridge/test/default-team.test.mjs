@@ -35,12 +35,14 @@ test('a partially staffed office keeps assigned agents, caps seats, skips reserv
   assert.throws(() => apply(first.etag, true), FileConflict)
   assert.equal(files.agents().length, 2)
   const second = preview()
-  assert.equal(second.files.filter(file => file.status === 'create').length, 8)
+  assert.equal(second.files.filter(file => file.status === 'create').length, 9)
   const saved = apply(second.etag, true)
   assert.deepEqual(saved.skipped.sort(), [existing, '.opencode/agents/spkg-data.md'])
-  assert.equal(files.read(existing).text, '기존 담당자 지침\n')
+  const appointed = agentMarkdown(files.read(existing).text)
+  assert.equal(appointed.prompt, '기존 담당자 지침\n')
+  assert.equal(appointed.metadata.mode, 'all')
   assert.equal(files.read('.opencode/report-template.html').text, '<h1>현장 템플릿</h1>')
-  assert.equal(localAgentSources(files, true).ids.length, 10)
+  assert.equal(localAgentSources(files, true).ids.length, 11)
   for (const original of office.parts) {
     const part = saved.office.parts.find(p => p.id === original.id)
     assert.equal(part.memberIds.length, 5)
@@ -72,18 +74,18 @@ test('first-run installation respects disabled declarations and can seed an exis
   const text = files.read('.agent-office/office.json').text
   assert.match(text, /기존 현장/)
   assert.match(text, /\/\/ 현장 설정/)
-  assert.equal(files.agents().length, 10)
+  assert.equal(files.agents().length, 11)
   assert.equal(files.read('.opencode/report-template.html').text,
     readFileSync(new URL('../../../opencode/templates/report-template.html', import.meta.url), 'utf8'))
   for (const path of files.agents()) {
     const { metadata } = agentMarkdown(files.read(path).text)
-    assert.deepEqual(metadata.permissions.filter(rule => rule.action === 'edit'), metadata.mode === 'primary'
+    assert.deepEqual(metadata.permissions.filter(rule => rule.action === 'edit'), metadata.mode === 'all'
       ? [{ action: 'edit', resource: 'reports/*.html', effect: 'allow' }]
       : [])
   }
 })
 
-test('the repository ships all ten agent templates as generated without project-specific tool permissions', t => {
+test('the repository ships the eleven default agent templates as generated without project-specific tool permissions', t => {
   const files = fixture(t)
   installDefaultTeamIfEmpty(files.root)
   const shipped = new URL('../../../opencode/templates/default-team/agents/', import.meta.url)

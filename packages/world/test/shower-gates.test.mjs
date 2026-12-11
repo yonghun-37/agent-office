@@ -17,7 +17,7 @@ function fixture() {
   }
   office.parts = []
   office.lines = []
-  office.routing = { rules: [], llmFallback: false, defaultPartId: '' }
+  office.routing = { rules: [], mode: 'rules-only', defaultPartId: '' }
   office.rules = []
   office.activities = { other: { label:'기타', verb:'확인', zone:'office', places:[] } }
   return office

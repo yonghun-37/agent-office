@@ -7,6 +7,7 @@ import { updateJsonText } from '../native-edits.js'
 import { HttpError } from '../transport.js'
 import { agentFileId, localAgentSources, memberIds } from './agents.js'
 import { partTeamMarkdown, teamAppearance, writeTeamFiles } from './part-teams.js'
+import { prepareTeamLeader, saveWithLeaderSync, teamLeaderId } from './team-leader.js'
 
 type State = { office: Office; etag: string }
 type Roster = Pick<ReturnType<typeof localAgentSources>, 'ids' | 'files' | 'configured'>
@@ -35,6 +36,10 @@ export function defaultTeamPreview(state: State, roster: Roster) {
         reserved.add(id)
       }
     }
+  }
+  if (!state.office.routing.leaderAgent) {
+    const id = teamLeaderId(reserved)
+    files.push({ id, path: '.opencode/agents/' + id + '.md', partId: '', partName: '팀 리더', status: 'create' })
   }
   // Bind confirmation to exactly the paths that the administrator saw, even
   // when a disabled declaration changes without changing the office revision.
@@ -80,13 +85,20 @@ export function saveDefaultTeam(
   }
   let next: Office
   try {
-    next = reconcileOfficeAgents(office, memberIds([...roster.ids, ...pending.map(file => file.id)]))
+    const leader = pending.find(file => !file.partId)
+    let configured = office
+    if (leader) {
+      const team = prepareTeamLeader(office, leader.id, tools)
+      configured = team.office
+      native.push(team.file)
+    }
+    next = reconcileOfficeAgents(configured, memberIds([...roster.ids, ...pending.map(file => file.id)]))
   } catch (error) {
     throw new HttpError(422, error instanceof Error ? error.message : '파트 좌석을 확인하세요.')
   }
-  return writeTeamFiles(files, native, roster.ids, () => ({
+  return writeTeamFiles(files, native, roster.ids, () => saveWithLeaderSync(files, next, () => ({
     office: next, etag: saveOffice(next, state.etag).etag, ...result,
-  }))
+  })))
 }
 
 export function installDefaultTeamIfEmpty(project: string, tools: readonly PermissionTool[] = []) {

@@ -1,5 +1,5 @@
 import { FileConflict, type Document, type ProjectFiles } from '@agent-office/opencode-adapter/files'
-import { addPartMember, nextMemberPart, reconcileOfficeAgents, removePartMember, type Office } from '@agent-office/world'
+import { addPartMember, isTeamLeaderDesk, nextMemberPart, reconcileOfficeAgents, removePartMember, type Office } from '@agent-office/world'
 import { HttpError, type Fields } from '../transport.js'
 import { agentFileId, memberIds, projectAgent, type ProjectAgents } from './agents.js'
 
@@ -12,6 +12,15 @@ export type WriteAgent = (
 
 function placement(office: Office, key: string, input: Fields) {
   if (input.avatar !== undefined) office.avatars[key] = input.avatar as Office['avatars'][string]
+  if (key === office.routing.leaderAgent) {
+    if (!input.deskId) return
+    const desk = typeof input.deskId === 'string' ? office.world.items[input.deskId] : undefined
+    if (!desk || !isTeamLeaderDesk(office, desk) || (desk.deskOwner && desk.deskOwner !== key))
+      throw new HttpError(422, '팀 리더의 빈 사무실 책상을 선택하세요.', 'desk')
+    for (const item of Object.values(office.world.items)) if (item.deskOwner === key) delete item.deskOwner
+    desk.deskOwner = key
+    return
+  }
   // Roster reconciliation creates a work area for the first agent on an empty floor.
   if (!office.parts.length && input.partId === undefined && !input.deskId) return
   const target = input.partId === undefined
@@ -77,7 +86,7 @@ export function writeAgent(
     return saved
   }
   try {
-    const saved = replace(target, rename ? { text: null, etag: '"missing"' } : old, text)
+    replace(target, rename ? { text: null, etag: '"missing"' } : old, text)
     if (rename) replace(path, old, null)
     agents.refreshFiles()
     try {
@@ -86,7 +95,6 @@ export function writeAgent(
       throw new HttpError(422, error instanceof Error ? error.message : '좌석 배정을 확인하세요.')
     }
     saveOffice(next, state.etag)
-    return { path: target, etag: saved.etag }
   } catch (error) {
     for (const restore of undo.reverse()) restore()
     agents.refreshFiles()
@@ -94,4 +102,5 @@ export function writeAgent(
       throw new HttpError(412, '사무실 배치가 변경되었습니다.', 'office')
     throw error
   }
+  return { path: target, etag: files.read(target).etag }
 }

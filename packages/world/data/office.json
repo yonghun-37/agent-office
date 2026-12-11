@@ -3128,7 +3128,7 @@
       }
     ],
     "defaultPartId": "cpkg",
-    "llmFallback": false
+    "mode": "rules-only"
   },
   "brand": {
     "companyName": "삼성전자",

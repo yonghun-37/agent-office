@@ -42,6 +42,7 @@ export interface Step {
   childAgent?: string
   parentSessionID?: string
   partId?: string
+  leaderRouting?: boolean
   messageID?: string
   callID?: string
   parentCallID?: string
@@ -93,6 +94,7 @@ interface TimelineStep {
   tool?: string
   server?: string
   publicText?: string
+  leaderRouting?: boolean
   observedModel?: string
   metrics?: { total?: number; completed?: number; tokens?: number }
   todos?: Step['todo']
@@ -162,6 +164,7 @@ export class StepNormalizer {
     const history = object(metadata)['agent-office-routing']
     const inherited = parentID && Array.isArray(history) && string(object(history.at(-1)).partId)
     const parentLot = parentID && (this.childOwner.get(parentID)?.lot ?? this.active.get(parentID))
+    if (parentLot && !this.childOwner.has(id)) this.childOwner.set(id, { lot: parentLot })
     const partId = prior?.partId ?? (inherited || (parentLot && this.parts.get(parentLot)))
     this.register({ id, agent: agent ?? prior?.agent, parentID, partId })
   }
@@ -241,6 +244,8 @@ export class StepNormalizer {
       metadata = object(d.metadata)
     if (type === 'session.created') {
       emit('session', 'started', session)
+    } else if (type === 'session.agent.selected') {
+      s.agent = string(d.agent) ?? s.agent
     } else if (type === 'session.deleted') {
       emit('session', 'cancelled', session)
       this.sessions.delete(session)
@@ -258,6 +263,7 @@ export class StepNormalizer {
       this.pending.set(inbox, lot)
       emit('prompt', 'started', lot, {
         actor: 'user',
+        leaderRouting: object(payload.metadata)['agent-office-leader-routing'] === true,
         publicText: this.publicText ? string(payload.text) : undefined,
       })
     } else if (type === 'session.inbox.enqueued' && item.type === 'synthetic') {
@@ -524,6 +530,7 @@ export class StepNormalizer {
         inboxID: string(d.inboxID),
       }
       const partId = (item.lot && this.parts.get(item.lot)) || this.sessions.get(sessionID)?.partId
+      if (item.leaderRouting) step.leaderRouting = true
       if (item.fabContext) step.fabContext = true
       if (partId) step.partId = partId
       if (item.evidence) step.evidence = item.evidence

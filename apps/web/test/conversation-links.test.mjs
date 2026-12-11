@@ -24,3 +24,22 @@ test('conversation routing accepts single canonical session IDs and rejects malf
   for (const path of ['/c/%', '/c/one%2Ftwo', '/c/a/b', '/c/'])
     assert.equal(conversationId(path), undefined)
 })
+
+test('part configuration bookmarks redirect within their project and keep the selected part', () => {
+  for (const [url, target] of [
+    ['/p/factory/settings/routing#parts', '/settings/organization'],
+    ['/p/factory/settings/routing?part=spkg&tab=parts', '/settings/organization?part=spkg'],
+    ['/p/factory/settings/parts', '/settings/organization'],
+  ]) {
+    globalThis.location = new URL(url, 'http://localhost')
+    let redirect
+    globalThis.history = { replaceState(_state, _title, next) { redirect = next } }
+    try {
+      assert.equal(currentPath(), target)
+      assert.equal(redirect, '/p/factory' + target)
+    } finally {
+      delete globalThis.location
+      delete globalThis.history
+    }
+  }
+})

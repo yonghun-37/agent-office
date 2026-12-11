@@ -3634,7 +3634,7 @@
   "routing": {
     "rules": [],
     "defaultPartId": "part-1",
-    "llmFallback": false
+    "mode": "rules-only"
   },
   "brand": {
     "companyName": "삼성전자",

@@ -1,6 +1,6 @@
 <script lang="ts">
   import { classifyFailure, failureText } from '@agent-office/opencode-adapter/failure'
-  import { matchQuestion } from '@agent-office/world/routing'
+  import { routeQuestion, routingMode } from '@agent-office/world/routing'
   import { onMount, tick, untrack } from 'svelte'
   import type { Bubble } from '@agent-office/scene'
   import type { Office } from '@agent-office/world/scene'
@@ -77,14 +77,23 @@
     if (!office) return
     if (overridePart) return { partId: overridePart, source: 'override', pattern: undefined }
     if (detail?.routing) return detail.routing
-    if (!active || (detail && !detail.messages.length)) return matchQuestion(office, draft)
+    if (!active || (detail && !detail.messages.length)) return routeQuestion(office, draft)
   })
   let routedPart = $derived(office?.parts.find((p) => p.id === route?.partId))
+  let leaderRouting = $derived.by(() => {
+    const leader = office?.routing.leaderAgent
+    if (!office || !leader || routingMode(office) === 'rules-only') return false
+    return !active || (detail && !detail.messages.length) || detail?.agent === leader.slice('agent/'.length)
+  })
+  let officeMembers = $derived(office ? [
+    ...(office.routing.leaderAgent ? [office.routing.leaderAgent] : []),
+    ...office.parts.flatMap(part => part.memberIds),
+  ] : [])
   let routeReason = $derived.by(() => {
     if (route?.source === 'rule') return '규칙: ' + route.pattern
     if (route?.source === 'override') return '직접 선택'
     if (route?.source === 'llm') return 'LLM 분류'
-    if (!detail?.routing && office?.routing.llmFallback) return '전송 시 LLM 분류'
+    if (route?.source === 'leader' || (!route && leaderRouting)) return '팀 리더 배분'
     return '기본 파트'
   })
   let fresh = $state(false),
@@ -1099,7 +1108,7 @@
                     {#each office.parts as p}<option value={p.id}>{p.name}</option>{/each}
                   </select></label
                 >
-                {#if routedPart}<span>· {routeReason}</span>{/if}
+                {#if routedPart || leaderRouting}<span>· {routeReason}</span>{/if}
                 {#if overridePart && !active}<button onclick={() => (overridePart = '')}>자동 선택</button
                   >{/if}
               </div>{/if}
@@ -1161,7 +1170,7 @@
       <label
         >사람 또는 장소<select bind:value={field} required
           ><option value="">선택하세요</option>
-          {#each office?.parts.flatMap(p => p.memberIds) ?? [] as id}
+          {#each officeMembers as id (id)}
             <option value={id}>{office?.avatars[id]?.displayName || id.replace(/^agent\//, '')}</option>
           {/each}
           {#each Object.entries(office?.world.bays ?? {}) as [id, b]}<option value={id}>{b.label}</option

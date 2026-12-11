@@ -83,7 +83,8 @@ async function respond(req, res, selectTool, finalText) {
   const body = JSON.parse(data),
     messages = body.messages ?? []
   const turn = messages.slice(messages.findLastIndex((m) => m.role === 'user'))
-  const names = (body.tools ?? []).map((t) => t.function?.name)
+  const tools = body.tools ?? []
+  const names = tools.map((t) => t.function?.name)
   const direct = names.find((n) => n?.includes('clickhouse_query'))
   const needsTool = !turn.some((m) => m.role === 'tool')
   let name = needsTool ? (direct ?? (names.includes('execute') ? 'execute' : undefined)) : undefined
@@ -112,7 +113,7 @@ async function respond(req, res, selectTool, finalText) {
         : { query: 'yield' }
   }
   let calls = name ? [{ name, args }] : []
-  const team = demoTeamReply(messages, names, finalText)
+  const team = demoTeamReply(messages, tools, finalText)
   if (team) calls = team.calls ?? []
   if (selectTool && needsTool) {
     const call = await selectTool(prompt, names)

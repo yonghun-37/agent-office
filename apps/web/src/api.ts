@@ -20,6 +20,7 @@ export interface Step {
   stepId?: string
   agent?: string
   partId?: string
+  leaderRouting?: boolean
   childAgent?: string
   childSessionID?: string
   tool?: string
@@ -47,6 +48,7 @@ export interface Snapshot {
 export interface Session {
   id: string
   title: string
+  agent?: string
   time: { created: number; updated: number }
 }
 export interface Message {
@@ -111,7 +113,11 @@ export async function request(path: string, method = 'GET', data?: unknown, pass
       const body = await r.json().catch(() => ({}))
       throw new ApiError(r.status, body.field === 'execution' && typeof body.error === 'string' ? body.error : undefined)
     }
-    if (path.startsWith('artifacts/') || r.status === 412 || r.status === 422 || (r.status === 409 && path.startsWith('conversations/')) || ([403, 409].includes(r.status) && path.startsWith('native/'))) {
+    if (
+      path.startsWith('artifacts/') || r.status === 412 || r.status === 422 ||
+      (r.status === 409 && path.startsWith('conversations/')) ||
+      ([403, 409].includes(r.status) && (path.startsWith('native/') || path === 'settings/team-leader'))
+    ) {
       const body = await r.json().catch(() => ({}))
       throw new ApiError(
         r.status,

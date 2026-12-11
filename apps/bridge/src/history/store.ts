@@ -47,6 +47,7 @@ function project(s: HistoryStep, shared: boolean, normalizeLocal?: LocationNorma
     childAgent: s.childAgent,
     parentSessionID: s.parentSessionID,
     partId: s.partId,
+    leaderRouting: s.leaderRouting,
     messageID: s.messageID,
     callID: s.callID,
     parentCallID: s.parentCallID,

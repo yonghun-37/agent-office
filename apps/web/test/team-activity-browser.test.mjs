@@ -35,20 +35,20 @@ async function login(page, demo) {
   await button(page, '로그인').click()
 }
 
-test('ten real demo agents prepare, delegate, replay, and respect the display setting', { timeout: 180000 }, async t => {
+test('demo part agents prepare, delegate, replay, and respect the display setting', { timeout: 180000 }, async t => {
   let release
   const gate = new Promise(resolve => { release = resolve })
-  const demo = await startDemo('team-activity-test', { partTeams: true,
+  const demo = await startDemo('team-activity-test', { partTeams: true, routingMode: 'rules-only',
     async selectTool(prompt, tools) {
       if (tools.includes('subagent') && prompt.includes('R24-HBM')) await gate
     },
   })
   t.after(() => { release(); return demo.close() })
   const page = await openPage(t, demo)
-  await page.getByText('사무실 10명', { exact: true }).waitFor()
+  await page.getByText('사무실 11명', { exact: true }).waitFor()
   const office = await api(demo, 'office')
   assert.deepEqual(office.parts.map(p => p.memberIds.length), [5, 5])
-  assert.equal((await api(demo, 'native/agents')).ids.length, 10)
+  assert.equal((await api(demo, 'native/agents')).ids.length, 11)
   await capture(page, 'office')
   await page.getByLabel('파트 필터').selectOption('spkg')
   await page.getByText('파트 범례', { exact: true }).click()
@@ -171,11 +171,11 @@ test('wizard preview, undo, and new part save require confirmation before writin
   const ids = async () => (await api(demo, 'native/agents')).ids
   page.once('dialog', d => d.dismiss())
   await button(page, '배치 저장').click()
-  assert.equal((await ids()).length, 10)
+  assert.equal((await ids()).length, 11)
   page.once('dialog', d => d.accept())
   await button(page, '배치 저장').click()
   await page.getByText('배치를 저장했습니다.', { exact: true }).waitFor()
-  assert.equal((await ids()).length, 15)
+  assert.equal((await ids()).length, 16)
   await page.getByLabel('추가할 공간 종류').selectOption('work')
   assert.ok(await page.getByLabel('기본 팀 구성 (5명)').isChecked())
   await button(page, '새 파트 추가').click()
@@ -189,7 +189,7 @@ test('wizard preview, undo, and new part save require confirmation before writin
   page.once('dialog', d => d.accept())
   await button(page, '배치 저장').click()
   await page.getByText('배치를 저장했습니다.', { exact: true }).waitFor()
-  assert.equal((await ids()).length, 20)
+  assert.equal((await ids()).length, 21)
   const office = await api(demo, 'office')
   assert.deepEqual(office.parts.map(p => p.memberIds.length), [5, 5, 5, 5])
   for (const part of initial.parts) {

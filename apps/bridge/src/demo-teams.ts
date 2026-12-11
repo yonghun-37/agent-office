@@ -3,6 +3,7 @@ import {
   createDefaultOffice, defaultLayoutRecipe, generateOfficeLayout, migrateOffice,
 } from '@agent-office/world'
 import { preparePartTeams, reportTemplateEdit } from './projects/part-teams.js'
+import { prepareTeamLeader, saveWithLeaderSync } from './projects/team-leader.js'
 
 const legacyAgents = ['office-analyst', 'office-researcher'].map(id => '.opencode/agents/' + id + '.md')
 const demoTools = [
@@ -27,14 +28,14 @@ export function installDemoTeams(project: string) {
   if (!['cpkg', 'spkg'].every(id => office.parts.some(part => part.id === id)))
     office = generateOfficeLayout(office, defaultLayoutRecipe())
   const teams = preparePartTeams(office, ['cpkg', 'spkg'], demoTools)
-  const edits: { path: string; before: Document; text: string | null }[] = teams.files.map(({ path, text }) => ({
+  const leader = prepareTeamLeader(teams.office, 'team-lead', demoTools)
+  const edits: { path: string; before: Document; text: string | null }[] = [...teams.files, leader.file].map(({ path, text }) => ({
     path, text, before: { text: null, etag: '"missing"' },
   }))
   const template = reportTemplateEdit(files)
   if (template) edits.unshift(template)
   if (!current.default_agent || current.default_agent === 'office-analyst' || current.default_agent === 'office-researcher')
     edits.push({ path: configPath, before: config, text: editJson(config.text ?? '{}\n', ['default_agent'], 'cpkg-lead') })
-  edits.push({ path: officePath, before: stored, text: JSON.stringify(teams.office, null, 2) + '\n' })
   for (const path of existing) edits.push({ path, before: files.read(path), text: null })
   const undo: { path: string; before: Document; etag: string }[] = []
   try {
@@ -42,7 +43,10 @@ export function installDemoTeams(project: string) {
       const saved = text === null ? files.remove(path, before.etag) : files.write(path, before.etag, text)
       undo.push({ path, before, etag: saved.etag })
     }
-    return true
+    return saveWithLeaderSync(files, leader.office, () => {
+      files.write(officePath, stored.etag, JSON.stringify(leader.office, null, 2) + '\n')
+      return true
+    })
   } catch (error) {
     for (const { path, before, etag } of undo.reverse()) {
       if (before.text === null) files.remove(path, etag)

@@ -1,4 +1,23 @@
-import type { Office, OfficePart } from './types.js'
+import { zoneOf } from './geometry.js'
+import type { Item, Office, OfficePart, RoutingMode } from './types.js'
+
+export function routingMode(office: Office): RoutingMode {
+  if (!office.routing.leaderAgent) return 'rules-only'
+  return office.routing.mode ?? (office.routing.llmFallback ? 'rules-first' : 'leader')
+}
+
+export function routeQuestion(office: Office, question: string): RoutingDecision | undefined {
+  const mode = routingMode(office)
+  if (mode === 'leader') return
+  const decision = matchQuestion(office, question)
+  if (mode === 'rules-only' || decision.source === 'rule') return decision
+}
+
+export function isTeamLeaderDesk(office: Office, item: Item) {
+  return ['workstation', 'desk'].includes(item.type) && item.capabilities.includes('seat') &&
+    item.visitable !== false && item.workSpots.length > 0 &&
+    zoneOf(office, item.room) === 'office' && !office.parts.some(p => p.areaId === item.room)
+}
 
 function packagingParts(office: Office): [OfficePart, OfficePart] | undefined {
   if (office.parts.length !== 2) return
@@ -31,7 +50,7 @@ export function addPartMember(office: Office, part: OfficePart, member: string) 
 
 export interface RoutingDecision {
   partId: string
-  source: 'rule' | 'default' | 'llm' | 'override'
+  source: 'rule' | 'default' | 'llm' | 'leader' | 'override'
   ruleId?: string
   pattern?: string
 }

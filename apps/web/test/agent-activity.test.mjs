@@ -175,3 +175,14 @@ test('the panel keeps failure first and hides the preparation line', async () =>
     }
   }
 })
+
+test('the team leader shows the assigned part during handoff and keeps it in recent activity', () => {
+  const teamLead = 'agent/team-lead'
+  const org = { ...office, routing: { ...office.routing, leaderAgent: teamLead } }
+  const assignment = { ...delegate, agent: 'team-lead', childAgent: 'lead' }
+  const live = deriveAgentActivity(scene([question, assignment]), org, teamLead)
+  assert.equal(live.status, 'delegation')
+  assert.equal(live.current.label, '수율 파트에 배분 중')
+  const complete = { ...assignment, id: 'handoff-done', created: 50, status: 'succeeded' }
+  assert.equal(deriveAgentActivity(scene([question, assignment, complete]), org, teamLead).recent[0].label, '수율 파트에 배분')
+})

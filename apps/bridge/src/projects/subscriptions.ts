@@ -4,7 +4,7 @@ import type { OpenCodeClient, Step } from '@agent-office/opencode-adapter'
 
 type Listener = {
   client: OpenCodeClient
-  apply: (step: Step) => void
+  apply: (step: Step) => void | Promise<void>
   runtimeChanged?: (event: string) => void
   connected?: () => void
 }
@@ -39,7 +39,7 @@ export class Subscriptions {
                 else for (const listener of listeners.values()) listener.runtimeChanged?.(event)
               },
             )) {
-              if (step.directory) listeners.get(directoryKey(step.directory))?.apply(step)
+              if (step.directory) await listeners.get(directoryKey(step.directory))?.apply(step)
             }
           } catch {
             // The adapter handles ordinary disconnects. Retry failed discovery or a restarted server too.

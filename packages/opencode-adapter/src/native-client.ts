@@ -332,8 +332,9 @@ export class OpenCodeClient {
     const location = this.options.directory ? { directory: this.options.directory } : undefined
     return (await this.operation<{ data: Session }>('create', undefined, {}, { ...input, location })).data
   }
-  async prompt(id: string, text: string, partId?: string) {
-    const metadata = partId ? { 'agent-office-part': partId } : undefined
+  async prompt(id: string, text: string, partId?: string, leaderRouting?: boolean) {
+    const metadata = partId ? { 'agent-office-part': partId }
+      : leaderRouting ? { 'agent-office-leader-routing': true } : undefined
     return (await this.operation<{ data: { id: string; sessionID: string } }>('prompt', id, {}, { text, metadata })).data
   }
   switchAgent(id: string, agent: string) {

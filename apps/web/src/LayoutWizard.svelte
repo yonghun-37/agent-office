@@ -35,7 +35,7 @@
     dialog.showModal()
     nativeMembers()
       .then((ids) => {
-        native = ids
+        native = ids.filter(id => id !== base.routing.leaderAgent)
       })
       .catch(() => {
         rosterError = true
