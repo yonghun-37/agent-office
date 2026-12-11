@@ -2,7 +2,7 @@
   import { untrack, type Snippet } from 'svelte'
   import { mcpStatusLabel, type Runtime, type Tool } from './runtime-forms'
 
-  let { server, runtime, view, status, actions, summary, detail }: {
+  let { server, runtime, view, status, actions, summary, detail, defaultExpanded }: {
     server: string
     runtime: Runtime
     view?: 'settings' | 'agents'
@@ -10,6 +10,7 @@
     actions?: Snippet
     summary?: Snippet<[Tool[]]>
     detail?: Snippet<[Tool]>
+    defaultExpanded?: boolean
   } = $props()
   const listId = $props.id()
   const tools = $derived(runtime.tools.filter(t => t.server === server))
@@ -26,7 +27,7 @@
       // The disclosure still works when browser storage is unavailable.
     }
   }))
-  const expanded = $derived(choice ?? tools.length <= 8)
+  const expanded = $derived(choice ?? defaultExpanded ?? tools.length <= 8)
 
   export function setExpanded(next: boolean) {
     choice = next

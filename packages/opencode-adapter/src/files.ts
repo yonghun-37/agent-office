@@ -39,6 +39,10 @@ function validSegment(name: string) {
     (process.platform !== 'win32' || !/^(?:con|nul|prn|aux|com[1-9]|lpt[1-9])(?:\.|$)|\.$/i.test(name))
   )
 }
+export function validSkillName(name: string) {
+  // OpenCode skips virtual environment directories during skill discovery.
+  return name !== 'venv' && name.length <= 64 && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(name) && validSegment(name)
+}
 const limit = 4 * 1024 * 1024
 const errno = (e: unknown, code: string) => (e as NodeJS.ErrnoException).code === code
 
@@ -66,6 +70,8 @@ function permitted(path: string) {
   )
     return
   const [parent, dir, ...parts] = path.split('/')
+  if (parent === '.opencode' && dir === 'skills' &&
+    parts.length === 2 && validSkillName(parts[0]) && parts[1] === 'SKILL.md') return
   if (
     parent === '.opencode' &&
     ['agent', 'agents'].includes(dir) &&

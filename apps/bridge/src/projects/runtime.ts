@@ -28,6 +28,7 @@ import { turnCaptures } from '../artifacts/capture.js'
 import { ConversationRouting } from '../conversation-routing.js'
 import { Feed } from '../feed.js'
 import { confirmPermissions, ifMatch, projectRoute } from '../project-routes.js'
+import { skillCatalog, skillRoute } from '../skill-routes.js'
 import { PermissionConfirmations } from '../permission-confirmation.js'
 import { nativeCatalog } from '../native-catalog.js'
 import { runtime, remoteView, testProvider, testMcp, toolRegistry } from '../settings-routes.js'
@@ -364,6 +365,13 @@ export async function openProject(
         state = { office: next, etag: saved.etag, members: JSON.stringify(members()) }
         publish()
         return json(res, 200, next, saved.etag)
+      }
+      if (url.pathname === '/api/settings/skills' && method === 'GET')
+        return json(res, 200, await skillCatalog(client, location.directory, nativeFiles))
+      if (url.pathname === '/api/native/skills' || url.pathname.startsWith('/api/native/skills/')) {
+        requireAdmin()
+        if (!nativeFiles) throw new HttpError(403, '로컬 OpenCode 프로젝트에서 스킬을 편집할 수 있습니다.')
+        return await skillRoute(req, res, url, nativeFiles)
       }
       if (url.pathname.startsWith('/api/native/')) {
         if (method !== 'GET') requireAdmin()
