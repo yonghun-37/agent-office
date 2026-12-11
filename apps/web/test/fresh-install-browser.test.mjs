@@ -121,6 +121,7 @@ test('fresh company project discovers uncalled global stdio and project remote t
   await page.getByRole('link', { name: '에이전트', exact: true }).click()
   await button('도구').click()
   await button('도구 새로고침').click()
+  await button('모두 펼치기').click()
   await page.locator('.r-tool').filter({ hasText: 'read_measurement' }).waitFor()
   await page.locator('.r-tool').filter({ hasText: 'catalog_table' }).waitFor()
   await page.getByRole('region', { name: 'empty', exact: true }).getByText('연결됐지만 공개된 도구가 없습니다.').waitFor()

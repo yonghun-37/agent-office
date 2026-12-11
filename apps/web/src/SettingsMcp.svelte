@@ -171,7 +171,7 @@
         {/if}
       </div>
     </fieldset>
-    <section class="r-card">
+    <section class="r-card mcp-tool-card">
       <div class="r-heading">
         <h3>도구 목록</h3>
         <div class="r-actions">
@@ -180,8 +180,9 @@
         </div>
       </div>
       {#if selected}
-        <p>{mcpStatusLabel(status(selected))}</p>
-        <McpTools {runtime} server={selected} status={status(selected)} />
+        {#key selected}
+          <McpTools {runtime} server={selected} status={status(selected)} view="settings" />
+        {/key}
       {:else}<p>서버를 저장한 뒤 연결을 확인하세요.</p>{/if}
     </section>
     {#if selected}<div>

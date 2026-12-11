@@ -43,6 +43,9 @@ export async function runRuntimeFlow(page, demo) {
   await page.getByText('MCP 서버를 저장했습니다.', { exact: true }).waitFor()
   await button('연결 확인').click()
   await page.getByText('연결 확인 · 연결됨', { exact: true }).waitFor()
+  const toolsCard = page.locator('section.r-card').filter({ has: page.getByRole('heading', { name: '도구 목록', exact: true }) })
+  const collapsed = toolsCard.getByRole('button', { expanded: false, name: /도구 \d+개/ })
+  if (await collapsed.isVisible()) await collapsed.click()
   await page.locator('.r-tool').filter({ hasText: 'catalog_search' }).waitFor()
   await page.locator('.r-tool').filter({ hasText: 'catalog_table' }).waitFor()
   await link('에이전트').click()
@@ -59,6 +62,7 @@ export async function runRuntimeFlow(page, demo) {
   await button('권한').click()
   await button('작업').click()
   await button('도구').click()
+  await button('모두 펼치기').click()
   await page.locator('.r-tool').filter({ hasText: 'r3_catalog_catalog_search' }).getByText(/허용/).waitFor()
   await button('프롬프트').click()
   await page

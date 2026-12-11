@@ -25,7 +25,6 @@
     expandPrompt,
     modelChoices,
     mcpServerNames,
-    mcpStatusLabel,
     nativeModel,
     ruleEffect,
     officeAppearance,
@@ -111,6 +110,8 @@
   let fullPermissions = $derived(startsWithFullPermissions(draft.permissions))
   let toolEditsDisabled = $derived(locked || busy || loading || fullPermissions)
   let editableActions = $derived(editableToolActions(runtime.tools))
+  const mcpServers = $derived(mcpServerNames(runtime))
+  const toolDisclosures: Record<string, ReturnType<typeof McpTools> | undefined> = Object.create(null)
   let toolList = $derived(
     runtime.tools
       .filter((t) => t.server)
@@ -253,6 +254,19 @@
     } finally {
       busy = false
     }
+  }
+  function setAllToolsExpanded(expanded: boolean) {
+    for (const server of mcpServers) toolDisclosures[server]?.setExpanded(expanded)
+  }
+  function toolDecision(tool: Tool) {
+    return fullPermissions ? 'allow' : ruleEffect(effectiveRules, nativePermissionAction(tool))
+  }
+  function permissionSummary(tools: Tool[]) {
+    const counts = { allow: 0, ask: 0, deny: 0, inherited: 0 }
+    for (const tool of tools) counts[toolDecision(tool) ?? 'inherited']++
+    const decisions = toolDecisions.map(({ effect, label }) => label + ' ' + counts[effect])
+    if (counts.inherited) decisions.push('상속 ' + counts.inherited)
+    return decisions.join(' · ')
   }
   async function refreshTeam() {
     await refreshOffice()
@@ -467,7 +481,7 @@
         </details>
       </fieldset>
     {:else if section === 'tools'}
-      <section class="r-card" aria-label="MCP 도구">
+      <section class="r-card mcp-tool-card" aria-label="MCP 도구">
         <div class="r-heading">
           <h3>MCP 도구</h3>
           <div class="r-actions">
@@ -475,22 +489,26 @@
             <button disabled={busy || loading} onclick={refreshTools}>도구 새로고침</button>
           </div>
         </div>
+        {#if mcpServers.length}
+          <div class="r-actions">
+            <button type="button" onclick={() => setAllToolsExpanded(true)}>모두 펼치기</button>
+            <button type="button" onclick={() => setAllToolsExpanded(false)}>모두 접기</button>
+          </div>
+        {/if}
         {#if fullPermissions}<small>전체 권한은 모든 도구를 허용합니다.</small>{/if}
-        {#each mcpServerNames(runtime) as server (server)}
+        {#each mcpServers as server (server)}
           {@const status = runtime.mcp.find(entry => entry.name === server)?.status}
           {@const serverTools = runtime.tools.filter(tool => tool.server === server && editableActions.has(nativePermissionAction(tool)))}
           <section class="agent-server" aria-label={server}>
-            <div class="r-heading">
-              <div><h3>{server}</h3><small>{mcpStatusLabel(status)}</small></div>
-              <div class="r-actions">
+            <McpTools {runtime} {server} {status} view="agents" bind:this={toolDisclosures[server]}>
+              {#snippet actions()}
                 <button type="button" disabled={toolEditsDisabled || !serverTools.length} onclick={() => editTools(serverTools, 'allow')}>모두 허용</button>
                 <button type="button" disabled={toolEditsDisabled || !serverTools.length} onclick={() => editTools(serverTools, 'deny')}>모두 거부</button>
-              </div>
-            </div>
-            <McpTools {runtime} {server} {status}>
+              {/snippet}
+              {#snippet summary(tools)}{permissionSummary(tools)}{/snippet}
               {#snippet detail(tool)}
                 {@const id = nativePermissionAction(tool)}
-                {@const decision = fullPermissions ? 'allow' : ruleEffect(effectiveRules, id)}
+                {@const decision = toolDecision(tool)}
                 {@const p = previewTool(office, tool, draft.id)}
                 <div class="tool-row">
                   <div class="tool-info">
