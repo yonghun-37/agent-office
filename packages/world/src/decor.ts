@@ -1,3 +1,5 @@
+import { snapSeasonalItem } from './seasonal-placement.js'
+import { seasonalEntry } from './seasonal-items.js'
 import { repairOfficeWindows } from './office-windows.js'
 export { moveWindow, removeWindow, repairOfficeWindows } from './office-windows.js'
 import { checkShower, placeShower, repairShowerGates, snapShowerMove } from './shower-gates.js'
@@ -61,7 +63,9 @@ function withItems(office: Office, items: Office['world']['items']): Office {
   return { ...office, world: { ...office.world, items } }
 }
 
-function checkPlacement(office: Office, item: Item, id: string, zone: 'cleanroom' | 'office') {
+function checkPlacement(office: Office, item: Item, id: string, zone: 'cleanroom' | 'office', alignWall = true) {
+  const decoration = seasonalEntry(item)
+  const mount = snapSeasonalItem(office, item, zone, alignWall)
   const b = itemBounds(item),
     { items, rooms, walls, bays } = office.world
   const within = Object.entries(rooms)
@@ -69,8 +73,12 @@ function checkPlacement(office: Office, item: Item, id: string, zone: 'cleanroom
     .sort(([, a], [, c]) => area(a.bounds) - area(c.bounds))
   if (!within.length) throw Error((zone === 'cleanroom' ? '팹' : '사무실') + ' 바닥 안에 놓으세요.')
   item.room = within[0][0]
+  if (decoration && !mount?.support && decoration.mount !== 'wall' && rooms[item.room].parent)
+    item.pose[1] += .02
   for (const [otherId, other] of Object.entries(items)) {
-    if (id === otherId) continue
+    if (id === otherId || other === mount?.support) continue
+    if (decoration && item.type.endsWith('-rug') && !other.type.endsWith('-rug')) continue
+    if (seasonalEntry(other) && other.type.endsWith('-rug') && !item.type.endsWith('-rug')) continue
     if (other.gateFor) {
       const [x, , z] = gateApproach(other)
       if (contains(b, x, z)) throw Error(other.label + '의 출입 위치를 막습니다.')
@@ -85,6 +93,7 @@ function checkPlacement(office: Office, item: Item, id: string, zone: 'cleanroom
       throw Error(other.label + '의 작업 위치를 막습니다.')
   }
   for (const wall of Object.values(walls)) {
+    if (wall === mount?.wall) continue
     // A prop may obstruct neither the wall nor its door clearance.
     const [x, z] = wall.from,
       [r, s] = wall.to
@@ -152,7 +161,7 @@ function groupOwners(office: Office, ids: string[]) {
     return !owner
   })
 }
-function transformGroup(office: Office, ids: string[], change: (item: Item) => void, options: { preview?: boolean } = {}) {
+function transformGroup(office: Office, ids: string[], change: (item: Item) => void, options: { preview?: boolean; alignWall?: boolean } = {}) {
   const items = { ...office.world.items }
   for (const id of ids) {
     const old = items[id]
@@ -171,7 +180,7 @@ function transformGroup(office: Office, ids: string[], change: (item: Item) => v
   })
   for (const id of ids) {
     if (showers.includes(id)) checkShower(next, id)
-    else checkPlacement(next, items[id], id, zoneOf(office, items[id].room))
+    else checkPlacement(next, items[id], id, zoneOf(office, items[id].room), options.alignWall)
   }
   const desks = ids.filter(id => isAgentDesk(items[id]))
   const edited = markPodCustom(next, desks.flatMap(id => [office.world.items[id].room, items[id].room]))
@@ -200,7 +209,12 @@ export function rotateItems(office: Office, ids: string[], angle: number) {
   return transformGroup(office, ids, (i) => {
     const [nx, , nz] = transform([i.pose[0] - x, 0, i.pose[2] - z], [x, 0, z, angle])
     i.pose = [precision(nx), i.pose[1], precision(nz), precision((i.pose[3] + angle + 360) % 360)]
-  })
+  }, { alignWall: false })
+}
+
+export function scaleSeasonalItem(office: Office, id: string, factor: number) {
+  if (!seasonalEntry(office.world.items[id]) || !Number.isFinite(factor) || factor <= 0) throw Error('올바른 크기를 입력하세요.')
+  return transformGroup(office, [id], item => { item.scale = [factor, factor, factor] })
 }
 export function duplicateItems(office: Office, ids: string[]): SelectionEdit {
   const items = { ...office.world.items }

@@ -35,6 +35,7 @@ export interface Item {
   visitable?: boolean;
   deskOwner?: string;
   style?: Record<string, string>;
+  seasonVisibility?: 'always' | 'season';
   asset?: string;
   scale?: Position;
   slots?: { tableLabel?: string; offset: Position }[];
@@ -140,6 +141,7 @@ export interface Office {
     cameraPreset: string;
     officeTheme?: import('./office-theme.js').OfficeTheme | 'auto';
     themeOutfits?: boolean;
+    autoDecor?: boolean;
     mascotDolls?: boolean;
     monitorScreen?: 'random' | 'claude' | 'opencode' | 'codex' | 'windows' | 'off';
     housingCutaway?: HousingCutaway;

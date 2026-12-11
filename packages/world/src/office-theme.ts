@@ -43,7 +43,7 @@ function floorTree(office: Office, entrance: ReturnType<typeof siteAccess>['entr
   const rooms = Object.entries(office.world.rooms).filter(([id, room]) =>
     room.kind === 'lounge' && zoneOf(office, id) === 'office')
   if (entrance) rooms.push([entrance.room, office.world.rooms[entrance.room]])
-  let compact: DecorAnchor | undefined
+  let fallback: DecorAnchor | undefined
   for (const [id, room] of rooms) {
     const [west, north, east, south] = room.bounds
     const lobby = id === entrance?.room
@@ -51,17 +51,26 @@ function floorTree(office: Office, entrance: ReturnType<typeof siteAccess>['entr
     const insetX = lobby ? (sideEntrance ? 0.6 : 1) : 0.82
     const insetZ = lobby ? (sideEntrance ? 1 : 0.6) : 0.82
     if (east - west < 2 * insetX || south - north < 2 * insetZ) continue
+    // Test the larger skirt farther from both walls before trying the original positions.
+    const bigInset = 1.18
+    const largeCorners: Point[] = east - west >= 2 * bigInset && south - north >= 2 * bigInset ? [
+      [west + bigInset, north + bigInset], [east - bigInset, north + bigInset],
+      [west + bigInset, south - bigInset], [east - bigInset, south - bigInset],
+    ] : []
     const corners: Point[] = [
       [west + insetX, north + insetZ], [east - insetX, north + insetZ],
       [west + insetX, south - insetZ], [east - insetX, south - insetZ],
     ]
     if (lobby) corners.sort(([x, z], [u, v]) =>
       Math.hypot(x - entrance.x, z - entrance.z) - Math.hypot(u - entrance.x, v - entrance.z))
-    for (const [x, z] of corners) {
+    for (const corner of [...largeCorners, ...corners]) {
+      const [x, z] = corner
+      const large = largeCorners.includes(corner)
+      if (large && lobby && Math.hypot(x - entrance.x, z - entrance.z) > 4) continue
       // Scale the 1.5 m original against the 2.69-unit standing viewer avatar.
       // A tight lobby can still accommodate the original at its authored size.
-      for (const scale of [1.46, 1]) {
-        const radius = 0.52 * scale
+      for (const scale of large ? [1] : [1.46, 1]) {
+        const radius = large ? 1.04 : 0.52 * scale
         if (Math.min(x - west, east - x, z - north, south - z) < radius) continue
         if (furniture.some(([l, n, r, s]) => contains([l-radius, n-radius, r+radius, s+radius], x, z))) continue
         if (walls.some(w => segmentDistance(x, z, ...w.from, ...w.to) < radius + (w.thickness ?? 0.12) / 2)) continue
@@ -70,19 +79,22 @@ function floorTree(office: Office, entrance: ReturnType<typeof siteAccess>['entr
           return segmentDistance(x, z, p[0], p[2], q[0], q[2]) <= radius + 0.18
         })) continue
         const anchor: DecorAnchor = {
-          asset: 'tree', room: id, position: [x, 0, z],
+          asset: large ? 'big-tree' : 'tree', room: id, position: [x, 0, z],
           yaw: z < (north + south) / 2 ? 0 : 180, scale: [scale, scale, scale],
         }
-        if (scale > 1) return anchor
-        compact ??= anchor
+        if (large) return anchor
+        if (!fallback || scale > fallback.scale[0]) fallback = anchor
       }
     }
   }
-  return compact
+  return fallback
 }
 
 export function themeAnchors(office: Office, theme: OfficeTheme, nav?: Walkways): DecorAnchor[] {
+  if (office.display.autoDecor === false) return []
+  const placed = new Set(Object.values(office.world.items).map(item => item.room + ':' + item.asset))
   const result: DecorAnchor[] = []
+  const available = () => result.filter(a => !placed.has(a.room + ':/assets/seasons/' + a.asset + '.glb'))
   const items = Object.entries(office.world.items)
     .filter(([, i]) => zoneOf(office, i.room) === 'office')
     .sort(([a], [b]) => a.localeCompare(b))
@@ -169,7 +181,7 @@ export function themeAnchors(office: Office, theme: OfficeTheme, nav?: Walkways)
       for (const [i, offset] of [-0.23, 0.23].entries()) doll(i, wall.room, pose, [offset, 0.068, 0.135])
       break
     }
-  if (theme !== 'winter') return result
+  if (theme !== 'winter') return available()
   const entrance = siteAccess(office).entrance
   const tree = floorTree(office, entrance, nav ?? deriveNavigation(office))
   if (tree) result.push(tree)
@@ -197,5 +209,5 @@ export function themeAnchors(office: Office, theme: OfficeTheme, nav?: Walkways)
     const inward = ((l + r) / 2 - pose[0]) * -dz + ((n + s) / 2 - pose[2]) * dx >= 0 ? 1 : -1
     mount('string-lights', w.room, pose, [0, 0, inward * 0.16], [Math.min(1, len / 2.1), 1, 1])
   }
-  return result
+  return available()
 }

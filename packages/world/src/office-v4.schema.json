@@ -218,6 +218,7 @@
         },
         "officeTheme": { "enum": ["default", "spring", "summer", "autumn", "winter", "auto"] },
         "themeOutfits": { "type": "boolean" },
+        "autoDecor": { "type": "boolean" },
         "mascotDolls": { "type": "boolean" },
         "monitorScreen": { "enum": ["random", "claude", "opencode", "codex", "windows", "off"] },
         "housingCutaway": {
@@ -642,6 +643,7 @@
             "additionalProperties": false
           }
         },
+        "seasonVisibility": { "enum": ["always", "season"] },
         "asset": {
           "type": "string",
           "minLength": 1

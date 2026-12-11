@@ -13,7 +13,14 @@ export function seasonalDecor(scene: T.Scene, office: Office, theme: OfficeTheme
   scene.add(root)
   let disposed = false
   let lampPower = 0, clock = 0
-  let bulbs: T.MeshStandardMaterial | undefined
+  const bulbs: T.MeshStandardMaterial[] = []
+  function attachBulbs(mesh: T.Mesh) {
+    if (!(mesh.material instanceof T.MeshStandardMaterial) || mesh.material.name !== 'Warm bulbs') return
+    const material = mesh.material.clone()
+    material.emissiveIntensity = .2 + 1.8 * lampPower
+    bulbs.push(material)
+    mesh.material = material
+  }
   const flames: { mesh: T.Mesh, material: T.MeshStandardMaterial, intensity: number, stretch: number }[] = []
 
   function attachPlume(mesh: T.Mesh) {
@@ -48,11 +55,7 @@ export function seasonalDecor(scene: T.Scene, office: Office, theme: OfficeTheme
             mesh.morphTexture!.needsUpdate = true
             attachPlume(mesh)
           }
-          if (asset === 'tree' && piece.material.name === 'Warm bulbs') {
-            bulbs = piece.material.clone() as T.MeshStandardMaterial
-            bulbs.emissiveIntensity = .2 + 1.8 * lampPower
-            mesh.material = bulbs
-          }
+          if (asset.endsWith('tree')) attachBulbs(mesh)
           const transform = new T.Object3D()
           batch.forEach((anchor, index) => {
             transform.position.set(...anchor.position)
@@ -71,6 +74,7 @@ export function seasonalDecor(scene: T.Scene, office: Office, theme: OfficeTheme
   }
   return {
     attachPlume,
+    attachBulbs,
     update(dt: number, reduced: boolean) {
       if (!flames.length || reduced) return
       clock += dt
@@ -86,12 +90,12 @@ export function seasonalDecor(scene: T.Scene, office: Office, theme: OfficeTheme
     },
     setLampPower(power: number) {
       lampPower = power
-      if (bulbs) bulbs.emissiveIntensity = .2 + 1.8 * power
+      for (const material of bulbs) material.emissiveIntensity = .2 + 1.8 * power
       night.visible = power > 0.55
     },
     dispose() {
       disposed = true
-      bulbs?.dispose()
+      for (const material of bulbs) material.dispose()
       for (const { material } of flames) material.dispose()
       root.removeFromParent()
       root.traverse((node) => {

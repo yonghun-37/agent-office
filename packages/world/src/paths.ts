@@ -1,3 +1,4 @@
+import { seasonalEntry } from './seasonal-items.js';
 import { siteAccess, wallPieces } from './access.js';
 import { contains, corners, gateApproach, itemBounds, transform, zoneOf } from './geometry.js';
 import type { Bounds, Office, Position, Zone } from './types.js';
@@ -91,6 +92,8 @@ function navigationGraph(office: Office, zones: Zone[], approaches: Node[]) {
         continue;
       }
       const box = itemBounds(i);
+      const decoration = seasonalEntry(i);
+      if (decoration && (i.type.endsWith('-rug') || decoration.mount === 'wall' || (decoration.mount === 'table' && i.pose[1] > .3))) continue;
       if (i.footprint) obstacle(id, box);
       if (i.visitable === false) continue;
       if (i.workSpots.length)
