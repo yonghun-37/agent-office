@@ -8,10 +8,12 @@ import { startDemo } from './demo.mjs'
 const button = (root, name) => root.getByRole('button', { name, exact: true })
 const skip = (page, name) => button(page.getByRole('region', { name }), '건너뛰기').click()
 
-test('move C.PKG, save, reload another viewer and walk through the new gate to a real query assignment',
+test('drag C.PKG onto the office, snap to its shared wall, save and walk through the relocated gate',
   { timeout: 165000 }, async t => {
     const password = 'move-fab-browser'
+    const layoutShots = process.env.AGENT_OFFICE_R53_SCREENSHOTS
     const demo = await startDemo(password, {
+      ...(layoutShots && { ephemeral: false, testPorts: { bridge: 9410, upstream: 9411, model: 9412, mcp: 9413 } }),
       selectTool: () => ({ name: 'execute', args: { code:
         'const results = []; for (let i = 0; i < 4; i++) results.push(await tools.plant_clickhouse.clickhouse_query({sql:"SELECT 1 AS verified"})); return results' } }),
     })
@@ -19,7 +21,7 @@ test('move C.PKG, save, reload another viewer and walk through the new gate to a
     const browser = await launchBrowser()
     t.after(() => browser.close())
     const shotDir = process.env.AGENT_OFFICE_R36_SHOT_DIR || process.env.AGENT_OFFICE_R36_SCREENSHOTS
-    const options = { viewport: { width: 1440, height: 980 }, deviceScaleFactor: shotDir ? 1 : testDpr }
+    const options = { viewport: { width: 1440, height: 900 }, deviceScaleFactor: shotDir || layoutShots ? 1 : testDpr }
     const editor = await browser.newPage({ ...options, reducedMotion: 'reduce' })
     const viewer = await browser.newPage(options)
     const office = async () => (await editor.request.get(demo.url + '/api/office')).json()
@@ -75,10 +77,24 @@ test('move C.PKG, save, reload another viewer and walk through the new gate to a
     }, { target: top.y + dy * pixels })
     await editor.mouse.move(x, y)
     await editor.mouse.down()
-    await editor.mouse.move(x, y + 4 * pixels, { steps: 6 })
+    // The requested floor overlaps the office by two metres. Its closest connected
+    // pose slides down the original facade, carrying the shower and its gates.
+    await editor.mouse.move(x - 2 * pixels, y + 4 * pixels, { steps: 6 })
     await expectTop(4)
+    const previewTop = await north.boundingBox()
+    assert.ok(Math.abs(previewTop.x - top.x) < 0.2)
+    const outline = map.locator('.guides.resolved polygon')
+    await outline.waitFor()
+    assert.equal(await outline.evaluate(el => getComputedStyle(el).stroke), 'rgb(22, 128, 95)')
+    assert.equal(await map.locator('.cursor small').count(), 0)
     assert.deepEqual((await office()).world.rooms.cleanroom, before.world.rooms.cleanroom)
+    if (layoutShots) {
+      await mkdir(layoutShots, { recursive: true })
+      await editor.screenshot({ path: join(layoutShots, 'fab-drag-1440x900.png') })
+    }
     await editor.mouse.up()
+    await editor.locator('.decor').getByText(/에어샤워.*옮겼습니다/).waitFor()
+    assert.equal(await editor.getByRole('dialog').count(), 0)
     await button(editor, '실행 취소').click()
     await expectTop(0)
     assert.ok(await button(editor, '실행 취소').isDisabled())
@@ -92,12 +108,29 @@ test('move C.PKG, save, reload another viewer and walk through the new gate to a
     await button(editor, '실행 취소').click()
     await expectTop(4)
     await shot('after')
+    await editor.setViewportSize({ width: 1920, height: 1080 })
+    await map.scrollIntoViewIfNeeded()
+    assert.ok((await area.boundingBox()).width > 0)
+    if (layoutShots)
+      await editor.screenshot({ path: join(layoutShots, 'fab-resolved-1920x1080.png') })
+    await editor.setViewportSize({ width: 390, height: 844 })
+    await map.scrollIntoViewIfNeeded()
+    const mobile = await map.boundingBox()
+    assert.ok(mobile.width > 0 && mobile.x >= -1 && mobile.x + mobile.width <= 391)
+    await editor.setViewportSize(options.viewport)
     const live = viewer.waitForResponse(r => new URL(r.url()).pathname.endsWith('/office') && r.ok())
     await button(editor, '배치 저장').click()
     await editor.getByText('배치를 저장했습니다.', { exact: true }).waitFor()
     const saved = await office()
     assert.deepEqual(saved.world.rooms.cleanroom.bounds, [l, n + 4, r, s + 4])
     assert.deepEqual((await (await live).json()).world.rooms.cleanroom, saved.world.rooms.cleanroom)
+    assert.deepEqual(saved.world.rooms.office.bounds, before.world.rooms.office.bounds)
+    assert.deepEqual(saved.world.rooms['cleanroom-2'].bounds, before.world.rooms['cleanroom-2'].bounds)
+    const [showerX, , showerZ] = saved.world.items.airlock.pose
+    assert.equal(showerX, saved.world.rooms.office.bounds[2])
+    assert.equal(showerX, saved.world.rooms.cleanroom.bounds[0])
+    assert.ok(showerZ > Math.max(n + 4, saved.world.rooms.office.bounds[1]))
+    assert.ok(showerZ < Math.min(s + 4, saved.world.rooms.office.bounds[3]))
     assert.notDeepEqual(saved.world.items.airlock.pose, before.world.items.airlock.pose)
     assert.equal(Object.values(saved.world.items).filter(i => i.gateFor === 'airlock').length, 2)
 

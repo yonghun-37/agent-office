@@ -98,9 +98,15 @@ test('drag a C.PKG pod, save it live, and reload its five agents at their desks'
   await editor.mouse.move(nx, ny)
   await editor.mouse.down()
   await editor.mouse.move(nx + 2 * pxPerMetre, ny, { steps: 4 })
-  await map.getByText('S.PKG 파트 바닥 위치와 겹칩니다.', { exact: true }).waitFor({ timeout: 5000 })
+  // The neighbouring pod starts four metres east of the original pod's edge.
+  // A request for +4.75 m must show and commit the free, touching position.
+  const snapDistance = before.world.rooms['part-spkg'].bounds[0] - right
+  await editor.waitForFunction(signMoved, [initialSign[0], snapDistance * pxPerMetre / rect.width])
+  assert.equal(await map.locator('.cursor small').count(), 0)
   await editor.mouse.up()
-  await editor.getByText('S.PKG 파트 바닥 위치와 겹칩니다.', { exact: true }).waitFor()
+  await editor.waitForFunction(signMoved, [initialSign[0], snapDistance * pxPerMetre / rect.width])
+  await button(editor, '실행 취소').click()
+  await editor.waitForFunction(signMoved, [initialSign[0], 2.75 * pxPerMetre / rect.width])
   await button(editor, '실행 취소').click()
   await button(editor, '실행 취소').click()
   await editor.waitForFunction(signMoved, [initialSign[0], 1.5 * pxPerMetre / rect.width])

@@ -1,8 +1,9 @@
-import { local, siteAccess, type Bounds, type Item, type Office, type Point } from '@agent-office/world/scene'
+import { local, showerFootprint, siteAccess, type Bounds, type Item, type Office, type Point } from '@agent-office/world/scene'
 import type { EditorView } from './editor.js'
 import { deskPlate, lineLabels, signInk } from './part-labels.js'
 
 function footprint(item: Item): Bounds {
+  if (item.capabilities.includes('gown')) return showerFootprint
   return item.footprint ?? [-0.5, -0.5, 0.5, 0.5]
 }
 
@@ -10,6 +11,14 @@ function footprint(item: Item): Bounds {
 // position make rotation visible even for symmetrical equipment footprints.
 function symbol(ctx: CanvasRenderingContext2D, item: Item, selected: boolean, stroke: number) {
   const [l, n, r, s] = footprint(item)
+  if (item.capabilities.includes('gown')) {
+    // The two ends open toward the office and FAB readers.
+    ctx.fillStyle = '#c2dfdc'
+    ctx.fillRect(l, n, r - l, s - n)
+    ctx.fillStyle = selected ? '#bd572e' : '#376f70'
+    for (const z of [n, s - 0.18]) ctx.fillRect(l, z, r - l, 0.18)
+    return
+  }
   if (item.type === 'speedGate') {
     ctx.fillStyle = selected ? '#bd572e' : '#526d77'
     for (const x of [l, r - 0.32]) ctx.fillRect(x, n, 0.32, s - n)

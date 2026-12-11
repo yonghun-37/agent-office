@@ -1,8 +1,10 @@
+import { gridOffsets } from './nearest-placement.js'
+import { resolveItemGroup } from './item-placement.js'
 import { snapSeasonalItem } from './seasonal-placement.js'
 import { seasonalEntry } from './seasonal-items.js'
 import { repairOfficeWindows } from './office-windows.js'
 import { fabGeometryChanged } from './access.js'
-export { moveWindow, removeWindow, repairOfficeWindows } from './office-windows.js'
+export { moveWindow, resolveWindowMove, removeWindow, repairOfficeWindows } from './office-windows.js'
 import { checkShower, placeShower, repairFabAccess, repairShowerGates, snapShowerMove } from './shower-gates.js'
 export { repairShowerGates } from './shower-gates.js'
 import { isAgentDesk, markPodCustom } from './part-pods.js'
@@ -15,7 +17,7 @@ const precision = (n: number) => Math.round(n * 1e5) / 1e5
 export const snap = (n: number, free: boolean) => (free ? precision(n) : Math.round(n * 4) / 4)
 const overlap = (a: Bounds, b: Bounds) => a[0] < b[2] && a[2] > b[0] && a[1] < b[3] && a[3] > b[1]
 const encloses = (outer: Bounds, inner: Bounds) =>
-  contains(outer, inner[0], inner[1]) && contains(outer, inner[2], inner[3])
+  inner[0] >= outer[0] - 1e-9 && inner[1] >= outer[1] - 1e-9 && inner[2] <= outer[2] + 1e-9 && inner[3] <= outer[3] + 1e-9
 const enclose = (a: Bounds, b: Bounds): Bounds => [
   Math.min(a[0], b[0]),
   Math.min(a[1], b[1]),
@@ -162,12 +164,12 @@ function groupOwners(office: Office, ids: string[]) {
     return !owner
   })
 }
-function transformGroup(office: Office, ids: string[], change: (item: Item) => void, options: { preview?: boolean; alignWall?: boolean } = {}) {
+export function transformGroup(office: Office, ids: string[], change: (item: Item, id: string) => void, options: { preview?: boolean; alignWall?: boolean } = {}) {
   const items = { ...office.world.items }
   for (const id of ids) {
     const old = items[id]
     const item = { ...old, pose: [...old.pose] as Item['pose'] }
-    change(item)
+    change(item, id)
     items[id] = item
   }
   const next = withItems(office, items)
@@ -227,24 +229,7 @@ export function duplicateItems(office: Office, ids: string[]): SelectionEdit {
     return key
   })
   const base = withItems(office, items)
-  for (let ring = 1; ring <= 24; ring++)
-    for (const [x, z] of [
-      [ring, 0],
-      [0, ring],
-      [-ring, 0],
-      [0, -ring],
-      [ring, ring],
-      [-ring, -ring],
-      [ring, -ring],
-      [-ring, ring],
-    ]) {
-      try {
-        return { office: moveItems(base, copies, x, z, true), ids: copies }
-      } catch {
-        /* Try another nearby position with the group shape intact. */
-      }
-    }
-  throw Error('복제한 항목을 놓을 빈 공간이 없습니다.')
+  return { office: resolveItemGroup(base, copies, [0, 0], [0], false), ids: copies }
 }
 
 export function removeItems(office: Office, ids: string[]) {
@@ -284,7 +269,7 @@ export function removeItems(office: Office, ids: string[]) {
 export function resizeRoom(office: Office, id: string, bounds: Bounds, pod?: {
   replace: ReadonlySet<string>
   layout: (bounds: Bounds) => Record<string, Item>
-}, { preview = false } = {}): Office {
+}, { preview = false, geometryOnly = false } = {}): Office {
   const { rooms, walls, items } = office.world,
     room = rooms[id],
     old = room.bounds
@@ -304,11 +289,13 @@ export function resizeRoom(office: Office, id: string, bounds: Bounds, pod?: {
       bounds[axis + 2] = Math.max(bounds[axis + 2], Math.min(old[axis + 2], box[axis + 2] + 0.4))
     }
   }
-  for (const r of Object.values(rooms)) if (r.parent === id) fit(r.bounds)
-  for (const b of Object.values(office.world.bays)) if (b.room === id) fit(b.bounds)
+  if (!geometryOnly) {
+    for (const r of Object.values(rooms)) if (r.parent === id) fit(r.bounds)
+    for (const b of Object.values(office.world.bays)) if (b.room === id) fit(b.bounds)
+  }
   for (const [key, i] of Object.entries(items))
     if (i.room === id) {
-      if (pod?.replace.has(key) || (room.scaleTable && i.type === 'meetingTable') ||
+      if (geometryOnly || pod?.replace.has(key) || (room.scaleTable && i.type === 'meetingTable') ||
           (!room.parent && room.kind === 'cleanroom' && (i.gateFor || i.capabilities.includes('gown')))) continue
       fit(itemBounds(i))
       const dock = equipmentDock(key, i)
@@ -333,7 +320,7 @@ export function resizeRoom(office: Office, id: string, bounds: Bounds, pod?: {
   const nextWalls = { ...walls },
     nextItems = { ...items }
   for (const [key, w] of Object.entries(walls)) {
-    if (w.auto || w.generatedEnclosure || office.world.omittedWindowSlots?.includes(key) || rooms[w.room] === nextRooms[w.room]) continue
+    if (w.auto || w.generatedEnclosure || (!geometryOnly && office.world.omittedWindowSlots?.includes(key)) || rooms[w.room] === nextRooms[w.room]) continue
     const before = rooms[w.room].bounds,
       after = nextRooms[w.room].bounds
     const point = (p: Point): Point =>
@@ -381,6 +368,7 @@ export function resizeRoom(office: Office, id: string, bounds: Bounds, pod?: {
     Object.assign(nextItems, pod.layout(bounds))
   }
   const resized = { ...office, world: { ...office.world, rooms: nextRooms, walls: nextWalls, items: nextItems } }
+  if (geometryOnly) return resized
   return repairOfficeWindows(fabGeometryChanged(office, resized) ? repairFabAccess(resized, office, { preview }) : resized).office
 }
 
@@ -389,6 +377,8 @@ export { requireFabContact } from './access.js'
 export {
   canMoveRoom,
   moveRoom,
+  resolveSpaceMove,
+  resolveSpaceResize,
   resizeConflict,
   spaceList,
   spaceKinds,
@@ -402,27 +392,13 @@ export {
   type SpaceKind,
 } from './spaces.js'
 
-// Search outward from the user's preferred location at half-metre intervals.
-// Each candidate goes through the same walls, work spots and collision checks as a drop.
 export function nearbyPlacement<T>(place: (dx: number, dz: number) => T): T {
-  for (let ring = 0; ring <= 40; ring++) {
-    for (let i = -ring; i <= ring; i++) {
-      const offsets = [
-        [i, -ring],
-        [i, ring],
-        [-ring, i],
-        [ring, i],
-      ]
-      for (const [x, z] of offsets) {
-        try {
-          return place(x / 2, z / 2)
-        } catch {
-          /* Continue to the next free placement. */
-        }
-      }
-    }
+  for (const offset of gridOffsets(20)) {
+    try { return place(...offset) } catch { /* Try the next snap cell. */ }
   }
   throw Error('가까운 빈 공간을 찾지 못했습니다. 다른 위치를 선택하세요.')
 }
 
 export { optionalEquipmentTemplates } from './equipment.js'
+
+export { resolveMoveItems, resolvePlaceItems, resolveRotateItems, nudgeItemInSpace } from './item-placement.js'
