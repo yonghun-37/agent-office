@@ -8,9 +8,8 @@ import { runDecorFlow } from './decor-flow.mjs'
 import { launchBrowser, testDpr } from './browser.mjs'
 const pages = {
   connections: '연결 · 모델',
-  mcp: 'MCP 서버',
+  capabilities: '통합 도구',
   agents: '에이전트',
-  skills: '스킬',
   permissions: '권한',
   animations: '애니메이션',
   space: '공간 꾸미기',

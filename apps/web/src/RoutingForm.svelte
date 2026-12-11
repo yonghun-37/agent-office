@@ -4,11 +4,10 @@
   import { memberName, nextEntityId } from './part-roster'
   import { projectLink } from './operations/routes'
 
-  let { draft, writable, busy, createLeader }: {
+  let { draft, writable, busy }: {
     draft: Office
     writable: boolean
     busy: boolean
-    createLeader: () => Promise<void>
   } = $props()
   const modes = [
     { value: 'leader', label: '팀 리더 배분', detail: '팀 리더가 질문을 검토하고 담당 파트장에게 위임합니다.' },
@@ -28,33 +27,25 @@
 </script>
 
 <section class="form-card">
-  <h2>배분 설정</h2>
-  <div class="leader-setting">
-    <div>
-      <strong>팀 리더</strong>
-      {#if leader}
-        <span>{memberName(draft, leader)} <code>{leader}</code></span>
-      {:else}
-        <p>팀 리더를 만들면 파트장에게 업무를 위임할 수 있습니다.</p>
-      {/if}
-    </div>
+  <h2>배분 방식</h2>
+  <fieldset class="routing-modes" aria-label="배분 방식" disabled={!writable || busy}>
+    {#each modes as option (option.value)}
+      <label class="routing-mode" class:chosen={mode === option.value}>
+        <input type="radio" name="routing-mode" value={option.value} checked={mode === option.value}
+          disabled={!leader && option.value !== 'rules-only'}
+          onchange={() => draft.routing.mode = option.value} aria-label={option.label} />
+        <span><strong>{option.label}</strong><small>{option.detail}</small></span>
+      </label>
+    {/each}
+  </fieldset>
+  <p class="routing-owner">
     {#if leader}
-      <a href={projectLink('/settings/agents?actor=' + encodeURIComponent(leader))}>팀 리더 편집</a>
+      배분 담당 <strong>{memberName(draft, leader)}</strong>
+      <a href={projectLink('/settings/agents?actor=' + encodeURIComponent(leader))}>에이전트 편집 →</a>
     {:else}
-      <button type="button" disabled={!writable || busy} onclick={createLeader}>팀 리더 만들기</button>
+      위임 배분을 사용하려면 <a href={projectLink('/settings/agents?template=team-leader')}>새 에이전트의 팀 리더 템플릿</a>을 선택하세요.
     {/if}
-  </div>
-  <label>배분 방식
-    <select value={mode} disabled={!writable || busy || !leader} onchange={(e) => {
-      const choice = modes.find(option => option.value === e.currentTarget.value)
-      if (choice) draft.routing.mode = choice.value
-    }} aria-describedby="routing-mode-help">
-      {#each modes as option (option.value)}
-        <option value={option.value} disabled={!leader && option.value !== 'rules-only'}>{option.label}</option>
-      {/each}
-    </select>
-  </label>
-  <p id="routing-mode-help">{modes.find(option => option.value === mode)?.detail}</p>
+  </p>
   {#if leader && draft.parts.length && !draft.parts.some(part => part.leadAgent)}
     <p><a href={projectLink('/settings/organization')}>조직 · 파트</a>에서 위임받을 파트장을 지정하세요.</p>
   {/if}
@@ -122,26 +113,29 @@
             partId: draft.routing.defaultPartId,
           })}>규칙 추가</button
       >
-      <label>기본 파트
-        <select bind:value={draft.routing.defaultPartId}>
-          {#each draft.parts as part (part.id)}<option value={part.id}>{part.name}</option>{/each}
-        </select>
-      </label>
-      <p>규칙만 모드에서 일치하는 규칙이 없을 때 사용합니다.</p>
     </fieldset>
+    <div class="routing-test">
+      <h3>라우팅 테스트</h3>
+      <label>예시 질문<input bind:value={sample} placeholder="오늘 HBM OO 제품 불량 현황 요약해줘" /></label>
+      <output aria-live="polite">
+        {#if sample.trim()}
+          {#if result}
+            → {draft.parts.find(p => p.id === result.partId)?.name} · {result.source === 'rule' ? '규칙: ' + result.pattern : '기본 파트'}
+          {:else}
+            → 팀 리더 · 전송 시 담당 파트에 배분
+          {/if}
+        {/if}
+      </output>
+    </div>
   </section>
   <section class="form-card">
-    <h2>라우팅 테스트</h2>
-    <label>예시 질문<input bind:value={sample} placeholder="오늘 HBM OO 제품 불량 현황 요약해줘" /></label>
-    <output aria-live="polite">
-      {#if sample.trim()}
-        {#if result}
-          → {draft.parts.find(p => p.id === result.partId)?.name} · {result.source === 'rule' ? '규칙: ' + result.pattern : '기본 파트'}
-        {:else}
-          → 팀 리더 · 전송 시 담당 파트에 배분
-        {/if}
-      {/if}
-    </output>
+    <h2>기본 파트</h2>
+    <label class="routing-default">
+      <select aria-label="기본 파트" bind:value={draft.routing.defaultPartId} disabled={!writable || busy}>
+        {#each draft.parts as part (part.id)}<option value={part.id}>{part.name}</option>{/each}
+      </select>
+    </label>
+    <p>규칙만 모드에서 일치하는 규칙이 없을 때 사용합니다.</p>
   </section>
 {:else}
   <section class="form-card">
@@ -150,22 +144,26 @@
 {/if}
 
 <style>
-  .leader-setting {
+  .routing-modes { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .form-card label.routing-mode {
     display: flex;
-    align-items: center;
-    justify-content: space-between;
-    flex-wrap: wrap;
-    gap: 0.75rem;
-    padding-bottom: 0.85rem;
-    border-bottom: 1px solid var(--line);
+    flex-direction: row;
+    align-items: flex-start;
+    gap: 9px;
+    padding: 11px 12px;
+    border: 1px solid var(--line);
+    border-radius: 7px;
+    cursor: pointer;
   }
-  .leader-setting > div {
-    display: grid;
-    gap: 0.2rem;
-  }
-  .leader-setting code {
-    margin-inline-start: 0.3rem;
-  }
+  .routing-mode.chosen { border-color: var(--blue); background: color-mix(in srgb, var(--blue) 5%, var(--paper)); }
+  .routing-mode:has(input:disabled) { opacity: .65; cursor: default; }
+  .form-card .routing-mode input { width: auto; min-height: auto; margin: 4px 0 0; accent-color: var(--blue); }
+  .routing-mode span { display: grid; gap: 4px; }
+  .routing-mode small { color: var(--soft); line-height: 1.45; }
+  .routing-owner { display: flex; flex-wrap: wrap; gap: 5px 12px; align-items: baseline; margin: 0; }
+  .routing-test { display: grid; gap: 7px; border-top: 1px solid var(--line); padding-top: 12px; }
+  .routing-test h3 { font-size: 14px; margin: 0; }
+  .routing-default { max-width: 28rem; }
   fieldset {
     border: 0;
     margin: 0;
@@ -199,6 +197,7 @@
     display: none;
   }
   @media (max-width: 1000px) {
+    .routing-modes { grid-template-columns: minmax(0, 1fr); }
     .routing-row {
       grid-template-columns: 1fr 1fr;
     }

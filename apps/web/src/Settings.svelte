@@ -49,10 +49,9 @@
       title: '실행 환경 · opencode',
       items: [
         ['connections', '연결 · 모델'],
-        ['mcp', 'MCP 서버'],
+        ['capabilities', '통합 도구'],
         ['agents', '에이전트'],
         ['organization', '조직 · 파트'],
-        ['skills', '스킬'],
         ['permissions', '권한'],
       ],
     },
@@ -210,8 +209,11 @@
       {:else if active[0] === 'notifications'}{#await import('./Notifications.svelte') then module}<module.default
             {password}
           />{/await}
-      {:else if ['connections', 'mcp', 'agents', 'skills', 'permissions'].includes(active[0])}<RuntimeSettings
+      {:else if ['connections', 'capabilities', 'agents', 'permissions'].includes(active[0])}<RuntimeSettings
           page={active[0]}
+          tab={new URL(path, location.origin).searchParams.get('tab') ?? 'mcp'}
+          {navigate}
+          {createTeamLeader}
           writable={access.writable}
           {password}
           {office}
@@ -235,7 +237,6 @@
           {office}
           writable={access.writable}
           {saveOffice}
-          {createTeamLeader}
         />
         {#if active[0] === 'privacy'}{#await import('./operations/Retention.svelte') then module}<module.default
               {password}

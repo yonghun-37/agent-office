@@ -5,8 +5,11 @@ import {
   mergeConfigDocuments,
   serverConfigDocuments,
   type ConfigOrigin,
+  type ConfigDocument,
 } from '@agent-office/opencode-adapter/discovery'
 import { isObject } from './transport.js'
+import { capabilityPolicies } from './capability-routes.js'
+import { parseConfig, sameDirectory, locationPaths, type ProjectFiles } from '@agent-office/opencode-adapter/files'
 
 const record = (value: unknown): Record<string, unknown> => (isObject(value) ? value : {})
 const label = (value: unknown) => (typeof value === 'string' ? value : undefined)
@@ -26,7 +29,7 @@ async function available<T>(read: Promise<T>) {
   }
 }
 
-type NativeConfig = ReturnType<typeof mergeConfigDocuments> & { readFrom: 'server' | 'files' | 'registry' }
+type NativeConfig = ReturnType<typeof mergeConfigDocuments> & { readFrom: 'server' | 'files' | 'registry'; documents: ConfigDocument[] }
 
 export async function nativeConfig(client: OpenCodeClient, directory: string, localRoot?: string): Promise<NativeConfig> {
   const entries = await available(client.config())
@@ -37,7 +40,31 @@ export async function nativeConfig(client: OpenCodeClient, directory: string, lo
         ? discoverConfig(localRoot).documents
         : []
   const readFrom = entries !== undefined ? 'server' : localRoot ? 'files' : 'registry'
-  return { ...mergeConfigDocuments(documents), readFrom }
+  return { ...mergeConfigDocuments(documents), documents, readFrom }
+}
+
+// Native policies concatenate across config documents. Local revisions can lead the
+// native watcher, so project files take precedence over their cached copies here.
+export function runtimePolicies(documents: Awaited<ReturnType<typeof nativeConfig>>['documents'], files?: ProjectFiles) {
+  const local = files?.configs().reverse().flatMap(path => {
+    const document = files.read(path)
+    if (document.text === null) return []
+    try {
+      return [{ path: locationPaths(files.root).join(files.root, path), policies: parseConfig(document.text).policies }]
+    } catch {
+      // The on-disk editor can lead the last valid native revision.
+      return []
+    }
+  }) ?? []
+  const consumed = new Set<string>()
+  const policies = documents.map(({ origin: { path }, info }) => {
+    const override = path && local.find(row => sameDirectory(row.path, path))
+    if (override) consumed.add(override.path)
+    return capabilityPolicies(override ? override.policies : info.policies)
+  })
+  // Native policy precedence is the reverse of configuration discovery.
+  return [...policies, ...local.filter(row => !consumed.has(row.path)).map(row => capabilityPolicies(row.policies))]
+    .reverse().flat()
 }
 
 export async function nativeCatalog(client: OpenCodeClient, directory: string, localRoot?: string) {

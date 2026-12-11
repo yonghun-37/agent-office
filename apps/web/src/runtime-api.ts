@@ -1,6 +1,6 @@
 import { request, ApiError } from './api'
 import { FieldError } from './runtime-forms'
-import type { Edit, Runtime, Config } from './runtime-forms'
+import type { Edit, Runtime, Config, CapabilityChange } from './runtime-forms'
 
 export interface Source {
   config: Config
@@ -19,6 +19,7 @@ export interface RuntimeApi {
     secret?: { provider: string; value: string },
     confirmationToken?: string,
   ): Promise<void>
+  setCapabilities(changes: CapabilityChange[]): Promise<void>
   refresh(): Promise<Runtime>
 }
 export function runtimeRequest(password: () => string): RuntimeApi['request'] {

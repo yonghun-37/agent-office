@@ -1,4 +1,4 @@
-import type { PermissionTool, Rule } from '@agent-office/opencode-adapter/permissions'
+import { basicToolGroups, capabilityDisabled, capabilityPolicy, extraToolGroups, toolPermissionAction, type CapabilityPolicy, type PermissionTool, type Rule } from '@agent-office/opencode-adapter/permissions'
 import { globMatcher, type Office, type Avatar } from '@agent-office/world/scene'
 
 export type Path = (string | number)[]
@@ -40,7 +40,7 @@ export interface Config {
   permissions?: Rule[]
 }
 export interface Tool extends PermissionTool {
-  source: 'live' | 'history'
+  source: 'live' | 'history' | 'registered'
   description: string
 }
 export interface Skill {
@@ -49,19 +49,65 @@ export interface Skill {
   description: string
   source: 'project' | 'url' | 'global'
   editable: boolean
+  disabled?: boolean
   agents: { id: string; effect: 'allow' | 'ask' }[]
 }
 export const skillSourceLabels = { project: '프로젝트', global: '전역', url: 'URL' }
 export interface Runtime {
   agents: ({ id: string; hidden?: boolean } & AgentMetadata)[]
   models: { providerID: string; id: string; name?: string }[]
-  mcp: { name: string; status: string }[]
+  mcp: { name: string; status: string; disabled?: boolean }[]
+  policies?: CapabilityPolicy[]
+  registeredMcp?: string[]
   tools: Tool[]
   registry: boolean
 }
-export function mcpServerNames(runtime: Pick<Runtime, 'tools' | 'mcp'>) {
-  return [...new Set([...runtime.mcp.map(server => server.name),
+export function mcpServerNames(runtime: Pick<Runtime, 'tools' | 'mcp' | 'registeredMcp'>) {
+  return runtime.registeredMcp ?? [...new Set([...runtime.mcp.map(server => server.name),
     ...runtime.tools.flatMap(tool => tool.server ? [tool.server] : [])])]
+}
+export interface CapabilityChange {
+  kind: 'mcp' | 'tool' | 'skill'
+  id: string
+  enabled: boolean
+  server?: string
+}
+export function toolBlocked(runtime: Runtime, tool: PermissionTool) {
+  return capabilityDisabled(runtime.policies ?? [], capabilityPolicy('tool', tool.tool, tool.server)) ||
+    !!(tool.server && serverBlocked(runtime, tool.server))
+}
+export function serverBlocked(runtime: Runtime, server: string) {
+  return runtime.mcp.some(row => row.name === server && row.status === 'disabled') ||
+    capabilityDisabled(runtime.policies ?? [], capabilityPolicy('mcp', server))
+}
+export function builtInTools(runtime: Runtime) {
+  const live = new Map<string, Tool>()
+  for (const tool of runtime.tools) {
+    if (tool.server) continue
+    const action = toolPermissionAction(tool)
+    const previous = live.get(action)
+    if (!previous || tool.tool === action)
+      live.set(action, { ...tool, tool: action })
+  }
+  const groups = [...basicToolGroups, ...extraToolGroups].map(group => ({
+    id: group.id as string, label: group.label as string,
+    tools: group.actions.flatMap(action => {
+      const tool = live.get(action)
+      live.delete(action)
+      if (action === 'edit') return [{
+        server: null, tool: action, description: '파일 편집, 쓰기 및 패치', source: tool?.source ?? 'registered',
+      }]
+      if (tool) return [tool]
+      return basicToolGroups.some(group => (group.actions as readonly string[]).includes(action))
+        ? [{ server: null, tool: action, description: '', source: 'registered' as const }] : []
+    }),
+  })).filter(group => group.tools.length)
+  if (live.size) groups.push({ id: 'other', label: '기타 도구', tools: [...live.values()] })
+  return groups
+}
+export function projectAgentRows(runtime: Runtime) {
+  return runtime.agents.filter(agent => !agent.hidden &&
+    !['build', 'plan', 'general', 'explore', 'compaction', 'title', 'summary'].includes(agent.id))
 }
 export function mcpStatusLabel(status?: string) {
   const labels: Record<string, string> = {

@@ -1,10 +1,10 @@
 <script lang="ts">
   import { markdownBlocks, inlineMarkdown } from './chat-markdown'
-  let { text }: { text: string } = $props()
+  let { text, full = false }: { text: string; full?: boolean } = $props()
   let expanded = $state(false)
   const previewLimit = 420
   let preview = $derived(text.slice(0, previewLimit).split('\n', 8).join('\n'))
-  let long = $derived(preview.length < text.length)
+  let long = $derived(!full && preview.length < text.length)
   let blocks = $derived(markdownBlocks(expanded || !long ? text : preview.trimEnd() + '…'))
 </script>
 

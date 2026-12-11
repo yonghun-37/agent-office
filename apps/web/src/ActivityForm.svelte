@@ -42,7 +42,10 @@
   let advancedActivity = $state<string>()
   let notice = $state('')
 
-  const rows = $derived(mergeMotionTools(inventory?.tools ?? [], history)
+  const motionTools = $derived((inventory?.tools ?? []).filter(
+    (tool): tool is Runtime['tools'][number] & { source: 'live' | 'history' } => tool.source !== 'registered',
+  ))
+  const rows = $derived(mergeMotionTools(motionTools, history)
     .map(tool => ({
       ...motionMappingView(draft, tool), tool, key: JSON.stringify([tool.server, tool.tool]),
       identity: tool.server ? tool.server + ':' + tool.tool : tool.tool,
