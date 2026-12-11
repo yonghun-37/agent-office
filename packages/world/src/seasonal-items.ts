@@ -1,10 +1,13 @@
-import type { Bounds, Item } from './types.js'
+import type { Bounds, Item, Position } from './types.js'
 import type { OfficeTheme } from './office-theme.js'
 
-function prop(label: string, season: OfficeTheme, mount: 'floor' | 'table' | 'wall', footprint: Bounds, lift = 0) {
-  return { label, season, mount, footprint, lift }
+function prop(label: string, season: OfficeTheme, mount: 'floor' | 'table' | 'wall', [left, front, right, back]: Bounds,
+  lift = 0, modelScale = 1) {
+  const footprint: Bounds = [left * modelScale, front * modelScale, right * modelScale, back * modelScale]
+  return { label, season, mount, footprint, lift, modelScale }
 }
 // Footprints and base offsets follow the authored GLBs in metres.
+const dollScale = 1.5
 const seasonalItems: Record<string, ReturnType<typeof prop>> = {
   'big-tree': prop('대형 크리스마스트리', 'winter', 'floor', [-0.99, -1.01, 1.03, 1.01]),
   'tree': prop('크리스마스트리', 'winter', 'floor', [-0.47, -0.48, 0.5, 0.51]),
@@ -28,17 +31,24 @@ const seasonalItems: Record<string, ReturnType<typeof prop>> = {
   'autumn-pin': prop('가을 핀', 'autumn', 'table', [-0.02, -0.02, 0.02, 0.02], 0.03),
   'autumn-rug': prop('가을 러그', 'autumn', 'floor', [-3.0, -2.01, 3.0, 2.01]),
   'winter-rug': prop('겨울 러그', 'winter', 'floor', [-3.0, -2.01, 3.0, 2.01]),
-  'wren-winter': prop('wren 겨울 인형', 'winter', 'table', [-0.16, -0.07, 0.11, 0.07]),
-  'wren-doll': prop('wren 인형', 'default', 'table', [-0.16, -0.07, 0.11, 0.07]),
+  'wren-winter': prop('wren 겨울 인형', 'winter', 'table', [-0.16, -0.07, 0.11, 0.07], 0, dollScale),
+  'wren-doll': prop('wren 인형', 'default', 'table', [-0.16, -0.07, 0.11, 0.07], 0, dollScale),
   'wren-statue': prop('wren 조각상', 'default', 'floor', [-0.41, -0.4, 0.41, 0.39]),
-  'query-launcher-winter': prop('query-launcher 겨울 인형', 'winter', 'table', [-0.08, -0.05, 0.08, 0.05], 0.01),
-  'query-launcher-doll': prop('query-launcher 인형', 'default', 'table', [-0.08, -0.05, 0.08, 0.05], 0.01),
+  'query-launcher-winter': prop('query-launcher 겨울 인형', 'winter', 'table', [-0.08, -0.05, 0.08, 0.05], 0, dollScale),
+  'query-launcher-doll': prop('query-launcher 인형', 'default', 'table', [-0.08, -0.05, 0.08, 0.05], 0, dollScale),
   'query-launcher-statue': prop('query-launcher 조각상', 'default', 'floor', [-0.37, -0.23, 0.36, 0.23], 0.01),
 }
 
 export function seasonalEntry(item: Item) {
   if (!Object.hasOwn(seasonalItems, item.type) || item.asset !== '/assets/seasons/' + item.type + '.glb') return
   return seasonalItems[item.type]
+}
+
+export function seasonalModelScale(asset: string | undefined, scale: Position = [1, 1, 1]): Position {
+  const type = asset?.match(/^\/assets\/seasons\/([\w-]+)\.glb$/)?.[1]
+  if (!type || !Object.hasOwn(seasonalItems, type)) return scale
+  const { modelScale } = seasonalItems[type]
+  return [scale[0] * modelScale, scale[1] * modelScale, scale[2] * modelScale]
 }
 
 export function seasonalVisible(item: Item, theme: OfficeTheme) {

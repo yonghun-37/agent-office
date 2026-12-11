@@ -194,6 +194,7 @@ test('seasonal desk models clear the rendered workstation equipment, name card a
 
   for (const theme of ['spring','summer','autumn','winter']) {
     const anchors = themeAnchors(office, theme);
+    const dolls = [];
     for (const desk of desks) {
       const onDesk = anchors.filter(a => {
         const [x,y,z] = local(a.position, desk.pose, desk.scale);
@@ -206,6 +207,11 @@ test('seasonal desk models clear the rendered workstation equipment, name card a
         const position = local(a.position, desk.pose, desk.scale);
         const box = new THREE.Box3().setFromObject(model.scene,true).applyMatrix4(
           new THREE.Matrix4().makeScale(...scale).setPosition(...position));
+        if (a.asset.startsWith('query-launcher-') || a.asset.startsWith('wren-')) {
+          dolls.push(a.asset);
+          assert.deepEqual(scale, [1.5, 1.5, 1.5]);
+          assert.ok(Math.abs(box.min.y - .855) < .002, a.asset + ' must touch the desktop');
+        }
         bounds.push(box);
         assert.ok(box.min.x >= -1.25 && box.max.x <= 1.25 && box.min.z >= -.565 && box.max.z <= .565,
           a.asset+' overhangs '+desk.deskOwner);
@@ -214,6 +220,55 @@ test('seasonal desk models clear the rendered workstation equipment, name card a
       assert.ok(bounds.length === 1 || bounds.length === 2);
       if (bounds.length === 2) assert.ok(!bounds[0].intersectsBox(bounds[1]), 'mascot overlaps seasonal item');
     }
+    const variant = theme === 'winter' ? 'winter' : 'doll';
+    assert.deepEqual(dolls.sort(), ['query-launcher-' + variant, 'query-launcher-' + variant, 'wren-' + variant]);
+  }
+});
+
+test('new and saved catalog dolls render 1.5 times their authored size with matching collision bounds', async t => {
+  mockAssets(t);
+  document.createElement = () => ({ getContext: () => ({ fillRect() {} }) });
+  const { buildSite } = await import('../dist/site.js');
+  const { placeItems, scaleSeasonalItem } = await import('@agent-office/world/decor');
+  const { itemBounds, seasonalTemplates } = await import('@agent-office/world/scene');
+  let office = {
+    display: { autoDecor: false }, parts: [], lines: [],
+    world: { rooms: { office: { kind: 'office', bounds: [-2, -2, 16, 2] } }, walls: {}, bays: {}, items: {} },
+  };
+  const dolls = seasonalTemplates('office').filter(i => /^(query-launcher|wren)-(doll|winter)$/.test(i.type));
+  const placed = [];
+  for (const [index, template] of dolls.entries()) {
+    const x = index * 4;
+    office.world.items['desk-' + index] = {
+      type: 'desk', room: 'office', pose: [x, 0, 0, 0], footprint: [-1.2, -.62, 1.2, .62],
+      capabilities: [], workSpots: [], tags: [],
+    };
+    const { office: updated, ids: [id] } = placeItems(office, { ...template, seasonVisibility: 'always' }, x, 0, true);
+    office = updated;
+    const authoredFootprint = template.type.startsWith('wren') ? [-.16, -.07, .11, .07] : [-.08, -.05, .08, .05];
+    assert.deepEqual(template.footprint, authoredFootprint.map(n => n * 1.5));
+    placed.push({ id, authoredFootprint, factor: 1 });
+  }
+  assert.equal(placed.length, 4);
+  // A pre-existing item keeps its size adjustment and receives the new asset footprint.
+  const saved = placed[0];
+  saved.factor = .8;
+  office.world.items[saved.id].footprint = saved.authoredFootprint;
+  office = scaleSeasonalItem(office, saved.id, saved.factor);
+
+  const site = buildSite(new THREE.Scene(), office, () => {});
+  t.after(() => site.dispose());
+  for (const { id, authoredFootprint, factor } of placed) {
+    const item = office.world.items[id];
+    const { scene: authored } = await loadModel(item.asset);
+    const mount = site.entities.get(id);
+    const size = new THREE.Box3().setFromObject(mount, true).getSize(new THREE.Vector3());
+    const original = new THREE.Box3().setFromObject(authored, true).getSize(new THREE.Vector3());
+    for (const axis of ['x', 'y', 'z']) assert.ok(Math.abs(size[axis] / original[axis] - 1.5 * factor) < 1e-6);
+    assert.ok(Math.abs(new THREE.Box3().setFromObject(mount, true).min.y - 1.0275) < .002);
+    const x = item.pose[0];
+    const expected = authoredFootprint.map((n, i) => n * 1.5 * factor + (i % 2 ? 0 : x));
+    itemBounds(item).forEach((n, i) => assert.ok(Math.abs(n - expected[i]) < 1e-6));
   }
 });
 

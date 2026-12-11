@@ -1,6 +1,7 @@
 import { siteAccess } from './access.js'
 import { contains, itemBounds, transform, zoneOf } from './geometry.js'
 import { deriveNavigation } from './paths.js'
+import { seasonalModelScale } from './seasonal-items.js'
 import type { Item, Office, Point, Pose, Position } from './types.js'
 
 export type OfficeTheme = 'default' | 'spring' | 'summer' | 'autumn' | 'winter'
@@ -114,14 +115,18 @@ export function themeAnchors(office: Office, theme: OfficeTheme, nav?: Walkways)
   const dolls = office.display.mascotDolls ?? true
   function doll(index: number, room: string, pose: Pose, offset: Position, scale?: Position) {
     const character = ['query-launcher', 'wren'][index % 2]
-    mount(character + (theme === 'winter' ? '-winter' : '-doll'), room, pose, offset, scale)
+    const asset = character + (theme === 'winter' ? '-winter' : '-doll')
+    mount(asset, room, pose, offset, scale, seasonalModelScale('/assets/seasons/' + asset + '.glb', scale))
   }
   const desks = items
     .filter(([, i]) => i.type === 'workstation' || i.type === 'desk')
     .sort((a, b) => Number(!!b[1].deskOwner) - Number(!!a[1].deskOwner))
   for (const [index, [, item]] of desks.entries()) {
     const h = item.type === 'desk' ? 1.028 : 0.856
-    if (dolls && index < 3) doll(index, item.room, item.pose, [1.08, h, 0.36], item.scale)
+    if (dolls && index < 3) {
+      const x = item.type === 'desk' ? 0.96 : 1.05
+      doll(index, item.room, item.pose, [x, h, 0.36], item.scale)
+    }
     if (theme !== 'default') {
       const asset = { spring: 'spring-leaves', summer: index % 2 ? 'iced-cups' : 'fan',
         autumn: 'harvest-bowl', winter: 'winter-sprig' }[theme]
