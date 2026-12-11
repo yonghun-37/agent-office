@@ -65,6 +65,7 @@ async function setup(t, remote = false, password = 'test-password', prepare = ()
     }),
     create: async (input) => ({ ...session, ...input }),
     prompt: async (...args) => {
+      while (args.length && args.at(-1) === undefined) args.pop()
       calls.push(args)
       return { id: 'inbox' }
     },
