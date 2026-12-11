@@ -1,5 +1,6 @@
 import * as T from 'three'
 import type { Office } from '@agent-office/world/scene'
+import { siteGroundColor } from './site-ground.js'
 
 type LightSettings = Office['display']['lighting']
 export type LightMode = LightSettings['mode']
@@ -45,7 +46,6 @@ export function daylightWeights(hour: number, sunrise: number, sunset: number): 
 function palette(
   zenith: string,
   horizon: string,
-  backdrop: string,
   ambient: string,
   sun: string,
   skyPower: number,
@@ -56,7 +56,6 @@ function palette(
   return {
     zenith: new T.Color(zenith),
     horizon: new T.Color(horizon),
-    backdrop: new T.Color(backdrop),
     ambient: new T.Color(ambient),
     sun: new T.Color(sun),
     skyPower,
@@ -66,10 +65,10 @@ function palette(
   }
 }
 const palettes = {
-  day: palette('#70b7e7', '#eff7ef', '#cbdad5', '#f2f7ff', '#fff0d6', 1.64, 1.72, [-0.28, 1.45, -0.96], 0),
-  sunset: palette('#865da1', '#ffb269', '#af8f84', '#efb7b0', '#ffb06b', 1.12, 2.25, [-0.85, 0.32, -0.53], 0.48),
-  night: palette('#101e48', '#345178', '#283744', '#a0b6dc', '#c3d9ff', 0.62, 0.39, [-0.21, 0.88, -0.98], 1),
-  dawn: palette('#788cc5', '#f5c3b0', '#a7adbf', '#c8c8ed', '#ffdab4', 1.25, 1.57, [0.78, 0.45, -0.62], 0.4),
+  day: palette('#70b7e7', '#eff7ef', '#f2f7ff', '#fff0d6', 1.64, 1.72, [-0.28, 1.45, -0.96], 0),
+  sunset: palette('#865da1', '#ffb269', '#efb7b0', '#ffb06b', 1.12, 2.25, [-0.85, 0.32, -0.53], 0.48),
+  night: palette('#101e48', '#345178', '#a0b6dc', '#c3d9ff', 0.62, 0.39, [-0.21, 0.88, -0.98], 1),
+  dawn: palette('#788cc5', '#f5c3b0', '#c8c8ed', '#ffdab4', 1.25, 1.57, [0.78, 0.45, -0.62], 0.4),
 }
 
 export const cityUniforms = () => ({
@@ -91,9 +90,8 @@ export function sceneLighting(
   site: { windows: ReturnType<typeof cityUniforms>; setLampPower: (power: number) => void },
   refreshShadow: () => void,
 ) {
-  const background = new T.Color(),
-    mix = new T.Color()
-  scene.background = background
+  scene.background = new T.Color(siteGroundColor)
+  const mix = new T.Color()
   const direction = new T.Vector3(),
     lastShadow = new T.Vector3()
   let weights: Weights = single('day'),
@@ -127,13 +125,12 @@ export function sceneLighting(
     const uniforms = site.windows
     let lamps = 0
     sky.intensity = sun.intensity = 0
-    for (const color of [background, sky.color, sun.color, uniforms.zenith.value, uniforms.horizon.value])
+    for (const color of [sky.color, sun.color, uniforms.zenith.value, uniforms.horizon.value])
       color.setRGB(0, 0, 0)
     direction.set(0, 0, 0)
     for (const phase of phases) {
       const p = palettes[phase],
         w = weights[phase]
-      background.add(mix.copy(p.backdrop).multiplyScalar(w))
       sky.color.add(mix.copy(p.ambient).multiplyScalar(w))
       sun.color.add(mix.copy(p.sun).multiplyScalar(w))
       uniforms.zenith.value.add(mix.copy(p.zenith).multiplyScalar(w))

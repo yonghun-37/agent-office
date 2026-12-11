@@ -166,8 +166,10 @@ test(
     assert.ok((await inbox.request.delete(demo.url + '/api/conversations/' + other.id, {
       headers: { authorization },
     })).ok())
-    await inbox.goto(demo.url + '/c/' + other.id)
+    const deletedURL = demo.url + '/c/' + other.id
+    await inbox.goto(deletedURL)
     await inbox.getByText('대화를 찾을 수 없습니다.', { exact: true }).waitFor()
+    assert.equal(inbox.url(), deletedURL)
     const office = await inbox.request.get(demo.url + '/api/office')
     const layout = await office.json()
     layout.display.shareText = false

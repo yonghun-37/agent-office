@@ -78,7 +78,6 @@ test('resize C.PKG in the decorator and seat a new agent by the automatic pod ru
   await page.getByRole('link', { name: '에이전트', exact: true }).click()
   await button('새 에이전트').click()
   await page.getByLabel('에이전트 ID', { exact: true }).fill('resize-pod-worker')
-  await button('외형').click()
   await page.getByLabel('소속 파트').selectOption(part.id)
   await button('에이전트 저장').click()
   await page.getByText('에이전트를 저장했습니다.', { exact: true }).waitFor()

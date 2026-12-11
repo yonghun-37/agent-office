@@ -107,6 +107,7 @@
     if (!conversationLink) return ''
     if (!linkedId) return '대화를 찾을 수 없습니다.'
     if (office && !office.display.shareText && !password) return '이 대화는 비공개입니다.'
+    if (deleted.has(linkedId)) return '대화를 찾을 수 없습니다.'
     if (linkError) return linkError
     return detail?.id === linkedId ? '' : '대화를 불러오는 중…'
   })
@@ -721,15 +722,22 @@
       }
     })
   }
-  function removeDeleted(ids: string[]) {
+  function removeDeleted(ids: string[], locallyRequested = false) {
     const newlyDeleted = new Set(ids.filter(id => !deleted.has(id)))
-    if (!newlyDeleted.size) return
+    const deletingOpenLink = locallyRequested && linkedId !== undefined && ids.includes(linkedId)
+    if (!newlyDeleted.size && !deletingOpenLink) return
     const before = sessions
-    deleted = new Set([...deleted, ...newlyDeleted])
-    sessions = before.filter(s => !deleted.has(s.id))
-    archived = archived.filter(s => !deleted.has(s.id))
-    const open = replay ? decodeURIComponent(path.split('?')[0].slice('/replay/'.length)) : active
-    if (!newlyDeleted.has(open)) return
+    if (newlyDeleted.size) {
+      deleted = new Set([...deleted, ...newlyDeleted])
+      sessions = before.filter(s => !deleted.has(s.id))
+      archived = archived.filter(s => !deleted.has(s.id))
+    }
+    const open = replay ? decodeURIComponent(path.split('?')[0].slice('/replay/'.length)) : linkedId ?? active
+    if (!newlyDeleted.has(open) && !deletingOpenLink) return
+    if (conversationLink && !locallyRequested) {
+      if (active === open) newChat()
+      return
+    }
     if (conversationLink || replay) {
       history.replaceState(null, '', projectLink('/'))
       path = currentPath()
@@ -767,7 +775,7 @@
             error ||= e instanceof Error ? e.message : '대화를 삭제하지 못했습니다.'
           }
         }
-        removeDeleted(removed)
+        removeDeleted(removed, true)
         targets = failures
         if (!failures.length) dismiss()
         if (removed.length) refreshHistory()

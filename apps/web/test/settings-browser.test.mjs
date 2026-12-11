@@ -21,6 +21,12 @@ async function visit(page, id) {
   await page.getByRole('link', { name: pages[id], exact: true }).click()
   await page.getByRole('heading', { name: pages[id], exact: true, level: 1 }).waitFor()
 }
+async function openAppearance(page) {
+  const appearance = page.locator('details#appearance')
+  if ((await appearance.getAttribute('open')) === null)
+    await appearance.getByText('외형 · 자리', { exact: true }).click()
+  await appearance.getByRole('combobox', { name: '자리', exact: true }).waitFor()
+}
 async function login(page, password) {
   const dialog = page.getByRole('dialog')
   await dialog.getByLabel('관리자 비밀번호').fill(password)
@@ -157,7 +163,7 @@ test('R3 settings on real opencode, stub provider and demo MCP', { timeout: 3300
       const workerFile = join(demo.project, '.opencode/agents/r3-worker.md')
       const workerMarkdown = await readFile(workerFile, 'utf8')
       await choose('agent/r3-worker')
-      await page.getByText('외형 · 자리', { exact: true }).click()
+      await openAppearance(page)
       await field('표시 이름').fill('수율 조사원')
       const assignedDesk = spare.ids[0]
       await field('자리').selectOption(assignedDesk)
@@ -201,6 +207,7 @@ test('R3 settings on real opencode, stub provider and demo MCP', { timeout: 3300
       await viewer.locator('.callout b').filter({ hasText: '수율 조사원' }).waitFor()
       await page.reload()
       await login(page, demo.adminPassword)
+      await openAppearance(page)
       await field('머리').waitFor()
       assert.equal(await field('머리').inputValue(), 'mohawk')
       assert.equal(await field('수염').inputValue(), 'goatee')
@@ -295,7 +302,7 @@ test('R3 settings on real opencode, stub provider and demo MCP', { timeout: 3300
           await page.evaluate(() => document.fonts.ready)
           await page.screenshot({ path: join(shots, slug + '-' + theme + '.png'), animations: 'disabled' })
           if (slug === 'agents') {
-            await page.getByText('외형 · 자리', { exact: true }).click()
+            await openAppearance(page)
             await page.getByRole('img', { name: '캐릭터 3D 미리보기' }).waitFor()
             await page.screenshot({ path: join(shots, 'agents-appearance-' + theme + '.png') })
           }
@@ -319,16 +326,17 @@ test('R3 settings on real opencode, stub provider and demo MCP', { timeout: 3300
       '',
     ].join('\n')
     await writeFile(file, markdown, { flag: 'wx' })
+    const floor = await office()
+    const deskId = Object.keys(floor.world.items).find(id => floor.world.items[id].deskOwner === key)
+    assert.ok(deskId, 'the externally added agent has a reconciled desk')
     await visit(page, 'display')
     await visit(page, 'agents')
     const row = page.locator('[data-actor="' + key + '"]')
     await row.click()
     const section = (name) => page.getByRole('button', { name, exact: true }).click()
-    await page.getByText('외형 · 자리', { exact: true }).click()
+    await openAppearance(page)
     await page.getByLabel('표시 이름', { exact: true }).fill('충돌 시험')
-    const desk = page.getByLabel('자리', { exact: true })
-    const deskId = await desk.locator('option').evaluateAll(options => options.find(option => option.value).value)
-    await desk.selectOption(deskId)
+    await page.getByRole('combobox', { name: '자리', exact: true }).selectOption(deskId)
     await section('에이전트 저장')
     await page.getByText('에이전트를 저장했습니다.', { exact: true }).waitFor()
     const assertAssignment = async () => {
@@ -373,7 +381,7 @@ test('R3 settings on real opencode, stub provider and demo MCP', { timeout: 3300
       files.resolve()
     }
     await row.click()
-    await page.getByRole('button', { name: '에이전트 삭제', disabled: false }).waitFor()
+    await page.getByRole('button', { name: '에이전트 삭제', exact: true }).and(page.locator(':enabled')).waitFor()
     const changed = markdown + '외부 편집\n'
     await writeFile(file, changed)
     await remove()

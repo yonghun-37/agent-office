@@ -110,7 +110,7 @@ export function buildSite(scene: T.Scene, office: Office, shadowChanged: () => v
   const mark = office.brand && companyMark(office.brand, shadowChanged)
   const lineBoards = new Map<string, T.Group>()
   const { barriers, entrance } = siteAccess(office)
-  const ground = buildSiteGround(scene, office, entrance, theme)
+  const ground = buildSiteGround(scene, office)
   const planting = theme === 'default' ? undefined : new T.TextureLoader().load(
     '/assets/seasons/' + theme + '-park.webp', () => { if (!disposed) shadowChanged() },
   )
