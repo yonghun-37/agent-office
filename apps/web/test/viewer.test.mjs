@@ -41,13 +41,6 @@ test('real OpenCode viewer', { timeout: 360000 }, async (t) => {
   page.on('response', (r) => {
     if (r.url().includes('/assets/') && r.status() >= 400) badAssets.push(r.url())
   })
-  // Select the entrance before the first arrival starts. Two residents can both
-  // finish scanning their badges while a software-rendered browser opens the picker.
-  const startScene = Promise.withResolvers()
-  await page.route('**/ui/three-*.js', async route => {
-    await startScene.promise
-    await route.continue()
-  }, { times: 1 })
   await page.goto(demo.url + '/?fullRender', { waitUntil: 'domcontentloaded' })
   const thread = page.getByRole('list', { name: '대화 내역' })
   await thread.waitFor()
@@ -56,18 +49,21 @@ test('real OpenCode viewer', { timeout: 360000 }, async (t) => {
   const roster = ['agent/office-analyst', 'agent/office-researcher']
   assert.deepEqual(desks.map(item => item.deskOwner).sort(), roster)
   assert.deepEqual(floor.parts.flatMap(part => part.memberIds).sort(), roster)
-  await t.test('staff tap their badge and cross the speed gate before it closes', async () => {
-    try {
+  await t.test('the office opens with staff at their desks and the entrance closed', async () => {
+    const desk = Object.entries(floor.world.items).find(([, item]) => item.deskOwner === roster[0])[0]
+    for (const [width, height] of [[1440, 900], [1920, 1080]]) {
+      if (width !== 1440) {
+        await page.setViewportSize({ width, height })
+        await page.reload({ waitUntil: 'domcontentloaded' })
+      }
+      await page.getByText('사무실 ' + desks.length + '명', { exact: true }).waitFor()
       await locate(page, 'entrance')
-    } finally {
-      startScene.resolve()
+      await page.locator('.callout[data-phase="닫힘"]').waitFor()
+      await locate(page, roster[0])
+      await page.locator(`.agent-activity[data-phase="대기"][data-place="${desk}"]`).waitFor()
+      await page.getByRole('button', { name: '에이전트 활동 닫기' }).click()
     }
-    const phase = page.locator('.callout small')
-    await phase.filter({ hasText: '사원증 태그' }).waitFor()
-    await phase.filter({ hasText: '게이트 통과' }).waitFor()
-    await shot(page, 'speed-gate')
-    await phase.filter({ hasText: '닫힘' }).waitFor({ timeout: 30000 })
-    await page.getByText('사무실 ' + desks.length + '명', { exact: true }).waitFor()
+    await page.setViewportSize({ width: 1440, height: 900 })
   })
   const editor = page.getByLabel('후속 질문'),
     question = '몰드 보이드 증가 원인을 조사해줘'

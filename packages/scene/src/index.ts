@@ -33,6 +33,7 @@ export function createScene(
   onBubble: (bubble: Bubble) => void = () => {},
   interactiveObjects = false,
   lightweight = false,
+  previousResidents?: ReadonlySet<string>,
 ) {
   const renderer = new T.WebGLRenderer({ antialias: !lightweight, alpha: true })
   const canvas = renderer.domElement
@@ -51,7 +52,7 @@ export function createScene(
   const scene = new T.Scene(),
     navigation = deriveNavigation(office),
     site = buildSite(scene, office, () => (renderer.shadowMap.needsUpdate = true), navigation),
-    people = new People(office, site.badgeMaterial, site.monitors, site.theme, navigation)
+    people = new People(office, site.badgeMaterial, site.monitors, site.theme, navigation, previousResidents)
   scene.traverse((part) => {
     if (part instanceof T.Mesh && part.material instanceof T.MeshStandardMaterial) {
       part.castShadow = !part.material.transparent
@@ -129,7 +130,8 @@ export function createScene(
     lastTime = 0
   let state: SceneSnapshot = { assignments: [], chat: [], lights: {} }
   let entries: Bubble[] = []
-  function syncSpeakers() {
+  let firstBubbles = true
+  function syncSpeakers(initial = false) {
     const now = replayTime ?? Date.now()
     const present = replayTime === undefined
       ? undefined
@@ -137,7 +139,7 @@ export function createScene(
     for (const b of entries) {
       if (b.job || !recentBubble(b.time, now)) continue
       if (present) present.add(b.actor)
-      else people.speaker(b.actor, b.time)
+      else people.speaker(b.actor, b.time, initial)
     }
     if (present) people.showReplayActors(present)
   }
@@ -474,7 +476,8 @@ export function createScene(
     setBubbles(next: Bubble[]) {
       entries = next
       bubbles.sync(entries)
-      syncSpeakers()
+      syncSpeakers(firstBubbles)
+      firstBubbles = false
     },
     setState(s: SceneSnapshot, at?: number) {
       replayTime = at
@@ -482,7 +485,7 @@ export function createScene(
       anchorTime = at ?? 0
       state = s
       site.monitors.setAssignments(s.assignments)
-      people.sync(s.assignments, first && at === undefined)
+      people.sync(s.assignments, first && at === undefined, at !== undefined)
       if (at !== undefined) syncSpeakers()
       first = false
     },

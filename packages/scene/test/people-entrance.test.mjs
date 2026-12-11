@@ -1,0 +1,126 @@
+import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
+import test from 'node:test'
+import { createDefaultOffice } from '@agent-office/world'
+import { deriveNavigation, residentActorIds } from '@agent-office/world/scene'
+import { People } from '../dist/people.js'
+
+const resident = 'agent/resident', newcomer = 'agent/newcomer', visitor = 'agent/visitor'
+const origin = 'https://office.invalid'
+
+test.before(t => {
+  t.mock.method(globalThis, 'fetch', async request => {
+    const asset = new URL(request.url).pathname.slice('/assets/'.length)
+    return new Response(await readFile(new URL('../../../assets/runtime/' + asset, import.meta.url)))
+  })
+})
+
+globalThis.document = { baseURI: origin + '/' }
+globalThis.location = new URL(origin)
+globalThis.ProgressEvent ??= class ProgressEvent {}
+globalThis.Request = class extends Request {
+  constructor(input, init) {
+    super(typeof input === 'string' ? new URL(input, origin) : input, init)
+  }
+}
+
+function layout(ids) {
+  const office = createDefaultOffice(ids)
+  for (const id of [...ids, visitor]) office.avatars[id] = { recolor: { accent: '#447985' } }
+  return office
+}
+
+function build(t, office, previousResidents) {
+  const nav = deriveNavigation(office)
+  const people = new People(office, undefined, undefined, 'default', nav, previousResidents)
+  t.after(async () => {
+    await Promise.all([...people.actors.values()].map(actor => actor.model.ready))
+    people.dispose()
+  })
+  return { people, nav }
+}
+
+function atHome(actor, nav) {
+  assert.equal(actor.node, actor.home)
+  assert.deepEqual(actor.model.object.position.toArray(), nav.nodes[actor.home])
+  assert.deepEqual(actor.queue, [])
+  assert.equal(actor.transit, false)
+  assert.equal(actor.state.phase, '대기')
+}
+
+function entering(actor, nav) {
+  assert.equal(actor.node, 'entrance/outside')
+  assert.deepEqual(actor.model.object.position.toArray(), nav.nodes[actor.node])
+  assert.ok(actor.transit)
+  assert.ok(actor.queue.some(action => action.clip === 'scan_badge'))
+  assert.equal(actor.queue.at(-1).node, actor.home)
+}
+
+test('initial residents start at their seats with empty queues', t => {
+  const { people, nav } = build(t, layout([resident, newcomer]))
+  assert.equal(people.actors.size, 2)
+  for (const actor of people.actors.values()) atHome(actor, nav)
+})
+
+test('a layout rebuild places existing residents at their updated seats and queues a new member', t => {
+  const before = layout([resident])
+  const { people: prior } = build(t, before)
+  const office = layout([resident, newcomer])
+  Object.values(office.world.items).find(item => item.deskOwner === resident).pose[0] += 0.25
+  const { people, nav } = build(t, office, residentActorIds(before))
+  const actor = people.actors.get(resident)
+  atHome(actor, nav)
+  assert.notDeepEqual(actor.model.object.position.toArray(), prior.actors.get(resident).model.object.position.toArray())
+  entering(people.actors.get(newcomer), nav)
+})
+
+test('live visitors enter while visitors already present at load or in replay start at home', t => {
+  const office = layout([resident])
+  const { people, nav } = build(t, office)
+  people.speaker(visitor, Date.now())
+  const guest = people.actors.get(visitor)
+  entering(guest, nav)
+  for (let frame = 0; frame < 160 && guest.queue.length; frame++) people.update(0.25, false)
+  people.update(0, false)
+  atHome(guest, nav)
+
+  guest.speakingUntil = 0
+  people.update(0, false)
+  assert.equal(guest.queue.at(-1).node, 'entrance/outside')
+  people.speaker(visitor, Date.now())
+  for (let frame = 0; frame < 160 && guest.queue.length; frame++) people.update(0.25, false)
+  assert.equal(guest.node, 'entrance/outside')
+  people.update(0, false)
+  entering(guest, nav)
+
+  const initial = build(t, office)
+  initial.people.speaker(visitor, Date.now(), true)
+  atHome(initial.people.actors.get(visitor), initial.nav)
+
+  const replay = build(t, office)
+  replay.people.showReplayActors(new Set([visitor]))
+  atHome(replay.people.actors.get(visitor), replay.nav)
+})
+
+test('a live visitor with work enters and replay places the visitor at the recorded work spot', t => {
+  const office = layout([resident])
+  const [place, item] = Object.entries(office.world.items).find(([, item]) => item.deskOwner === resident)
+  const spot = place + '/' + item.workSpots[0].id
+  const job = { actor: visitor, id: 'work', status: 'running', place, spot, tour: [], motion: 'typing' }
+
+  const live = build(t, office)
+  live.people.sync([job], false)
+  entering(live.people.actors.get(visitor), live.nav)
+  const initial = build(t, office)
+  initial.people.sync([job], true)
+  atHome(initial.people.actors.get(visitor), initial.nav)
+
+  const replay = build(t, office)
+  replay.people.sync([job], false, true)
+  const guest = replay.people.actors.get(visitor)
+  atHome(guest, replay.nav)
+  replay.people.update(0, true, true)
+  assert.equal(guest.node, spot)
+  assert.deepEqual(guest.model.object.position.toArray(), replay.nav.nodes[spot])
+  assert.deepEqual(guest.queue, [])
+})
