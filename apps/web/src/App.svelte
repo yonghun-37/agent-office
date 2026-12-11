@@ -16,6 +16,7 @@
   import './operations/operations.css'
   import { officeObjectAction, type OfficeObjectAction } from '@agent-office/scene/office-objects'
   import Sidebar from './Sidebar.svelte'
+  import ThemeMenu from './ThemeMenu.svelte'
   import Notifications from './Notifications.svelte'
   import HelpPanel from './HelpPanel.svelte'
   import CoachTour from './CoachTour.svelte'
@@ -73,6 +74,7 @@
     archived = $state.raw<Session[]>([])
   let path = $state(currentPath()),
     settings = $derived(path.startsWith('/settings')),
+    themeMenu = $derived(path.split('?')[0] === '/theme'),
     report = $derived(path.startsWith('/reports')),
     stats = $derived(path.startsWith('/stats')),
     replay = $derived(path.startsWith('/replay/'))
@@ -427,7 +429,7 @@
   })
   $effect(() => {
     document.title =
-      (settings ? '관리자 설정' : report ? '리포트' : stats ? '도구 통계' : replay ? '다시 보기' : title) +
+      (settings ? '관리자 설정' : themeMenu ? '사무실 테마' : report ? '리포트' : stats ? '도구 통계' : replay ? '다시 보기' : title) +
       ' · ' +
       (office?.display.titles.browserTitle ?? office?.display.titles.product ?? 'Agent Office')
   })
@@ -790,21 +792,24 @@
         remove={(s) => edit(s, 'delete')}
       />
     {/if}
-    <main class="viewer">
+    <main class="viewer" class:theme-menu-open={themeMenu}>
       <header>
         {#if !side}<button class="icon" aria-label="사이드바 열기" onclick={() => (side = true)}
             ><Icon name="panel" /></button
           >{/if}
+        {#if !side && !themeMenu}
+          <a class="theme-shortcut icon" href={projectLink('/theme')} aria-label="사무실 테마" title="사무실 테마"><Icon name="palette" /></a>
+        {/if}
         {#if office}<div class="company-brand" style:border-color={office.brand.accent}>
             {#if office.brand.logo}<img src={office.brand.logo} alt={office.brand.companyName} />
             {:else}<b>{office.brand.companyName}</b>{/if}
           </div>{/if}
-        {#if report || stats || replay}
+        {#if themeMenu || report || stats || replay}
           <div class="heading">
             <small>{projects.find((p) => p.id === projectId())?.name ?? info?.project}</small>
-            <h1>{report ? '리포트' : stats ? '도구 통계' : '조사 다시 보기'}</h1>
+            <h1>{themeMenu ? '사무실 테마' : report ? '리포트' : stats ? '도구 통계' : '조사 다시 보기'}</h1>
           </div>
-          {#if report || stats}<button onclick={() => navigate('/')}>현장으로 돌아가기</button>{/if}
+          {#if themeMenu || report || stats}<button onclick={() => navigate('/')}>현장으로 돌아가기</button>{/if}
           {@render helpButton()}
         {:else}
           <div class="heading">
@@ -874,13 +879,14 @@
               live={() => navigate('/')}
             />{/await}{/if}
       {:else}
-        <div class="mobile-tabs">
+        {#if !themeMenu}<div class="mobile-tabs">
           <button class:active={tab === 'record'} onclick={() => (tab = 'record')}>조사 기록</button><button
             class:active={tab === 'scene'}
             onclick={() => (tab = 'scene')}>3D 현장</button
           >
         </div>
-        <div class="workspace" data-tab={tab}>
+        {/if}
+        <div class="workspace" data-tab={themeMenu ? 'record' : tab}>
           {#if office}<ScenePane
               bind:this={pane}
               {office}
@@ -891,6 +897,9 @@
               {bubbles}
               {bubbleClick}
             />{:else}<section class="site"></section>{/if}
+          {#if themeMenu}
+            {#if office}<ThemeMenu {office} {password} {guard} applied={value => (office = value)} />{/if}
+          {:else}
           <div class="conversation-pane">
             {#if linkStatus}
               <section class="link-status" aria-label="조사 기록">
@@ -946,6 +955,7 @@
               </div>{/if}
             {/if}
           </div>
+          {/if}
         </div>
       {/if}
     </main>
@@ -1035,6 +1045,11 @@
   .admin-frame :global(.settings-shell) { flex: 1; min-height: 0; height: auto; }
   .admin-header { display: flex; align-items: center; justify-content: space-between;
     gap: 12px; padding: 5px 16px; border-bottom: 1px solid var(--line); background: var(--paper); }
+  .theme-shortcut { color: var(--ink); display: inline-grid; place-items: center; }
+  @media (max-width: 767px) {
+    .theme-menu-open .heading { flex: 1 1 auto; }
+    .theme-menu-open .company-brand { display: none; }
+  }
   .workspace { isolation: isolate; }
   .link-status { padding: 16px; }
   .help-button { background: transparent; border: 0; color: var(--soft); }

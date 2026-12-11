@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { themeLabels } from '@agent-office/world/scene'
+  import { projectLink } from './operations/routes'
   import { untrack } from 'svelte'
   import { renameSpace } from '@agent-office/world/decor'
   import type { Office, MotionCardId } from '@agent-office/world/scene'
@@ -46,14 +46,6 @@
         fault = invalid.label + ' 활동의 장소를 확인하세요.'
         return
       }
-    }
-    if (
-      page === 'display' &&
-      draft.display.lighting.mode === 'auto' &&
-      draft.display.lighting.sunrise >= draft.display.lighting.sunset
-    ) {
-      fault = '일몰 시각은 일출 시각보다 늦어야 합니다.'
-      return
     }
     busy = true
     try {
@@ -224,54 +216,7 @@
         </select>
       </label>
     </section>
-    <section class="form-card">
-      <h2 id="office-theme-heading">사무실 테마</h2>
-      <select aria-labelledby="office-theme-heading" disabled={!writable}
-        bind:value={() => draft.display.officeTheme ?? 'default', value => draft.display.officeTheme = value}>
-        {#each Object.entries(themeLabels) as [key, label]}<option value={key}>{label}</option>{/each}
-      </select>
-      <label class="switch-line"><strong>테마 의상</strong>
-        <input type="checkbox" role="switch" disabled={!writable}
-          bind:checked={() => draft.display.themeOutfits ?? true, value => draft.display.themeOutfits = value} />
-      </label>
-      <label class="switch-line"><strong>마스코트 인형</strong>
-        <input type="checkbox" role="switch" disabled={!writable}
-          bind:checked={() => draft.display.mascotDolls ?? true, value => draft.display.mascotDolls = value} />
-      </label>
-    </section>
-    <section class="form-card">
-      <h2>현장 조명</h2>
-      <label>시간대
-        <select disabled={!writable} bind:value={draft.display.lighting.mode}>
-          <option value="day">낮</option>
-          <option value="sunset">노을</option>
-          <option value="night">밤</option>
-          <option value="dawn">새벽</option>
-          <option value="auto">자동 · 현지 시각</option>
-        </select>
-      </label>
-      {#if draft.display.lighting.mode === 'auto'}<div class="field-grid">
-          <label
-            >일출 시각<input
-              type="number"
-              min="0"
-              max="23"
-              required
-              disabled={!writable}
-              bind:value={draft.display.lighting.sunrise}
-            /></label
-          ><label
-            >일몰 시각<input
-              type="number"
-              min="0"
-              max="23"
-              required
-              disabled={!writable}
-              bind:value={draft.display.lighting.sunset}
-            /></label
-          >
-        </div>{/if}
-    </section>
+    <p><a href={projectLink('/theme')}>사무실 테마는 왼쪽 메뉴에서 바꿀 수 있습니다</a></p>
     <section class="form-card">
       <h2>사무실 모니터</h2>
       <label>
