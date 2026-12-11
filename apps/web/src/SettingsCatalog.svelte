@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte'
   import type { ConfigOrigin } from '@agent-office/opencode-adapter/discovery'
+  import ConfigSource from './ConfigSource.svelte'
   import type { RuntimeApi } from './runtime-api'
 
   interface Item {
@@ -40,32 +41,8 @@
   onMount(() => {
     void refresh()
   })
-  const layers = {
-    project: '프로젝트',
-    'project-dir': '.opencode 디렉터리',
-    global: '사용자 전역 설정',
-    explicit: 'OPENCODE_CONFIG',
-    'config-dir': 'OPENCODE_CONFIG_DIR',
-    managed: '시스템 관리 설정',
-    content: 'OPENCODE_CONFIG_CONTENT',
-    runtime: 'opencode 서버',
-  }
-  const systems: Record<string, string> = {
-    win32: 'Windows',
-    darwin: 'macOS',
-    linux: 'Linux',
-    posix: '원격 POSIX',
-    unknown: 'OS 미제공',
-  }
 </script>
 
-{#snippet origin(item: Item, endpoint: string)}
-  <small
-    >읽어온 위치 · {systems[item.origin.os] ?? item.origin.os} · {layers[item.origin.layer]}
-    <code>{item.origin.path ?? (item.origin.layer === 'content' ? 'OPENCODE_CONFIG_CONTENT' : endpoint)}</code
-    ></small
-  >
-{/snippet}
 <section class="r-detail r-full catalog">
   <header class="r-heading">
     <h1>연결 · 모델</h1>
@@ -91,32 +68,25 @@
       </p>{/if}
     {#if catalog.defaultModel}<div class="r-card">
         <h3>기본 모델</h3>
-        <b>{catalog.defaultModel.id}</b>{@render origin(catalog.defaultModel, '/api/config')}
+        <b>{catalog.defaultModel.id}</b><ConfigSource origin={catalog.defaultModel.origin} endpoint="/api/config" />
       </div>{/if}
     {#if catalog.smallModel}<div class="r-card">
         <h3>소형 모델 · 대화 제목</h3>
-        <b>{catalog.smallModel.id}</b>{@render origin(catalog.smallModel, '/api/config')}
+        <b>{catalog.smallModel.id}</b><ConfigSource origin={catalog.smallModel.origin} endpoint="/api/config" />
       </div>{/if}
     {#each catalog.providers as provider (provider.id)}
       <details class="r-card">
         <summary>{provider.name} · {provider.id} · 모델 {provider.models.length}개</summary>
-        {@render origin(provider, '/api/provider')}
+        <ConfigSource origin={provider.origin} endpoint="/api/provider" />
         {#each provider.models as model (model.id)}
           <div class="r-tool">
             <b>{model.id}</b>
             {model.name !== model.id ? model.name : ''}
             {model.disabled ? '· 비활성' : ''}
-            {@render origin(model, '/api/model')}
+            <ConfigSource origin={model.origin} endpoint="/api/model" />
           </div>
         {/each}
       </details>
     {:else}<p>등록된 모델 공급자가 없습니다.</p>{/each}
   {:else if busy}<p>opencode 설정을 불러오는 중…</p>{/if}
 </section>
-
-<style>
-  .catalog code {
-    display: block;
-    overflow-wrap: anywhere;
-  }
-</style>

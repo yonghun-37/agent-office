@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { assertOffice } from '../dist/index.js'
+import { assertOffice, createDefaultOffice } from '../dist/index.js'
 import { gridOffsets } from '../dist/nearest-placement.js'
 import { duplicateItems, nudgeItemInSpace, resolveMoveItems, resolvePlaceItems, resolveRotateItems } from '../dist/decor.js'
 import { catalogLayout } from './fixtures/catalog-office.mjs'
@@ -55,6 +55,20 @@ test('catalog placement tries the four rotations before increasing its distance'
   const moved = resolveMoveItems(placed.office, placed.ids, 0, .25, false)
   assert.deepEqual(moved.world.items[placed.ids[0]].pose, [0, 0, .25, 90])
   assertOffice(moved)
+})
+
+test('a new air shower snaps from the office center and stays at an exact valid wall drop', () => {
+  const office = createDefaultOffice(['agent/office-analyst', 'agent/office-researcher'])
+  const [left, north, right, south] = office.world.rooms.office.bounds
+  const template = office.world.items.airlock
+  const snapped = resolvePlaceItems(office, template, (left + right) / 2, (north + south) / 2, false)
+  assert.deepEqual(snapped.office.world.items[snapped.ids[0]].pose, [right, 0, -3.47, 0])
+  assert.deepEqual(Object.values(snapped.office.world.items).filter(item => item.gateFor === snapped.ids[0])
+    .map(item => item.gateSide).sort(), ['entry', 'exit'])
+
+  const exact = resolvePlaceItems(office, template, right, -3.25, false)
+  assert.deepEqual(exact.office.world.items[exact.ids[0]].pose, [right, 0, -3.25, 0])
+  assertOffice(exact.office)
 })
 
 test('nudging stays inside the specified space, retaining room and bay membership', () => {

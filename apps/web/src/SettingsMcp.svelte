@@ -1,5 +1,6 @@
 <script lang="ts">
   import CapabilityRow from './CapabilityRow.svelte'
+  import ConfigSource from './ConfigSource.svelte'
   import { capabilityDisabled, capabilityPolicy, nativePermissionAction } from '@agent-office/opencode-adapter/permissions'
   import { projectAgentRows, mcpDraft, mcpEdits, mcpServerNames, mcpStatusLabel, ruleEffect, serverBlocked,
     type McpServer, type Runtime, type Tool } from './runtime-forms'
@@ -146,7 +147,8 @@
 <section class="r-card" aria-label="MCP 서버 목록">
   {#each visible as id (id)}
     {@const rows = tools(id)}
-    {@const state = status(id)}
+    {@const server = runtime.mcp.find(server => server.name === id)}
+    {@const state = server?.status}
     <CapabilityRow name={id}
       detail={rows.length ? '도구 ' + rows.length + '개' + (rows.some(row => row.source === 'live') ? '' : ' · 마지막 확인') :
         state === 'connected' ? '도구 목록 미확인' : undefined}
@@ -154,6 +156,10 @@
       enabled={!blocked(id)} disabled={!writable || !source || busy}
       toggle={on => run(() => setServer(id, on))}>
       {#snippet children()}
+        {#if server?.type === 'local' || server?.type === 'remote'}<small>
+          {server.type === 'local' ? '로컬 · 표준 입출력' : '원격 · HTTP'}
+        </small>{/if}
+        {#if server?.origin}<ConfigSource origin={server.origin} endpoint="/api/mcp" />{/if}
         {#each rows as tool (tool.tool)}
           <CapabilityRow name={tool.tool} detail={tool.description} enabled={enabledTool(tool)}
             disabled={!writable || !source || busy || blocked(id)}

@@ -1,4 +1,5 @@
 import { basicToolGroups, capabilityDisabled, capabilityPolicy, extraToolGroups, toolPermissionAction, type CapabilityPolicy, type PermissionTool, type Rule } from '@agent-office/opencode-adapter/permissions'
+import type { ConfigOrigin } from '@agent-office/opencode-adapter/discovery'
 import { globMatcher, type Office, type Avatar } from '@agent-office/world/scene'
 
 export type Path = (string | number)[]
@@ -56,7 +57,7 @@ export const skillSourceLabels = { project: '프로젝트', global: '전역', ur
 export interface Runtime {
   agents: ({ id: string; hidden?: boolean } & AgentMetadata)[]
   models: { providerID: string; id: string; name?: string }[]
-  mcp: { name: string; status: string; disabled?: boolean }[]
+  mcp: { name: string; status: string; disabled?: boolean; type?: string; origin?: ConfigOrigin }[]
   policies?: CapabilityPolicy[]
   registeredMcp?: string[]
   tools: Tool[]

@@ -42,7 +42,12 @@ test('registry toggles native policies, preserves other settings, and retains kn
     inventory: async () => ({ tools: [] }),
   }
   const catalog = await runtime(upstream, [], files.root, files.root, files)
-  assert.deepEqual(catalog.mcp, [{ name: 'db', status: 'disabled', disabled: true }])
+  const [db] = catalog.mcp
+  assert.equal(db.name, 'db')
+  assert.equal(db.status, 'disabled')
+  assert.equal(db.disabled, true)
+  assert.equal(db.type, 'remote')
+  assert.equal(db.origin.path, join(files.root, file))
   assert.ok(catalog.tools.some(tool => tool.tool === 'lookup' && tool.source === 'registered'))
   const incomplete = join(files.root, file)
   await writeFile(incomplete, '{ "policies": [')

@@ -51,6 +51,7 @@ export async function runDecorFlow(page, viewer) {
   )
   const id = await itemSelect.inputValue()
   assert.ok(!before.world.items[id])
+  await page.locator('.meters').filter({ hasText: /X 42 · Z (0\.75|1|1\.25) m · 0°/ }).waitFor()
   await canvas.focus()
   await page.keyboard.press('r')
   await page.locator('.meters').filter({ hasText: '90°' }).waitFor()
@@ -74,7 +75,8 @@ export async function runDecorFlow(page, viewer) {
   await page.getByRole('button', { name: '배치 저장' }).click()
   await page.getByText('배치를 저장했습니다.', { exact: true }).waitFor()
   const saved = await native()
-  assert.equal(saved.world.items[id].pose[3], 90)
+  const pose = saved.world.items[id].pose
+  assert.ok(Math.abs(pose[0] - 42) <= 0.25 && pose[1] === 0 && Math.abs(pose[2] - 1) <= 0.25 && pose[3] === 90, String(pose))
   assert.equal(saved.world.items[id].label, 'R3 와이어 본더')
   assert.ok(saved.world.rooms.meeting.bounds[1] < before.world.rooms.meeting.bounds[1])
   assert.equal(saved.world.walls['meeting-entry'].from[1], saved.world.rooms.meeting.bounds[1])

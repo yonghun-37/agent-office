@@ -102,7 +102,7 @@ export function resolvePlaceItems(office: Office, template: Item, x: number, z: 
   const yaw = options.yaw ?? 0
   if (template.capabilities.includes('gown')) {
     const placed = placeShower(office, template, position, {
-      nearest: true, maxDistance: radius, accept: validShower,
+      nearest: true, accept: validShower,
     })
     return { office: placed.office, ids: [placed.id] }
   }

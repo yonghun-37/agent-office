@@ -37,16 +37,28 @@ test('an overlapping FAB request finds the nearest adjoining pose and leaves its
   assertOffice(after)
 })
 
-test('resizing a room into a neighbour shifts the resized room and its fixture together', () => {
+test('moving the meeting room north edge by half a metre keeps its entry wall attached', () => {
+  const before = createDefaultOffice()
+  const [west, north, east, south] = before.world.rooms.meeting.bounds
+  const after = resolveSpaceResize(before, 'meeting', [west, north - 0.5, east, south])
+  assert.deepEqual(after.world.rooms.meeting.bounds, [west, north - 0.5, east, south])
+  const entry = after.world.walls['meeting-entry']
+  assert.deepEqual(entry.from, [west, north - 0.5])
+  assert.deepEqual(entry.to, [west, south])
+  assert.deepEqual(entry.openings, [{ at: 5.25, width: 2.5, toRoom: 'office' }])
+  assertOffice(after)
+})
+
+test('resizing into a neighbour clamps the dragged edge and keeps the room fixture in place', () => {
   const before = site()
   const room = { kind: 'work', label: '작업실', finish: 'tile', parent: 'office' }
   before.world.rooms.a = { ...room, bounds: [3, 6, 9, 13] }
   before.world.rooms.b = { ...room, bounds: [10, 6, 16, 13] }
   before.world.items.bin = { type: 'bin', label: '박스', room: 'a', pose: [7,0,9,0], workSpots: [], capabilities: [], tags: [], oht: false }
-  const after = resolveSpaceResize(before, 'a', [3, 6, 11, 13])
-  assert.deepEqual(after.world.rooms.a.bounds, [2, 6, 10, 13])
+  const after = resolveSpaceResize(before, 'a', [3, 6, 11.75, 13])
+  assert.deepEqual(after.world.rooms.a.bounds, [3, 6, 10, 13])
   assert.deepEqual(after.world.rooms.b.bounds, before.world.rooms.b.bounds)
-  assert.deepEqual(after.world.items.bin.pose, [6, 0, 9, 0])
+  assert.deepEqual(after.world.items.bin, before.world.items.bin)
   assertOffice(after)
 })
 
@@ -77,7 +89,7 @@ test('resize clears a neighbouring freestanding fixture without moving it', () =
   before.world.rooms.a = { kind: 'work', label: '작업실', finish: 'tile', parent: 'office', bounds: [3, 6, 9, 13] }
   before.world.items.bin = { type: 'bin', label: '박스', room: 'office', pose: [10, 0, 9, 0], workSpots: [], capabilities: [], tags: [], oht: false }
   const after = resolveSpaceResize(before, 'a', [3, 6, 11, 13])
-  assert.deepEqual(after.world.rooms.a.bounds, [1.5, 6, 9.5, 13])
+  assert.deepEqual(after.world.rooms.a.bounds, [3, 6, 9.5, 13])
   assert.deepEqual(after.world.items.bin, before.world.items.bin)
 })
 
@@ -92,12 +104,14 @@ test('a shrinking floor shifts an enclosed room and nudges displaced loose furni
   assertOffice(after)
 })
 
-test('an impossible room shrink returns a gentle notice and preserves the source', () => {
+test('an impossible room shrink clamps to the size of its fixture', () => {
   const before = site()
   before.world.rooms.a = { kind: 'work', label: '작업실', finish: 'tile', parent: 'office', bounds: [2, 4, 12, 14] }
   before.world.items.bin = { type: 'bin', label: '박스', room: 'a', pose: [8, 0, 9, 0], footprint: [-3,-3,3,3], workSpots: [], capabilities: [], tags: [], oht: false }
   const snapshot = structuredClone(before)
-  assert.throws(() => resolveSpaceResize(before, 'a', [2, 4, 5, 7]), /공간/)
+  const after = resolveSpaceResize(before, 'a', [2, 4, 5, 14])
+  assert.deepEqual(after.world.rooms.a.bounds, [2, 4, 8, 14])
+  assertOffice(after)
   assert.deepEqual(before, snapshot)
 })
 

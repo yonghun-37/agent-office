@@ -741,12 +741,12 @@ const inside = (outer: Bounds, inner: Bounds) =>
 const noSpace = () => Error('가까운 곳에 연결 가능한 빈 공간이 없어 기존 배치를 유지했습니다.')
 
 /** Filter rectangles before rebuilding walls or doing route searches for a potential drop. */
-function spaceSearch(source: Office, id: string, box: Bounds, resizing: boolean) {
+function spaceSearch(source: Office, id: string, resizing: boolean) {
   const { rooms, bays } = source.world
   const group = id.startsWith(fabGroupPrefix) ? fabGroups(source).get(id) : undefined
   const roots = group ?? [id]
   const parent = rooms[id]?.parent ?? bays[id]?.room
-  const movingBoxes = group ? group.map(key => rooms[key].bounds) : [box]
+  const groupBoxes = group?.map(key => rooms[key].bounds)
   const neighbours = [...Object.entries(rooms).filter(([key, r]) =>
     !roots.includes(key) && r.parent === parent).map(([, r]) => r.bounds),
     ...Object.entries(bays).filter(([key, b]) => key !== id && b.room === parent).map(([, b]) => b.bounds)]
@@ -768,8 +768,8 @@ function spaceSearch(source: Office, id: string, box: Bounds, resizing: boolean)
   const buildings = Object.entries(rooms).filter(([, r]) => !r.parent)
   const outer = parent ? rooms[rootOf(source, parent)].bounds : undefined
   const otherBuildings = buildings.filter(([key]) => key !== (parent && rootOf(source, parent)))
-  return (dx: number, dz: number) => {
-    const translated = movingBoxes.map(b => translate(b, dx, dz))
+  return (box: Bounds, dx = 0, dz = 0) => {
+    const translated = (groupBoxes ?? [box]).map(b => translate(b, dx, dz))
     if (translated.some(b => neighbours.some(peer => overlap(peer, b)))) return false
     if (!parent)
       return buildings.length === roots.length ||
@@ -783,12 +783,12 @@ function spaceSearch(source: Office, id: string, box: Bounds, resizing: boolean)
 export function resolveSpaceMove(source: Office, id: string, dx: number, dz: number): Office {
   if (!canMoveRoom(source, id) || !Number.isFinite(dx) || !Number.isFinite(dz)) throw noSpace()
   const box = spaceList(source).find(s => s.id === id)!.bounds
-  const possible = spaceSearch(source, id, box, false)
+  const possible = spaceSearch(source, id, false)
   const x = snap(dx, false), z = snap(dz, false)
   for (const [ox, oz] of gridOffsets(48)) {
     const tx = x + ox, tz = z + oz
     if (!tx && !tz) return source
-    if (!possible(tx, tz)) continue
+    if (!possible(box, tx, tz)) continue
     try {
       const moved = moveRoom(source, id, tx, tz, { followFixtures: true })
       assertOffice(moved)
@@ -825,10 +825,9 @@ function furnishingsConflict(a: Item, b: Item) {
   return overlap(first, second) || blocksSpot(first, b) || blocksSpot(second, a)
 }
 
-function resizeContents(source: Office, id: string, target: Bounds, dx: number, dz: number) {
+function resizeContents(source: Office, id: string, target: Bounds) {
   const { rooms, bays } = source.world
-  const members = rooms[id] ? subtree(source, id) : new Set<string>()
-  let next = translateContents(source, members, bays[id] ? id : undefined, dx, dz)
+  let next = source
   const children = [
     ...Object.keys(rooms).filter(key => rooms[key].parent === id),
     ...Object.keys(bays).filter(key => bays[key].room === id),
@@ -842,12 +841,11 @@ function resizeContents(source: Office, id: string, target: Bounds, dx: number, 
   const bounds = (next.world.rooms[id] ?? next.world.bays[id]).bounds
   // Existing catalog layouts may overhang their marked bay. Keep those precise
   // poses unless this edit newly crosses an edge or a displaced child.
-  const previously = (rooms[id] ?? bays[id]).bounds
-  const oldBox = translate(previously, dx, dz)
+  const oldBox = (rooms[id] ?? bays[id]).bounds
   const narrowed = [0, 1].some(axis => bounds[axis] > oldBox[axis] || bounds[axis + 2] < oldBox[axis + 2])
   const displaced = children.filter(key => {
     const a = (rooms[key] ?? bays[key]).bounds, b = (next.world.rooms[key] ?? next.world.bays[key]).bounds
-    return a[0] + dx !== b[0] || a[1] + dz !== b[1]
+    return a[0] !== b[0] || a[1] !== b[1]
   }).map(key => (next.world.rooms[key] ?? next.world.bays[key]).bounds)
   for (const [key, item] of Object.entries(next.world.items)) {
     if (item.gateFor || item.capabilities.includes('gown') || (bays[id] ? item.bay !== id : item.room !== id)) continue
@@ -891,35 +889,46 @@ export function resolveSpaceResize(source: Office, id: string, requested: Bounds
       else bounds[axis] = bounds[axis + 2] - 0.5
     }
   }
-  if (bounds.every((v, i) => v === old[i])) return source
-  // A child wider than its parent can never fit, regardless of translation.
-  const children = [...Object.values(source.world.rooms).filter(r => r.parent === id),
-    ...Object.values(source.world.bays).filter(b => b.room === id)]
-  if (children.some(c => [0, 1].some(a => c.bounds[a + 2] - c.bounds[a] > bounds[a + 2] - bounds[a] + 1e-8)))
-    throw noSpace()
-  const possible = spaceSearch(source, id, bounds, true)
-  let checkedContents = false
-  for (const [dx, dz] of gridOffsets(24)) {
-    if (!possible(dx, dz)) continue
-    const target = translate(bounds, dx, dz)
-    const tx = target[0] - old[0], tz = target[1] - old[1]
-    let next: Office
-    try {
-      next = resizeContents(source, id, target, tx, tz)
-    } catch {
-      // Moving the rectangle cannot fix an impossible packing of its own
-      // contents. Test that shape once, without the surrounding obstacles.
-      if (!checkedContents) {
-        checkedContents = true
-        const owned = source.world.rooms[id] ? subtree(source, id) : new Set<string>()
-        const items = Object.fromEntries(Object.entries(source.world.items).filter(([, i]) =>
-          !i.gateFor && !i.capabilities.includes('gown') && (owned.has(i.room) || i.bay === id)))
-        const walls = Object.fromEntries(Object.entries(source.world.walls).filter(([, w]) => owned.has(w.room)))
-        resizeContents({ ...source, world: { ...source.world, items, walls } }, id, target, tx, tz)
-      }
-      continue
-    }
-    try { return finishResize(source, next) } catch { /* Keep searching if a route or a gate is blocked. */ }
+  const possible = spaceSearch(source, id, true)
+  const distance = Math.max(...bounds.map((value, i) => Math.abs(value - old[i])))
+  if (!distance) return source
+
+  const boundsAt = (fraction: number): Bounds => {
+    if (fraction === 0) return old
+    if (fraction === 1) return bounds
+    return bounds.map((end, i) => {
+      const start = old[i]
+      if (start === end) return start
+      const edge = snap(start * (1 - fraction) + end * fraction, true)
+      return Math.max(Math.min(start, end), Math.min(Math.max(start, end), edge))
+    }) as Bounds
   }
-  throw noSpace()
+
+  // Back off along the drag vector to the precision of free placement.
+  function clamp(limit: number, fits: (target: Bounds) => boolean) {
+    if (fits(boundsAt(limit))) return limit
+    let valid = 0, blocked = limit
+    while ((blocked - valid) * distance > 0.000005) {
+      const fraction = (valid + blocked) / 2
+      if (fraction === valid || fraction === blocked) break
+      if (fits(boundsAt(fraction))) valid = fraction
+      else blocked = fraction
+    }
+    return valid
+  }
+
+  // Check nearby floors and fixtures before rebuilding walls and paths.
+  const limit = clamp(1, possible)
+  let best = source
+  clamp(limit, target => {
+    if (target.every((value, i) => value === old[i])) return true
+    if (!possible(target)) return false
+    try {
+      best = finishResize(source, resizeContents(source, id, target))
+      return true
+    } catch { // A fixture, wall, route or gate can rule out this size.
+      return false
+    }
+  })
+  return best
 }
