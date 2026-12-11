@@ -90,7 +90,11 @@
       "crewneck",
       "lab-coat",
       "coveralls",
-      "suit-jacket"
+      "suit-jacket",
+      "spring-cardigan",
+      "summer-polo",
+      "autumn-vest",
+      "winter-fairisle"
     ],
     "bottom": [
       "slacks",
@@ -121,7 +125,9 @@
       "bandana",
       "earrings",
       "oversize-headphones",
-      "round-sunglasses"
+      "round-sunglasses",
+      "santa-hat",
+      "reindeer-band"
     ]
   },
   "presets": {
@@ -668,7 +674,8 @@
   "hairUnderHat": {
     "accessories": [
       "pom-beanie",
-      "bucket-hat"
+      "bucket-hat",
+      "santa-hat"
     ],
     "brim": 1.77,
     "width": 0.355,
@@ -677,7 +684,7 @@
   },
   "thumbnails": {
     "columns": 9,
-    "rows": 12,
+    "rows": 13,
     "order": [
       "body/slim",
       "body/regular",
@@ -781,7 +788,13 @@
       "accessories/bandana",
       "accessories/earrings",
       "accessories/oversize-headphones",
-      "accessories/round-sunglasses"
+      "accessories/round-sunglasses",
+      "top/spring-cardigan",
+      "top/summer-polo",
+      "top/autumn-vest",
+      "top/winter-fairisle",
+      "accessories/santa-hat",
+      "accessories/reindeer-band"
     ]
   },
   "suits": {
@@ -864,6 +877,22 @@
     "suit-jacket": {
       "overlay": "suit-jacket",
       "shell": "#D8E0E8"
+    },
+    "spring-cardigan": {
+      "overlay": "cardigan",
+      "shell": "#E6ECEA"
+    },
+    "summer-polo": {
+      "overlay": "shirt",
+      "shell": "#E6ECEA"
+    },
+    "autumn-vest": {
+      "overlay": "vest",
+      "shell": "#E6ECEA"
+    },
+    "winter-fairisle": {
+      "overlay": "knit",
+      "shell": "#E6ECEA"
     }
   }
 }

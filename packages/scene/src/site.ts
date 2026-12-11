@@ -28,6 +28,7 @@ import {
 import { hasStationSeat } from './props/catalog.js'
 import { Airlock } from './airlock.js'
 import { SpeedGate } from './speed-gate.js'
+import { seasonalDecor } from './season-decor.js'
 import { buildWalls } from './windows.js'
 import { CleanroomLight } from './cleanroom-light.js'
 import { practicalLights } from './practical-lights.js'
@@ -57,6 +58,8 @@ export function buildSite(scene: T.Scene, office: Office, shadowChanged: () => v
   let disposed = false
   const cleanroom = new CleanroomLight()
   const monitors = new OfficeMonitors(office.display.monitorScreen)
+  const theme = office.display.officeTheme === 'auto' ? 'default' : office.display.officeTheme ?? 'default'
+  const overlay = seasonalDecor(scene, office, theme, shadowChanged)
   const lamps = practicalLights(scene, office)
   const furniture = new OfficeFurnitureModels(shadowChanged, lamps.shade)
   for (const [roomId, room] of Object.entries(office.world.rooms)) {
@@ -69,6 +72,8 @@ export function buildSite(scene: T.Scene, office: Office, shadowChanged: () => v
     )
     floor.material.map = floorTexture(room.finish)
     floor.material.map.repeat.set((r - x) / 3, (b - z) / 3)
+    if (room.kind === 'lounge' && theme !== 'default' && zoneOf(office, roomId) === 'office')
+      floor.material.color.set({ spring: '#fffaf5', summer: '#f4fbff', autumn: '#fff3e9', winter: '#fcf7ee' }[theme])
     if (room.kind === 'cleanroom') floor.material.color.set('#e1f1fd')
     cleanroom.set(floor, zoneOf(office, roomId) === 'cleanroom')
   }
@@ -213,15 +218,27 @@ export function buildSite(scene: T.Scene, office: Office, shadowChanged: () => v
       if (pod) commonPods.set(id, pod)
     } else if (item.type === 'kiosk') consoleDesk(mount, monitors.forItem(id, item.deskOwner))
     else if (decor[item.type]) decor[item.type](mount)
-    else
+    else {
+      const inOffice = zoneOf(office, item.room) === 'office'
+      const cushions = inOffice && item.type === 'sofa' && (theme === 'spring' || theme === 'summer')
+        ? { spring: { '#b67e5d': '#d8b3b0', '#c9bc94': '#c7cfad' },
+            summer: { '#b67e5d': '#92b6c4', '#c9bc94': '#c5d6ca' } }[theme]
+        : undefined
+      const params = {
+        label: item.label,
+        colors: cushions ? { ...cushions, ...item.style } : item.style,
+        accent: item.style?.accent,
+        seasonalTable: inOffice && item.type === 'coffeeTable' && office.world.rooms[item.room]?.kind === 'lounge' && theme !== 'default',
+      }
       buildFurnitureProp(
         mount,
-        { type: item.type, params: { label: item.label, colors: item.style, accent: item.style?.accent } },
+        { type: item.type, params },
         item.deskOwner ?? item.label,
         furniture,
         monitors.forItem(id, item.deskOwner),
         lamps.diffuser,
       )
+    }
     const part = item.deskOwner ? memberParts.get(item.deskOwner) : undefined
     if (part) {
       const plate = at(mount, [0, 0.98, 0.59])
@@ -294,6 +311,7 @@ export function buildSite(scene: T.Scene, office: Office, shadowChanged: () => v
   })
   return {
     entities,
+    theme,
     badgeMaterial: mark?.material,
     filterPart(part?: OfficePart) {
       for (const [id, area] of partAreas) area.visible = !part || part.id === id
@@ -305,6 +323,7 @@ export function buildSite(scene: T.Scene, office: Office, shadowChanged: () => v
     cleanroom,
     monitors,
     setLampPower(power: number) {
+      overlay.setLampPower(power)
       lamps.setLampPower(power)
       monitors.setLampPower(power)
     },
@@ -319,6 +338,7 @@ export function buildSite(scene: T.Scene, office: Office, shadowChanged: () => v
     },
     dispose() {
       disposed = true
+      overlay.dispose()
       mark?.dispose()
       monitors.dispose()
       lamps.dispose()

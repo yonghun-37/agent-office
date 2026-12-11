@@ -216,6 +216,56 @@
       }
     },
     "items": {
+      "query-launcher-statue": {
+        "type": "query-launcher-statue",
+        "label": "query-launcher 조각상",
+        "asset": "/assets/seasons/query-launcher-statue.glb",
+        "room": "office",
+        "pose": [
+          -22.75,
+          0,
+          1.45,
+          0
+        ],
+        "footprint": [
+          -0.4,
+          -0.35,
+          0.4,
+          0.35
+        ],
+        "tags": [
+          "mascot"
+        ],
+        "capabilities": [],
+        "workSpots": [],
+        "visitable": false,
+        "oht": false
+      },
+      "wren-statue": {
+        "type": "wren-statue",
+        "label": "wren 조각상",
+        "asset": "/assets/seasons/wren-statue.glb",
+        "room": "office",
+        "pose": [
+          -13.55,
+          0,
+          1.45,
+          0
+        ],
+        "footprint": [
+          -0.4,
+          -0.47,
+          0.4,
+          0.42
+        ],
+        "tags": [
+          "mascot"
+        ],
+        "capabilities": [],
+        "workSpots": [],
+        "visitable": false,
+        "oht": false
+      },
       "resource-catalog": {
         "type": "catalogShelf",
         "label": "데이터 카탈로그",

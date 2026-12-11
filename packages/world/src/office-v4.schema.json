@@ -216,6 +216,9 @@
           "required": [],
           "additionalProperties": false
         },
+        "officeTheme": { "enum": ["default", "spring", "summer", "autumn", "winter", "auto"] },
+        "themeOutfits": { "type": "boolean" },
+        "mascotDolls": { "type": "boolean" },
         "monitorScreen": { "enum": ["random", "claude", "opencode", "codex", "windows", "off"] },
         "housingCutaway": {
           "enum": ["working", "always", "off"]
@@ -919,7 +922,11 @@
                 "crewneck",
                 "lab-coat",
                 "coveralls",
-                "suit-jacket"
+                "suit-jacket",
+                "spring-cardigan",
+                "summer-polo",
+                "autumn-vest",
+                "winter-fairisle"
               ]
             },
             "bottom": {
@@ -958,7 +965,9 @@
                   "bandana",
                   "earrings",
                   "oversize-headphones",
-                  "round-sunglasses"
+                  "round-sunglasses",
+                  "santa-hat",
+                  "reindeer-band"
                 ]
               },
               "uniqueItems": true

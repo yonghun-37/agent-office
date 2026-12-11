@@ -5,6 +5,7 @@ import {
   zoneOf,
   type Assignment,
   type Office,
+  type OfficeTheme,
   type Item,
   type Position,
 } from '@agent-office/world/scene'
@@ -12,7 +13,7 @@ import { planTeamActivity, preparationGown, teamPose, teamTime, type TeamActivit
 import type { OfficeMonitors } from './monitors.js'
 import { hasStationSeat } from './props/catalog.js'
 import { TeamCharacter } from './models.js'
-import { loadAvatarCatalog, savedLook } from './avatar.js'
+import { loadAvatarCatalog, savedLook, themeOutfit } from './avatar.js'
 import { suitAt, workAnimation } from './logic.js'
 
 export type Action = {
@@ -64,7 +65,7 @@ export class People {
   private lockHolders = new Map<string, string>()
 
   private members?: Set<string>
-  constructor(office: Office, private badgeMaterial?: Material, private monitors?: OfficeMonitors) {
+  constructor(office: Office, private badgeMaterial?: Material, private monitors?: OfficeMonitors, private theme: OfficeTheme = 'default') {
     this.office = office
     for (const [id, item] of Object.entries(office.world.items)) {
       if (item.gateFor && item.gateSide) this.showerGates.set(item.gateFor + '/' + item.gateSide, id)
@@ -88,6 +89,8 @@ export class People {
       { id, character: role, suit, color: avatar.recolor?.accent ?? '#447985', recolor: avatar.recolor },
       this.badgeMaterial,
       this.monitors?.forItem(id, id),
+      this.office.display.themeOutfits !== false && this.theme !== 'default'
+        ? look => themeOutfit(look,this.theme,id) : undefined,
     )
     if (avatar.parts || avatar.colors)
       void loadAvatarCatalog()

@@ -187,7 +187,8 @@
                       ? [...look!.accessories, id]
                       : look!.accessories.filter((v) => v !== id),
                   )}
-              />{id}</label
+              /><span class="avatar-part-image" aria-hidden="true"
+                style:background={thumbnail(catalog, 'accessories', id)}></span>{id}</label
             >{/each}
         </div>
       </section>

@@ -19,7 +19,7 @@ const tools = fileURLToPath(new URL('../', import.meta.url));
 const out = join(tools, '../runtime/characters');
 const catalog = JSON.parse(await readFile(join(exportGeometry ? raw : out, 'avatar-catalog.json'), 'utf8'));
 const parts = catalog.thumbnails.order.filter(id => !['hair/bald','facialHair/none'].includes(id));
-parts.push(...Object.values(catalog.suits).map(suit => 'uniform/'+suit.overlay));
+parts.push(...new Set(Object.values(catalog.suits).map(suit => 'uniform/'+suit.overlay)));
 parts.push(...catalog.parts.body.map(id => 'body/' + id + '-suit'));
 await Promise.all([MeshoptEncoder.ready, MeshoptDecoder.ready, MeshoptSimplifier.ready]);
 const io = new NodeIO().registerExtensions(ALL_EXTENSIONS).registerDependencies({

@@ -1,10 +1,10 @@
 # 3D 에셋 관리
 
-브리지가 `assets/runtime/`을 `/assets/`에서 제공한다. 현장에서 사용하는 URL은 예를 들어 `/assets/hbm/tc-bonder.glb`다. 배포 파일은 GLB 263개, 아바타 카탈로그 JSON 1개, 썸네일·방진복 동작 미리보기 WebP 6개다. 서비스 실행과 기본 에셋 검증에는 Blender가 필요하지 않다.
+브리지가 `assets/runtime/`을 `/assets/`에서 제공한다. 현장에서 사용하는 URL은 예를 들어 `/assets/hbm/tc-bonder.glb`다. 배포 파일은 GLB 291개, 아바타 카탈로그 JSON 1개, 썸네일·방진복 동작 미리보기 WebP 12개다. 서비스 실행과 기본 에셋 검증에는 Blender가 필요하지 않다.
 
 | 경로 | 용도 |
 | --- | --- |
-| `assets/runtime/` | 실제 배포 파일. `characters/`, `furniture/`, `instruments/`, `pkg/`, `hbm/`, `reltest/`, `metrology/` 하위 디렉터리 |
+| `assets/runtime/` | 실제 배포 파일. `characters/`, `furniture/`, `instruments/`, `pkg/`, `hbm/`, `reltest/`, `metrology/`, `seasons/` 하위 디렉터리 |
 | `assets/sources/` | 빌드에 쓰는 원본 GLB와 텍스처. 외부 팩마다 원문 `License.txt` 보관 |
 | `assets/tools/sources.json` | 외부 출처, 파일별 SHA-256, 제작 프로그램과 배포 경로 |
 | `assets/tools/` | 조합 레시피, Blender Python 스크립트, Meshopt 패커와 독립 npm 잠금 파일 |
@@ -13,7 +13,7 @@
 
 ## 배포 파일 검증
 
-저장소 루트에서 다음 명령을 실행한다. Node.js 기본 모듈만으로 원본 79개와 배포 파일 270개의 SHA-256을 검사한다. 파일 누락, 체크섬 변경, 명세에 없는 배포 파일이 있으면 실패한다.
+저장소 루트에서 다음 명령을 실행한다. Node.js 기본 모듈만으로 원본 81개와 배포 파일 304개의 SHA-256을 검사한다. 파일 누락, 체크섬 변경, 명세에 없는 배포 파일이 있으면 실패한다.
 
 ```sh
 node assets/tools/verify.mjs
@@ -51,6 +51,7 @@ node assets/tools/verify.mjs
 | HBM 장비 11종 | `hbm-equipment.py` | `pack-instruments.mjs RAW hbm` |
 | 메모리 테스트·신뢰성 장비 17종 | `reltest-equipment.py` | `pack-instruments.mjs RAW reltest` |
 | 후공정 · HBM 계측 장비 12종 | `metrology-equipment.py` | `pack-instruments.mjs RAW metrology` |
+| 사계절 장식, 마스코트 인형과 조각상 | `office-seasons.py` | `pack-seasons.mjs RAW` |
 | 사무실 가구 20종과 스피드 게이트 | `office-furniture.py` | `pack-furniture.mjs RAW [출력 폴더]` |
 
 여기서 `RAW`는 해당 팩만 내보낸 폴더다. 캐리어는 `Payload01`부터 `Payload08`까지의 노드를 보존한다. 에어샤워 모델은 문 노드 `door_front`, `door_back`을 사용한다.
@@ -69,10 +70,16 @@ PKG, HBM, 테스트·신뢰성 장비 40대와 계측 장비 12대는 `pkg-equip
 
 ## 캐릭터와 방진복
 
-`assets/runtime/characters/avatar-catalog.json`은 배역 프리셋 20개, 파츠, 염색 슬롯, 썸네일 순서를 정의한다. 파츠 GLB 124개는 같은 19개 조인트와 소품 부착점을 공유한다. `animations.glb`에는 59개 클립이 있다. 방진복을 갈아입는 시점은 착용·탈의 클립의 `extras.suitSwapFrame`을 24로 나눈 초다.
+`assets/runtime/characters/avatar-catalog.json`은 배역 프리셋 20개, 파츠, 염색 슬롯, 썸네일 순서를 정의한다. 파츠 GLB 130개는 같은 19개 조인트와 소품 부착점을 공유한다. `animations.glb`에는 59개 클립이 있다. 방진복을 갈아입는 시점은 착용·탈의 클립의 `extras.suitSwapFrame`을 24로 나눈 초다.
 
 ```sh
 node assets/tools/avatar/pack.mjs --check
 ```
 
 이 검사는 에셋 도구의 npm 의존성을 사용해 파츠의 바인드 행렬, 색상 슬롯, 해시, 용량을 확인한다. 전체 파츠·썸네일의 배포 한도는 2.5 MB다. 원본 패턴부터 다시 제작하려면 기존 캐릭터 제작 키트를 `CHARACTER_KIT`로 지정하고 Blender 4.5에서 `bash assets/tools/avatar/build.sh atlas`를 실행한다. `BLENDER`로 실행 파일, `AVATAR_SCREENSHOTS`로 작업 시트 출력 폴더를 바꿀 수 있다. 웹과 에셋 제작 의존성, Playwright Chromium이 설치된 환경에서는 `node assets/tools/gowning/preview.mjs`로 배포 동작에서 5종의 착용 미리보기를 생성한다.
+
+## 사무실 테마와 마스코트
+
+**화면 · 제목 → 사무실 테마**는 기본, 봄, 여름, 가을, 겨울(크리스마스), 자동을 지원한다. 자동 모드는 브리지의 현지 달력을 사용한다. 봄은 3월, 여름은 6월, 가을은 9월, 겨울은 12월부터다. 기존 현장은 기본 테마로 열린다. 테마 의상과 마스코트 인형은 각각 끌 수 있다.
+
+책상·라운지·회의실·입구·창가 장식은 현재 현장의 앵커로부터 생성한다. 같은 소품은 인스턴스로 묶고, 모델 색은 정점에 저장한다. 조각상은 새 기본 현장의 로비에 있는 일반 가구이며 **공간 꾸미기 → 마스코트**에서 다시 배치할 수 있다. 두 마스코트의 결합 전 Blender 원본은 `assets/sources/seasons/`에 있다. 계절 옷의 패턴과 머리 장식은 `assets/tools/avatar/seasons.py`에서 제작하고 위 아바타 빌드로 썸네일과 함께 갱신한다. 방진복은 에이전트가 저장한 원래 상의의 유니폼과 염색을 사용한다.

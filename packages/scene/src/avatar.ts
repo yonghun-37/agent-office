@@ -1,3 +1,5 @@
+import { seasonalHeadwear, seasonalTops } from '@agent-office/world/avatar-random'
+import { sceneHash, type OfficeTheme } from '@agent-office/world/scene'
 import type { TeamMember } from './types.js'
 
 export const avatarColorSlots = [
@@ -119,5 +121,20 @@ export function savedLook(
   if (Array.isArray(accessories))
     look.accessories = accessories.filter((id) => catalog.parts.accessories.includes(id))
   Object.assign(look.colors, avatar.colors)
+  return look
+}
+
+export function themeOutfit(saved: AvatarLook, theme: OfficeTheme, id: string) {
+  if (theme === 'default') return saved
+  const look = copyAvatar(saved)
+  look.top = seasonalTops[theme]
+  if (theme === 'winter') {
+    const hash = sceneHash(id)
+    look.colors.top = hash % 2 ? '#416857' : '#984D47'
+    look.colors.topAccent = '#E8D9BB'
+    const headwear = ['cap','beanie','clean-cap','pom-beanie','bucket-hat','bandana',...seasonalHeadwear,'headphones','headset','oversize-headphones']
+    if (hash % 5 === 0 && !look.accessories.some(part => headwear.includes(part)))
+      look.accessories.push(seasonalHeadwear[hash % 2])
+  }
   return look
 }

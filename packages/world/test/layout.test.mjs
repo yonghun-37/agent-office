@@ -14,7 +14,12 @@ test('fresh offices and the wizard match the two-part reference and route real m
   assert.deepEqual(recipe.parts, o.parts)
   const regenerated = world.generateOfficeLayout(catalogLayout(), world.defaultLayoutRecipe())
   assert.deepEqual(regenerated.routing, o.routing)
-  assert.deepEqual(regenerated.world, world.createDefaultOffice().world)
+  // Default installations furnish the lobby. The wizard starts with the selected room furniture.
+  const wizardWorld = office => ({
+    ...office.world,
+    items: Object.fromEntries(Object.entries(office.world.items).filter(([,item]) => !item.tags.includes('mascot'))),
+  })
+  assert.deepEqual(regenerated.world, wizardWorld(world.createDefaultOffice()))
   assert.deepEqual(Object.values(o.world.items).filter(i => i.gateFor === 'airlock').map(i => i.gateSide), ['entry', 'exit'])
   assert.deepEqual(o.lines.map(l => [l.id, l.name]), [['cpkg', 'C.PKG'], ['spkg', 'S.PKG (HBM)']])
   assert.deepEqual(recipe.lines.map(l => l.template), ['pkg', 'hbm'])
@@ -22,7 +27,7 @@ test('fresh offices and the wizard match the two-part reference and route real m
   assert.equal(Object.values(o.world.rooms).filter(r => r.kind === 'lounge').length, 1)
   assert.ok(o.world.rooms['office-analysis'])
   assert.ok(o.world.rooms.analysis)
-  assert.deepEqual(world.generateOfficeLayout(o, recipe).world, o.world)
+  assert.deepEqual(world.generateOfficeLayout(o, recipe).world, wizardWorld(o))
   for (const [question, part] of [['hbm 수율', 'spkg'], ['S.PKG 검사', 'spkg'], ['C.PKG 현황', 'cpkg'], ['오늘 현황', 'cpkg']])
     assert.equal(world.matchQuestion(o, question).partId, part)
   for (const part of o.parts)

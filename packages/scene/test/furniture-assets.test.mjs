@@ -85,3 +85,24 @@ test('the gate clip clears the passage, reverses on approach and snaps with redu
   gate.update(true, 0, true);
   assert.equal(clearance(), open);
 });
+
+test('the two lobby sculptures fit their catalog bounds and share a desk-scale doll design', async t => {
+  mockAssets(t);
+  const { world } = JSON.parse(readFileSync(new URL('../../world/data/office.json', import.meta.url)));
+  for (const name of ['query-launcher', 'wren']) {
+    const item = world.items[name + '-statue'];
+    const statue = await loadModel(item.asset);
+    const bounds = new THREE.Box3().setFromObject(statue.scene, true);
+    const [l, n, r, s] = item.footprint;
+    const tolerance = .001; // Millimetre precision after Meshopt quantization.
+    assert.ok(bounds.min.x >= l-tolerance && bounds.min.z >= n-tolerance);
+    assert.ok(bounds.max.x <= r+tolerance && bounds.max.z <= s+tolerance);
+    assert.ok(bounds.max.y >= 1.2 && bounds.max.y <= 1.5);
+    for (const variant of ['doll', 'winter']) {
+      const doll = await loadModel('/assets/seasons/' + name + '-' + variant + '.glb');
+      assert.ok(doll.parser.json.extensionsRequired.includes('EXT_meshopt_compression'));
+      const size = new THREE.Box3().setFromObject(doll.scene, true).getSize(new THREE.Vector3());
+      assert.ok(size.y > .2 && size.y < .32);
+    }
+  }
+});

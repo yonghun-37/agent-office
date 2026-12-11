@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { officeThemeView } from './office-theme.svelte'
   import { apiUrl } from "./operations/routes"
   import { onMount, untrack } from 'svelte'
   import { assignPartDesks, catalogOffice } from '@agent-office/world/layout'
@@ -57,6 +58,7 @@
   let base = $state.raw(initial)
   let history = new LayoutHistory(initial)
   let draft = $state.raw(initial)
+  const themedOffice = officeThemeView(() => draft)
   const pendingTeams = new WeakMap<Office, string[]>()
   let createTeam = $state(true)
   let selected = $state<string[]>([])
@@ -88,7 +90,7 @@
   let hover = $state<{ point: Point; client: Point; error?: string; boxes: Bounds[] }>(),
     boundsPreview = $state<Bounds>()
   let roomBounds = $derived(boundsPreview ?? activeSpace?.bounds)
-  const groups = ['사무 가구', 'PKG', 'HBM', '테스트·신뢰성', '계측', '분석']
+  const groups = ['사무 가구', '마스코트', 'PKG', 'HBM', '테스트·신뢰성', '계측', '분석']
   const names: Record<string, string> = {
     meetingTable: '회의 테이블',
     screen: '회의용 화면',
@@ -118,6 +120,7 @@
     desk: '책상',
   }
   function category(i: Item) {
+    if (i.tags.includes('mascot')) return '마스코트'
     if (i.tags.includes('metrology')) return '계측'
     if (i.type.startsWith('pkg-')) return 'PKG'
     if (i.type.startsWith('hbm-')) return 'HBM'
@@ -227,7 +230,8 @@
     }
   })
   $effect(() => {
-    view?.setWorld(draft)
+    const world = plan ? draft : themedOffice()
+    if (world) view?.setWorld(world)
   })
   let highlighted = $derived(Object.keys(draft.world.items).filter(id => {
     const owner = draft.world.items[id].gateFor
@@ -246,7 +250,8 @@
       if (cancelled || index >= rows.length) return
       const i = rows[index++]
       if (!untrack(() => thumbnails[i.type])) {
-        thumbnails[i.type] = v!.thumbnail(i.type) ?? planThumbnail(i)
+        thumbnails[i.type] = ['query-launcher-statue','wren-statue'].includes(i.type)
+          ? '/assets/seasons/' + i.type + '.webp' : v!.thumbnail(i.type) ?? planThumbnail(i)
       }
       timer = setTimeout(tick, 40)
     }
@@ -273,7 +278,8 @@
         () => cameraVersion++,
         () => (failed = true),
       )
-      view.setWorld(draft)
+      const world = flat ? draft : themedOffice()
+      if (world) view.setWorld(world)
       focus()
     } catch {
       if (ticket === viewTicket) failed = true

@@ -48,7 +48,7 @@ export function createScene(
   controls.enableDamping = false
   const scene = new T.Scene(),
     site = buildSite(scene, office, () => (renderer.shadowMap.needsUpdate = true)),
-    people = new People(office, site.badgeMaterial, site.monitors)
+    people = new People(office, site.badgeMaterial, site.monitors, site.theme)
   scene.traverse((part) => {
     if (part instanceof T.Mesh && part.material instanceof T.MeshStandardMaterial) {
       part.castShadow = !part.material.transparent

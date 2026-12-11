@@ -43,7 +43,7 @@ test('a clean-room hood covers hair and office wear while keeping the face and b
   assert.deepEqual(avatarPartPaths(bearded, true), ['body/broad-suit','uniform/hoodie','eyes/soft','brows/arched']);
 });
 
-async function loadCast(t, look, count, origin) {
+async function loadCast(t, look, count, origin, officeLook) {
   const { TeamCharacter } = await import('../dist/models.js');
   const characters = structuredClone(manifest.characters);
   for (const spec of Object.values(characters)) {
@@ -63,7 +63,7 @@ async function loadCast(t, look, count, origin) {
   t.after(() => {globalThis.fetch = original;});
   const members = Array.from({length:count}, (_,i) => new TeamCharacter(characters, {
     ...manifest.team.members[0], id:'member-' + i, avatar:structuredClone(look),
-  }));
+  }, undefined, undefined, officeLook));
   t.after(() => members.forEach(a => a.dispose()));
   await Promise.all(members.map(a => a.ready));
   return {members, requests};
@@ -202,3 +202,40 @@ test('full hats fit the crown only and share fitted hair without changing bare h
     meshes(members[0]).forEach((mesh, i) => assert.equal(mesh.geometry, original[i]));
   }
 });
+
+test('seasonal office outfits preserve saved dyes and the sealed uniform and select occasional stable headwear', async () => {
+  const {themeOutfit,avatarPartPaths} = await import('../dist/avatar.js')
+  const catalog = JSON.parse(readFileSync(new URL('../../../assets/runtime/characters/avatar-catalog.json',import.meta.url)))
+  const base = structuredClone(catalog.presets.generic)
+  const saved = structuredClone(base)
+  const hats = []
+  for (const [season,top] of Object.entries({
+    spring:'spring-cardigan',summer:'summer-polo',autumn:'autumn-vest',winter:'winter-fairisle',
+  })) for (let i=0;i<50;i++) {
+    const look = themeOutfit(base,season,'agent/'+i)
+    assert.deepEqual(look,themeOutfit(base,season,'agent/'+i))
+    assert.equal(look.top,top)
+    assert.ok(catalog.parts.top.includes(top))
+    assert.ok(avatarPartPaths(look,false).includes('top/'+top))
+    if (season !== 'winter') assert.deepEqual(look.colors,base.colors)
+    else hats.push(...look.accessories.filter(id=>['santa-hat','reindeer-band'].includes(id)))
+  }
+  assert.deepEqual(new Set(hats),new Set(['santa-hat','reindeer-band']))
+  assert.ok(hats.length<20)
+  assert.deepEqual(base,saved)
+  assert.equal(themeOutfit(base,'default','agent/0'),base)
+})
+
+test('a themed performer changes into the saved uniform and back into the seasonal knit', async t => {
+  const {themeOutfit} = await import('../dist/avatar.js')
+  const catalog = JSON.parse(readFileSync(new URL('../../../assets/runtime/characters/avatar-catalog.json',import.meta.url)))
+  const base = catalog.presets.leader
+  const {members:[actor]} = await loadCast(t,base,1,'https://season.invalid',look=>themeOutfit(look,'winter','agent/lead'))
+  assert.ok(actor.object.getObjectByName('top/winter-fairisle'))
+  await actor.setSuit(true)
+  assert.ok(actor.object.getObjectByName('uniform/'+catalog.suits[base.top].overlay))
+  assert.equal(actor.object.getObjectByName('top/winter-fairisle'),undefined)
+  assert.deepEqual(actor.appearance.colors,base.colors)
+  await actor.setSuit(false)
+  assert.ok(actor.object.getObjectByName('top/winter-fairisle'))
+})

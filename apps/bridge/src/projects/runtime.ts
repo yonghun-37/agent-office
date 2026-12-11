@@ -1,3 +1,4 @@
+import { localDate, midnight, shift } from '../history/dates.js'
 import { createHash } from 'node:crypto'
 import { join, resolve } from 'node:path'
 import type { IncomingMessage, ServerResponse } from 'node:http'
@@ -238,6 +239,10 @@ export async function openProject(
         return json(res, 200, await nativeCatalog(client, location.directory, nativeFiles?.root))
       if (url.pathname === '/api/settings/runtime' && method === 'GET')
         return json(res, 200, await runtime(client, feed.tools(), location.directory, nativeFiles?.root))
+      if (url.pathname === '/api/office/calendar' && method === 'GET') {
+        const now = new Date(), date = localDate(now)
+        return json(res, 200, { date, refreshAfterMs: shift(midnight(date), 1) - now.getTime() })
+      }
       if (url.pathname === '/api/office/defaults' && method === 'GET')
         return json(res, 200, createDefaultOffice(members()))
       if (url.pathname === '/api/snapshot' && method === 'GET')
