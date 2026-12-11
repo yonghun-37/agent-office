@@ -358,3 +358,21 @@ test('a failed nested MCP call can show its parent error without leaking the mes
   office.display.shareText = false
   assert.equal(store.stats().find((row) => row.tool === 'query').lastFailure.message, undefined)
 })
+
+test('deleted conversations stay absent from replay and reports after reopening and late events', (t) => {
+  const { store, step, open } = setup(t)
+  store.append(step('question', { timelineKind: 'prompt', status: 'started', text: '삭제할 질문' }))
+  store.append(step('child', { sessionID: 'child', kind: 'tool.start' }))
+  store.append(step('keep', { sessionID: 'keep', rootSessionID: 'keep' }))
+  assert.deepEqual(store.sessions().map(row => row.id), ['s', 'keep'])
+  store.hideConversation('s')
+  store.close()
+  const next = open()
+  t.after(() => next.close())
+  next.append(step('late', { sessionID: 'child', kind: 'text' }))
+  assert.deepEqual(next.deletedConversations(), ['s'])
+  assert.deepEqual(next.sessions().map(row => row.id), ['keep'])
+  assert.deepEqual(next.session('s'), [])
+  assert.deepEqual(next.steps().map(row => row.id), ['keep'])
+  assert.deepEqual(next.report().questions, [])
+})

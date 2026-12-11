@@ -28,6 +28,7 @@ import { localDate, midnight, shift } from './dates.js'
 import { HttpError } from '../transport.js'
 
 const segment = /^\d{4}-\d{2}-\d{2}\.jsonl$/
+const deletionMarker = 'conversation-deleted/'
 function checkDays(value: unknown): number {
   if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 1 || value > 3650)
     throw new HttpError(400, '보관 일수는 1일부터 3650일까지 입력하세요.')
@@ -94,6 +95,7 @@ export class HistoryStore {
   private readonly directory: LocalDirectory
   private days: number
   private records = new Map<string, HistoryStep>()
+  private deleted = new Set<string>()
   private oldest = ''
   private sorted?: HistoryStep[]
   private callCache?: { office: Office; calls: ReturnType<typeof toolCalls> }
@@ -158,6 +160,7 @@ export class HistoryStore {
               throw new Error('Invalid history record')
             const shared = this.publicText && (s.privacyEpoch ?? 0) === this.privacyEpoch
             this.records.set(s.id, project(s, shared, normalizeLocal))
+            if (s.id === deletionMarker + s.sessionID) this.deleted.add(s.sessionID)
           }
         } finally {
           closeSync(fd)
@@ -210,7 +213,10 @@ export class HistoryStore {
     for (const name of readdirSync(this.path('')))
       if (segment.test(name) && name.slice(0, 10) < oldest) unlinkSync(this.path(name))
     const cutoff = this.cutoff()
-    for (const [id, s] of this.records) if (s.created < cutoff) this.records.delete(id)
+    for (const [id, s] of this.records) if (s.created < cutoff) {
+      this.records.delete(id)
+      if (id === deletionMarker + s.sessionID) this.deleted.delete(s.sessionID)
+    }
     this.oldest = oldest
     this.invalidate()
   }
@@ -248,11 +254,22 @@ export class HistoryStore {
     this.refreshPrivacy()
     return this.publicText && created >= this.shareFrom
   }
+  hideConversation(id: string) {
+    if (this.deleted.has(id)) return
+    this.append({ id: deletionMarker + id, sessionID: id, created: this.now(), kind: 'session.status' })
+    this.deleted.add(id)
+    this.invalidate()
+  }
+  deletedConversations() {
+    this.prune()
+    return [...this.deleted]
+  }
   append(s: HistoryStep, equipment?: string | null) {
     if (this.closed) return false
     this.prune()
     this.refreshPrivacy()
-    if (!s.id || !s.sessionID || !Number.isFinite(s.created) || s.created < this.cutoff()) return false
+    if (!s.id || !s.sessionID || !Number.isFinite(s.created) || s.created < this.cutoff() ||
+        this.deleted.has(sessionOf(s))) return false
     const saved = this.records.get(s.id)
     const shared = this.publicText && s.created >= this.shareFrom
     if (saved) {
@@ -293,6 +310,7 @@ export class HistoryStore {
     this.prune()
     this.refreshPrivacy()
     return (this.sorted ??= [...this.records.values()]
+      .filter(s => !this.deleted.has(sessionOf(s)))
       .map((s) => (this.publicText ? s : project(s, false)))
       .sort((a, b) => a.created - b.created))
   }

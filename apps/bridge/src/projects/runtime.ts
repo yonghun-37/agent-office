@@ -443,6 +443,7 @@ export async function openProject(
           routing,
           (session, messages) => archiveArtifactMessages(history, session, session.id, messages),
           (created) => history.canShareArtifacts(created),
+          (id) => history.hideConversation(id),
         )
       }
       throw new HttpError(404, 'Not found')

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import type { Snippet } from 'svelte'
   import type { Office } from '@agent-office/world/scene'
   import { activityStatus, agentName, showActivitySceneLine, type AgentActivity } from './agent-activity'
   import { failureMessage } from '@agent-office/opencode-adapter/failure'
@@ -6,7 +7,7 @@
   import FailureDetail from './FailureDetail.svelte'
   import Icon from './Icon.svelte'
 
-  let { actor, office, activity, place, phase, scenePhase, work, motion, suited, at, password = '', close, select, openChat, showEvidence }: {
+  let { actor, office, activity, place, phase, scenePhase, work, motion, suited, at, password = '', close, select, openChat, showEvidence, activityActions }: {
     actor: string
     office: Office
     activity: AgentActivity
@@ -22,6 +23,7 @@
     select: (id: string) => void
     openChat?: (root: string, row: string, fallback?: string) => void
     showEvidence?: (root: string, answer: { sessionID: string; messageID: string }) => void
+    activityActions?: Snippet<[string | undefined]>
   } = $props()
 
   let part = $derived(office.parts.find(part => part.memberIds.includes(actor)))
@@ -73,6 +75,7 @@
       {#if activity.started !== undefined}
         <span class="elapsed">{duration((activity.ended ?? at ?? now) - activity.started)} 경과</span>
       {/if}
+      {@render activityActions?.(activity.root)}
     </div>
   </div>
   <div class="activity-body">

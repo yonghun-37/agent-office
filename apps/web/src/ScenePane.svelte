@@ -1,6 +1,6 @@
 <script lang="ts">
   import { officeThemeView } from './office-theme.svelte'
-  import { tick, untrack } from 'svelte'
+  import { tick, untrack, type Snippet } from 'svelte'
   import type { Office } from '@agent-office/world/scene'
   import type { Bubble, LightMode, SceneStatus, SiteView } from '@agent-office/scene'
   import { officeObjectAction, officeObjectLabels, type OfficeObjectAction } from '@agent-office/scene/office-objects'
@@ -21,6 +21,7 @@
     password = '',
     openChat,
     showEvidence,
+    activityActions,
   }: {
     office: Office
     scene: Display
@@ -34,6 +35,7 @@
     password?: string
     openChat?: (root: string, row: string, fallback?: string) => void
     showEvidence?: (root: string, answer: { sessionID: string; messageID: string }) => void
+    activityActions?: Snippet<[string | undefined]>
   } = $props()
   let objectMenu = $state<HTMLDetailsElement>()
   let objectActions = $derived.by(() => {
@@ -223,7 +225,7 @@
   {#if activity}
     <AgentActivity actor={selected} {office} {activity} place={status.place} {phase} scenePhase={status.phase}
       work={status.workLabel} motion={status.motion} suited={status.suited} {at} {password}
-      close={closeActivity} select={selectAgent} {openChat} {showEvidence} />
+      close={closeActivity} select={selectAgent} {openChat} {showEvidence} {activityActions} />
   {/if}
 </section>
 

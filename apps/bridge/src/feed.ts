@@ -109,6 +109,7 @@ export class Feed {
   private sampledThrough = -Infinity
   private history: Step[] = []
   private openCalls = new Map<string, Step>()
+  private openExecutions = new Map<string, Step>()
   private missingAgents: string[] = []
   private agentRegistry = { missing: 0, revision: 0 }
   private visible: Fields
@@ -122,7 +123,7 @@ export class Feed {
   private project() {
     const scene = this.interpreter.snapshot()
     const recent = new Set(this.history.map(step => step.id))
-    const active = [...this.openCalls.values()].filter(step => !recent.has(step.id))
+    const active = [...this.openExecutions.values(), ...this.openCalls.values()].filter(step => !recent.has(step.id))
     return structuredClone({
       ...scene,
       agentRegistry: this.agentRegistry,
@@ -204,6 +205,12 @@ export class Feed {
   }
   apply(input: Step) {
     const step = this.retain(input)
+    if (step.timelineKind === 'execution') {
+      if (step.status === 'started' || step.status === 'running') this.openExecutions.set(step.sessionID, step)
+      else this.openExecutions.delete(step.sessionID)
+    } else if (step.timelineKind === 'session' && step.status === 'cancelled') {
+      this.openExecutions.delete(step.sessionID)
+    }
     const key = JSON.stringify([
       step.sessionID,
       step.stepId ?? step.messageID,
@@ -242,6 +249,7 @@ export class Feed {
     this.office = office
     this.history = this.history.map((step) => this.retain(step))
     for (const [key, step] of this.openCalls) this.openCalls.set(key, this.retain(step))
+    for (const [key, step] of this.openExecutions) this.openExecutions.set(key, this.retain(step))
     this.rebuild()
     this.visible = this.project()
     this.schedulePromotion()

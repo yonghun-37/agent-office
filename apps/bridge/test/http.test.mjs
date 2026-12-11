@@ -69,6 +69,7 @@ async function setup(t, remote = false, password = 'test-password', prepare = ()
       return { id: 'inbox' }
     },
     abort: async () => ({ interrupted: true }),
+    activeSessionIDs: async () => undefined,
     compact: async () => ({ id: 'compact' }),
     rename: async (...args) => {
       calls.push(args)
