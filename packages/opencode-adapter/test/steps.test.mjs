@@ -128,3 +128,21 @@ test('direct and Code Mode calls retain only the fab-context signal with sharing
   assert.equal(inner.fabContext, true)
   assert.doesNotMatch(JSON.stringify(inner), /private-id/)
 })
+
+test('a native agent switch takes effect before the next execution and its delegation', () => {
+  const normalizer = new StepNormalizer()
+  normalizer.seedSession('root', 'cpkg-lead')
+  const event = (type, id, data = {}) => normalizer.normalize({ type, id, created: Number(id),
+    data: { sessionID: 'root', ...data } })
+  event('session.agent.selected', '1', { agent: 'team-lead' })
+  event('session.inbox.enqueued', '2', { inboxID: 'request',
+    item: { type: 'user', payload: { metadata: { 'agent-office-leader-routing': true } } } })
+  event('session.inbox.delivered', '3', { inboxID: 'request' })
+  assert.equal(event('session.execution.started', '4')[0].agent, 'team-lead')
+  const [child] = normalizer.normalize({
+    type: 'session.created', id: '5', created: 5,
+    data: { sessionID: 'child', parentID: 'root', agent: 'spkg-lead' },
+  })
+  assert.equal(child.lot, 'root:request')
+  assert.equal(child.agent, 'spkg-lead')
+})

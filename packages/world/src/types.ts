@@ -85,6 +85,7 @@ export interface RoutingRule {
   pattern: string;
   partId: string;
 }
+export type RoutingMode = 'leader' | 'rules-first' | 'rules-only';
 export interface ProjectBrand {
   companyName: string;
   accent: string;
@@ -100,7 +101,14 @@ export interface Office {
   schemaVersion: 4;
   parts: OfficePart[];
   lines: ProductionLine[];
-  routing: { rules: RoutingRule[]; defaultPartId: string; llmFallback: boolean };
+  routing: {
+    rules: RoutingRule[];
+    defaultPartId: string;
+    leaderAgent?: ActorKey;
+    mode?: RoutingMode;
+    /** Read only while migrating previous office documents. */
+    llmFallback?: boolean;
+  };
   brand: ProjectBrand;
   assetSet: string;
   world: {

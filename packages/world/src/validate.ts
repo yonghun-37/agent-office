@@ -65,7 +65,7 @@ export function assertOffice(value: unknown): asserts value is Office {
     if (p.leadAgent && !p.memberIds.includes(p.leadAgent)) fail('part lead ' + p.leadAgent);
     for (const id of p.lineIds) if (!lineIds.has(id)) fail('part line ' + id);
     for (const id of p.memberIds) {
-      if (members.has(id)) fail('part member ' + id);
+      if (members.has(id) || id === value.routing.leaderAgent) fail('part member ' + id);
       members.add(id);
     }
   }

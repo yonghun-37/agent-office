@@ -12,9 +12,23 @@ export function conversationId(path: string) {
 export function currentPath() {
   const pathname = location.pathname.replace(/^\/p\/[\w-]+(?:\/|$)/, '/')
   const oldAppearance = /^\/settings\/avatars\/?$/.test(pathname)
-  const canonical = oldAppearance ? '/settings/agents' : pathname.replace(/^\/settings\/activities\/?$/, '/settings/animations')
-  const path = canonical + location.search
-  const url = projectLink(path) + (oldAppearance ? '#appearance' : location.hash)
+  let search = location.search
+  let hash = oldAppearance ? '#appearance' : location.hash
+  let canonical = oldAppearance ? '/settings/agents' : pathname.replace(/^\/settings\/activities\/?$/, '/settings/animations')
+  if (/^\/settings\/(?:parts|routing\/parts|routing)\/?$/.test(pathname)) {
+    const params = new URLSearchParams(search)
+    const partTab = /^(parts|part-configuration|organization)$/
+    const partAnchor = partTab.test(hash.slice(1))
+    if (!/^\/settings\/routing\/?$/.test(pathname) || partAnchor || params.has('part') ||
+      partTab.test(params.get('tab') ?? '') || partTab.test(params.get('section') ?? '')) {
+      canonical = '/settings/organization'
+      for (const key of ['tab', 'section']) if (partTab.test(params.get(key) ?? '')) params.delete(key)
+      search = params.size ? '?' + params : ''
+      if (partAnchor) hash = ''
+    }
+  }
+  const path = canonical + search
+  const url = projectLink(path) + hash
   if (url !== location.pathname + location.search + location.hash)
     history.replaceState(history.state, '', url)
   return path

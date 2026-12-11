@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { addPartMember, nextMemberPart, removePartMember } from '@agent-office/world/routing'
+  import { addPartMember, isTeamLeaderDesk, nextMemberPart, removePartMember } from '@agent-office/world/routing'
   import { onMount, tick } from 'svelte'
   import { previewTool, type Office } from '@agent-office/world/scene'
   import { ApiError } from './api'
@@ -122,12 +122,14 @@
     runtime.tools.some(tool => tool.server === server && matches(mcpQuery, tool.tool, tool.description)),
   ))
   const filteredBasic = $derived(basicToolGroups.filter(group => matches(basicQuery, group.label, ...group.actions)))
+  const isLeader = $derived(office.routing.leaderAgent === actorKey(selected))
+  const managedHead = $derived(!!office.routing.leaderAgent && office.parts.some(part => part.leadAgent === actorKey(selected)))
   const canDelegate = $derived(
     (draft.mode || runtime.agents.find(agent => agent.id === selected.id)?.mode || 'primary') !== 'subagent' ||
     !!selected.id && office.parts.some(part => part.leadAgent === selected.id || part.leadAgent === actorKey(selected)) ||
     draft.permissions.some(rule => rule.action === 'subagent'),
   )
-  const workers = $derived(canDelegate ? entries.flatMap(entry => {
+  const workers = $derived(canDelegate && !isLeader ? entries.flatMap(entry => {
     const agent = runtime.agents.find(candidate => candidate.id === entry.id)
     if (entry.id === selected.id || entry.id === draft.id || agent?.mode === 'primary' || agent?.hidden) return []
     return [{ id: entry.id, name: office.avatars[actorKey(entry)]?.displayName || entry.id }]
@@ -173,7 +175,7 @@
   let desks = $derived(
     Object.entries(office.world.items).filter(([, item]) =>
       ['workstation', 'desk'].includes(item.type) && item.capabilities.includes('seat') &&
-      item.room === selectedPart?.areaId &&
+      (isLeader ? isTeamLeaderDesk(office, item) : item.room === selectedPart?.areaId) &&
       (!item.deskOwner || item.deskOwner === actorKey(selected)),
     ),
   )
@@ -255,7 +257,9 @@
         rulesForLevel('read'), runtime.tools, 'deny', runtime.tools,
       )
       look = officeAppearance(office, actorKey(e))
-      partId = office.parts.find(p => p.memberIds.includes(actorKey(e)))?.id ?? nextMemberPart(office)?.id ?? office.parts[0]?.id ?? ''
+      partId = office.routing.leaderAgent === actorKey(e)
+        ? ''
+        : office.parts.find(p => p.memberIds.includes(actorKey(e)))?.id ?? nextMemberPart(office)?.id ?? office.parts[0]?.id ?? ''
       originalPart = partId
       if (remember) rememberActor(e)
       originalLook = JSON.stringify(look)
@@ -459,7 +463,7 @@
         ></span>
         <span
           ><b>{office.avatars[actorKey(e)]?.displayName || e.id}</b><small>{actorKey(e)}</small><small
-            >{a?.mode === 'primary'
+            >{actorKey(e) === office.routing.leaderAgent ? '팀 리더' : a?.mode === 'primary'
               ? '주 에이전트'
               : a?.mode === 'subagent' ? '하위 에이전트' : e.path ? '프로젝트 에이전트' : '실행 설정 에이전트'}
             · {nativeModel(a?.model) || '기본 모델'}</small
@@ -495,12 +499,16 @@
         <fieldset class="r-card r-grid" id="basic" disabled={busy || loading}>
           <h3 class="r-wide">기본 정보</h3>
           <label>표시 이름<input disabled={!writable} bind:value={look.displayName} placeholder={draft.id} /></label>
-          <label>소속 파트<select disabled={!writable} value={partId} onchange={(e) => {
-            partId = e.currentTarget.value
-            look.desk = ''
-          }}>
-            {#each office.parts as part}<option value={part.id}>{part.name}</option>{/each}
-          </select></label>
+          {#if isLeader}
+            <label>소속<input readonly value="팀 전체" /></label>
+          {:else}
+            <label>소속 파트<select disabled={!writable} value={partId} onchange={(e) => {
+              partId = e.currentTarget.value
+              look.desk = ''
+            }}>
+              {#each office.parts as part}<option value={part.id}>{part.name}</option>{/each}
+            </select></label>
+          {/if}
           <label class="r-wide"
               >에이전트 ID<input
                 bind:value={draft.id}
@@ -511,7 +519,7 @@
             >
           <label class="r-wide">설명<textarea rows="2" bind:value={draft.description} disabled={locked} placeholder="담당 업무를 입력하세요."></textarea></label>
           <label
-            >역할<select aria-label="역할" bind:value={draft.mode} disabled={locked}
+            >역할<select aria-label="역할" bind:value={draft.mode} disabled={locked || isLeader || managedHead}
               ><option value="">상속</option><option value="subagent">하위 에이전트 (리더가 위임)</option
               ><option value="primary">주 에이전트</option><option value="all">전체</option></select
             ></label
@@ -562,6 +570,7 @@
           <small
             >opencode는 팀·도구·활동 이름을 채운 본문을 읽습니다. 변수는 다음 편집을 위해 보존합니다.</small
           >
+          {#if isLeader}<small>프롬프트의 파트 목록과 배분 지침은 조직 · 파트 설정에 맞춰 자동으로 갱신됩니다.</small>{/if}
         </fieldset>
         <details class="r-card appearance" id="appearance" bind:open={showAppearance}>
           <summary>외형 · 자리</summary>
@@ -688,7 +697,19 @@
           {:else if !skillError}<small>{loadingSkills ? '스킬을 불러오는 중…' : '설정의 스킬 메뉴에서 등록할 수 있습니다.'}</small>{/if}
         </section>
 
-        {#if canDelegate}
+        {#if isLeader}
+          <section class="r-card" aria-label="위임 대상">
+            <h3>위임 대상</h3>
+            <p>조직 · 파트에서 지정한 파트장에게 위임할 수 있습니다.</p>
+            {#each office.parts.filter(part => part.leadAgent) as part (part.id)}
+              {@const lead = part.leadAgent!}
+              <label class="r-check capability-option">
+                <input type="checkbox" checked disabled />
+                <span><strong>{office.avatars[lead]?.displayName || lead.slice(6)}</strong><small>{part.name} · 파트장</small></span>
+              </label>
+            {:else}<small>위임할 파트장이 없습니다.</small>{/each}
+          </section>
+        {:else if canDelegate}
           <section class="r-card" aria-label="위임 대상">
             <h3>위임 대상</h3>
             {#if workers.length}

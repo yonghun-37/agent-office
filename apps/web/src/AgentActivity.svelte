@@ -67,7 +67,11 @@
   <div class="activity-heading">
     <div>
       <h2><b>{agentName(office, actor)}</b></h2>
-      <p>{part ? part.name + ' · ' + (part.leadAgent === actor ? '리드' : '멤버') : '방문자'}</p>
+      {#if office.routing.leaderAgent !== actor}
+        <p>{part ? part.name + ' · ' + (part.leadAgent === actor ? '리드' : '멤버') : '방문자'}</p>
+      {:else if agentName(office, actor) !== '팀 리더'}
+        <p>팀 리더</p>
+      {/if}
     </div>
     <button class="close icon" aria-label="에이전트 활동 닫기" onclick={close}><Icon name="close" /></button>
     <div class="status-line">

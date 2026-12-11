@@ -51,6 +51,7 @@
         ['connections', '연결 · 모델'],
         ['mcp', 'MCP 서버'],
         ['agents', '에이전트'],
+        ['organization', '조직 · 파트'],
         ['skills', '스킬'],
         ['permissions', '권한'],
       ],
@@ -125,6 +126,22 @@
         office = saved
       }
       return revision
+    } catch (e) {
+      if (opened === generation && e instanceof ApiError && e.status === 412) conflict = true
+      throw e
+    }
+  }
+  async function createTeamLeader() {
+    const opened = generation
+    try {
+      const res = await request('settings/team-leader', 'POST', {}, password, etag)
+      const saved: { office: Office; etag: string } = await res.json()
+      if (opened === generation) {
+        office = saved.office
+        etag = saved.etag
+        updateOffice(saved.office, saved.etag)
+      }
+      return saved.office
     } catch (e) {
       if (opened === generation && e instanceof ApiError && e.status === 412) conflict = true
       throw e
@@ -218,6 +235,7 @@
           {office}
           writable={access.writable}
           {saveOffice}
+          {createTeamLeader}
         />
         {#if active[0] === 'privacy'}{#await import('./operations/Retention.svelte') then module}<module.default
               {password}

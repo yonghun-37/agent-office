@@ -14,7 +14,10 @@ import { host, listen, serverUrl, startOpenCode } from '../../../scripts/test-ne
 import { startBridge } from '../../bridge/dist/startup.js'
 
 const admin = 'fresh-install-test'
-const agentIds = ['cpkg', 'spkg'].flatMap(part => ['data', 'equipment', 'lead', 'process', 'quality'].map(role => part + '-' + role))
+const agentIds = [
+  ...['cpkg', 'spkg'].flatMap(part => ['data', 'equipment', 'lead', 'process', 'quality'].map(role => part + '-' + role)),
+  'team-lead',
+]
 const stdio = fileURLToPath(new URL('./fixtures/inventory-stdio.mjs', import.meta.url))
 
 async function until(check, message) {
@@ -106,9 +109,9 @@ test('fresh company project discovers uncalled global stdio and project remote t
   assert.deepEqual((await dialog.locator('li code').allTextContents()).sort(), agentIds.map(id => '.opencode/agents/' + id + '.md'))
   await shot('confirm-files')
   await dialog.getByRole('button', { name: '확인하고 만들기' }).click()
-  await dialog.getByText('생성 10개 · 건너뜀 0개').waitFor()
+  await dialog.getByText('생성 11개 · 건너뜀 0개').waitFor()
   await dialog.getByRole('button', { name: '닫기' }).click()
-  await page.getByText('사무실 10명', { exact: true }).waitFor()
+  await page.getByText('사무실 11명', { exact: true }).waitFor()
   await shot('occupied-office')
   const office = await (await fetch(site + '/api/office')).json()
   assert.deepEqual(office.parts.map(p => [p.memberIds.length, p.leadAgent]), [[5, 'agent/cpkg-lead'], [5, 'agent/spkg-lead']])
@@ -116,7 +119,7 @@ test('fresh company project discovers uncalled global stdio and project remote t
   const folder = join(project, '.opencode', 'agents')
   assert.deepEqual((await readdir(folder)).sort(), agentIds.map(id => id + '.md'))
   assert.match(await readFile(join(folder, 'cpkg-lead.md'), 'utf8'), /action: metrology_read_measurement\n\s+resource: "\*"\n\s+effect: allow/)
-  await until(async () => (await client.agents()).filter(a => agentIds.includes(a.id)).length === 10, 'native agent registry reload')
+  await until(async () => (await client.agents()).filter(a => agentIds.includes(a.id)).length === 11, 'native agent registry reload')
   await button('관리자 설정').click()
   await page.getByRole('link', { name: '에이전트', exact: true }).click()
   const mcp = page.getByRole('region', { name: 'MCP 서버', exact: true })
@@ -129,7 +132,7 @@ test('fresh company project discovers uncalled global stdio and project remote t
   await shot('mcp-tools')
 
   // A previously installed agent was customized and a different team member was removed.
-  const custom = '---\nmode: primary\ndescription: 현장 담당자가 작성한 설명\n---\n보존할 지침\n'
+  const custom = '---\nmode: all\ndescription: 현장 담당자가 작성한 설명\n---\n보존할 지침\n'
   const lead = join(folder, 'cpkg-lead.md')
   await writeFile(lead, custom)
   await rm(join(folder, 'cpkg-data.md'))
@@ -140,7 +143,7 @@ test('fresh company project discovers uncalled global stdio and project remote t
   await dialog.getByRole('button', { name: '확인하고 만들기' }).click()
   await dialog.getByText(/생성 1개 · 건너뜀 [1-9]/).waitFor()
   assert.equal(await readFile(lead, 'utf8'), custom)
-  assert.equal((await readdir(folder)).length, 10)
+  assert.equal((await readdir(folder)).length, 11)
   await shot('preserved-agent')
   await page.goto(site + '/stats')
   await page.getByLabel('도구 선택').locator('option').filter({ hasText: 'metrology:read_measurement' }).waitFor({ state: 'attached' })

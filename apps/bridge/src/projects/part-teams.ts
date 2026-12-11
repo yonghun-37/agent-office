@@ -88,7 +88,7 @@ export function savePartTeams(
     const layout = repairOfficeWindows(prepareFabSave(input.office, state.office), state.office).office
     assertOffice(layout)
     const assigned = new Set(layout.parts.flatMap(part => part.memberIds))
-    if (memberIds(roster.ids).some(id => !assigned.has(id)))
+    if (memberIds(roster.ids).some(id => id !== layout.routing.leaderAgent && !assigned.has(id)))
       throw new HttpError(409, '프로젝트 구성원의 파트 배정이 변경되었습니다. 배치를 다시 확인하세요.')
     team = preparePartTeams(layout, ids, tools)
     for (const { id } of team.files) {

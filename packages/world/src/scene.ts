@@ -15,7 +15,9 @@ import type { Office } from './types.js'
 export { compileRule, globMatcher, toolKey, type Tool } from './rules.js'
 
 export function residentActorIds(office: Office) {
-  return new Set(office.parts.flatMap(part => part.memberIds))
+  const residents = new Set(office.parts.flatMap(part => part.memberIds))
+  if (office.routing.leaderAgent) residents.add(office.routing.leaderAgent)
+  return residents
 }
 
 /** Simulate the first call in a fresh session, using the same dispatch and place selection as live work. */

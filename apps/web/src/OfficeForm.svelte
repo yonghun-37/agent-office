@@ -4,6 +4,7 @@
   import { renameSpace } from '@agent-office/world/decor'
   import type { Office } from '@agent-office/world/scene'
   import RoutingForm from './RoutingForm.svelte'
+  import OrganizationForm from './OrganizationForm.svelte'
   import { companyLogo } from './company-logo'
   import MotionPreview, { type MotionPreviewRequest } from './MotionPreview.svelte'
   import ActivityForm from './ActivityForm.svelte'
@@ -15,6 +16,7 @@
     office,
     writable,
     saveOffice,
+    createTeamLeader,
     navigate,
   }: {
     page: string
@@ -22,6 +24,7 @@
     office: Office
     writable: boolean
     saveOffice: (o: Office) => Promise<unknown>
+    createTeamLeader: () => Promise<Office>
     navigate: (path: string) => void
   } = $props()
   let draft = $state<Office>(structuredClone(untrack(() => office))),
@@ -52,7 +55,7 @@
     busy = true
     try {
       let value = $state.snapshot(draft)
-      if (page === 'routing') {
+      if (page === 'organization') {
         const { assignPartDesks } = await import('@agent-office/world/layout')
         value = assignPartDesks(value, 'reconcile')
         for (const part of value.parts) {
@@ -75,6 +78,27 @@
     } catch (e) {
       fault = (e as Error).message
       return false
+    } finally {
+      busy = false
+    }
+  }
+  async function createLeader() {
+    if (!writable || busy) return
+    fault = ''
+    notice = ''
+    busy = true
+    try {
+      const before = $state.snapshot(draft.routing)
+      const hasEdits = dirty
+      const saved = await createTeamLeader()
+      draft = structuredClone(saved)
+      if (hasEdits) {
+        draft.routing.rules = before.rules
+        draft.routing.defaultPartId = before.defaultPartId
+      }
+      notice = '팀 리더를 만들었습니다.'
+    } catch (e) {
+      fault = (e as Error).message
     } finally {
       busy = false
     }
@@ -123,7 +147,8 @@
   {#if fault}<p id="office-save-error" tabindex="-1" role="alert" class="field-error">{fault}</p>{:else if notice}<p role="status">
       {notice}
     </p>{/if}
-  {#if page === 'routing'}<RoutingForm {draft} {writable} />
+  {#if page === 'routing'}<RoutingForm {draft} {writable} {busy} {createLeader} />
+  {:else if page === 'organization'}<OrganizationForm {draft} writable={writable && !busy} />
   {:else if page === 'animations'}<ActivityForm {draft} {writable} {dirty} {openSpace} onpreview={(request) => (preview = { request: $state.snapshot(request), office: $state.snapshot(draft) })} />
   {:else if page === 'privacy'}
     <section class="form-card">

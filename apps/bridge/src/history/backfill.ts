@@ -13,7 +13,7 @@ import {
   type Step,
 } from '@agent-office/opencode-adapter'
 import { archiveArtifactMessages } from '../artifacts/archive.js'
-import { routingHistory } from '../conversation-routing.js'
+import { routingHistory, type ConversationRouting } from '../conversation-routing.js'
 import { isObject } from '../transport.js'
 import { setImmediate as yieldToIO } from 'node:timers/promises'
 import { reconstructPlaces } from './equipment.js'
@@ -42,6 +42,7 @@ function fallback(
   root: string,
   messages: Message[],
   normalizer: StepNormalizer,
+  delegatedPart?: string,
 ) {
   const existing = history.session(root).filter((s) => s.sessionID === session.id)
   // Durable native steps win when the server still has messages but no longer has a log.
@@ -51,7 +52,7 @@ function fallback(
   let lot: string | undefined
   let partId: string | undefined
   if (session.parentID)
-    partId = routingHistory(session).at(-1)?.partId ?? history.session(root)
+    partId = delegatedPart ?? routingHistory(session).at(-1)?.partId ?? history.session(root)
       .filter(s => s.timelineKind === 'prompt' && s.created <= session.time.created).at(-1)?.partId
   for (const m of messages.sort((a, b) => a.time.created - b.time.created)) {
     const created = m.time?.created
@@ -80,6 +81,7 @@ function fallback(
           ...base,
           lot,
           timelineKind: 'prompt',
+          leaderRouting: isObject(m.metadata) && m.metadata['agent-office-leader-routing'] === true || undefined,
           phase: 'started',
           status: 'started',
           agent: 'user',
@@ -155,6 +157,7 @@ export async function backfillHistory(
   location: Location,
   signal: AbortSignal,
   beforeBatch?: () => void,
+  routing?: ConversationRouting,
 ) {
   const caps = await client.detect()
   if (!caps.sessions || signal.aborted) return
@@ -178,6 +181,7 @@ export async function backfillHistory(
   }
   for (const [root, sessions] of groups) {
     if (signal.aborted) return
+    if (routing) await routing.recoverChildren(byID.get(root)!, sessions)
     const normalizer = new StepNormalizer(servers)
     const events: Record<string, unknown>[] = []
     const messages: { session: Session; log: boolean }[] = []
@@ -212,7 +216,8 @@ export async function backfillHistory(
         if (signal.aborted) return
         beforeBatch?.()
       }
-      for (const step of normalizer.normalize(events[i])) {
+      for (const nativeStep of normalizer.normalize(events[i])) {
+        const step = routing?.attributeStep(nativeStep) ?? nativeStep
         step.directory ??= location.directory
         history.append(step, place(step))
       }
@@ -222,7 +227,7 @@ export async function backfillHistory(
         const data = await pages((cursor) => client.messages(s.id, { cursor }), signal)
         if (signal.aborted) return
         beforeBatch?.()
-        if (!log) fallback(history, s, root, data, normalizer)
+        if (!log) fallback(history, s, root, data, normalizer, routing?.childPart(s.id, s.parentID))
         archiveArtifactMessages(history, s, root, data)
       } catch (error) {
         if (signal.aborted) return

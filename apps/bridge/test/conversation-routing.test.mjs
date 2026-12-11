@@ -16,10 +16,18 @@ function fixture() {
       rules: [{ id: 'hbm', kind: 'keyword', pattern: 'HBM', partId: 's' }],
     },
   }
-  let session = { id: 'session', agent: 'native-default', metadata: structuredClone(newConversationMetadata) }
+  const scope = { location: { directory: '/project' }, projectID: 'project' }
+  const children = new Map()
+  let session = { ...scope, id: 'session', agent: 'native-default', metadata: structuredClone(newConversationMetadata) }
+  const child = (id, agent, parentID = session.id) => {
+    const created = { ...scope, id, agent, parentID, metadata: structuredClone(session.metadata),
+      time: { created: Date.now() } }
+    children.set(id, created)
+    return created
+  }
   const calls = []
   const client = {
-    session: async () => structuredClone(session),
+    session: async (id) => structuredClone(children.get(id) ?? session),
     updateMetadata: async (_, fields) => {
       session.metadata = JSON.parse(JSON.stringify({ ...session.metadata, ...fields }))
     },
@@ -31,13 +39,9 @@ function fixture() {
       calls.push(['prompt', text, partId, session.agent])
       return { id: 'message', sessionID: session.id }
     },
-    generateText: async (_, prompt) => {
-      calls.push(['classify', prompt])
-      return 's'
-    },
   }
   const open = () => new ConversationRouting(client, () => office)
-  return { office, calls, client, open }
+  return { office, calls, client, open, child }
 }
 test('a new conversation routes once, persists across reconnect, switches only on override and restores the original native agent', async () => {
   const { client, calls, open } = fixture()
@@ -67,24 +71,92 @@ test('a new conversation routes once, persists across reconnect, switches only o
   )
   await assert.rejects(reopened.prompt('session', 'x', 'missing'), (e) => e.status === 422)
 })
-test('the opt-in default-model classifier sees descriptions and accepts only configured part IDs', async () => {
-  for (const [enabled, answer, source] of [
-    [false, 's', 'default'],
-    [true, 's', 'llm'],
-    [true, 'unknown', 'default'],
+test('modes select the team leader, a rule hit, or the default part', async () => {
+  for (const [mode, question, agent, source] of [
+    ['leader', 'HBM', 'team-lead', undefined],
+    ['rules-first', 'HBM', 'hbm-lead', 'rule'],
+    ['rules-first', '요약해줘', 'team-lead', undefined],
+    ['rules-only', '요약해줘', 'native-default', 'default'],
+    ['rules-only', 'HBM', 'hbm-lead', 'rule'],
   ]) {
-    const { office, client, open } = fixture()
-    let classified = 0
-    client.generateText = async (_, prompt) => {
-      assert.match(prompt, /고대역폭 메모리 검사/)
-      classified++
-      return answer
-    }
-    office.routing.llmFallback = enabled
-    const result = await open().prompt('session', '요약해줘')
-    assert.equal(result.routing.source, source)
-    assert.equal(classified, Number(enabled))
+    const { office, calls, open } = fixture()
+    office.routing.leaderAgent = 'agent/team-lead'
+    office.routing.mode = mode
+    const result = await open().prompt('session', question)
+    assert.equal(calls.at(-1)[3], agent)
+    assert.equal(result.routing?.source, source)
   }
+  const { office, open } = fixture()
+  office.routing.llmFallback = true
+  assert.equal((await open().prompt('session', '요약해줘')).routing.source, 'default')
+})
+
+test('native direct child leads record the delegation once, with the team leader staying on the root', async () => {
+  const { office, calls, client, child, open } = fixture()
+  office.parts[0].leadAgent = 'agent/cpkg-lead'
+  office.routing.leaderAgent = 'agent/team-lead'
+  office.routing.mode = 'leader'
+  const route = open()
+  await route.prompt('session', 'HBM')
+  assert.deepEqual(routingHistory(await client.session()), [])
+  assert.equal(await route.recordChild(child('wrong', 'researcher')), undefined)
+  const hbm = child('hbm', 'hbm-lead')
+  assert.equal(await route.recordChild(hbm), 's')
+  assert.equal(await route.recordChild(hbm), 's')
+  const nested = child('nested', 'cpkg-lead', 'hbm')
+  assert.equal(await route.recordChild(nested), undefined)
+  const regular = child('regular', 'cpkg-lead')
+  assert.equal(await route.recordChild(regular), 'c')
+  const history = routingHistory(await client.session())
+  assert.deepEqual(history.map(({ partId, source }) => ({ partId, source })), [
+    { partId: 's', source: 'leader' }, { partId: 'c', source: 'leader' },
+  ])
+  const reopened = open()
+  assert.equal(await reopened.recordChild(hbm), 's')
+  assert.deepEqual(routingHistory(await client.session()), history)
+  await reopened.prompt('session', '더 알려줘')
+  assert.deepEqual(calls.at(-1), ['prompt', '더 알려줘', undefined, 'team-lead'])
+  await reopened.override('session', 'c')
+  assert.equal(await reopened.recordChild(child('late', 'hbm-lead')), undefined)
+  assert.equal((await reopened.prompt('session', '계속')).routing.source, 'override')
+  assert.deepEqual(calls.at(-1), ['prompt', '계속', 'c', 'cpkg-lead'])
+})
+
+test('the live observer attributes a part lead and nested tools to the delegated part', async () => {
+  const { office, child, client, open } = fixture()
+  office.routing.leaderAgent = 'agent/team-lead'
+  const route = open()
+  await route.prompt('session', 'HBM')
+  const hbm = child('hbm', 'hbm-lead')
+  const step = { id: 'creation', kind: 'session.status', sessionID: hbm.id,
+    rootSessionID: 'session', parentSessionID: 'session', created: hbm.time.created }
+  assert.equal((await route.observeStep(step)).partId, 's')
+  const worker = { ...step, id: 'tool', kind: 'tool.start', sessionID: 'worker', parentSessionID: hbm.id }
+  assert.equal((await route.observeStep(worker)).partId, 's')
+  const reopened = open()
+  await reopened.recoverChildren(await client.session(), [hbm])
+  assert.equal(reopened.attributeStep(worker).partId, 's')
+  assert.equal(routingHistory(await client.session()).length, 1)
+})
+
+test('only an admitted leader run can record assignments, and legacy LLM records stay readable', async () => {
+  const { office, client, child, open } = fixture()
+  office.routing.leaderAgent = 'agent/team-lead'
+  office.routing.mode = 'leader'
+  const route = open()
+  const earlier = child('external', 'hbm-lead')
+  earlier.time.created--
+  assert.equal(await route.recordChild(earlier), undefined)
+  const prompt = client.prompt
+  client.prompt = async () => { throw new OpenCodeError(409, 'prompt') }
+  await assert.rejects(route.prompt('session', '일반 질문'))
+  assert.equal(await route.recordChild(child('rejected', 'hbm-lead')), undefined)
+  client.prompt = prompt
+  await route.prompt('session', 'HBM')
+  assert.equal(await route.recordChild(earlier), undefined)
+  assert.equal(await route.recordChild({ ...child('wrong-project', 'hbm-lead'), projectID: 'other' }), undefined)
+  await client.updateMetadata('session', { 'agent-office-routing': [{ created: 1, partId: 's', source: 'llm' }] })
+  assert.equal(routingHistory(await client.session())[0].source, 'llm')
 })
 
 test('removing a sticky part requires an explicit replacement', async () => {

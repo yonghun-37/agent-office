@@ -22,6 +22,7 @@ import { defaultTeamPreview, installDefaultTeamIfEmpty, saveDefaultTeam } from '
 import { writeAgent } from './agent-edits.js'
 import { assembleEvidence } from '../history/evidence.js'
 import { savePartTeams } from './part-teams.js'
+import { saveTeamLeader, saveWithLeaderSync } from './team-leader.js'
 import { artifactRoute, privateArtifactTokens } from '../artifacts/routes.js'
 import { archiveArtifactMessages } from '../artifacts/archive.js'
 import { turnCaptures } from '../artifacts/capture.js'
@@ -46,16 +47,20 @@ function officeDocument(files: ProjectFiles, stored: ReturnType<ProjectFiles['re
   if (stored.text === null) {
     office = createDefaultOffice(members)
   } else {
-    const previous = parseConfig(stored.text)
+    const original = stored.text
+    const previous = parseConfig(original)
     if (previous.schemaVersion === 4) {
       assertOfficeShape(previous)
       const repaired = repairOfficeWindows(repairShowerGates(previous).office).office
       office = reconcileOfficeAgents(repaired, members)
       const durable = local ? office : repaired
-      if (!isDeepStrictEqual(durable, previous)) {
-        const text = updateJsonText(stored.text, previous, durable)
+      const persist = () => {
+        if (isDeepStrictEqual(durable, previous)) return
+        const text = updateJsonText(original, previous, durable)
         etag = files.write(officePath, etag, text).etag
       }
+      if (local) saveWithLeaderSync(files, office, persist)
+      else persist()
     } else {
       office = migrateOffice(previous, members)
     }
@@ -180,7 +185,7 @@ export async function openProject(
     if (event === 'config.updated') {
       try {
         agents.refreshFiles()
-        refresh()
+        refresh(true)
       } catch {
         // A partially saved declaration will be checked again by the watcher.
       }
@@ -210,13 +215,13 @@ export async function openProject(
     notify.refreshPrivacy()
     feed.update(state.office)
   }
-  const refresh = () => {
+  const refresh = (nativeEdit = false) => {
     const stored = officeFiles.read(officePath)
     const ids = members()
     if (stored.etag !== state.etag || JSON.stringify(ids) !== state.members) {
       state = officeDocument(officeFiles, stored, ids, !!nativeFiles)
       publish()
-    }
+    } else if (nativeEdit && nativeFiles) saveWithLeaderSync(nativeFiles, state.office, () => {})
     feed.setMissingAgents(agents.missing())
   }
   const routing = new ConversationRouting(client, () => state.office, async id => {
@@ -233,6 +238,14 @@ export async function openProject(
       : updateJsonText(old.text, parseConfig(old.text), office)
     return officeFiles.write(officePath, expected, text)
   }
+  function saveSynced(office: Office, expected: string) {
+    return nativeFiles ? saveWithLeaderSync(nativeFiles, office, () => save(office, expected)) : save(office, expected)
+  }
+  const permissionTools = async () => {
+    if (capabilities.plugin || capabilities.rpc || capabilities.source === 'probe')
+      return (await toolRegistry(client))?.tools ?? []
+    return []
+  }
   const visible = () => {
     refresh()
     return state.office.display.shareText
@@ -248,8 +261,10 @@ export async function openProject(
           client,
           runtimeChanged: nativeFiles ? runtimeChanged : undefined,
           connected: nativeFiles ? () => void checkRegistry() : undefined,
-          apply(step) {
+          async apply(nativeStep) {
             refresh()
+            const step = await routing.observeStep(nativeStep)
+            if (abort.signal.aborted) return
             if (step.id.startsWith('artifact/receipt/')) { history.append(step); return }
             const { evidence, ...visibleStep } = step
             const input = evidence?.input
@@ -269,7 +284,7 @@ export async function openProject(
       )
     : async () => {}
   const recovered = capabilities.sessions
-    ? backfillHistory(history, client, location, abort.signal, refresh).catch(() => {})
+    ? backfillHistory(history, client, location, abort.signal, refresh, routing).catch(() => {})
     : Promise.resolve()
   const artifactsReady = async (root?: string) => {
     await recovered
@@ -278,7 +293,7 @@ export async function openProject(
   }
   const stopWatching = agents.watchFiles(() => {
     agents.refreshFiles()
-    refresh()
+    refresh(true)
     void checkRegistry()
     if (nativeFiles) runtimeChanged()
   })
@@ -386,10 +401,24 @@ export async function openProject(
         } catch (error) {
           throw new HttpError(422, error instanceof Error ? error.message : 'Invalid office document')
         }
-        const saved = save(next, expected)
+        const saved = saveSynced(next, expected)
         state = { office: next, etag: saved.etag, members: JSON.stringify(members()) }
         publish()
         return json(res, 200, next, saved.etag)
+      }
+      if (url.pathname === '/api/settings/team-leader' && method === 'POST') {
+        requireAdmin()
+        if (!nativeFiles) throw new HttpError(403, '로컬 OpenCode 프로젝트에서 팀 리더를 만들 수 있습니다.')
+        const expected = ifMatch(req)
+        await body(req)
+        const tools = await permissionTools()
+        agents.refreshFiles()
+        refresh()
+        const saved = saveTeamLeader(nativeFiles, state, expected, tools, save)
+        agents.refreshFiles()
+        state = { ...saved, members: JSON.stringify(members()) }
+        publish()
+        return json(res, 200, saved, saved.etag)
       }
       if (url.pathname === '/api/settings/skills' && method === 'GET')
         return json(res, 200, await skillCatalog(client, location.directory, nativeFiles))
@@ -412,11 +441,6 @@ export async function openProject(
           })
         if (method === 'POST' && url.pathname === '/api/native/permission-confirm')
           return await confirmPermissions(req, res, nativeFiles, adminPassword, confirmations)
-        const permissionTools = async () => {
-          if (capabilities.plugin || capabilities.rpc || capabilities.source === 'probe')
-            return (await toolRegistry(client))?.tools ?? []
-          return []
-        }
         if (url.pathname === '/api/native/default-team') {
           requireAdmin()
           if (method === 'GET') {
@@ -443,7 +467,7 @@ export async function openProject(
           const tools = await permissionTools()
           await agents.refresh()
           refresh()
-          const saved = savePartTeams(nativeFiles, agents, state, expected, input, tools, save)
+          const saved = savePartTeams(nativeFiles, agents, state, expected, input, tools, saveSynced)
           state = { ...saved, members: JSON.stringify(members()) }
           publish()
           return json(res, 200, state.office, state.etag)
@@ -452,14 +476,14 @@ export async function openProject(
           (path, old, text, input) => {
             agents.refreshFiles()
             refresh()
-            const saved = writeAgent(nativeFiles, agents, state, save, path, old, text, input)
+            const saved = writeAgent(nativeFiles, agents, state, saveSynced, path, old, text, input)
             refresh()
             return saved
           },
         )
         if (method === 'PUT' && url.pathname === '/api/native/config') {
           agents.refreshFiles()
-          refresh()
+          refresh(true)
         }
         return result
       }

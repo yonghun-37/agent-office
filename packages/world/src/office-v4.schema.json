@@ -13,9 +13,11 @@
       "properties": {
         "rules": { "type": "array", "items": { "$ref": "#/definitions/routingRule" } },
         "defaultPartId": { "type": "string" },
+        "leaderAgent": { "$ref": "#/definitions/agentId" },
+        "mode": { "enum": ["leader", "rules-first", "rules-only"] },
         "llmFallback": { "type": "boolean" }
       },
-      "required": ["rules", "defaultPartId", "llmFallback"],
+      "required": ["rules", "defaultPartId"],
       "additionalProperties": false
     },
     "brand": {

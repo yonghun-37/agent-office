@@ -1,6 +1,6 @@
 import { repairOfficeWindows } from './office-windows.js'
 import { repairShowerGates } from './shower-gates.js'
-import { addPartMember, nextMemberPart, removePartMember } from './routing.js'
+import { addPartMember, nextMemberPart, removePartMember, routingMode } from './routing.js'
 import { addSpace } from './spaces.js'
 import { assignPartDesks } from './layout.js'
 import type { Office } from './types.js'
@@ -34,7 +34,7 @@ export type PreviousOffice = Omit<Office, 'parts' | 'lines' | 'routing' | 'brand
 export function upgradeOfficeShape(value: object, memberIds: string[] = []): Office {
   const previous: unknown = structuredClone({
     ...value, schemaVersion: 3, parts: [], lines: [],
-    routing: { rules: [], defaultPartId: '', llmFallback: false },
+    routing: { rules: [], defaultPartId: '', mode: 'rules-only' },
     brand: { companyName: '삼성전자', accent: '#1428A0' },
   })
   assertLegacyOfficeShape(previous)
@@ -64,6 +64,15 @@ function reconcileReferences(office: Office, memberIds: string[], rename?: Agent
     const next = rename?.from === id ? rename.to : id
     return roster.has(next) ? next : undefined
   }
+  const priorLeader = office.routing.leaderAgent
+  if (priorLeader) {
+    const leader = resolve(priorLeader)
+    if (leader) office.routing.leaderAgent = leader
+    else delete office.routing.leaderAgent
+  }
+  office.routing.mode = routingMode(office)
+  // Preserve the old preference until there is a leader to replace it.
+  if (office.routing.leaderAgent || office.routing.llmFallback !== true) delete office.routing.llmFallback
   for (const item of Object.values(office.world.items)) {
     const prior = item.deskOwner
     if (!prior) continue
@@ -90,23 +99,24 @@ function reconcileReferences(office: Office, memberIds: string[], rename?: Agent
     if (owner) activity.owner = owner
     else delete activity.owner
   }
-  if (roster.size && !office.parts.length) office = addSpace(office, 'work', '').office
+  if ([...roster].some(id => id !== office.routing.leaderAgent) && !office.parts.length)
+    office = addSpace(office, 'work', '').office
   const assigned = new Set<string>()
   for (const part of office.parts) {
     part.memberIds = part.memberIds.flatMap(id => {
       const next = resolve(id)
-      if (!next) return []
+      if (!next || next === office.routing.leaderAgent) return []
       assigned.add(next)
       return [next]
     })
     if (part.leadAgent) {
       const lead = resolve(part.leadAgent)
-      if (lead) part.leadAgent = lead
+      if (lead && lead !== office.routing.leaderAgent) part.leadAgent = lead
       else removePartMember(office, part, part.leadAgent)
     }
   }
   for (const id of roster) {
-    if (assigned.has(id)) continue
+    if (assigned.has(id) || id === office.routing.leaderAgent) continue
     const part = nextMemberPart(office)
     if (part) addPartMember(office, part, id)
   }
@@ -139,7 +149,9 @@ export function migrateOffice(value: unknown, memberIds?: string[]): Office {
     return reconcileOfficeAgents(repairLayout(value), memberIds)
   }
   assertOfficeShape(value)
-  const repaired = repairLayout(value)
+  const layout = repairLayout(value)
+  const repaired = { ...layout, routing: { ...layout.routing, mode: routingMode(layout) } }
+  if (repaired.routing.leaderAgent || repaired.routing.llmFallback !== true) delete repaired.routing.llmFallback
   assertOffice(repaired)
   return repaired
 }

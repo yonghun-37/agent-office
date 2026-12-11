@@ -1,5 +1,5 @@
 ---
-mode: primary
+mode: all
 description: 일반 반도체 패키지 분석·위임 담당 파트장
 permissions:
   - action: "*"

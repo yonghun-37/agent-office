@@ -22,7 +22,7 @@ export function showActivitySceneLine(status: Status, scenePhase: string, motion
 
 export function isOfficeAgent(office: Office, scene: Display, id: string) {
   return id.startsWith('agent/') &&
-    (Object.hasOwn(office.avatars, id) || office.parts.some(part => part.memberIds.includes(id)) ||
+    (office.routing?.leaderAgent === id || Object.hasOwn(office.avatars, id) || office.parts.some(part => part.memberIds.includes(id)) ||
       scene.assignments.some(job => job.actor === id))
 }
 
@@ -211,13 +211,18 @@ export function deriveAgentActivity(scene: Display, office: Office, actor: strin
   const attempted = failed && [...own, ...delegated, ...answers]
     .filter(entry => entry.caller === actor && entry.step.sessionID === failed.step.sessionID &&
       entry.turn === failed.turn && entry.step.created <= failed.step.created).sort(newest)[0]
-  const displayed = current ?? attempted ?? failed
+  const isLeader = office.routing?.leaderAgent === actor
+  const displayed = current ?? (isLeader && waiting?.child ? waiting : undefined) ?? attempted ?? failed
   const describe = (entry: Entry) => {
     const { step } = entry
     const job = assignments.get(stepRecordId(step))
     const isTool = step.kind.startsWith('tool.')
     const isAnswer = step.kind === 'text'
-    const label = isTool
+    const destination = isLeader && step.kind === 'delegation'
+      ? office.parts.find(part => entry.child && part.leadAgent === entry.child) : undefined
+    const label = destination
+      ? destination.name.replace(/\s+파트$/, '') + (entry.open ? ' 파트에 배분 중' : ' 파트에 배분')
+      : isTool
       ? workLabel(office, job?.activity) ?? job?.label ?? nativeLabels.get(step.tool ?? '') ?? step.tool ?? '도구 실행'
       : step.kind === 'delegation' ? '작업 위임' : isAnswer ? '답변' : '실행'
     const answer = shared && !entry.open && (isAnswer ? entry : answers.find(candidate =>

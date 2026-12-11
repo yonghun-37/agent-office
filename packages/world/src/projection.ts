@@ -663,13 +663,16 @@ export function createInterpreter(office: Office, seed: string | number = 0) {
       const from = report ? person : speaker;
       if (!delegations.has(key) && person && from) {
         const name = office.avatars[person]?.displayName ?? s.childAgent;
+        const destination = speaker === office.routing.leaderAgent
+          ? office.parts.find(part => part.leadAgent === person)
+          : undefined;
         const label = report
           ? s.status === 'failed'
             ? '위임 작업 실패'
             : s.status === 'cancelled'
               ? '위임 작업 취소'
               : '위임 작업 완료'
-          : name + '님, 이 부분을 맡아 주세요.';
+          : destination ? destination.name.replace(/\s+파트$/, '') + ' 파트에 배분 중' : name + '님, 이 부분을 맡아 주세요.';
         delegations.set(key, add(report ? 'reply' : 'delegation', from, label));
         closeBursts(person);
         if (speaker) closeBursts(speaker);
