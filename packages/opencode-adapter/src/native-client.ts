@@ -511,9 +511,9 @@ export class OpenCodeClient {
             delay = 200
             const event = record(frame)
             const directory = record(event.location).directory
-            if (event.type === 'config.updated' && typeof directory !== 'string') {
+            if (event.type === 'config.updated' && typeof directory !== 'string')
               onToolInventoryChanged?.(this.options.directory, event.type)
-            } else if (
+            if (
               ['config.updated', 'mcp.tools.changed'].includes(String(event.type)) &&
               (!this.options.directory || sameDirectory(directory, this.options.directory))
             ) {

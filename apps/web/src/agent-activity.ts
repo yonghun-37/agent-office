@@ -14,6 +14,12 @@ export const activityStatus = {
 
 type Status = keyof typeof activityStatus
 
+export function showActivitySceneLine(status: Status, scenePhase: string, motion?: string) {
+  if (status === 'error') return false
+  if (scenePhase && !['idle', '대기', '대기 중', 'waiting', '준비 중', 'preparing'].includes(scenePhase.trim().toLowerCase())) return true
+  return status !== 'idle' || Boolean(motion)
+}
+
 export function isOfficeAgent(office: Office, scene: Display, id: string) {
   return id.startsWith('agent/') &&
     (Object.hasOwn(office.avatars, id) || office.parts.some(part => part.memberIds.includes(id)) ||

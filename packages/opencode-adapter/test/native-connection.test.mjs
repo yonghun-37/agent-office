@@ -142,6 +142,59 @@ test('attaching mid-run primes live tool names from the active session log', asy
   ])
 })
 
+test('directory-less config updates refresh MCP names for nested execute calls', async () => {
+  let mcpReads = 0
+  const nestedStart = event('nested', 3, 'session.tool.progress', {
+    assistantMessageID: 'm',
+    id: 'wrapper',
+    metadata: { toolCalls: [
+      { tool: 'plant.clickhouse_query', input: { query: 'select 1' }, status: 'running' },
+    ] },
+  })
+  const live = sse(
+    event('wrapper', 1, 'session.tool.input.started', { assistantMessageID: 'm', id: 'wrapper', name: 'execute' }),
+    { id: 'config', type: 'config.updated', data: {}, created: 2 },
+    nestedStart,
+    event('speech', 4, 'session.text.ended', { assistantMessageID: 'm', ordinal: 0, text: 'done' }),
+  )
+  const paths = {
+    '/api/event': { get: {} },
+    '/api/mcp': { get: {} },
+    '/api/session': { get: {} },
+  }
+  const fetcher = async (input) => {
+    switch (new URL(input).pathname) {
+      case '/mount/openapi.json':
+        return json({ openapi: '3.1.0', paths })
+      case '/mount/api/info':
+        return json({ version: '2.3.2' })
+      case '/mount/api/session':
+        return json({ data: [session], cursor: {} })
+      case '/mount/api/mcp':
+        mcpReads++
+        return json({ data: mcpReads === 1 ? [] : [{ name: 'plant', status: { status: 'connected' } }] })
+      case '/mount/api/event':
+        return live
+      default:
+        throw new Error('Unexpected fixture path ' + new URL(input).pathname)
+    }
+  }
+  const client = new OpenCodeClient({ url, fetch: fetcher })
+  const notifications = []
+  const stop = new AbortController()
+  const steps = []
+  for await (const step of client.steps(stop.signal, undefined, undefined, (...args) => notifications.push(args))) {
+    steps.push(step)
+    if (step.kind === 'text') {
+      stop.abort()
+      break
+    }
+  }
+  assert.equal(mcpReads, 2)
+  assert.deepEqual(notifications, [[undefined, 'config.updated']])
+  assert.ok(steps.some((step) => step.tool === 'clickhouse_query' && step.server === 'plant'))
+})
+
 test('bridge shutdown cancels a silent open event reader', async () => {
   const stop = new AbortController()
   let cancelled = false
