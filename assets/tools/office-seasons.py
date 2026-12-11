@@ -480,11 +480,11 @@ def harvest():
         stem((x,y,.19),(x+.009,y,.223),.011,bark)
 
 
-def tree():
+def tree(large=False):
     cone((0,0,.151),.067,.057,.302,bark,12)
     # Each skirt has pointed branch tips, a dark underside and a convex upper slope.
     tiers = [
-        (.277,.480,.54,12,"294E42","3C6A51"), (.473,.425,.52,11,"2D5546","416F54"),
+        (.277,.520 if large else .480,.54,12,"294E42","3C6A51"), (.473,.425,.52,11,"2D5546","416F54"),
         (.646,.362,.48,10,"315A48","467756"), (.815,.294,.414,9,"36624C","4B7D5B"),
         (.974,.222,.35,8,"3B6850","55855F"), (1.121,.151,.254,7,"416E55","60916B"),
     ]
@@ -595,6 +595,11 @@ def tree():
     finish("ECC16B"); finish("DAA34F")
     for poly in mesh.polygons:
         poly.material_index = poly.index%2
+
+    if large:
+        for piece in bpy.context.scene.objects:
+            piece.location *= 2.9 / 1.5
+            piece.scale *= 2.9 / 1.5
 
 
 def garland(wreath):
@@ -772,12 +777,12 @@ def export(name, thumbnail=False):
 
 for name,build in {"blossoms":lambda:foliage("blossoms"),"spring-leaves":lambda:foliage("spring"),
     "palm":lambda:foliage("palm"),"maple":lambda:foliage("maple"),"fan":fan,"iced-cups":drinks,
-    "harvest-bowl":harvest,"runner":runner,"tree":tree,"wreath":lambda:garland(True),
+    "harvest-bowl":harvest,"runner":runner,"big-tree":lambda:tree(True),"tree":tree,"wreath":lambda:garland(True),
     "garland":lambda:garland(False),"string-lights":lights,"shelf":shelf,"winter-sprig":winter_sprig,
     **{s+"-rug":lambda s=s:lounge_rug(s) for s in ("spring","summer","autumn","winter")}}.items():
-    bpy.ops.wm.read_factory_settings(use_empty=True); build(); export(name)
+    bpy.ops.wm.read_factory_settings(use_empty=True); build(); export(name,True)
 for season in ("spring","summer","autumn"):
-    bpy.ops.wm.read_factory_settings(use_empty=True); lapel_pin(season); export(season+"-pin")
+    bpy.ops.wm.read_factory_settings(use_empty=True); lapel_pin(season); export(season+"-pin",True)
 for name in ("query-launcher","wren"):
     for variant in ("doll","winter","statue"):
         bpy.ops.wm.read_factory_settings(use_empty=True)

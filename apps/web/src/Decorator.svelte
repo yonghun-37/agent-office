@@ -8,6 +8,7 @@
   import BayLayoutPreview from './BayLayoutPreview.svelte'
   import {
     itemBounds,
+    seasonalEntry, seasonalTemplates,
     zoneOf,
     type Bounds,
     type Item,
@@ -16,6 +17,7 @@
   } from '@agent-office/world/scene'
   import {
     LayoutHistory,
+    scaleSeasonalItem,
     optionalEquipmentTemplates,
     nearbyPlacement,
     duplicateItems,
@@ -96,7 +98,7 @@
     boundsPreview = $state<Bounds>()
   let roomPreview = $state.raw<Office>()
   let roomBounds = $derived(boundsPreview ?? activeSpace?.bounds)
-  const groups = ['사무 가구', '마스코트', 'PKG', 'HBM', '테스트·신뢰성', '계측', '분석']
+  const groups = ['사무 가구', '마스코트', '시즌 장식', 'PKG', 'HBM', '테스트·신뢰성', '계측', '분석']
   const names: Record<string, string> = {
     meetingTable: '회의 테이블',
     screen: '회의용 화면',
@@ -127,6 +129,7 @@
   }
   function category(i: Item) {
     if (i.tags.includes('mascot')) return '마스코트'
+    if (seasonalEntry(i)) return '시즌 장식'
     if (i.tags.includes('metrology')) return '계측'
     if (i.type.startsWith('pkg-')) return 'PKG'
     if (i.type.startsWith('hbm-')) return 'HBM'
@@ -158,12 +161,17 @@
         if (!entries.has(item.type)) entries.set(item.type, item)
       }
     }
+    const officeRoom = Object.keys(draft.world.rooms).find(id => zoneOf(draft, id) === 'office')
+    if (officeRoom) for (const item of seasonalTemplates(officeRoom)) {
+      if (item.type.endsWith('-statue')) item.tags.push('mascot')
+      entries.set(item.type, item)
+    }
     return entries
   })
   let visible = $derived(
     [...catalog.values()].filter(
       (i) =>
-        category(i) === group && (i.label + ' ' + i.type).toLowerCase().includes(query.trim().toLowerCase()),
+        (category(i) === group || (group === '시즌 장식' && seasonalEntry(i))) && (i.label + ' ' + i.type).toLowerCase().includes(query.trim().toLowerCase()),
     ),
   )
   let selectedItem = $derived(selected.length === 1 && draft.world.items[selected[0]])
@@ -258,9 +266,8 @@
     function tick() {
       if (cancelled || index >= rows.length) return
       const i = rows[index++]
-      if (!untrack(() => thumbnails[i.type])) {
-        thumbnails[i.type] = ['query-launcher-statue','wren-statue'].includes(i.type)
-          ? '/assets/seasons/' + i.type + '.webp' : v!.thumbnail(i.type) ?? planThumbnail(i)
+      if (!seasonalEntry(i) && !untrack(() => thumbnails[i.type])) {
+        thumbnails[i.type] = v!.thumbnail(i.type) ?? planThumbnail(i)
       }
       timer = setTimeout(tick, 40)
     }
@@ -303,7 +310,7 @@
     armed = ''
     query = ''
     mode = 'items'
-    const zone = g === groups[0] ? 'office' : 'cleanroom'
+    const zone = [groups[0], '마스코트', '시즌 장식'].includes(g) ? 'office' : 'cleanroom'
     const tag = ({ PKG: 'pkg', HBM: 'hbm', '테스트·신뢰성': 'reltest', 계측: 'metrology' } as Record<string, string>)[g]
     const matchingBays = tag ? Object.entries(draft.world.bays).filter(([id, bay]) => id === tag || bay.tags?.includes(tag)) : []
     const bay = matchingBays.find(([id, bay]) => id === room || bay.room === room) ?? matchingBays[0]
@@ -922,9 +929,27 @@
         </select></label
       >
       <input placeholder="이름으로 찾기" aria-label="설비 찾기" bind:value={query} />
+      {#if selectedItem && seasonalEntry(selectedItem)}
+        <label>표시 시기
+          <select disabled={!editEnabled} value={selectedItem.seasonVisibility ?? (seasonalEntry(selectedItem)?.season === 'default' ? 'always' : 'season')}
+            onchange={(e) => {
+              const id = selected[0], seasonVisibility = e.currentTarget.value as 'always' | 'season'
+              change(() => ({ ...draft, world: { ...draft.world, items: {
+                ...draft.world.items, [id]: { ...draft.world.items[id], seasonVisibility },
+              } } }))
+            }}>
+            <option value="season">해당 계절 테마일 때만</option><option value="always">항상</option>
+          </select>
+        </label>
+        <label>크기 배율<input type="number" min="0.1" step="0.1" disabled={!editEnabled}
+          value={selectedItem.scale?.[0] ?? 1}
+          onchange={(e) => { const value = e.currentTarget.valueAsNumber; change(() => scaleSeasonalItem(draft, selected[0], value)) }} /></label>
+      {/if}
       <div class="tiles">
         {#each visible as i (i.type)}
+          {@const thumbnail = seasonalEntry(i) ? '/assets/seasons/' + i.type + '.webp' : thumbnails[i.type]}
           <button
+            class:seasonal={group === '시즌 장식'}
             class:active={armed === i.type}
             disabled={!editEnabled}
             draggable={editEnabled}
@@ -940,7 +965,7 @@
               error = ''
             }}
             title={i.label + ' · 끌어서 배치'}
-            >{#if thumbnails[i.type]}<img src={thumbnails[i.type]} alt="" draggable="false" />{/if}
+            >{#if thumbnail}<img src={thumbnail} alt="" draggable="false" />{/if}
             <span>{i.label}</span>
           </button>
         {:else}<p>검색 결과가 없습니다.</p>{/each}
@@ -1314,6 +1339,10 @@
     font-size: 12px;
     line-height: 1.3;
     word-break: keep-all;
+  }
+  .tiles button.seasonal {
+    min-height: 88px;
+    overflow-wrap: anywhere;
   }
   .tiles button:disabled {
     opacity: 0.85;

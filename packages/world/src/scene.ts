@@ -38,3 +38,4 @@ export { siteAccess } from './access.js'
 export { createInterpreter, sceneHash, defaultActorId, eventActorId, motionCardAvailable, motionCardPlaces, motionPreviewActor } from './projection.js'
 
 export * from './office-theme.js'
+export * from './seasonal-items.js'

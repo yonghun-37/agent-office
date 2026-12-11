@@ -142,7 +142,7 @@ test('R3 settings on real opencode, stub provider and demo MCP', { timeout: 3300
       await page.getByRole('link', { name: '사무실 테마는 왼쪽 메뉴에서 바꿀 수 있습니다' }).click()
       const seasons = page.getByRole('group', { name: '계절 테마' })
       await Promise.all([
-        viewer.waitForResponse(r => r.url().endsWith('/seasons/tree.glb') && r.ok(), { timeout: 60000 }),
+        viewer.waitForResponse(r => /\/seasons\/(big-)?tree\.glb$/.test(r.url()) && r.ok(), { timeout: 60000 }),
         seasons.getByRole('button', { name: /자동/ }).click(),
       ])
       for (const name of ['테마 의상', '마스코트 인형']) {

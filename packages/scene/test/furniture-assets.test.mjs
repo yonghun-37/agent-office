@@ -121,7 +121,7 @@ test('winter tree lamps follow twilight and both rocket displays freeze their pl
   await Promise.all(themeAnchors(office, 'winter').map(a => loadModel('/assets/seasons/' + a.asset + '.glb')));
   const meshes = [];
   scene.traverse(o => { if (o.isMesh) meshes.push(o); });
-  const bulb = meshes.find(o => o.name === 'tree' && o.material.name === 'Warm bulbs');
+  const bulb = meshes.find(o => ['tree', 'big-tree'].includes(o.name) && o.material.name === 'Warm bulbs');
   const sprigs = meshes.filter(o => o.name === 'winter-sprig');
   const sprigCount = themeAnchors(office, 'winter').filter(a => a.asset === 'winter-sprig').length;
   assert.ok(sprigCount > 1);
@@ -215,4 +215,18 @@ test('seasonal desk models clear the rendered workstation equipment, name card a
       if (bounds.length === 2) assert.ok(!bounds[0].intersectsBox(bounds[1]), 'mascot overlaps seasonal item');
     }
   }
+});
+
+test('the catalog Christmas tree fits below the office ceiling with a wide skirt and warm bulbs', async t => {
+  mockAssets(t);
+  const { scene } = await loadModel('/assets/seasons/big-tree.glb');
+  const size = new THREE.Box3().setFromObject(scene, true).getSize(new THREE.Vector3());
+  assert.ok(Math.abs(size.y - 2.9) < .01 && size.x > 1.9);
+  let triangles = 0, lit = false;
+  scene.traverse(mesh => {
+    if (!mesh.isMesh) return;
+    triangles += mesh.geometry.index.count / 3;
+    if (mesh.material.name === 'Warm bulbs') lit = mesh.material.emissive.getHex() !== 0;
+  });
+  assert.ok(triangles < 25000 && lit);
 });

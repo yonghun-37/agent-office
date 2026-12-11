@@ -1,3 +1,4 @@
+import { seasonalVisible } from '@agent-office/world/scene'
 import * as T from 'three'
 import {
   deriveOht,
@@ -147,6 +148,7 @@ export function buildSite(scene: T.Scene, office: Office, shadowChanged: () => v
     queryTool,
   }
   for (const [id, item] of Object.entries(office.world.items)) {
+    if (!seasonalVisible(item, theme)) continue
     const p = item.pose.slice(0, 3) as Position
     const lock = item.capabilities.includes('gown')
       ? new Airlock(scene, { position: p, asset: item.asset })
@@ -209,7 +211,10 @@ export function buildSite(scene: T.Scene, office: Office, shadowChanged: () => v
           configureProp(model, { colors: item.style, accent: item.style?.accent })
           model.traverse((part) => {
             if (part instanceof T.Mesh) {
-              if (item.type === 'query-launcher-statue') overlay.attachPlume(part)
+              if (item.asset?.startsWith('/assets/seasons/')) {
+                overlay.attachPlume(part)
+                overlay.attachBulbs(part)
+              }
               part.castShadow = Array.isArray(part.material)
                 ? part.material.some((material) => !material.transparent)
                 : !part.material.transparent

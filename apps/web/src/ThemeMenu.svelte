@@ -111,6 +111,10 @@
   {/if}
 
   <h2>꾸미기</h2>
+  <label class="switch-line"><strong>자동 장식</strong>
+    <input type="checkbox" role="switch" checked={office.display.autoDecor ?? true} disabled={busy}
+      onclick={(e) => { const v = e.currentTarget.checked; e.preventDefault(); change((d) => (d.autoDecor = v)) }} />
+  </label>
   <label class="switch-line"><strong>테마 의상</strong>
     <input type="checkbox" role="switch" checked={office.display.themeOutfits ?? true} disabled={busy}
       onclick={(e) => { const v = e.currentTarget.checked; e.preventDefault(); change((d) => (d.themeOutfits = v)) }} />
