@@ -50,6 +50,18 @@ type Machine = {
 const lampStates = ['run', 'idle', 'down']
 const lampColors = ['#2f9e5f', '#e2ac27', '#db483c']
 
+// Four yarns keep the existing quarter-turn carpet pattern visible at room scale.
+const furnishings = {
+  spring: { carpet: ['#c6aaaa', '#cbb7b3', '#c5afad', '#c1aaa9'], wood: '#fde9ec',
+    cushion: '#d99aa7', trim: '#b7c699', foliage: '#9bb582', pot: '#c69a96' },
+  summer: { carpet: ['#7fa9ae', '#91b6b7', '#88afb1', '#80a9ab'], wood: '#e6f4fb',
+    cushion: '#6bafbc', trim: '#c2d8bc', foliage: '#408564', pot: '#83a8a6' },
+  autumn: { carpet: ['#b89d81', '#c4ab90', '#bfa389', '#b89b82'], wood: '#f8e0c8',
+    cushion: '#b9653c', trim: '#d5a252', foliage: '#b88a4f', pot: '#a87658' },
+  winter: { carpet: ['#95a6b8', '#a4b3c2', '#9babbc', '#93a4b5'], wood: '#f3ece0',
+    cushion: '#a54e4c', trim: '#476e5d', foliage: '#567467', pot: '#dfd6bb' },
+}
+
 export function buildSite(scene: T.Scene, office: Office, shadowChanged: () => void, navigation?: ReturnType<typeof deriveNavigation>) {
   const entities = new Map<string, T.Object3D>()
   const locks = new Map<string, Airlock>()
@@ -60,6 +72,7 @@ export function buildSite(scene: T.Scene, office: Office, shadowChanged: () => v
   const cleanroom = new CleanroomLight()
   const monitors = new OfficeMonitors(office.display.monitorScreen)
   const theme = office.display.officeTheme === 'auto' ? 'default' : office.display.officeTheme ?? 'default'
+  const palette = theme === 'default' ? undefined : furnishings[theme]
   const overlay = seasonalDecor(scene, office, theme, shadowChanged, navigation)
   const lamps = practicalLights(scene, office)
   const furniture = new OfficeFurnitureModels(shadowChanged, lamps.shade)
@@ -71,10 +84,10 @@ export function buildSite(scene: T.Scene, office: Office, shadowChanged: () => v
       [r - x, 0.18, b - z],
       [(x + r) / 2, room.parent ? -0.071 : -0.1, (z + b) / 2],
     )
-    floor.material.map = floorTexture(room.finish)
+    const roomPalette = zoneOf(office, roomId) === 'office' ? palette : undefined
+    floor.material.map = floorTexture(room.finish, roomPalette?.carpet)
     floor.material.map.repeat.set((r - x) / 3, (b - z) / 3)
-    if (room.kind === 'lounge' && theme !== 'default' && zoneOf(office, roomId) === 'office')
-      floor.material.color.set({ spring: '#fffaf5', summer: '#f4fbff', autumn: '#fff3e9', winter: '#fcf7ee' }[theme])
+    if (room.kind === 'lounge' && roomPalette) floor.material.color.set(roomPalette.wood)
     if (room.kind === 'cleanroom') floor.material.color.set('#e1f1fd')
     cleanroom.set(floor, zoneOf(office, roomId) === 'cleanroom')
   }
@@ -92,7 +105,11 @@ export function buildSite(scene: T.Scene, office: Office, shadowChanged: () => v
   const mark = office.brand && companyMark(office.brand, shadowChanged)
   const lineBoards = new Map<string, T.Group>()
   const { barriers, entrance } = siteAccess(office)
-  const windows = buildWalls(scene, office, barriers, entrance)
+  const planting = theme === 'default' ? undefined : new T.TextureLoader().load(
+    '/assets/seasons/' + theme + '-park.webp', () => { if (!disposed) shadowChanged() },
+  )
+  if (planting) planting.colorSpace = T.SRGBColorSpace
+  const windows = buildWalls(scene, office, barriers, entrance, theme, planting)
   const gateMount = entrance && at(scene, [entrance.x, 0, entrance.z])
   if (gateMount && entrance) {
     gateMount.rotation.y = entrance.yaw
@@ -226,13 +243,17 @@ export function buildSite(scene: T.Scene, office: Office, shadowChanged: () => v
     else if (decor[item.type]) decor[item.type](mount)
     else {
       const inOffice = zoneOf(office, item.room) === 'office'
-      const cushions = inOffice && item.type === 'sofa' && (theme === 'spring' || theme === 'summer')
-        ? { spring: { '#b67e5d': '#d8b3b0', '#c9bc94': '#c7cfad' },
-            summer: { '#b67e5d': '#92b6c4', '#c9bc94': '#c5d6ca' } }[theme]
-        : undefined
+      let colors = item.style
+      if (inOffice && palette) {
+        if (item.type === 'sofa')
+          colors = { '#b67e5d': palette.cushion, '#c9bc94': palette.trim, ...item.style }
+        if (item.type === 'plant' || item.type === 'planterPartition' || item.type === 'tallPalm')
+          colors = { '#63906a': palette.foliage, '#79996d': palette.foliage, '#66957b': palette.foliage,
+            '#c4b39b': palette.pot, '#78978b': palette.pot, ...item.style }
+      }
       const params = {
         label: item.label,
-        colors: cushions ? { ...cushions, ...item.style } : item.style,
+        colors,
         accent: item.style?.accent,
         seasonalTable: inOffice && item.type === 'coffeeTable' && office.world.rooms[item.room]?.kind === 'lounge' && theme !== 'default' && theme !== 'winter',
       }
@@ -348,6 +369,7 @@ export function buildSite(scene: T.Scene, office: Office, shadowChanged: () => v
     },
     dispose() {
       disposed = true
+      planting?.dispose()
       overlay.dispose()
       mark?.dispose()
       monitors.dispose()

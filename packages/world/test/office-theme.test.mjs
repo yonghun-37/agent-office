@@ -59,6 +59,7 @@ test('default and edited wizard floors anchor decoration to furnishings and soli
   recipe.lounges = 2
   const wizard = generateOfficeLayout(base, recipe)
   const desk = Object.values(wizard.world.items).find((i) => i.deskOwner)
+  desk.type = 'desk' // Legacy flat desk, with a different surface height.
   desk.pose[3] = 90
   desk.scale = [0.85, 1.15, 0.95]
   for (const office of [base, wizard]) {
@@ -68,10 +69,39 @@ test('default and edited wizard floors anchor decoration to furnishings and soli
       const anchors = themeAnchors(office, theme)
       assert.ok(anchors.some((a) => a.asset === 'shelf' && office.world.rooms[a.room].kind === 'lounge'))
       assert.equal(anchors.filter((a) => a.asset === 'tree').length, Number(theme === 'winter'))
-      const accents = anchors.filter(a => !/^(query-launcher|wren|shelf|tree)/.test(a.asset))
-      assert.ok(accents.length <= 3, theme + ' has too many seasonal accents')
+      const seasonal = theme !== 'default'
+      const desks = items.filter(i => zoneOf(office, i.room) === 'office' && ['desk', 'workstation'].includes(i.type))
+      const deskAssets = { spring: ['spring-leaves'], summer: ['fan', 'iced-cups'], autumn: ['harvest-bowl'], winter: ['winter-sprig'] }
+      const tables = items.filter(i => i.type === 'meetingTable' && zoneOf(office, i.room) === 'office')
+      for (const item of [...desks, ...tables]) {
+        const meeting = item.type === 'meetingTable'
+        const height = meeting ? .881 : item.type === 'desk' ? 1.028 : .856
+        const objects = anchors.filter(a => {
+          if (/^(query-launcher|wren)/.test(a.asset) || a.room !== item.room) return false
+          const [x, y, z] = local(a.position, item.pose, item.scale)
+          return Math.abs(y - height) < .001 && Math.abs(x) < 1.25 && Math.abs(z) < (meeting ? 1.56 : .56)
+        })
+        assert.equal(objects.length, Number(seasonal), theme + ' on ' + item.label)
+        if (seasonal) {
+          const greenery = { spring: 'blossoms', summer: 'palm', autumn: 'maple', winter: 'winter-sprig' }
+          assert.ok((meeting ? [greenery[theme]] : deskAssets[theme]).includes(objects[0].asset))
+        }
+      }
+      const lounges = Object.values(office.world.rooms).filter(r => r.kind === 'lounge')
+      assert.equal(anchors.filter(a => a.asset.endsWith('-rug')).length, seasonal ? lounges.length : 0)
+      const eligibleWindows = Object.values(office.world.walls).filter(w => w.kind === 'window' &&
+        zoneOf(office, w.room) === 'office' && Math.hypot(w.to[0]-w.from[0], w.to[1]-w.from[1]) >= .7)
+      assert.equal(anchors.filter(a => a.asset === 'string-lights').length,
+        theme === 'winter' ? Math.min(6, eligibleWindows.length) : 0)
       for (const a of anchors) {
         assert.equal(zoneOf(office, a.room), 'office')
+        if (a.asset.endsWith('-rug')) {
+          const [l,n,r,s] = office.world.rooms[a.room].bounds
+          const [x,y,z] = a.position
+          assert.ok(y > .019 && y < .04 && x - 3*a.scale[0] > l && x + 3*a.scale[0] < r)
+          assert.ok(z - 2*a.scale[2] > n && z + 2*a.scale[2] < s)
+          continue
+        }
         if (a.asset === 'tree') {
           assert.equal(a.position[1], 0)
           assert.equal(office.world.rooms[a.room].kind, 'lounge')

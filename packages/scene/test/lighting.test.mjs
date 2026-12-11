@@ -159,3 +159,22 @@ test('the continuous office shell frames the shared city and preserves doorways 
   }
   assert.equal(colors.size, 4)
 })
+
+test('all curtain panes share one seasonal panorama and track the same twilight uniforms', async () => {
+  const T = await import('three')
+  const { buildWalls } = await import('../dist/windows.js')
+  const { createDefaultOffice } = await import('@agent-office/world')
+  const { siteAccess } = await import('@agent-office/world/scene')
+  const office = createDefaultOffice(), access = siteAccess(office)
+  for (const [index, theme] of ['default', 'spring', 'summer', 'autumn', 'winter'].entries()) {
+    const scene = new T.Scene()
+    const planting = theme === 'default' ? undefined : new T.Texture()
+    const light = buildWalls(scene, office, access.barriers, access.entrance, theme, planting)
+    const panoramas = scene.children.filter(mesh => mesh.name === 'office-city-panorama')
+    assert.equal(panoramas.length, 1)
+    const uniforms = panoramas[0].material.uniforms
+    assert.equal(uniforms.season.value, index)
+    assert.equal(uniforms.planting.value, planting ?? null)
+    for (const name of ['dawn', 'dusk', 'night', 'lightBearing']) assert.equal(uniforms[name], light[name])
+  }
+})
