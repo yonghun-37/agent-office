@@ -411,6 +411,17 @@
           1.1367955112133878
         ]
       },
+      "report-board": {
+        "type": "reportBoard",
+        "label": "리포트 보드",
+        "room": "meeting",
+        "pose": [-29.754, 0, -12.975, 0],
+        "tags": ["analysis"],
+        "capabilities": ["inspect"],
+        "workSpots": [],
+        "oht": false,
+        "footprint": [-1.02, -0.15, 1.02, 0.15]
+      },
       "meeting-clock": {
         "type": "wallClock",
         "label": "meeting-clock",

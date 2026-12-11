@@ -2,7 +2,7 @@ import { editJson, parseConfig, ProjectFiles, type Document } from '@agent-offic
 import {
   createDefaultOffice, defaultLayoutRecipe, generateOfficeLayout, migrateOffice,
 } from '@agent-office/world'
-import { preparePartTeams } from './projects/part-teams.js'
+import { preparePartTeams, reportTemplateEdit } from './projects/part-teams.js'
 
 const legacyAgents = ['office-analyst', 'office-researcher'].map(id => '.opencode/agents/' + id + '.md')
 const demoTools = [
@@ -30,6 +30,8 @@ export function installDemoTeams(project: string) {
   const edits: { path: string; before: Document; text: string | null }[] = teams.files.map(({ path, text }) => ({
     path, text, before: { text: null, etag: '"missing"' },
   }))
+  const template = reportTemplateEdit(files)
+  if (template) edits.unshift(template)
   if (!current.default_agent || current.default_agent === 'office-analyst' || current.default_agent === 'office-researcher')
     edits.push({ path: configPath, before: config, text: editJson(config.text ?? '{}\n', ['default_agent'], 'cpkg-lead') })
   edits.push({ path: officePath, before: stored, text: JSON.stringify(teams.office, null, 2) + '\n' })

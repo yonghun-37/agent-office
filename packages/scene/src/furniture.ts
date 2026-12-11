@@ -369,7 +369,8 @@ function furniture(
   face: MonitorFace,
   label = '',
 ) {
-  const { type, params } = spec
+  const { params } = spec
+  const type = spec.type === 'reportBoard' ? 'chartBoard' : spec.type
   if (isFurnitureModel(type)) {
     const mount = at(parent, position)
     mount.rotation.y = yaw

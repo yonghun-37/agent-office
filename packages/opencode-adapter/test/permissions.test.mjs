@@ -200,6 +200,20 @@ test('tool edits preserve custom rule precedence and skip reserved actions and f
   assert.deepEqual(setToolEffects(full, [lookup], 'deny', inventory), full)
 })
 
+test('the report-only edit grant stays managed during MCP sync and tool edits', () => {
+  const grant = { action: 'edit', resource: 'reports/*.html', effect: 'allow' }
+  const delegate = { action: 'subagent', resource: 'worker', effect: 'allow' }
+  const lookup = { server: 'catalog', tool: 'lookup_lot' }
+  const lead = [...rulesForLevel('read'), grant, delegate]
+  assert.equal(detectLevel(lead), 'read')
+  const synced = syncToolRules(lead, [lookup])
+  assert.deepEqual(synced, [...rulesForLevel('read', [lookup]), grant, delegate])
+  assert.deepEqual(setToolEffects(synced, [lookup], 'ask', [lookup]), [
+    ...rulesForLevel('read'), { action: 'catalog_lookup_lot', resource: '*', effect: 'ask' }, grant, delegate,
+  ])
+  assert.equal(detectLevel([...rulesForLevel('read'), { ...grant, resource: 'reports/*' }]), 'custom')
+})
+
 test('sync skips full permissions, a modified prefix and custom rules', () => {
   const base = rulesForLevel('read')
   const exact = { action: 'catalog_lookup_lot', resource: '*', effect: 'allow' }

@@ -1,13 +1,14 @@
 <script lang="ts">
   import { request } from '../api'
   import { apiUrl } from '../operations/routes'
-  import { artifactPath, fileSize, fileStyle, type Card } from './cards'
-  let { files, password = '', shared = true, compact = false, memberName }: {
+  import { artifactResource, fileSize, fileStyle, isHtmlArtifact, type Card } from './cards'
+  let { files, password = '', shared = true, compact = false, memberName, viewReport }: {
     files: Card[]
     password?: string
     shared?: boolean
     compact?: boolean
     memberName?: (member: string) => string
+    viewReport: (file: Card) => void
   } = $props()
   const icons: Record<string, string> = {
     code: 'm8 8-4 4 4 4m8-8 4 4-4 4m-3-12-2 16',
@@ -16,7 +17,6 @@
     slides: 'M3 4h18v13H3z M12 17v4m-4 0 4-3 4 3',
     document: 'M5 3h9l5 5v13H5z M14 3v6h5 M8 13h8 M8 17h6',
   }
-  const resource = (file: Card) => artifactPath(file.root) + '/' + encodeURIComponent(file.id)
   let pending = $state('')
   let feedback = $state.raw<{ id: string; message: string }>()
   async function run(file: Card, action: 'pc' | 'reveal') {
@@ -24,7 +24,7 @@
     pending = file.id
     feedback = undefined
     try {
-      await request(resource(file) + '/' + action, 'POST', {}, password)
+      await request(artifactResource(file) + '/' + action, 'POST', {}, password)
     } catch (e) {
       feedback = { id: file.id, message: e instanceof Error ? e.message : '프로그램을 열지 못했습니다.' }
     } finally {
@@ -54,8 +54,12 @@
 
 {#snippet actions(file: Card)}
   <div class="artifact-actions">
-    <a class="artifact-open" href={apiUrl(resource(file) + '/open')} target="_blank" rel="noopener">열기</a>
-    <a href={apiUrl(resource(file) + '/download')} download={file.name}>다운로드</a>
+    {#if isHtmlArtifact(file.name)}
+      <button class="artifact-open" onclick={() => viewReport(file)}>보기</button>
+    {:else}
+      <a class="artifact-open" href={apiUrl(artifactResource(file) + '/open')} target="_blank" rel="noopener">열기</a>
+    {/if}
+    <a href={apiUrl(artifactResource(file) + '/download')} download={file.name}>다운로드</a>
   </div>
   {#if password && (file.local || file.reveal)}
     <div class="artifact-actions device">

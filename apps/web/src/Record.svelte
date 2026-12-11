@@ -2,11 +2,13 @@
   import { onMount, tick, untrack } from 'svelte'
   import { loadAvatarCatalog, type AvatarCatalog } from '@agent-office/scene/avatar'
   import type { Row } from './records'
+  import type { OfficePart } from '@agent-office/world/scene'
   import ChatWork from './ChatWork.svelte'
   import ChatAnswer from './ChatAnswer.svelte'
   import ArtifactCards from './artifacts/ArtifactCards.svelte'
+  import ReportViewer from './artifacts/ReportViewer.svelte'
   import { artifactFeed } from './artifacts/feed.svelte'
-  import { artifactIndex, fileOnlyAnswers } from './artifacts/cards'
+  import { artifactIndex, fileOnlyAnswers, type Card } from './artifacts/cards'
   import './chat.css'
   let {
     rows,
@@ -17,6 +19,7 @@
     artifactRoots = [],
     cutoff,
     memberName,
+    parts = [],
     replay = false,
     observing = false,
     selected,
@@ -39,6 +42,7 @@
     artifactRoots?: string[]
     cutoff?: number
     memberName?: (member: string) => string
+    parts?: OfficePart[]
     observing?: boolean
     replay?: boolean
     rows: Row[]
@@ -57,6 +61,11 @@
     notice: string
   } = $props()
   let showFiles = $state(false)
+  let report = $state.raw<Card>()
+  const viewReport = (file: Card) => { report = file }
+  $effect(() => {
+    if (!shared) report = undefined
+  })
   let roots = $derived(JSON.stringify(session ? [session] : artifactRoots))
   const feed = artifactFeed(() => ({ roots, password, shared, revision: artifactRevision }))
   let list: HTMLOListElement
@@ -147,7 +156,7 @@
       {#if showFiles}
         <div class="artifact-inventory">
           {#if feed.error}<p role="status">{feed.error} <button onclick={() => feed.retry()}>다시 시도</button></p>{/if}
-          {#if artifacts.panel.length}<ArtifactCards files={artifacts.panel} {password} {shared} {memberName} compact />{/if}
+          {#if artifacts.panel.length}<ArtifactCards files={artifacts.panel} {password} {shared} {memberName} {viewReport} compact />{/if}
         </div>
       {/if}
     </div>
@@ -210,7 +219,7 @@
             onclick={() => showEvidence?.(r.artifactRoot!, r.evidenceAnswer!)}>근거</button>
         {/if}
         {#if artifacts.byReply.has(r.id)}
-          <ArtifactCards files={artifacts.byReply.get(r.id)!} {password} {shared} {memberName} />
+          <ArtifactCards files={artifacts.byReply.get(r.id)!} {password} {shared} {memberName} {viewReport} />
         {/if}
       </li>
     {/each}
@@ -253,6 +262,13 @@
       </form>
     </div>{/if}
 </aside>
+
+{#if shared && report}
+  {@const member = report.member?.replace(/^agent\//, '')}
+  <ReportViewer {report} author={member && memberName?.(member)}
+    part={member && parts.find(part => part.memberIds.includes('agent/' + member))?.name}
+    close={() => (report = undefined)} {showEvidence} />
+{/if}
 
 <style>
   button.chat-author { align-self: flex-start; min-height: 26px; padding: 0; border: 0; background: transparent; }

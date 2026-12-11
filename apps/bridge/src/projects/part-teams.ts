@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { stringify } from 'yaml'
 import { FileConflict, type Document, type ProjectFiles } from '@agent-office/opencode-adapter/files'
-import { rulesForLevel, type PermissionTool } from '@agent-office/opencode-adapter/permissions'
+import { reportEditRule, rulesForLevel, type PermissionTool } from '@agent-office/opencode-adapter/permissions'
 import { assertOffice, assertOfficeShape, assignPartDesks, prepareFabSave, reconcileOfficeAgents, repairOfficeWindows, type Office } from '@agent-office/world'
 import { randomLook } from '@agent-office/world/avatar-random'
 import { partTeamMembers, type PartTeamMember } from '@agent-office/world/part-team'
@@ -10,9 +10,18 @@ import { agentFileId, localAgentSources, memberIds, type ProjectAgents } from '.
 
 export function partTeamMarkdown(member: PartTeamMember, tools: readonly PermissionTool[]) {
   const permissions = rulesForLevel('read', tools)
+  if (member.mode === 'primary') permissions.push({ ...reportEditRule })
   for (const id of member.delegateIds) permissions.push({ action: 'subagent', resource: id, effect: 'allow' })
   const metadata = stringify({ mode: member.mode, description: member.description, permissions })
   return '---\n' + metadata + '---\n' + member.prompt
+}
+
+export function reportTemplateEdit(files: ProjectFiles) {
+  const path = '.opencode/report-template.html'
+  const before = files.read(path)
+  if (before.text !== null) return
+  const text = readFileSync(new URL('../../../../opencode/templates/report-template.html', import.meta.url), 'utf8')
+  return { path, before, text }
 }
 
 export function teamAppearance(office: Office) {
@@ -106,6 +115,8 @@ export function writeTeamFiles<T>(
 ) {
   const created: { path: string; etag: string }[] = []
   try {
+    const template = reportTemplateEdit(files)
+    if (template) created.push({ path: template.path, etag: files.write(template.path, template.before.etag, template.text).etag })
     for (const { path, text } of pending)
       created.push({ path, etag: files.write(path, '"missing"', text).etag })
     const after = localAgentSources(files, true)

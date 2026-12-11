@@ -34,15 +34,17 @@ test('cards escape previews, use project URLs, and suppress private or remote de
   t.after(() => vite.close())
   const { render } = await vite.ssrLoadModule('svelte/server')
   const { default: Cards } = await vite.ssrLoadModule('/src/artifacts/ArtifactCards.svelte')
+  const { default: ReportViewer } = await vite.ssrLoadModule('/src/artifacts/ReportViewer.svelte')
   globalThis.location = new URL('http://localhost/p/example/')
   t.after(() => { delete globalThis.location })
   const file = { id: 'version', root: 's', name: 'page.html', type: 'text/html', member: 'writer',
     size: 1024, preview: '<section>first lines</section>', available: true, local: true, reveal: true }
-  const card = (f, props = {}) => render(Cards, { props: { files: [f], ...props } }).body
+  const card = (f, props = {}) => render(Cards, { props: { files: [f], viewReport: () => {}, ...props } }).body
   const local = card(file, { password: 'admin' })
   assert.match(local, /data-icon="code"/)
   assert.match(local, /&lt;section>first lines/)
-  assert.match(local, /\/api\/projects\/example\/artifacts\/s\/version\/open/)
+  assert.match(local, /<button[^>]*>보기<\/button>/)
+  assert.match(card({ ...file, name: 'page.md', type: 'text/markdown' }), /\/api\/projects\/example\/artifacts\/s\/version\/open/)
   assert.match(local, /\/api\/projects\/example\/artifacts\/s\/version\/download/)
   assert.match(local, /1 KiB/)
   assert.match(local, /PC에서 열기/)
@@ -52,6 +54,13 @@ test('cards escape previews, use project URLs, and suppress private or remote de
   const privateView = card(file, { shared: false, password: 'admin' })
   assert.match(privateView, /page.html/)
   assert.doesNotMatch(privateView, /first lines|writer|KiB|href=|PC에서 열기|다운로드/)
+  const { body: viewer } = render(ReportViewer, {
+    props: { report: { ...file, created: 1000 }, close: () => {}, showEvidence: () => {} },
+  })
+  assert.match(viewer, /<iframe[^>]*src="\/api\/projects\/example\/artifacts\/s\/version\/view"[^>]*sandbox="allow-scripts"/)
+  assert.doesNotMatch(viewer, /allow-same-origin/)
+  assert.match(viewer, /새 탭에서 열기/)
+  assert.match(viewer, /근거 보기/)
 })
 
 test('attachment-only live answers acquire one turn anchor in chronological order', () => {

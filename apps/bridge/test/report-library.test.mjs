@@ -37,3 +37,17 @@ test('conversation report spans all days in the selected session and excludes ot
   assert.deepEqual(report.questions.map(q=>q.text),['alpha question','next day'])
   assert.equal(report.artifacts[0].artifacts[0].name, 'alpha.md')
 })
+
+test('the library lists HTML reports newest first and only exposes shared report references', () => {
+  const entries = [0, 1, 2].map(i => ({
+    ...steps[1], id: 'html-' + i, messageID: 'answer-' + i, created: day + i,
+    artifactSources: [{ key: 'path:reports/' + i, name: i + '.html', path: 'reports/' + i + '.html' }],
+  }))
+  const reports = reportLibrary(entries, parts, created => created > day).entries.filter(row => row.kind === 'html')
+  assert.deepEqual(reports.map(row => row.name), ['2.html', '1.html', '0.html'])
+  assert.deepEqual(reports[0].parts, ['part-a'])
+  assert.equal(reports[0].member, 'alice')
+  assert.equal(reports[0].answer.messageID, 'answer-2')
+  assert.ok(reports[0].file)
+  for (const name of ['file', 'member', 'answer']) assert.equal(reports[2][name], undefined)
+})

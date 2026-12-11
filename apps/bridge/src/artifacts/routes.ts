@@ -50,7 +50,7 @@ function metadata(item: ArtifactCandidate, mask: Context['mask'], shared: boolea
 }
 
 export async function artifactRoute(req: IncomingMessage, res: ServerResponse, url: URL, ctx: Context) {
-  const match = /^\/api\/artifacts\/([^/]+)(?:\/([^/]+)\/(open|download|pc|reveal))?$/.exec(url.pathname)
+  const match = /^\/api\/artifacts\/([^/]+)(?:\/([^/]+)\/(open|download|view|pc|reveal))?$/.exec(url.pathname)
   if (!match) throw new HttpError(404, '산출물을 찾을 수 없습니다.')
   const session = decodeURIComponent(match[1])
   const [, , id, action] = match
@@ -114,7 +114,7 @@ export async function artifactRoute(req: IncomingMessage, res: ServerResponse, u
     await openArtifact(ctx.localRoot!, source(item), action === 'pc' ? 'open' : 'reveal', () => visible(item))
     return json(res, 204, null)
   }
-  const file = await readArtifact(ctx.localRoot, source(item), action === 'download')
+  const file = await readArtifact(ctx.localRoot, source(item), action === 'download', action === 'view')
   assertVisible()
   res.writeHead(200, file.headers)
   res.end(file.bytes)

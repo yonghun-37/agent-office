@@ -20,6 +20,7 @@ test('a partially staffed office keeps assigned agents, caps seats, skips reserv
   const existing = '.opencode/agents/cpkg-equipment.md'
   files.write(existing, '"missing"', '기존 담당자 지침\n')
   files.write('.opencode/agents/custom.md', '"missing"', '사용자 설정\n')
+  files.write('.opencode/report-template.html', '"missing"', '<h1>현장 템플릿</h1>')
   const office = createDefaultOffice(['agent/custom', 'agent/cpkg-equipment'])
   const state = { office, etag: '"missing"' }
   const preview = () => defaultTeamPreview(state, localAgentSources(files, true))
@@ -38,6 +39,7 @@ test('a partially staffed office keeps assigned agents, caps seats, skips reserv
   const saved = apply(second.etag, true)
   assert.deepEqual(saved.skipped.sort(), [existing, '.opencode/agents/spkg-data.md'])
   assert.equal(files.read(existing).text, '기존 담당자 지침\n')
+  assert.equal(files.read('.opencode/report-template.html').text, '<h1>현장 템플릿</h1>')
   assert.equal(localAgentSources(files, true).ids.length, 10)
   for (const original of office.parts) {
     const part = saved.office.parts.find(p => p.id === original.id)
@@ -71,6 +73,14 @@ test('first-run installation respects disabled declarations and can seed an exis
   assert.match(text, /기존 현장/)
   assert.match(text, /\/\/ 현장 설정/)
   assert.equal(files.agents().length, 10)
+  assert.equal(files.read('.opencode/report-template.html').text,
+    readFileSync(new URL('../../../opencode/templates/report-template.html', import.meta.url), 'utf8'))
+  for (const path of files.agents()) {
+    const { metadata } = agentMarkdown(files.read(path).text)
+    assert.deepEqual(metadata.permissions.filter(rule => rule.action === 'edit'), metadata.mode === 'primary'
+      ? [{ action: 'edit', resource: 'reports/*.html', effect: 'allow' }]
+      : [])
+  }
 })
 
 test('the repository ships all ten agent templates as generated without project-specific tool permissions', t => {

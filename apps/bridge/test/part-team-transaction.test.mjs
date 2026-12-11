@@ -42,6 +42,7 @@ test('team rollback removes every owned revision and retains a racing external e
   }), FileConflict)
   assert.deepEqual(files.agents(), [])
   assert.deepEqual(agents.view().ids, [])
+  assert.equal(files.read('.opencode/report-template.html').text, null)
   const external = '.opencode/agents/spkg-data.md'
   assert.throws(() => apply(() => {
     files.write(external, files.read(external).etag, 'concurrent edit')

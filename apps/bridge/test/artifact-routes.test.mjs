@@ -40,7 +40,7 @@ const steps = [
     created: created + 1,
   },
 ]
-async function route(path, method = 'GET', shared = true, admin = false) {
+async function route(path, method = 'GET', shared = true, admin = false, overrides = {}) {
   const req = { method, headers: { host: 'localhost' }, socket: { remoteAddress: '127.0.0.1' } }
   const result = {}
   const res = {
@@ -57,9 +57,33 @@ async function route(path, method = 'GET', shared = true, admin = false) {
     directory: '/workspace',
     visible: () => shared,
     admin,
+    ...overrides,
   })
   return result
 }
+
+test('HTML preview is sandboxed and obeys current and historical sharing rules', async () => {
+  const html = '<!doctype html><title>수율 리포트</title>'
+  const records = [{ ...answer, artifactFinal: true, text: '',
+    artifactSources: [{ key: 'fixture', name: 'yield.html', content: html }] }]
+  const context = { steps: () => records }
+  const [item] = JSON.parse((await route('', 'GET', true, false, context)).body).artifacts
+  const path = '/' + item.id
+  const file = await route(path + '/view', 'GET', true, false, context)
+  assert.equal(file.status, 200)
+  assert.equal(file.body.toString(), html)
+  assert.equal(file.headers['content-type'], 'text/html; charset=utf-8')
+  assert.equal(file.headers['x-content-type-options'], 'nosniff')
+  assert.match(file.headers['content-disposition'], /^inline;/)
+  assert.equal(file.headers['content-security-policy'],
+    "default-src 'none'; style-src 'unsafe-inline'; img-src data:; script-src 'none'; base-uri 'none'; form-action 'none'; sandbox")
+  for (const action of ['open', 'download'])
+    assert.match((await route(path + '/' + action, 'GET', true, false, context)).headers['content-disposition'], /^attachment;/)
+  await assert.rejects(route(path + '/view', 'GET', false, true, context), { status: 403 })
+  await assert.rejects(route(path + '/view', 'GET', true, true, { ...context, canShare: () => false }), { status: 404 })
+  const [nonHtml] = JSON.parse((await route('')).body).artifacts
+  await assert.rejects(route('/' + nonHtml.id + '/view'), { status: 404 })
+})
 
 test('only recorded IDs are downloadable and privacy also gates previously issued URLs', async () => {
   const list = JSON.parse((await route('')).body)

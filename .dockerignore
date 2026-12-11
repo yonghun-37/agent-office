@@ -32,6 +32,7 @@
 !opencode/templates/
 !opencode/templates/default-team/
 !opencode/templates/default-team/**
+!opencode/templates/report-template.html
 !opencode/demo/
 !opencode/demo/team.demo.json
 !scripts/

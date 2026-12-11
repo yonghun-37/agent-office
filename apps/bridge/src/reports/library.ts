@@ -1,19 +1,22 @@
 import type { OfficePart } from '@agent-office/world'
 import { detectArtifacts, type ArtifactStep } from '../artifacts/detect.js'
+import { isHtmlArtifact } from '../artifacts/files.js'
 import { localDate } from '../history/dates.js'
 import { sessionOf } from './aggregate.js'
 
 interface Entry {
-  kind: 'day' | 'conversation' | 'document'
+  kind: 'day' | 'conversation' | 'document' | 'html'
   name: string
   time: number
   parts: string[]
   date?: string
   session?: string
   file?: string
+  member?: string
+  answer?: { sessionID: string; messageID: string }
 }
 
-export function reportLibrary(steps: readonly ArtifactStep[], parts: readonly OfficePart[]) {
+export function reportLibrary(steps: readonly ArtifactStep[], parts: readonly OfficePart[], canShare = (_created: number) => true) {
   const sessions = new Map<string, ArtifactStep[]>()
   const days = new Map<string, Set<string>>()
   const entries: Entry[] = []
@@ -51,12 +54,15 @@ export function reportLibrary(steps: readonly ArtifactStep[], parts: readonly Of
     })
     const files = new Map<string, Entry>()
     for (const item of detectArtifacts(records, [], session)) {
-      if (!/\.(?:md|markdown|pdf|docx?|odt|rtf|txt|pptx?|odp|xlsx?|ods|hwpx?)$/i.test(item.name)) continue
+      const html = isHtmlArtifact(item.name)
+      if (!html && !/\.(?:md|markdown|pdf|docx?|odt|rtf|txt|pptx?|odp|xlsx?|ods|hwpx?)$/i.test(item.name)) continue
       const part = memberPart(item.member) || answers.get(JSON.stringify([item.sessionID, item.messageID]))
+      const file = (item.path || item.content !== undefined) && (!html || canShare(item.created)) ? item.id : undefined
       files.set(item.pathKey ?? item.id, {
-        kind: 'document', name: item.name, session, time: item.created,
+        kind: html ? 'html' : 'document', name: item.name, session, time: item.created,
         parts: part ? [part] : [],
-        file: item.path || item.content !== undefined ? item.id : undefined,
+        file,
+        ...(html && file ? { member: item.member, answer: { sessionID: item.sessionID, messageID: item.messageID } } : {}),
       })
     }
     entries.push(...files.values())

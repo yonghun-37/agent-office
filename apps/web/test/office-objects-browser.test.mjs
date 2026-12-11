@@ -2,12 +2,19 @@ import assert from 'node:assert/strict'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import test from 'node:test'
+import { catalogOffice } from '@agent-office/world/layout'
+import { placeItems } from '@agent-office/world/decor'
 import { launchBrowser, testDpr } from './browser.mjs'
 import { startDemo } from './demo.mjs'
 
 const chartName = '검사-수량.csv'
 const imageName = '검사-수량.png'
 const documentName = '검사-결과.md'
+const reportName = '20261211-1700-yield.html'
+const reportPath = 'reports/' + reportName
+const reportTitle = '공정 수율 리포트'
+const html = '<!doctype html><html lang="ko"><meta charset="utf-8"><title>' + reportTitle + '</title><h1>' +
+  reportTitle + '</h1><script>document.querySelector("h1").textContent = "Script ran"</script></html>'
 const csv = '공정,검사 수량\n절단,18\n접합,43\n실장,61\n검사,74\n'
 const markdown = '# 공정별 검사 결과\n\n네 공정의 검사 수량을 표와 그래프로 정리했습니다.\n'
 const first = '공정별 검사 수량을 차트와 문서로 정리해 주세요.'
@@ -71,6 +78,7 @@ test('실제 OpenCode 산출물과 근거를 3D 객체·채팅·모바일에서 
       if (prompt.includes(first)) return [
         { name: 'write', args: { path: chartName, content: csv } },
         { name: 'write', args: { path: documentName, content: markdown } },
+        { name: 'write', args: { path: reportPath, content: html } },
         { name: 'shell', args: { command: 'node -e "require(\'fs\').writeFileSync(\'' + imageName + '\',Buffer.from(\'' + image.toString('base64') + '\',\'base64\'))"' } },
       ]
       if (prompt.includes(followup)) return [
@@ -104,11 +112,30 @@ test('실제 OpenCode 산출물과 근거를 3D 객체·채팅·모바일에서 
   page.on('pageerror', err => errors.push(err.message))
   const url = demo.url
   const api = (path) => page.request.get(demo.url + '/api/' + path)
-  const office = await (await api('office')).json()
+  const initialOffice = await api('office')
+  const authorization = 'Bearer ' + demo.adminPassword
+  const boardTemplate = catalogOffice.world.items['report-board']
+  const placement = placeItems(await initialOffice.json(), { ...boardTemplate, room: 'meeting-2' }, -11, -34, true)
+  const published = await page.request.put(demo.url + '/api/office', {
+    headers: { authorization, 'if-match': initialOffice.headers().etag },
+    data: placement.office,
+  })
+  assert.ok(published.ok(), await published.text())
+  const office = await published.json()
   const object = (...types) => Object.entries(office.world.items).find(([, item]) => types.includes(item.type))?.[0]
   const dash = page.getByRole('dialog', { name: '회의실 대시보드' })
   const library = page.getByRole('dialog', { name: '문서 라이브러리' })
   const evidence = page.getByRole('dialog', { name: '근거 보기' })
+  const viewer = page.getByRole('dialog', { name: reportName, exact: true })
+  const closeReport = () => viewer.getByRole('button', { name: '리포트 닫기' }).click()
+  async function checkReport(dialog) {
+    await dialog.waitFor()
+    const frame = dialog.locator('iframe')
+    assert.equal(await frame.getAttribute('sandbox'), 'allow-scripts')
+    await dialog.frameLocator('iframe').getByRole('heading', { name: reportTitle }).waitFor()
+    assert.match(await dialog.getByRole('link', { name: '새 탭에서 열기' }).getAttribute('href'), /\/view$/)
+    assert.match(await dialog.getByRole('link', { name: '다운로드' }).getAttribute('href'), /\/download$/)
+  }
   const close = (dialog) => dialog.getByRole('button', { name: '닫기', exact: true }).click()
   await post('/' + session.id + '/prompt', { text: first })
   await page.goto(url + '/c/' + session.id, { waitUntil: 'domcontentloaded' })
@@ -116,6 +143,7 @@ test('실제 OpenCode 산출물과 근거를 3D 객체·채팅·모바일에서 
   await replies.filter({ hasText: documentName }).waitFor()
   assert.equal(await readFile(join(demo.project, chartName), 'utf8'), csv)
   assert.equal(await readFile(join(demo.project, documentName), 'utf8'), markdown)
+  assert.equal(await readFile(join(demo.project, reportPath), 'utf8'), html)
   assert.deepEqual(await readFile(join(demo.project, imageName)), image)
   await post('/' + session.id + '/prompt', { text: followup })
   const latest = replies.filter({ hasText: imageName }).last()
@@ -134,6 +162,9 @@ test('실제 OpenCode 산출물과 근거를 3D 객체·채팅·모바일에서 
   await dash.getByText('이 대화에는 그래프 산출물이 없습니다', { exact: true }).waitFor()
   await selector.selectOption(session.id)
   await figure.locator('svg').waitFor()
+  await dash.getByRole('tab', { name: '최신 리포트' }).click()
+  await checkReport(viewer)
+  await closeReport()
   await close(dash)
 
   await menu(page, '보고서 보기', true)
@@ -143,6 +174,11 @@ test('실제 OpenCode 산출물과 근거를 3D 객체·채팅·모바일에서 
   await conversation.waitFor()
   const md = library.getByRole('link', { name: documentName })
   await md.waitFor()
+  assert.equal(await library.getByRole('heading', { level: 3 }).first().textContent(), 'HTML 리포트')
+  const report = library.getByRole('button', { name: reportName })
+  await report.click()
+  await checkReport(viewer)
+  await closeReport()
   await shot(page, 'library')
   const file = await page.request.get(new URL(await md.getAttribute('href'), page.url()).href)
   assert.equal(await file.text(), markdown)
@@ -154,8 +190,10 @@ test('실제 OpenCode 산출물과 근거를 3D 객체·채팅·모바일에서 
   const parts = library.getByLabel('파트 필터')
   await parts.selectOption('spkg')
   assert.equal(await md.count(), 0)
+  assert.equal(await report.count(), 0)
   await parts.selectOption('cpkg')
   await md.waitFor()
+  await report.waitFor()
   await daily.click()
   await page.getByRole('link', { name: 'Markdown 내보내기' }).waitFor()
   await page.getByRole('heading', { name: '조사 결론' }).waitFor()
@@ -164,6 +202,16 @@ test('실제 OpenCode 산출물과 근거를 3D 객체·채팅·모바일에서 
   await conversation.click()
   await page.getByText('대화 리포트 · ' + first, { exact: true }).waitFor()
   await page.getByRole('button', { name: '현장으로 돌아가기', exact: true }).click()
+  await pickObject(page, placement.ids[0], '리포트 보드')
+  const reportBoard = page.getByRole('dialog', { name: '리포트 보드' })
+  await reportBoard.getByRole('button', { name: reportName }).click()
+  await checkReport(viewer)
+  await viewer.getByRole('button', { name: '근거 보기' }).click()
+  await evidence.waitFor()
+  await close(evidence)
+  await replies.getByRole('article', { name: reportName }).getByRole('button', { name: '보기', exact: true }).click()
+  await checkReport(viewer)
+  await closeReport()
   await latest.getByRole('button', { name: '근거', exact: true }).click()
   const rows = evidence.locator('ol')
   await rows.getByText(/clickhouse_query/).first().waitFor()
@@ -182,6 +230,14 @@ test('실제 OpenCode 산출물과 근거를 3D 객체·채팅·모바일에서 
   const mobilePanel = mobile.getByRole('dialog', { name: '회의실 대시보드' })
   await mobilePanel.getByRole('img', { name: imageName, exact: true }).waitFor()
   assert.ok(await mobilePanel.evaluate(el => el.scrollWidth <= el.clientWidth && el.getBoundingClientRect().right <= innerWidth))
+  await mobilePanel.getByRole('tab', { name: '최신 리포트' }).click()
+  const mobileViewer = mobile.getByRole('dialog', { name: reportName, exact: true })
+  await checkReport(mobileViewer)
+  assert.ok(await mobileViewer.evaluate(el => {
+    const bounds = el.getBoundingClientRect()
+    return el.scrollWidth <= el.clientWidth && bounds.left === 0 && bounds.right === innerWidth &&
+      bounds.top === 0 && bounds.bottom === innerHeight && document.documentElement.scrollWidth <= innerWidth
+  }))
   await shot(mobile, 'mobile')
   await mobile.close()
   await pickObject(page, object('evidenceBoard'), '근거 보기')
@@ -190,7 +246,7 @@ test('실제 OpenCode 산출물과 근거를 3D 객체·채팅·모바일에서 
   const privateLayout = await layout.json()
   privateLayout.display.shareText = false
   assert.ok((await page.request.put(demo.url + '/api/office', {
-    headers: { authorization: 'Bearer ' + demo.adminPassword, 'if-match': layout.headers().etag },
+    headers: { authorization, 'if-match': layout.headers().etag },
     data: privateLayout,
   })).ok())
   await evidence.getByText('비공개 모드에서는 이름과 유형만 표시합니다.').waitFor()

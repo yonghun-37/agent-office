@@ -57,6 +57,7 @@ export interface Document {
 function permitted(path: string) {
   if (
     configNames.includes(path) ||
+    path === '.opencode/report-template.html' ||
     path === '.agent-office/office.json' ||
     path === '.agent-office/projects.json' ||
     path === '.agent-office/secrets/notifications.json' ||
