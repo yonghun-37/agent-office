@@ -2,6 +2,8 @@ import type { ServerResponse } from 'node:http'
 import { isDeepStrictEqual } from 'node:util'
 import { createInterpreter, type Office } from '@agent-office/world'
 import type { Step } from '@agent-office/opencode-adapter'
+import { failureKind } from '@agent-office/opencode-adapter/failure'
+import { publicFailureStep } from './failures.js'
 
 type Fields = Record<string, unknown>
 type Change = { path: string[]; value?: unknown; remove?: true; append?: unknown[] }
@@ -29,7 +31,8 @@ function changes(previous: Fields, next: Fields): Change[] {
   visit(previous, next, [])
   return patch
 }
-function timeline(step: Step) {
+function timeline(input: Step) {
+  const step = publicFailureStep(input)
   const {
     id,
     kind,
@@ -55,6 +58,7 @@ function timeline(step: Step) {
     phase,
     timelineKind,
     resultChars,
+    failure,
     evidence,
   } = step
   return {
@@ -80,6 +84,8 @@ function timeline(step: Step) {
     phase,
     timelineKind,
     resultChars,
+    failure,
+    hasErrorDetail: step.hasErrorDetail || undefined,
     evidence: evidence?.input ? { input: evidence.input } : undefined,
     tokens: tokens && {
       input: tokens.input,
@@ -103,6 +109,8 @@ export class Feed {
   private sampledThrough = -Infinity
   private history: Step[] = []
   private openCalls = new Map<string, Step>()
+  private missingAgents: string[] = []
+  private agentRegistry = { missing: 0, revision: 0 }
   private visible: Fields
   private sequence = Date.now() * 1000
   private ring: { seq: number; frame: string }[] = []
@@ -117,9 +125,16 @@ export class Feed {
     const active = [...this.openCalls.values()].filter(step => !recent.has(step.id))
     return structuredClone({
       ...scene,
+      agentRegistry: this.agentRegistry,
       chat: this.office.display.shareText ? scene.chat : [],
       timeline: [...active, ...this.history].map(timeline),
     })
+  }
+  setMissingAgents(ids: string[]) {
+    if (isDeepStrictEqual(this.missingAgents, ids)) return
+    this.missingAgents = ids
+    this.agentRegistry = { missing: ids.length, revision: this.agentRegistry.revision + 1 }
+    this.publishChanges()
   }
   tools() {
     const seen = new Map<string, { server: string | null; tool: string; description: string }>()
@@ -158,14 +173,15 @@ export class Feed {
     if (this.office.display.shareText && !(step.timelineKind === 'prompt' && step.parentSessionID))
       return step
     const { text: _, errorMessage: _error, evidence: _evidence, todo, ...visible } = step
-    return { ...visible, todo: todo?.map((t) => ({ status: t.status })) }
+    return { ...visible, failure: failureKind(step, false), todo: todo?.map((t) => ({ status: t.status })) }
   }
   private rebuild() {
     this.sampledThrough = -Infinity
     this.interpreter = createInterpreter(this.office)
     const recent = new Set(this.history.map((step) => step.id))
-    for (const start of this.openCalls.values()) if (!recent.has(start.id)) this.interpreter.apply(start)
-    for (const step of this.history) this.interpreter.apply(step)
+    for (const start of this.openCalls.values())
+      if (!recent.has(start.id)) this.interpreter.apply(publicFailureStep(start))
+    for (const step of this.history) this.interpreter.apply(publicFailureStep(step))
   }
   private schedulePromotion() {
     clearTimeout(this.promotionTimer)
@@ -205,7 +221,7 @@ export class Feed {
       if (start && !this.history.some(event => event.id === start.id)) this.history.unshift(start)
       this.openCalls.delete(key)
     }
-    if (step.timelineKind === 'execution' && (step.status === 'cancelled' || step.status === 'failed')) {
+    if (step.kind === 'error' || step.timelineKind === 'execution' && failureKind(step)) {
       for (const [id, start] of this.openCalls)
         if (start.sessionID === step.sessionID) this.openCalls.delete(id)
     }
@@ -214,7 +230,7 @@ export class Feed {
       this.history = this.history.slice(-512)
       this.rebuild()
     } else if (step.created < this.sampledThrough) this.rebuild()
-    else this.interpreter.apply(step)
+    else this.interpreter.apply(publicFailureStep(step))
     const next = this.publishChanges()
     this.schedulePromotion()
     if (step.kind === 'tool.end') {

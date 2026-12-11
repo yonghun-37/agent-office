@@ -61,6 +61,8 @@ async function optional<T>(read: Promise<T[]> | undefined) {
 
 export class ProjectAgents {
   private runtime: string[] = []
+  private loaded?: Set<string>
+  private registryCheck = 0
   private declared = sources([])
 
   constructor(
@@ -86,6 +88,23 @@ export class ProjectAgents {
       )
       this.declared = sources(remote)
     }
+  }
+
+  async refreshRegistry() {
+    if (!this.files) return
+    const check = ++this.registryCheck
+    try {
+      const agents = await this.client.agents?.()
+      if (agents && check === this.registryCheck)
+        this.loaded = new Set(agents.filter(agent => agent.disabled !== true).map(agent => agent.id))
+    } catch {
+      // A transport failure does not establish that OpenCode unloaded any agents.
+    }
+  }
+
+  missing() {
+    const loaded = this.loaded
+    return loaded ? this.declared.ids.filter(id => !loaded.has(id)) : []
   }
 
   refreshFiles() {

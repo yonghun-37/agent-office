@@ -1,4 +1,5 @@
-import type { Message, Session, Step } from '@agent-office/opencode-adapter'
+import { publicFailureStep, type PublicStep } from '../failures.js'
+import type { Message, Session } from '@agent-office/opencode-adapter'
 import type { HistoryStore } from '../history/store.js'
 import type { ArtifactStep } from './detect.js'
 import { answerSources, digest, messageSources, pathSource } from './sources.js'
@@ -60,8 +61,8 @@ export function recoveredMutationSources(
   return evidence
 }
 
-export function publicStep({ artifactSources, artifactPaths, artifactFinal, evidence, ...step }: ArtifactStep): Step {
-  return step
+export function publicStep({ artifactSources, artifactPaths, artifactFinal, evidence, ...step }: ArtifactStep): PublicStep {
+  return publicFailureStep(step)
 }
 
 /** Recover attachment results and answer anchors unavailable in older native logs.

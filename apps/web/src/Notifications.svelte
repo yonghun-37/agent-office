@@ -1,4 +1,5 @@
 <script lang="ts">
+  import FailureDetail from './FailureDetail.svelte'
   import { onMount } from 'svelte'
   import { api, request } from './api'
   import { apiUrl, projectId, projectLink } from './operations/routes'
@@ -12,6 +13,8 @@
     body: string
     link?: string
     date?: string
+    detailId?: string
+    sessionID?: string
     created: number
   }
   let bellElement: HTMLDetailsElement
@@ -235,6 +238,9 @@
             })}</time
           >
           <p>{n.link ? n.body.split('\n').slice(0, -1).join('\n') : n.body}</p>
+          {#if password && n.detailId && n.sessionID}
+            <FailureDetail {password} id={n.detailId} session={n.sessionID} />
+          {/if}
           {#if n.link}<a href={n.link} onclick={() => openEntry(n.id)}>대화 열기</a>
           {:else if n.date}<a href={projectLink('/reports?date=' + n.date)} onclick={() => openEntry(n.id)}
               >리포트 열기</a

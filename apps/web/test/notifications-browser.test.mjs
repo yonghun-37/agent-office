@@ -18,10 +18,10 @@ test(
     const received = []
     const receiver = createServer(async (req, res) => {
       if (req.url !== '/receiver') {
-        res.writeHead(400, { 'content-type': 'application/json' })
+        res.writeHead(401, { 'content-type': 'application/json' })
         res.end(
           JSON.stringify({
-            error: { message: 'Fixture rejected this question.', type: 'invalid_request_error' },
+            error: { message: 'Invalid API key for fixture provider.', type: 'authentication_error' },
           }),
         )
         return
@@ -48,6 +48,7 @@ test(
       }
     }
     const page = await context.newPage()
+    await page.setViewportSize({ width: 1440, height: 900 })
     const inbox = await context.newPage()
     const login = async (page) => {
       const dialog = page.getByRole('dialog')
@@ -115,6 +116,14 @@ test(
     await writeFile(configPath, config.replace(demo.providerUrl, base + '/v1'))
     assert.ok((await demo.reload()).ok)
     await ask('거절된 질문')
+    const chip = page.locator('.event-chip').filter({ hasText: '모델 인증 실패' }).last()
+    await chip.waitFor()
+    for (const width of [1440, 1920]) {
+      await page.setViewportSize({ width, height: width === 1440 ? 900 : 1080 })
+      const bounds = await chip.boundingBox()
+      assert.ok(bounds && bounds.x >= 0 && bounds.x + bounds.width <= width)
+      assert.match(await chip.locator('..').innerText(), /인증 설정/)
+    }
     await inbox.getByLabel('최근 알림 · 읽지 않은 알림 2건', { exact: true }).click()
     await panel.getByText('답변 실패·중단', { exact: true }).waitFor()
     await t.waitFor(() => received.length === 3, { timeout: 10000 })

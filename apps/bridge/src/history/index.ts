@@ -83,6 +83,10 @@ export async function historyRoute(
       rows: history.stats(start, end, group as Group, query.get('equipment') ?? undefined, {
         tool: query.get('tool') ?? undefined,
         server: query.get('server') ?? undefined,
+      }).map(({ lastFailure, ...row }) => {
+        if (!lastFailure) return { ...row, lastFailure }
+        const { message: _, ...failure } = lastFailure
+        return { ...row, lastFailure: failure }
       }),
     })
   }

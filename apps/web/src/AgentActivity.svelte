@@ -1,9 +1,12 @@
 <script lang="ts">
   import type { Office } from '@agent-office/world/scene'
   import { activityStatus, agentName, type AgentActivity } from './agent-activity'
+  import { failureMessage } from '@agent-office/opencode-adapter/failure'
+  import { placeLabel } from './place-labels'
+  import FailureDetail from './FailureDetail.svelte'
   import Icon from './Icon.svelte'
 
-  let { actor, office, activity, place, phase, scenePhase, work, motion, suited, at, close, select, openChat, showEvidence }: {
+  let { actor, office, activity, place, phase, scenePhase, work, motion, suited, at, password = '', close, select, openChat, showEvidence }: {
     actor: string
     office: Office
     activity: AgentActivity
@@ -14,6 +17,7 @@
     motion?: string
     suited?: boolean
     at?: number
+    password?: string
     close: () => void
     select: (id: string) => void
     openChat?: (root: string, row: string, fallback?: string) => void
@@ -21,11 +25,10 @@
   } = $props()
 
   let part = $derived(office.parts.find(part => part.memberIds.includes(actor)))
-  let position = $derived(office.world.items[place ?? '']?.label ??
-    office.world.bays[place ?? '']?.label ?? office.world.rooms[place ?? '']?.label)
+  let position = $derived(placeLabel(office, place))
   let now = $state(0)
   $effect(() => {
-    if (at !== undefined || activity.started === undefined) return
+    if (at !== undefined || activity.started === undefined || activity.ended !== undefined) return
     now = Date.now()
     const update = setInterval(() => (now = Date.now()), 1000)
     return () => clearInterval(update)
@@ -68,20 +71,30 @@
     <div class="status-line">
       <span class="chip" aria-live="polite">{activityStatus[activity.status]}</span>
       {#if activity.started !== undefined}
-        <span class="elapsed">{duration((at ?? now) - activity.started)} 경과</span>
+        <span class="elapsed">{duration((activity.ended ?? at ?? now) - activity.started)} 경과</span>
       {/if}
     </div>
   </div>
   <div class="activity-body">
     <section aria-label="지금 하는 일">
       <h3>지금 하는 일</h3>
+      {#if activity.failure}
+        {@const failure = activity.failure}
+        <strong class="failure-cause">실패: {failureMessage(failure.kind).cause}</strong>
+        <p class="muted">{failureMessage(failure.kind).next}</p>
+        {#if password && failure.detailId && failure.session}
+          <FailureDetail {password} id={failure.detailId} session={failure.session} />
+        {/if}
+      {/if}
       {#if activity.current}
         {@const current = activity.current}
-        <strong>{current.label}</strong>
+        {#if activity.failure}
+          <p class="attempt">마지막 작업 · {[current.label, current.place].filter(Boolean).join(' · ')}</p>
+        {:else}<strong>{current.label}</strong>{/if}
         {#if current.server || (current.tool && current.tool !== current.label)}
           <span class="tool-source">{[current.server, current.tool !== current.label ? current.tool : undefined].filter(Boolean).join(' · ')}</span>
         {/if}
-        {#if current.input}
+        {#if current.input && !activity.failure}
           {#if current.input.length > 120 || current.input.split('\n').length > 3}
             {#key current.id}
               <details class="full-input">
@@ -93,10 +106,10 @@
             <pre>{current.input}</pre>
           {/if}
         {/if}
-      {:else}
+      {:else if !activity.failure}
         <p class="muted">대기 중</p>
       {/if}
-      {#if office.display.shareText && (position || phase)}
+      {#if office.display.shareText && activity.status !== 'idle' && activity.status !== 'error' && (position || phase)}
         <small class="position">{phase.includes('에어샤워') ? '' : (position ?? '')} {work ?? ''} {phase}</small>
       {/if}
     </section>
@@ -126,6 +139,14 @@
               </div>
               {#if entry.server || (entry.tool && entry.tool !== entry.label)}
                 <span class="tool-source">{[entry.server, entry.tool !== entry.label ? entry.tool : undefined].filter(Boolean).join(' · ')}</span>
+              {/if}
+              {#if entry.failure}
+                {@const failure = entry.failure}
+                <p><strong>{failureMessage(failure.kind).cause}</strong></p>
+                <p class="muted">{failureMessage(failure.kind).next}</p>
+                {#if password && failure.detailId && failure.session}
+                  <FailureDetail {password} id={failure.detailId} session={failure.session} />
+                {/if}
               {/if}
               {#if entry.input}<code class="short-input">{entry.input}</code>{/if}
               <div class="entry-meta">
@@ -198,7 +219,8 @@
   section { padding: 11px 14px; }
   section + section { border-top: 1px solid var(--line); }
   .tool-source, .position { display: block; font-size: 12px; }
-  .position { margin-top: 5px; }
+  .position, .attempt { margin-top: 5px; }
+  .failure-cause { display: block; }
   pre, .full-input { margin-top: 6px; padding: 7px 8px; background: var(--ground); border-radius: 4px; }
   pre { font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
   .full-input summary { cursor: pointer; }

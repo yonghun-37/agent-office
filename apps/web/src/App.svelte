@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { classifyFailure, failureText } from '@agent-office/opencode-adapter/failure'
   import { matchQuestion } from '@agent-office/world/routing'
   import { onMount, tick, untrack } from 'svelte'
   import type { Bubble } from '@agent-office/scene'
@@ -204,6 +205,21 @@
     linkStatus ? '대화' :
       sessions.find((s) => s.id === active)?.title ?? (active ? detail?.title : undefined) ?? '새 대화',
   )
+  let registryCount = $derived(scene.agentRegistry?.missing ?? 0)
+  let registryRevision = $derived(scene.agentRegistry?.revision)
+  let missingAgentNames = $state.raw<string[]>([])
+  let registryNames = $derived(password ? missingAgentNames : [])
+  $effect(() => {
+    const pass = password
+    void registryRevision
+    missingAgentNames = []
+    if (!pass || !registryCount) return
+    let active = true
+    api<{ missing: string[] }>('settings/agent-registry', 'GET', undefined, pass)
+      .then(data => { if (active) missingAgentNames = data.missing })
+      .catch(() => {})
+    return () => { active = false }
+  })
   let connected = $derived(
     'opencode ' +
       (info?.capabilities.version ?? '') +
@@ -647,7 +663,8 @@
       await loadDetail(id)
       refreshHistory()
     } catch (e) {
-      fail(e)
+      if (e instanceof TypeError && classifyFailure(e.message) === 'network') notice = failureText('network')
+      else fail(e)
       if (e instanceof ApiError && e.status === 401) password = ''
     } finally {
       busy = false
@@ -759,6 +776,8 @@
   {#if Settings}<Settings
       {path}
       {password}
+      {registryCount}
+      {registryNames}
       {dark}
       {toggle}
       {navigate}
@@ -788,6 +807,8 @@
           : active}
         project={info?.project ?? ''}
         connection={connected}
+        {registryCount}
+        {registryNames}
         {online}
         {dark}
         close={() => (side = false)}
@@ -878,15 +899,17 @@
               onclick={() => openModal('places')}>⌄</button
             >
             {@render helpButton()}
-            <Notifications bellOnly />
+            <Notifications bellOnly {password} />
           </div>
         {/if}
       </header>
       {#if report}{#key office?.display.shareText}{#await import('./operations/Report.svelte') then module}<module.default
               {path}
+              {password}
             />{/await}{/key}
       {:else if stats}{#key office?.display.shareText}{#await import('./operations/Stats.svelte') then module}<module.default
               {path}
+              {password}
             />{/await}{/key}
       {:else if replay}{#if office}{#await import('./operations/Replay.svelte') then module}<module.default
               bind:this={replayPane}
@@ -912,6 +935,7 @@
         <div class="workspace" data-tab={themeMenu ? 'record' : tab}>
           {#if office}<ScenePane
               bind:this={pane}
+              {password}
               {office}
               {scene}
               {selected}

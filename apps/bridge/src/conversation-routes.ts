@@ -1,6 +1,7 @@
+import { failureKind, failureText, openCodeFailure } from '@agent-office/opencode-adapter/failure'
 import { sameDirectory } from '@agent-office/opencode-adapter/files'
 import type { IncomingMessage, ServerResponse } from 'node:http'
-import type { OpenCodeClient, Session, Message, Location } from '@agent-office/opencode-adapter'
+import { OpenCodeError, type OpenCodeClient, type Session, type Message, type Location } from '@agent-office/opencode-adapter'
 import { ConversationRouting, newConversationMetadata, routingHistory } from './conversation-routing.js'
 import { body, HttpError, isObject, json, string } from './transport.js'
 
@@ -33,8 +34,13 @@ function project(m: Message, shareText: boolean) {
       tokens: m.tokens,
       tools: m.content?.flatMap((part) => {
         if (part.type !== 'tool' || typeof part.name !== 'string' || typeof part.id !== 'string') return []
-        const state = isObject(part.state) ? part.state.status : undefined
-        return [{ id: part.id, name: part.name, status: typeof state === 'string' ? state : undefined }]
+        const state = isObject(part.state) ? part.state : {}
+        const status = typeof state.status === 'string' ? state.status : undefined
+        const failure = status === 'interrupted' ? 'cancelled'
+          : status === 'error' || status === 'failed'
+            ? failureKind({ failure: openCodeFailure(state.error).kind }, shareText)
+            : undefined
+        return [{ id: part.id, name: part.name, status, failure }]
       }),
       text: !shareText
         ? undefined
@@ -127,7 +133,13 @@ export async function conversationRoute(
       id,
       string(input.text, 100000),
       input.partId === undefined ? undefined : string(input.partId, 128),
-    )
+    ).catch(error => {
+      const kind = error instanceof OpenCodeError
+        ? openCodeFailure({ statusCode: error.status, message: error.message }).kind
+        : error instanceof TypeError || error instanceof DOMException ? openCodeFailure(error).kind : 'unknown'
+      if (kind === 'unknown' || kind === 'cancelled') throw error
+      throw new HttpError(kind === 'quota' ? 429 : 502, failureText(kind), 'execution')
+    })
     return json(res, 202, { id: result.id, routing: 'routing' in result ? result.routing : undefined })
   } else if (req.method === 'POST' && op === 'abort') {
     const result = await client.abort(id)

@@ -1,3 +1,4 @@
+import { failureText } from '@agent-office/opencode-adapter/failure'
 import type { Report } from './aggregate.js'
 
 // Content arrives from users and upstream agents. Escape it as plain Markdown text.
@@ -56,9 +57,7 @@ export function markdownReport(report: Report, projectId: string) {
       '실패와 중단',
       report.failures.map(
         (f) =>
-          (f.status === 'cancelled' ? '중단' : '실패') +
-          (f.text ? ' · ' + plain(f.text) : '') +
-          ' ' +
+          plain(failureText(f.failure ?? (f.status === 'cancelled' ? 'cancelled' : 'unknown'))) + ' ' +
           link(f.session, f.lot, f.at),
       ),
     ],

@@ -1,3 +1,4 @@
+import { failureDetail, failureKind, type FailureKind } from '@agent-office/opencode-adapter/failure'
 import type { Office } from '@agent-office/world'
 import { assignmentID, reconstructPlaces, type HistoryStep } from '../history/equipment.js'
 import type { Step } from '@agent-office/opencode-adapter'
@@ -15,6 +16,8 @@ export interface Call {
   latency: number | null
   failed: boolean
   message?: string
+  failure?: FailureKind
+  detailId?: string
 }
 
 export function toolCalls(steps: HistoryStep[], office: Office) {
@@ -26,10 +29,10 @@ export function toolCalls(steps: HistoryStep[], office: Office) {
   const starts = new Map<string, Step>()
   const calls: Call[] = []
   // Code Mode can report the explanation only on execute, after its nested MCP failure.
-  const parentErrors = new Map<string, string>()
+  const parentErrors = new Map<string, Step>()
   for (const s of steps) {
-    if (s.kind === 'tool.end' && s.tool === 'execute' && s.status === 'failed' && s.stepId && s.errorMessage)
-      parentErrors.set(s.stepId, s.errorMessage)
+    if (s.kind === 'tool.end' && s.tool === 'execute' && s.status === 'failed' && s.stepId)
+      parentErrors.set(s.stepId, s)
   }
   for (const s of steps) {
     if (
@@ -49,6 +52,7 @@ export function toolCalls(steps: HistoryStep[], office: Office) {
     const measured =
       start && !(s.created === start.created && start.id.replace(/\/\d+$/, '') === s.id.replace(/\/\d+$/, ''))
     const parentError = s.parentCallID && s.parentStep ? parentErrors.get(s.parentStep) : undefined
+    const source = !failureDetail(s) && parentError ? parentError : s
     calls.push({
       server: s.server ?? start?.server ?? '',
       tool: s.tool,
@@ -59,7 +63,9 @@ export function toolCalls(steps: HistoryStep[], office: Office) {
       at: s.created,
       latency: measured ? Math.max(0, s.created - start.created) : null,
       failed: s.status === 'failed',
-      message: s.errorMessage ?? s.text ?? (parentError ? '상위 호출 오류 · ' + parentError : undefined),
+      message: failureDetail(s) ?? (parentError?.errorMessage ? '상위 호출 오류 · ' + parentError.errorMessage : undefined),
+      failure: failureKind(source),
+      detailId: failureDetail(source) ? source.id : undefined,
     })
   }
   return calls
@@ -100,7 +106,7 @@ export function statistics(calls: Call[], from: number, to: number, group: Group
         p95: quantile(0.95),
         trend,
         lastFailure: last
-          ? { at: last.at, session: last.session, lot: last.lot, message: last.message }
+          ? { at: last.at, session: last.session, lot: last.lot, message: last.message, failure: last.failure, detailId: last.detailId }
           : null,
       }
     })

@@ -3,6 +3,8 @@
   import { loadAvatarCatalog, type AvatarCatalog } from '@agent-office/scene/avatar'
   import type { Row } from './records'
   import type { OfficePart } from '@agent-office/world/scene'
+  import { failureMessage } from '@agent-office/opencode-adapter/failure'
+  import FailureDetail from './FailureDetail.svelte'
   import ChatWork from './ChatWork.svelte'
   import ChatAnswer from './ChatAnswer.svelte'
   import ArtifactCards from './artifacts/ArtifactCards.svelte'
@@ -214,6 +216,12 @@
             {#if r.kind === 'error'}<b>!</b>{/if}{r.what}
           </button>
         {/if}
+        {#if r.failure}
+          <small class="chat-failure-next">{failureMessage(r.failure.kind).next}</small>
+          {#if shared && password && r.failure.detailId && r.failure.session}
+            <FailureDetail {password} id={r.failure.detailId} session={r.failure.session} />
+          {/if}
+        {/if}
         {#if showEvidence && r.artifactRoot && r.evidenceAnswer}
           <button class="evidence-button" aria-haspopup="dialog"
             onclick={() => showEvidence?.(r.artifactRoot!, r.evidenceAnswer!)}>근거</button>
@@ -271,6 +279,7 @@
 {/if}
 
 <style>
+  .chat-failure-next { display: block; margin-top: 4px; color: var(--soft); }
   button.chat-author { align-self: flex-start; min-height: 26px; padding: 0; border: 0; background: transparent; }
   button.chat-author:hover { text-decoration: underline; }
   .evidence-button { min-height: 30px; padding: 2px 10px; font-size: 12px; }

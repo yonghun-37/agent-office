@@ -54,10 +54,14 @@
   --scene: #e4ecf0;
   --sel: #f6ede8;
   --copper: #9c4829;
+  --warning-ink: #7e4b00;
+  --warning-paper: #fff4dd;
   --blue: #155d91;
   color-scheme: light;
 }
 :root[data-theme='dark'] {
+  --warning-ink: #ffc369;
+  --warning-paper: #392b17;
   --ground: #182933;
   --side: #14232c;
   --paper: #223640;

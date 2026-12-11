@@ -1,6 +1,7 @@
 <script lang="ts">
   import ProjectSwitcher from './operations/ProjectSwitcher.svelte'
   import { projectLink, type Project } from './operations/routes'
+  import AgentRegistryWarning from './AgentRegistryWarning.svelte'
   import Icon from './Icon.svelte'
   import type { Session } from './api'
   let {
@@ -14,6 +15,8 @@
     active,
     project,
     connection,
+    registryCount,
+    registryNames,
     online,
     dark,
     close,
@@ -34,6 +37,8 @@
     active: string
     project: string
     connection: string
+    registryCount: number
+    registryNames: string[]
     online: boolean
     dark: boolean
     close: () => void
@@ -115,7 +120,8 @@
   <footer>
     <div class="connection">
       <ProjectSwitcher {projects} {route} fallback={project} />
-      <small><i class:online></i>{connection}</small>
+      <small><i class:online class:drift={registryCount > 0}></i>{connection}</small>
+      <AgentRegistryWarning count={registryCount} names={registryNames} />
     </div>
     <a
       class:active={route.startsWith('/reports')}
@@ -151,3 +157,7 @@
     >
   </footer>
 </nav>
+
+<style>
+  .connection i.online.drift { background: var(--warning-ink); }
+</style>

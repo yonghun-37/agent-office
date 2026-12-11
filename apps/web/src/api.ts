@@ -1,3 +1,4 @@
+import type { FailureKind } from '@agent-office/opencode-adapter/failure'
 import { apiUrl } from './operations/routes'
 import type { RoutingDecision } from '@agent-office/world/routing'
 import type { SceneSnapshot } from '@agent-office/world/scene'
@@ -26,13 +27,16 @@ export interface Step {
   timelineKind?: string
   status?: string
   phase?: string
+  failure?: FailureKind
+  hasErrorDetail?: boolean
   text?: string
   evidence?: { input?: string }
   created: number
   lot?: string
   tokens?: Tokens
 }
-export type Display = SceneSnapshot & { timeline: Step[] }
+export type AgentRegistry = { missing: number; revision: number }
+export type Display = SceneSnapshot & { timeline: Step[]; agentRegistry?: AgentRegistry }
 export interface Snapshot {
   scene: Display
   sequence: number
@@ -52,7 +56,7 @@ export interface Message {
   text?: string
   tokens?: Tokens
   created?: number
-  tools?: { id: string; name: string; status?: string }[]
+  tools?: { id: string; name: string; status?: string; failure?: FailureKind }[]
 }
 export interface Details extends Session {
   routing?: RoutingDecision
@@ -103,6 +107,10 @@ export async function request(path: string, method = 'GET', data?: unknown, pass
     body: data === undefined ? undefined : JSON.stringify(data),
   })
   if (!r.ok) {
+    if (path.startsWith('conversations/') && path.endsWith('/prompt') && [429, 502].includes(r.status)) {
+      const body = await r.json().catch(() => ({}))
+      throw new ApiError(r.status, body.field === 'execution' && typeof body.error === 'string' ? body.error : undefined)
+    }
     if (path.startsWith('artifacts/') || r.status === 412 || r.status === 422 || (r.status === 409 && path.startsWith('conversations/')) || ([403, 409].includes(r.status) && path.startsWith('native/'))) {
       const body = await r.json().catch(() => ({}))
       throw new ApiError(

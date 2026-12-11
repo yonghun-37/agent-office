@@ -1,5 +1,6 @@
 <script lang="ts">
   import { projectLink } from './operations/routes'
+  import AgentRegistryWarning from './AgentRegistryWarning.svelte'
   import Icon from './Icon.svelte'
   import RuntimeSettings from './RuntimeSettings.svelte'
   import OfficeForm from './OfficeForm.svelte'
@@ -10,6 +11,8 @@
     updateOffice,
     path,
     password,
+    registryCount,
+    registryNames,
     navigate,
     login,
     logout,
@@ -20,6 +23,8 @@
     updateOffice: (value: Office, etag: string) => void
     path: string
     password: string
+    registryCount: number
+    registryNames: string[]
     navigate: (p: string) => void
     login: () => void
     logout: () => void
@@ -175,6 +180,9 @@
           >초안 버리고 원본 다시 불러오기</button
         >
       </div>{/if}
+    {#if active[0] === 'agents' && access?.authenticated}
+      <AgentRegistryWarning count={registryCount} names={registryNames} banner />
+    {/if}
     {#if error}<p role="alert">{error} <button onclick={() => reload++}>다시 불러오기</button></p>
     {:else if office && access}
       {#if active[0] === 'projects'}{#await import('./operations/Projects.svelte') then module}<module.default

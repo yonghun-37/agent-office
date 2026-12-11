@@ -160,6 +160,7 @@
       bind:this={pane}
       {office}
       {scene}
+      {password}
       {selected}
       {dark}
       {bubbles}

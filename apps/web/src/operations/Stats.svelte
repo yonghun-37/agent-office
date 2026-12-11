@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { failureMessage, type FailureKind } from '@agent-office/opencode-adapter/failure'
+  import FailureDetail from '../FailureDetail.svelte'
   import { onMount } from 'svelte'
   import type { Runtime, Tool } from '../runtime-forms'
   import { api } from '../api'
@@ -13,10 +15,10 @@
     failureRate: number
     p50: number | null
     p95: number | null
-    lastFailure: { at: number; message?: string; session: string; lot?: string } | null
+    lastFailure: { at: number; failure?: FailureKind; detailId?: string; session: string; lot?: string } | null
     trend: number[]
   }
-  let { path }: { path: string } = $props()
+  let { path, password }: { path: string; password: string } = $props()
   const week = new Date()
   week.setDate(week.getDate() - 6)
   let from = $state(day(week)),
@@ -146,10 +148,16 @@
             ><td>{r.calls}</td><td>{(r.failureRate * 100).toFixed(1)}%</td><td>{ms(r.p50)}</td><td
               >{ms(r.p95)}</td
             ><td
-              >{#if r.lastFailure}<a
-                  href={projectLink(replayPath(r.lastFailure.session, r.lastFailure.lot, r.lastFailure.at))}
-                  >{r.lastFailure.message || '실패 기록'} ↗</a
-                ><small>{new Date(r.lastFailure.at).toLocaleString('ko-KR')}</small>{:else}—{/if}</td
+              >{#if r.lastFailure}
+                {@const failure = r.lastFailure}
+                {@const message = failureMessage(failure.failure ?? 'unknown')}
+                <a href={projectLink(replayPath(failure.session, failure.lot, failure.at))}>{message.cause} ↗</a>
+                <small>{message.next}</small>
+                <small>{new Date(failure.at).toLocaleString('ko-KR')}</small>
+                {#if password && failure.detailId}
+                  <FailureDetail {password} id={failure.detailId} session={failure.session} />
+                {/if}
+              {:else}—{/if}</td
             ><td
               ><svg
                 viewBox="0 0 60 24"
