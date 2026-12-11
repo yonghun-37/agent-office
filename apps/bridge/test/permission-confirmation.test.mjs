@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { once } from 'node:events'
+import { listen } from '../../../scripts/test-network.mjs'
 import { mkdtemp, rm, writeFile, readFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -43,11 +43,10 @@ test('native writes require fresh password confirmation for full project and age
       }),
     },
   )
-  bridge.server.listen(9068, '127.0.0.1')
-  await once(bridge.server, 'listening')
+  const base = await listen(bridge.server)
   t.after(() => bridge.close())
   const request = (route, method, data, etag, login = true) =>
-    fetch('http://127.0.0.1:9068/api/native/' + route, {
+    fetch(base + '/api/native/' + route, {
       method,
       headers: {
         connection: 'close',

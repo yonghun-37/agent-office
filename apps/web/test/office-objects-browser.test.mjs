@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import test from 'node:test'
-import { chromium } from 'playwright'
+import { launchBrowser, testDpr } from './browser.mjs'
 import { startDemo } from './demo.mjs'
 
 const chartName = '검사-수량.csv'
@@ -96,9 +96,9 @@ test('실제 OpenCode 산출물과 근거를 3D 객체·채팅·모바일에서 
   }
   const empty = await post('', { title: '이전 대화 · 산출물 없음' })
   const session = await post('', { title: '공정별 검사 수량 분석' })
-  const browser = await chromium.launch({ args: ['--enable-unsafe-swiftshader'] })
+  const browser = await launchBrowser()
   t.after(() => browser.close())
-  const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, reducedMotion: 'reduce', deviceScaleFactor: 0.75 })
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: testDpr, reducedMotion: 'reduce' })
   page.setDefaultTimeout(25000)
   const errors = []
   page.on('pageerror', err => errors.push(err.message))

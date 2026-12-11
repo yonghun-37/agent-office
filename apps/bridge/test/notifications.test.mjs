@@ -4,10 +4,11 @@ import { mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promise
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { createServer } from 'node:net'
-import { EventEmitter, once } from 'node:events'
+import { EventEmitter } from 'node:events'
 import { ProjectNotifications } from '../dist/notify/index.js'
 import { defaults, updateSettings } from '../dist/notify/settings.js'
 import { sendMail } from '../dist/notify/smtp.js'
+import { listen } from '../../../scripts/test-network.mjs'
 
 async function fixture(t) {
   const root = await mkdtemp(join(tmpdir(), 'office-notices-'))
@@ -356,14 +357,13 @@ test('SMTP submits multipart TCP replies, Unicode body and both envelope recipie
       }
     })
   })
-  relay.listen(9068, '127.0.0.1')
-  await once(relay, 'listening')
+  await listen(relay)
   t.after(() => new Promise((resolve) => relay.close(resolve)))
   await sendMail(
     {
       ...defaults().channels.smtp,
       host: '127.0.0.1',
-      port: 9068,
+      port: relay.address().port,
       security: 'plain',
       from: 'office@local',
       to: 'a@local,b@local',

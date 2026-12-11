@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
-import { once } from 'node:events'
-import { spawn } from 'node:child_process'
+import { listen, startOpenCode } from '../../../scripts/test-network.mjs'
+import { demoServer } from '../../../opencode/demo/mcp-demo.mjs'
 import { copyFile, mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -10,12 +10,11 @@ import test from 'node:test'
 import { OpenCodeClient } from '@agent-office/opencode-adapter'
 import { openBridge } from '../dist/http.js'
 
-import { isolatedChildEnv, spawnOpenCode, stopChild } from '../../../scripts/opencode-process.mjs'
+import { isolatedChildEnv, stopChild } from '../../../scripts/opencode-process.mjs'
 import { contractBinary } from '../../../scripts/contract-binary.mjs'
 
 const repo = fileURLToPath(new URL('../../../', import.meta.url))
 const bin = contractBinary()
-const upstream = 'http://127.0.0.1:9067'
 async function waitFor(fn, label) {
   const end = Date.now() + 15000
   while (Date.now() < end) {
@@ -77,25 +76,13 @@ test(
       OPENCODE_DISABLE_MODELS_FETCH: 'true',
       OPENCODE_PASSWORD: 'fixture-upstream',
     }
-    const proc = spawnOpenCode(
-      bin,
-      ['serve', '--port', '9067', '--hostname', '127.0.0.1', '--log-level', 'error'],
-      {
-        cwd: project,
-        env: isolatedChildEnv(env),
-        stdio: 'ignore',
-      },
-    )
-    t.after(() => stopChild(proc))
-    const demo = spawn(process.execPath, [join(repo, 'opencode/demo/mcp-demo.mjs'), '--port', '9065'], {
-      cwd: project,
-      env: isolatedChildEnv(env),
-      stdio: 'ignore',
-    })
-    t.after(() => stopChild(demo))
+    const { child, url: upstream } = await startOpenCode(bin, { cwd: project, env: isolatedChildEnv(env) })
+    t.after(() => stopChild(child))
+    const demo = demoServer()
+    const mcpUrl = await listen(demo)
+    t.after(() => new Promise(resolve => demo.close(resolve)))
     const client = new OpenCodeClient({ url: upstream, directory: project, password: env.OPENCODE_PASSWORD })
     await waitFor(async () => (await client.location()).directory === project, 'opencode boot')
-    await waitFor(async () => (await fetch('http://127.0.0.1:9065/health')).ok, 'demo MCP boot')
     const bridge = await openBridge({
       url: upstream,
       project,
@@ -103,11 +90,10 @@ test(
       adminPassword: 'fixture-bridge',
       plugin: true,
     })
-    bridge.server.listen(9066, '127.0.0.1')
-    await once(bridge.server, 'listening')
+    const base = await listen(bridge.server)
     t.after(() => bridge.close())
     const api = (route, method = 'GET', value, etag) =>
-      fetch('http://127.0.0.1:9066/api/' + route, {
+      fetch(base + '/api/' + route, {
         method,
         headers: {
           authorization: 'Bearer fixture-bridge',
@@ -144,7 +130,7 @@ test(
       ).status,
       412,
     )
-    const server = { type: 'remote', oauth: false, url: 'http://127.0.0.1:9065/catalog/mcp' }
+    const server = { type: 'remote', oauth: false, url: mcpUrl + '/catalog/mcp' }
     const id = 'r3-worker'
     await write('native/config', {
       edits: [
@@ -154,7 +140,7 @@ test(
           value: {
             name: 'fixture',
             package: '@opencode/ai/providers/openai-compatible',
-            settings: { baseURL: 'http://127.0.0.1:9065/v1' },
+            settings: { baseURL: mcpUrl + '/v1' },
             models: { fixture: { name: 'fixture' } },
           },
         },

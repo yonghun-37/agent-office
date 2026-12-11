@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { startDemo } from './demo.mjs'
 import { placeItems } from '@agent-office/world/decor'
 import { runDecorFlow } from './decor-flow.mjs'
-import { chromium } from 'playwright'
+import { launchBrowser, testDpr } from './browser.mjs'
 const pages = {
   connections: '연결 · 모델',
   mcp: 'MCP 서버',
@@ -36,11 +36,11 @@ test('R3 settings on real opencode, stub provider and demo MCP', { timeout: 3300
       await demo.close()
     }
   })
-  browser = await chromium.launch({ args: ['--enable-unsafe-swiftshader'] })
+  browser = await launchBrowser()
   const context = await browser.newContext({
     viewport: { width: 1440, height: 900 },
     // Keep CSS layout and hit testing at desktop size while drawing both software-rendered views.
-    deviceScaleFactor: process.env.AGENT_OFFICE_SETTINGS_SCREENSHOTS ? 1 : 0.5,
+    deviceScaleFactor: testDpr,
     colorScheme: 'light',
     reducedMotion: 'reduce',
   })
@@ -292,8 +292,7 @@ test('R3 settings on real opencode, stub provider and demo MCP', { timeout: 3300
           if (slug === 'agents') await page.locator('.r-row').filter({ hasText: 'r3-worker' }).first().click()
           if (slug === 'space') await page.getByRole('group', { name: '배치 지도' }).waitFor()
           await page.evaluate(() => document.fonts.ready)
-          await page.waitForTimeout(slug === 'space' ? 750 : 100)
-          await page.screenshot({ path: join(shots, slug + '-' + theme + '.png') })
+          await page.screenshot({ path: join(shots, slug + '-' + theme + '.png'), animations: 'disabled' })
           if (slug === 'agents') {
             await page.getByRole('button', { name: '외형', exact: true }).click()
             await page.getByRole('img', { name: '캐릭터 3D 미리보기' }).waitFor()

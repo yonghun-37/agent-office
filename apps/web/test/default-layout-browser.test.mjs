@@ -2,15 +2,15 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
-import { chromium } from 'playwright'
+import { launchBrowser, testDpr } from './browser.mjs'
 import { startDemo } from './demo.mjs'
 
 test('a fresh project shows both production lines and sends an HBM question to the S.PKG lead', { timeout: 120000 }, async t => {
   const demo = await startDemo('default-layout-browser', { partTeams: true, finalText: '조회 결과를 확인했습니다.' })
   t.after(() => demo.close())
-  const browser = await chromium.launch({ args: ['--enable-unsafe-swiftshader'] })
+  const browser = await launchBrowser()
   t.after(() => browser.close())
-  const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, reducedMotion: 'reduce' })
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: testDpr, reducedMotion: 'reduce' })
   await page.goto(demo.url)
   const part = page.getByLabel('질문 담당 파트')
   await part.waitFor()

@@ -32,8 +32,9 @@ export function createScene(
   onFailure: () => void,
   onBubble: (bubble: Bubble) => void = () => {},
   interactiveObjects = false,
+  lightweight = false,
 ) {
-  const renderer = new T.WebGLRenderer({ antialias: true, alpha: true })
+  const renderer = new T.WebGLRenderer({ antialias: !lightweight, alpha: true })
   const canvas = renderer.domElement
   canvas.tabIndex = 0
   canvas.setAttribute('aria-label', '3D 현장. 방향키로 이동하고 Q와 E로 회전합니다.')
@@ -65,11 +66,11 @@ export function createScene(
   const sky = new T.HemisphereLight('#ffffff', '#a4afa8', 1.9),
     sun = new T.DirectionalLight('#fff4db', 1.8)
   scene.add(sky, sun, sun.target)
-  renderer.shadowMap.enabled = true
+  renderer.shadowMap.enabled = !lightweight
   renderer.shadowMap.type = T.PCFSoftShadowMap
   renderer.shadowMap.autoUpdate = false
   renderer.shadowMap.needsUpdate = true
-  sun.castShadow = true
+  sun.castShadow = !lightweight
   sun.shadow.mapSize.set(2048, 2048)
   sun.shadow.normalBias = 0.03
   sun.shadow.bias = -0.0004

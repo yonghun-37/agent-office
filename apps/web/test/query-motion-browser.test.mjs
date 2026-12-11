@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { join } from 'node:path'
-import { chromium } from 'playwright'
+import { launchBrowser, testDpr } from './browser.mjs'
 import { startDemo } from './demo.mjs'
 
 test('real OpenCode queries type at the desk, then share one gowning and return from the mapped line', { timeout: 220000 }, async t => {
@@ -14,14 +14,13 @@ test('real OpenCode queries type at the desk, then share one gowning and return 
     },
   })
   t.after(() => demo.close())
-  const browser = await chromium.launch({ args: ['--enable-unsafe-swiftshader'] })
+  const browser = await launchBrowser()
   t.after(() => browser.close())
-  const page = await browser.newPage({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 0.75 })
+  const page = await browser.newPage({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: testDpr })
   const headers = { authorization: 'Bearer ' + password, 'content-type': 'application/json' }
   const officeResponse = await fetch(demo.url + '/api/office')
   const office = await officeResponse.json()
-  // Give the software-rendered walk enough wall time to show the idle hold.
-  office.display.shortQueries = { windowSeconds: 90, idleSeconds: 65 }
+  office.display.shortQueries = { windowSeconds: 90 }
   assert.equal((await fetch(demo.url + '/api/office', { method: 'PUT',
     headers: { ...headers, 'if-match': officeResponse.headers.get('etag') }, body: JSON.stringify(office) })).status, 200)
   const actor = 'agent/office-analyst'
@@ -63,6 +62,9 @@ test('real OpenCode queries type at the desk, then share one gowning and return 
   assert.deepEqual(quick.tour, [desk])
   assert.equal(quick.gowning, undefined)
   assert.ok((await page.evaluate(() => window.motionHistory)).every(row => row.suited !== 'true'))
+  // Keep the hold deadline ahead of the viewer while it animates the work tour.
+  // Only Date is controlled. The native calls and animation frames run in real time.
+  await page.clock.setFixedTime(new Date())
   await prompt('연속 조회')
   await phase('[data-phase="환복"]')
   await shot('gown')
@@ -77,6 +79,9 @@ test('real OpenCode queries type at the desk, then share one gowning and return 
   await phase('[data-phase="작업"][data-place="' + machines[0].place + '"]')
   await shot('machine')
   await phase('[data-phase="후속 조회 대기"]')
+  const returnAt = machines.at(-1).returnAt
+  assert.ok(await page.evaluate(() => Date.now()) < returnAt)
+  await page.clock.setFixedTime(new Date(returnAt))
   await phase('[data-phase="대기"][data-place="' + desk + '"][data-suited="false"]', 100000)
   await shot('returned')
   const history = await page.evaluate(() => window.motionHistory)
@@ -85,5 +90,5 @@ test('real OpenCode queries type at the desk, then share one gowning and return 
       history[index - 1]?.phase !== '환복').length, 1)
   for (const job of machines)
     assert.ok(history.some(row => row.place === job.place && row.motion === job.workMotions[job.place]))
-  assert.ok(Date.now() >= machines.at(-1).returnAt)
+  assert.ok(await page.evaluate(() => Date.now()) >= returnAt)
 })

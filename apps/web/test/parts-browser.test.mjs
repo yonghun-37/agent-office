@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { copyFile, mkdir, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { chromium } from 'playwright'
+import { launchBrowser, testDpr } from './browser.mjs'
 import { lineQuery, startDemo } from './demo.mjs'
 
 const partNames = ['C.PKG 파트', 'S.PKG 파트', 'TEST 파트', '신뢰성/평가 파트']
@@ -12,9 +12,7 @@ test(
   'four-part layout and native question routing on a real OpenCode project',
   { timeout: 420000 },
   async (t) => {
-    const base = Number(process.env.AGENT_OFFICE_PARTS_PORT_BASE)
-    const testPorts = base ? { upstream: base, model: base + 1, mcp: base + 2, bridge: base + 9 } : undefined
-    const demo = await startDemo('parts-browser-password', { testPorts, selectTool: lineQuery })
+    const demo = await startDemo('parts-browser-password', { selectTool: lineQuery })
     let browser, page
     t.after(async () => {
       try {
@@ -28,11 +26,11 @@ test(
       await copyFile(join(agents, 'office-analyst.md'), join(agents, name + '.md'))
     }
     assert.equal((await demo.reload()).status, 204)
-    browser = await chromium.launch({ args: ['--enable-unsafe-swiftshader'] })
+    browser = await launchBrowser()
     const folder = process.env.AGENT_OFFICE_PARTS_SCREENSHOTS
     page = await browser.newPage({
       viewport: { width: 1440, height: 900 },
-      deviceScaleFactor: folder ? 1 : 0.5,
+      deviceScaleFactor: testDpr,
       reducedMotion: 'reduce',
     })
     page.setDefaultTimeout(30000)

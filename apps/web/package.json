@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "build": "svelte-check --tsconfig ./tsconfig.json && vite build",
-    "test": "node --test --test-concurrency=1 test/*.test.mjs"
+    "test": "node ../../scripts/test.mjs web"
   },
   "dependencies": {
     "svelte": "^5.35.0",

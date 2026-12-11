@@ -2,21 +2,18 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdtemp, mkdir, writeFile, copyFile, rm } from 'node:fs/promises'
 import { createServer } from 'node:http'
-import { spawn } from 'node:child_process'
-import { once } from 'node:events'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { fileURLToPath } from 'node:url'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { OpenCodeClient } from '../dist/native-client.js'
 
-import { isolatedChildEnv, spawnOpenCode, stopChild } from '../../../scripts/opencode-process.mjs'
+import { isolatedChildEnv, stopChild } from '../../../scripts/opencode-process.mjs'
 import { contractBinary } from '../../../scripts/contract-binary.mjs'
+import { demoServer } from '../../../opencode/demo/mcp-demo.mjs'
+import { listen, startOpenCode } from '../../../scripts/test-network.mjs'
 
-const repo = fileURLToPath(new URL('../../../', import.meta.url))
 const binary = contractBinary()
 const expected = process.env.AGENT_OFFICE_CONTRACT_VERSION
-const api = 'http://127.0.0.1:9060'
 async function until(check, label) {
   const end = Date.now() + 30000
   let last
@@ -160,28 +157,25 @@ for (const plugin of [false, true])
             res.end()
           }),
       )
-      let mcp, opencode, stream
+      const mcp = demoServer({ delayMs: 100 })
+      let opencode, stream
       const ac = new AbortController()
       t.after(async () => {
         ac.abort()
         // Close both ends of the long-lived HTTP response before joining the
         // reader; a stalled upstream must not block fixture teardown.
-        await Promise.all([stopChild(opencode), stopChild(mcp)])
+        await stopChild(opencode)
         await stream?.catch(() => {})
-        if (local.listening) {
-          local.closeAllConnections()
-          await new Promise((resolve) => local.close(resolve))
+        for (const server of [local, mcp]) {
+          if (!server.listening) continue
+          server.closeAllConnections()
+          await new Promise(resolve => server.close(resolve))
         }
         await rm(project, { recursive: true, force: true })
         await rm(root, { recursive: true, force: true })
       })
-      await new Promise((ok, fail) => local.once('error', fail).listen(9061, '127.0.0.1', ok))
-      mcp = spawn(process.execPath, [join(repo, 'opencode/demo/mcp-demo.mjs'), '--port', '9062'], {
-        cwd: project,
-        env: isolatedChildEnv(isolated),
-        stdio: 'ignore',
-      })
-      await until(async () => (await fetch('http://127.0.0.1:9062/health')).ok, 'demo MCP')
+      const modelUrl = await listen(local)
+      const mcpUrl = await listen(mcp)
       const model = 'r1/fixture'
       await writeFile(
         join(project, 'opencode.json'),
@@ -194,13 +188,13 @@ for (const plugin of [false, true])
             r1: {
               name: 'fixture',
               package: '@opencode/ai/providers/openai-compatible',
-              settings: { baseURL: 'http://127.0.0.1:9061/v1', apiKey: 'r1-local-fixture' },
+              settings: { baseURL: modelUrl + '/v1', apiKey: 'r1-local-fixture' },
               models: { fixture: { name: 'fixture' } },
             },
           },
           agents: { title: { model } },
           mcp: {
-            servers: { catalog: { type: 'remote', oauth: false, url: 'http://127.0.0.1:9062/catalog/mcp' } },
+            servers: { catalog: { type: 'remote', oauth: false, url: mcpUrl + '/catalog/mcp' } },
           },
         }),
       )
@@ -234,15 +228,9 @@ for (const plugin of [false, true])
           new URL('../plugin/agent-office.mjs', import.meta.url),
           join(project, '.opencode/plugins/r1-observer.ts'),
         )
-      opencode = spawnOpenCode(
-        binary,
-        ['serve', '--hostname', '127.0.0.1', '--port', '9060', '--log-level', 'error'],
-        {
-          cwd: project,
-          env: isolatedChildEnv(isolated),
-          stdio: process.env.AGENT_OFFICE_CONTRACT_TRACE ? 'inherit' : 'ignore',
-        },
-      )
+      const started = await startOpenCode(binary, { cwd: project, env: isolatedChildEnv(isolated) })
+      opencode = started.child
+      const api = started.url
       await until(async () => {
         if (opencode.exitCode !== null) throw new Error('opencode exited')
         return (await fetch(api + '/api/info')).status === 401

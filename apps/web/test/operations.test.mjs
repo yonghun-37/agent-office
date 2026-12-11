@@ -3,8 +3,9 @@ import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
 import { mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
-import { chromium } from 'playwright'
+import { launchBrowser, testDpr } from './browser.mjs'
 import { startDemo } from './demo.mjs'
+import { listen } from '../../../scripts/test-network.mjs'
 
 test(
   'two real projects isolate questions, replay, tool statistics and webhook delivery',
@@ -13,13 +14,11 @@ test(
     const admin = 'operations-test'
     const a = await startDemo(admin, {
       settings: true,
-      testPorts: { upstream: 9060, model: 9061, mcp: 9062, bridge: 9063 },
     })
     t.after(() => a.close())
     const b = await startDemo(admin, {
       settings: true,
       upstreamOnly: true,
-      testPorts: { upstream: 9064, model: 9065, mcp: 9066 },
     })
     t.after(() => b.close())
     const received = []
@@ -29,12 +28,13 @@ test(
       received.push(JSON.parse(payload))
       res.writeHead(204).end()
     })
-    await new Promise((ok, fail) => receiver.once('error', fail).listen(9067, '127.0.0.1', ok))
+    const receiverUrl = await listen(receiver)
     t.after(() => new Promise((ok) => receiver.close(ok)))
-    const browser = await chromium.launch({ args: ['--enable-unsafe-swiftshader'] })
+    const browser = await launchBrowser()
     t.after(() => browser.close())
     const page = await browser.newPage({
       viewport: { width: 1440, height: 900 },
+      deviceScaleFactor: testDpr,
       reducedMotion: 'reduce',
       colorScheme: 'light',
     })
@@ -98,7 +98,7 @@ test(
     await page.getByRole('button', { name: '관리자 설정' }).click()
     await page.getByRole('link', { name: '알림', exact: true }).click()
     await page.getByLabel('채널 사용').check()
-    await page.getByLabel('웹훅 URL').fill('http://127.0.0.1:9067/receiver')
+    await page.getByLabel('웹훅 URL').fill(receiverUrl + '/receiver')
     await page.getByLabel('답변 완료', { exact: true }).check()
     await page.getByLabel('알림 링크 주소').fill(a.url)
     await page.getByRole('button', { name: '알림 설정 저장' }).click()

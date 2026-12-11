@@ -108,7 +108,7 @@ const object = (value) => value !== null && typeof value === 'object' && !Array.
 const rpcError = (id, code, message) => ({ jsonrpc: '2.0', id, error: { code, message } })
 const content = (isError, text) => ({ isError, content: [{ type: 'text', text }] })
 
-async function demoRpc(server, msg) {
+async function demoRpc(server, msg, delayMs) {
   const id = msg?.id ?? null
   if (!object(msg) || msg.jsonrpc !== '2.0' || typeof msg.method !== 'string')
     return rpcError(id, -32600, 'Invalid request')
@@ -153,7 +153,8 @@ async function demoRpc(server, msg) {
       )
         return rpcError(id, -32602, 'Invalid tool arguments')
       try {
-        await sleep(latency())
+        const ms = delayMs ?? latency()
+        if (ms > 0) await sleep(ms)
         result = content(false, JSON.stringify({ synthetic: true, ...(await call(args)) }))
       } catch (error) {
         result = content(true, error.message)
@@ -166,7 +167,7 @@ async function demoRpc(server, msg) {
   return { jsonrpc: '2.0', id, result }
 }
 
-export function demoServer() {
+export function demoServer({ delayMs } = {}) {
   return createServer(async (req, res) => {
     const send = (status, value) => {
       res.writeHead(status, value === undefined ? {} : { 'Content-Type': 'application/json' })
@@ -185,7 +186,7 @@ export function demoServer() {
         chunks.push(chunk)
       }
       const message = JSON.parse(Buffer.concat(chunks).toString('utf8'))
-      const reply = await demoRpc(route[1], message)
+      const reply = await demoRpc(route[1], message, delayMs)
       if (reply === null) return send(202)
       send(200, reply)
     } catch (error) {

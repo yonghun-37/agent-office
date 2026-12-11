@@ -3,13 +3,13 @@ import assert from 'node:assert/strict'
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync, readFileSync, readdirSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { EventEmitter, on, once } from 'node:events'
+import { EventEmitter, on } from 'node:events'
 import { createServer } from 'node:http'
 import { openBridge } from '../dist/http.js'
 import { addSpace } from '@agent-office/world/decor'
 import { createDefaultOffice } from '@agent-office/world'
+import { listen } from '../../../scripts/test-network.mjs'
 
-const port = 9066
 async function setup(t, remote = false, password = 'test-password', prepare = () => {}) {
   const root = mkdtempSync(join(tmpdir(), 'bridge-r1-'))
   t.after(() => rmSync(root, { recursive: true, force: true }))
@@ -86,18 +86,17 @@ async function setup(t, remote = false, password = 'test-password', prepare = ()
   writeFileSync(join(root, 'static/index.html'), 'future web')
   const bridge = await openBridge(
     {
-      url: remote ? 'https://remote.invalid' : 'http://127.0.0.1:9067',
+      url: remote ? 'https://remote.invalid' : 'http://127.0.0.1',
       project: root,
       adminPassword: password,
       staticDir: join(root, 'static'),
     },
     stub,
   )
-  bridge.server.listen(port, '127.0.0.1')
-  await once(bridge.server, 'listening')
+  const base = await listen(bridge.server)
   t.after(async () => bridge.close())
   const request = (path, { admin = false, value, headers, ...opts } = {}) =>
-    fetch('http://127.0.0.1:' + port + path, {
+    fetch(base + path, {
       ...opts,
       headers: {
         connection: 'close',
@@ -455,13 +454,11 @@ test('provider probes bind the stored credential to its origin and config source
     res.setHeader('content-type', 'application/json')
     res.end(JSON.stringify({ data: [{ id: 'fixture' }, { id: 'fixture' }] }))
   })
-  server.listen(9065, '127.0.0.1')
-  await once(server, 'listening')
+  const address = await listen(server)
   t.after(async () => {
     server.closeAllConnections()
     await new Promise((resolve) => server.close(resolve))
   })
-  const address = 'http://127.0.0.1:9065'
   const config = 'opencode.jsonc',
     file = join(root, config),
     route = '/api/native/config?file=' + config

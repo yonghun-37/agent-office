@@ -3,9 +3,9 @@ import assert from 'node:assert/strict'
 import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
-import { once } from 'node:events'
+import { listen, startOpenCode } from '../../../scripts/test-network.mjs'
 import { setTimeout as delay } from 'node:timers/promises'
-import { isolatedChildEnv, spawnOpenCode, stopChild } from '../../../scripts/opencode-process.mjs'
+import { isolatedChildEnv, stopChild } from '../../../scripts/opencode-process.mjs'
 import { contractBinary } from '../../../scripts/contract-binary.mjs'
 import { OpenCodeClient } from '@agent-office/opencode-adapter'
 import { openBridge } from '../dist/http.js'
@@ -41,18 +41,9 @@ test(
       OPENCODE_DISABLE_AUTOUPDATE: 'true',
       OPENCODE_DISABLE_MODELS_FETCH: 'true',
     }
-    const proc = spawnOpenCode(
-      bin,
-      ['serve', '--hostname', '127.0.0.1', '--port', '9067', '--log-level', 'error'],
-      {
-        cwd: project,
-        env: isolatedChildEnv(env),
-        stdio: 'ignore',
-      },
-    )
-    t.after(() => stopChild(proc))
-    const url = 'http://127.0.0.1:9067',
-      adminPassword = 'test-bridge',
+    const { child, url } = await startOpenCode(bin, { cwd: project, env: isolatedChildEnv(env) })
+    t.after(() => stopChild(child))
+    const adminPassword = 'test-bridge',
       password = 'test-upstream'
     const client = new OpenCodeClient({ url, directory: project, password })
     let ready = false
@@ -65,10 +56,9 @@ test(
     assert.ok(ready)
     const bridge = await openBridge({ url, project, adminPassword, password })
     t.after(() => bridge.close())
-    bridge.server.listen(9069, '127.0.0.1')
-    await once(bridge.server, 'listening')
+    const base = await listen(bridge.server)
     const call = (path, method = 'GET', data) =>
-      fetch('http://127.0.0.1:9069/api/' + path, {
+      fetch(base + '/api/' + path, {
         method,
         headers: {
           authorization: 'Bearer ' + adminPassword,

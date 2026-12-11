@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict'
-import { once } from 'node:events'
+import { listen } from '../../../scripts/test-network.mjs'
 import { copyFile, mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
-import { Server } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -47,8 +46,7 @@ test('a managed folder discovers uncalled tools and coexists with an installed e
     }
   })
 
-  mcp.listen(9068, '127.0.0.1')
-  await once(mcp, 'listening')
+  const mcpUrl = await listen(mcp)
   const extra = join(root, 'company-plugin')
   await mkdir(extra)
   await writeFile(join(extra, 'package.json'), JSON.stringify({
@@ -57,13 +55,9 @@ test('a managed folder discovers uncalled tools and coexists with an installed e
   await writeFile(join(extra, 'server.mjs'), "export default { id: 'company-tools', async setup() {} }")
   const config = JSON.stringify({
     plugins: [pathToFileURL(extra + '/').href],
-    mcp: { servers: { factory: { type: 'remote', url: 'http://127.0.0.1:9068/catalog/mcp', oauth: false } } },
+    mcp: { servers: { factory: { type: 'remote', url: mcpUrl + '/catalog/mcp', oauth: false } } },
   })
   await writeFile(join(directory, 'opencode.json'), config)
-  const listen = Server.prototype.listen
-  t.mock.method(Server.prototype, 'listen', function (port, ...args) {
-    return listen.call(this, port === 0 ? 9067 : port, ...args)
-  })
   for (const legacyObserver of [false, true]) {
     if (legacyObserver) {
       const plugins = join(directory, '.opencode/plugins')

@@ -4,7 +4,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { editJson, parseConfig } from '@agent-office/opencode-adapter/files'
-import { chromium } from 'playwright'
+import { launchBrowser, testDpr } from './browser.mjs'
 import { startDemo } from './demo.mjs'
 
 test(
@@ -31,9 +31,9 @@ test(
       }),
     )
     assert.equal((await demo.reload()).status, 204)
-    const browser = await chromium.launch({ args: ['--enable-unsafe-swiftshader'] })
+    const browser = await launchBrowser()
     t.after(() => browser.close())
-    const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, reducedMotion: 'reduce' })
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: testDpr, reducedMotion: 'reduce' })
     const button = (name) => page.getByRole('button', { name, exact: true })
     const native = async (prompt, agent = 'office-analyst') => {
       const session = await demo.client.create({ agent })
