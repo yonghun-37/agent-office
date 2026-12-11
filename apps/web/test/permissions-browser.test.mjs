@@ -2,8 +2,10 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { setTimeout as delay } from 'node:timers/promises'
 import { editJson, parseConfig } from '@agent-office/opencode-adapter/files'
+import { agentMarkdown } from '../../bridge/dist/agent-markdown.js'
 import { launchBrowser, testDpr } from './browser.mjs'
 import { startDemo } from './demo.mjs'
 
@@ -24,11 +26,18 @@ test(
     const configPath = join(demo.project, 'opencode.jsonc')
     await writeFile(
       configPath,
-      editJson(await readFile(configPath, 'utf8'), ['mcp', 'servers', 'catalog'], {
-        type: 'remote',
-        oauth: false,
-        url: demo.mcpUrl + '/catalog/mcp',
-      }),
+      editJson(
+        editJson(await readFile(configPath, 'utf8'), ['mcp', 'servers', 'catalog'], {
+          type: 'remote',
+          oauth: false,
+          url: demo.mcpUrl + '/catalog/mcp',
+        }),
+        ['mcp', 'servers', 'metrology'],
+        {
+          type: 'local',
+          command: [process.execPath, fileURLToPath(new URL('./fixtures/inventory-stdio.mjs', import.meta.url)), '--destructive'],
+        },
+      ),
     )
     assert.equal((await demo.reload()).status, 204)
     const browser = await launchBrowser()
@@ -56,14 +65,18 @@ test(
       ])
       await page.getByText('에이전트를 저장했습니다.', { exact: true }).waitFor()
       assert.equal((await demo.reload()).status, 204)
+      await toolsReady()
     }
     const snapshot = await (await fetch(demo.url + '/api/snapshot')).json()
     t.diagnostic('OpenCode ' + snapshot.capabilities.version)
-    await page.goto(demo.url + '/settings/agents')
-    await page.waitForFunction(async () => {
+    // Saving an agent (or syncing newly connected MCP tools into it) reloads OpenCode and reconnects MCP.
+    const toolsReady = () => page.waitForFunction(async () => {
       const registry = await (await fetch('/api/settings/runtime')).json()
-      return registry.tools.some((t) => t.server === 'catalog' && t.tool === 'catalog_search')
-    })
+      return registry.tools.some((t) => t.server === 'catalog' && t.tool === 'catalog_search' && t.source === 'live') &&
+        registry.tools.some((t) => t.server === 'metrology' && t.tool === 'delete_measurement' && t.source === 'live')
+    }, undefined, { polling: 250 })
+    await page.goto(demo.url + '/settings/agents')
+    await toolsReady()
     const login = page.getByRole('dialog')
     await login.getByLabel('관리자 비밀번호').fill(demo.adminPassword)
     await login.getByRole('button', { name: '로그인', exact: true }).click()
@@ -76,6 +89,55 @@ test(
     assert.equal(lookup.name, 'catalog_catalog_search')
     assert.equal(lookup.state.status, 'completed', JSON.stringify(lookup.state))
     assert.match(JSON.stringify(lookup.state), /yield_summary/)
+
+    const agentFile = join(demo.project, '.opencode/agents/office-analyst.md')
+    const storedRule = async (action) =>
+      agentMarkdown(await readFile(agentFile, 'utf8')).metadata.permissions.find(rule => rule.action === action)
+    const toolGroup = (action) => page.getByRole('group', { name: action + ' 권한', exact: true })
+    const decision = (action, name) => toolGroup(action).getByRole('button', { name, exact: true })
+    const lookupAction = 'catalog_catalog_search'
+    const deleteAction = 'metrology_delete_measurement'
+    await page.setViewportSize({ width: 375, height: 800 })
+    await button('도구').click()
+    await button('도구 새로고침').click()
+    const catalog = page.getByRole('region', { name: 'catalog', exact: true })
+    await catalog.getByRole('button', { name: '모두 허용', exact: true }).click()
+    assert.equal(await decision('catalog_catalog_table', '허용').getAttribute('aria-pressed'), 'true')
+    await catalog.getByRole('button', { name: '모두 거부', exact: true }).click()
+    assert.equal(await decision('catalog_catalog_table', '거부').getAttribute('aria-pressed'), 'true')
+    await decision(lookupAction, '확인').click()
+    assert.equal(await decision(lookupAction, '확인').getAttribute('aria-pressed'), 'true')
+    await decision(lookupAction, '거부').click()
+    assert.ok(await toolGroup(lookupAction).evaluate((group) => {
+      const row = group.closest('.r-tool').getBoundingClientRect()
+      const controls = group.getBoundingClientRect()
+      return controls.right <= row.right + 1 && controls.right <= window.innerWidth
+    }))
+    await save()
+    assert.deepEqual(await storedRule(lookupAction), { action: lookupAction, resource: '*', effect: 'deny' })
+    await page.reload()
+    await login.getByLabel('관리자 비밀번호').fill(demo.adminPassword)
+    await login.getByRole('button', { name: '로그인', exact: true }).click()
+    await toolsReady()
+    await page.locator('[data-actor="agent/office-analyst"]').click()
+    await button('도구').click()
+    await decision(lookupAction, '거부').and(page.locator('[aria-pressed="true"]')).waitFor()
+    await button('권한').click()
+    await button('읽기 전용').and(page.locator('[aria-pressed="true"]')).waitFor()
+
+    await button('도구').click()
+    await decision(deleteAction, '허용').click()
+    await button('에이전트 저장').click()
+    const toolConfirm = page.getByRole('dialog', { name: '도구 권한 확인' })
+    await toolConfirm.getByLabel('관리자 비밀번호').waitFor()
+    assert.equal((await storedRule(deleteAction)).effect, 'deny')
+    await toolConfirm.getByLabel('관리자 비밀번호').fill(demo.adminPassword)
+    await toolConfirm.getByRole('button', { name: '확인', exact: true }).click()
+    await page.getByText('에이전트를 저장했습니다.', { exact: true }).waitFor()
+    assert.deepEqual(await storedRule(deleteAction), { action: deleteAction, resource: '*', effect: 'allow' })
+    assert.equal((await demo.reload()).status, 204)
+    await page.setViewportSize({ width: 1440, height: 900 })
+    await button('권한').click()
     const read = await native('R6-WRITE')
     t.diagnostic('OpenCode read-only write: ' + JSON.stringify(read).slice(0, 1200))
     assert.equal(read[0].name, 'write')
@@ -101,6 +163,10 @@ test(
     await confirm.getByRole('button', { name: '확인' }).click()
     await confirm.waitFor({ state: 'hidden' })
     await save()
+    await button('도구').click()
+    await page.getByText('전체 권한은 모든 도구를 허용합니다.', { exact: true }).waitFor()
+    assert.equal(await decision(lookupAction, '허용').getAttribute('aria-pressed'), 'true')
+    assert.ok(await decision(lookupAction, '거부').isDisabled())
     await native('R6-WRITE')
     assert.equal(await readFile(join(demo.project, 'r6-write.txt'), 'utf8'), 'written')
     await native('R6-RM')

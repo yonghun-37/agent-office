@@ -224,6 +224,7 @@ export async function openProject(
   const stopWatching = agents.watchFiles(() => {
     agents.refreshFiles()
     refresh()
+    if (nativeFiles) toolsChanged()
   })
   return {
     name,

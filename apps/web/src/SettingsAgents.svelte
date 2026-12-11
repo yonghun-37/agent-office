@@ -7,7 +7,15 @@
   import McpTools from './McpTools.svelte'
   import DefaultTeam from './DefaultTeam.svelte'
   import AvatarForm from './AvatarForm.svelte'
-  import { rulesForLevel, nativePermissionAction } from '@agent-office/opencode-adapter/permissions'
+  import {
+    editableToolActions,
+    nativePermissionAction,
+    rulesForLevel,
+    setToolEffects,
+    startsWithFullPermissions,
+    type Rule,
+  } from '@agent-office/opencode-adapter/permissions'
+  import PermissionConfirmation from './PermissionConfirmation.svelte'
   import PermissionRules from './PermissionRules.svelte'
   import {
     FieldError,
@@ -25,6 +33,7 @@
     type AgentMetadata,
     type Appearance,
     type Runtime,
+    type Tool,
   } from './runtime-forms'
   import type { RuntimeApi, Source } from './runtime-api'
   let {
@@ -72,7 +81,11 @@
     url.hash = next === 'basic' ? '' : next
     history.replaceState(history.state, '', url)
   }
-  const decisionLabels = { allow: '허용', ask: '실행 전 확인', deny: '차단' }
+  const toolDecisions = [
+    { effect: 'allow', label: '허용' },
+    { effect: 'ask', label: '확인' },
+    { effect: 'deny', label: '거부' },
+  ] as const
   const colors = ['#155d91', '#2f8059', '#9c4829', '#8c731f', '#6a5ba8']
   let entries = $state.raw<Entry[]>([]),
     selected = $state<Entry>({ id: '' }),
@@ -94,6 +107,10 @@
     loading = $state(true),
     query = $state('')
   let locked = $derived(!writable || !!(selected.id && !selected.path))
+  let confirmation: ReturnType<typeof PermissionConfirmation>
+  let fullPermissions = $derived(startsWithFullPermissions(draft.permissions))
+  let toolEditsDisabled = $derived(locked || busy || loading || fullPermissions)
+  let editableActions = $derived(editableToolActions(runtime.tools))
   let toolList = $derived(
     runtime.tools
       .filter((t) => t.server)
@@ -243,6 +260,11 @@
     if (!selected.id && entries[0]) await select(entries[0], 'basic', true)
     await api.refresh()
   }
+  function editTools(tools: readonly Tool[], effect: Rule['effect']) {
+    if (toolEditsDisabled) return
+    draft.permissions = setToolEffects(draft.permissions, tools, effect, runtime.tools)
+    confirmationToken = ''
+  }
   async function save() {
     if (!writable || busy || loading) return
     busy = true
@@ -289,6 +311,14 @@
       if (!error) notice = '에이전트를 저장했습니다.'
       void api.refresh().catch(() => {})
     } catch (e) {
+      if (e instanceof ApiError && e.status === 403 && e.field === 'confirmationToken') {
+        confirmationToken = ''
+        confirmation.open(sourcePath || '.opencode/agents/' + draft.id + '.md', etag, (token) => {
+          confirmationToken = token
+          void save()
+        })
+        return
+      }
       bad = e instanceof FieldError ? e.field : ''
       if (e instanceof ApiError && e.field === 'office') officeConflict()
       if (bad === 'id') showSection('basic')
@@ -441,22 +471,44 @@
         <div class="r-heading">
           <h3>MCP 도구</h3>
           <div class="r-actions">
-            <small>허용 {checked.length} / {toolList.length}</small>
+            <small>허용 {fullPermissions ? toolList.length : checked.length} / {toolList.length}</small>
             <button disabled={busy || loading} onclick={refreshTools}>도구 새로고침</button>
           </div>
         </div>
+        {#if fullPermissions}<small>전체 권한은 모든 도구를 허용합니다.</small>{/if}
         {#each mcpServerNames(runtime) as server (server)}
           {@const status = runtime.mcp.find(entry => entry.name === server)?.status}
+          {@const serverTools = runtime.tools.filter(tool => tool.server === server && editableActions.has(nativePermissionAction(tool)))}
           <section class="agent-server" aria-label={server}>
-            <div class="r-heading"><h3>{server}</h3><small>{mcpStatusLabel(status)}</small></div>
+            <div class="r-heading">
+              <div><h3>{server}</h3><small>{mcpStatusLabel(status)}</small></div>
+              <div class="r-actions">
+                <button type="button" disabled={toolEditsDisabled || !serverTools.length} onclick={() => editTools(serverTools, 'allow')}>모두 허용</button>
+                <button type="button" disabled={toolEditsDisabled || !serverTools.length} onclick={() => editTools(serverTools, 'deny')}>모두 거부</button>
+              </div>
+            </div>
             <McpTools {runtime} {server} {status}>
               {#snippet detail(tool)}
                 {@const id = nativePermissionAction(tool)}
-                {@const decision = ruleEffect(effectiveRules, id)}
+                {@const decision = fullPermissions ? 'allow' : ruleEffect(effectiveRules, id)}
                 {@const p = previewTool(office, tool, draft.id)}
-                <b class="r-mono">{id}</b>
-                {#if tool.description}<small>{tool.description}</small>{/if}
-                <small>{decision ? decisionLabels[decision] : '상속'} · {(p.place && office.world.items[p.place]?.label) || '담당자 자리'}</small>
+                <div class="tool-row">
+                  <div class="tool-info">
+                    <b class="r-mono">{id}</b>
+                    {#if tool.description}<small>{tool.description}</small>{/if}
+                    <small>{decision ? '' : '상속 · '}{(p.place && office.world.items[p.place]?.label) || '담당자 자리'}</small>
+                  </div>
+                  <div class="tool-decisions" role="group" aria-label={id + ' 권한'}>
+                    {#each toolDecisions as choice (choice.effect)}
+                      <button
+                        type="button"
+                        aria-pressed={decision === choice.effect}
+                        disabled={toolEditsDisabled || !editableActions.has(id)}
+                        onclick={() => editTools([tool], choice.effect)}
+                      >{choice.label}</button>
+                    {/each}
+                  </div>
+                </div>
               {/snippet}
             </McpTools>
           </section>
@@ -517,7 +569,36 @@
       </div>{/if}
   </section>
 </div>
+<PermissionConfirmation bind:this={confirmation} {api} title={fullPermissions ? '전체 권한 확인' : '도구 권한 확인'} />
 
 <style>
-  .agent-server { display: grid; gap: 10px; border-top: 1px solid var(--line); padding-block-start: 12px; }
+  .agent-server {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 10px;
+    border-top: 1px solid var(--line);
+    padding-block-start: 12px;
+    overflow-wrap: anywhere;
+  }
+  .tool-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; }
+  .tool-info { flex: 1 1 15rem; min-width: 0; }
+  .tool-decisions { display: inline-flex; }
+  .tool-decisions button {
+    border: 1px solid var(--line);
+    border-radius: 0;
+    background: var(--paper);
+    padding: 4px 10px;
+    font-size: 13px;
+    white-space: nowrap;
+  }
+  .tool-decisions button:first-child { border-start-start-radius: 6px; border-end-start-radius: 6px; }
+  .tool-decisions button:last-child { border-start-end-radius: 6px; border-end-end-radius: 6px; }
+  .tool-decisions button + button { margin-inline-start: -1px; }
+  .tool-decisions button[aria-pressed='true'] {
+    position: relative;
+    border-color: var(--blue);
+    color: var(--blue);
+    font-weight: 700;
+  }
+  .tool-decisions button:focus-visible { z-index: 1; }
 </style>

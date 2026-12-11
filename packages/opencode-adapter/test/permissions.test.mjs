@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { needsFullConfirmation } from '@agent-office/opencode-adapter/permissions-confirm'
-import { detectLevel, rulesForLevel, syncToolRules } from '@agent-office/opencode-adapter/permissions'
+import { detectLevel, rulesForLevel, setToolEffects, syncToolRules } from '@agent-office/opencode-adapter/permissions'
 
 // OpenCode 2.3.x matches case-sensitive wildcards on Linux, with the final space-star optional.
 function matches(text, glob) {
@@ -143,6 +143,61 @@ test('sync preserves operator effects, offline tools and delegation order', () =
   assert.deepEqual(synced, [...base, offline, overridden,
     { action: 'catalog_write_lot', resource: '*', effect: 'deny' }, ...delegates])
   assert.equal(syncToolRules(synced, []), null)
+})
+
+test('edited tool rules and delegation retain the base level across inventories', () => {
+  for (const level of ['read', 'work']) {
+    const base = rulesForLevel(level)
+    const tool = { action: 'offline_list', resource: '*', effect: 'deny' }
+    const delegate = { action: 'subagent', resource: 'worker', effect: 'allow' }
+    assert.equal(detectLevel([...base, delegate, tool], tools), level)
+    for (const invalid of [
+      { ...tool, action: 'offline_*' },
+      { ...tool, resource: 'record' },
+      { ...tool, action: 'custom_builtin' },
+      { ...tool, action: 'task' },
+    ]) {
+      const inventory = [...tools, { server: null, tool: 'custom_builtin' }]
+      assert.equal(detectLevel([...base, invalid], inventory), 'custom')
+      assert.equal(syncToolRules([...base, invalid], inventory), null)
+    }
+  }
+})
+
+test('tool edits replace exact rules and still pick up newly connected tools', () => {
+  const lookup = { server: 'catalog', tool: 'lookup_lot' }
+  const notes = { server: 'catalog', tool: 'find_notes' }
+  const base = rulesForLevel('read')
+  const delegates = [
+    { action: 'subagent', resource: '*', effect: 'deny' },
+    { action: 'subagent', resource: 'worker', effect: 'allow' },
+  ]
+  const original = [...rulesForLevel('read', [lookup]), ...delegates]
+  const edited = setToolEffects(original, [lookup, notes], 'ask', [lookup, notes])
+  const expected = [
+    { action: 'catalog_find_notes', resource: '*', effect: 'ask' },
+    { action: 'catalog_lookup_lot', resource: '*', effect: 'ask' },
+  ]
+  assert.deepEqual(edited, [...base, ...expected, ...delegates])
+  assert.equal(effect(original, 'catalog_lookup_lot'), 'allow')
+  const inventory = [lookup, notes, { server: 'new.server', tool: 'list_results' }]
+  assert.equal(detectLevel(edited, inventory), 'read')
+  assert.deepEqual(syncToolRules(edited, inventory), [
+    ...base, ...expected, { action: 'new_server_list_results', resource: '*', effect: 'allow' }, ...delegates,
+  ])
+})
+
+test('tool edits preserve custom rule precedence and skip reserved actions and full presets', () => {
+  const lookup = { server: 'catalog', tool: 'lookup_lot' }
+  const collision = { server: 'custom', tool: 'builtin' }
+  const inventory = [lookup, collision, { server: null, tool: 'custom_builtin' }]
+  const exact = { action: 'catalog_lookup_lot', resource: '*', effect: 'deny' }
+  const scoped = { action: 'catalog_lookup_lot', resource: 'sample', effect: 'ask' }
+  const wildcard = { action: 'catalog_*', resource: '*', effect: 'deny' }
+  const edited = setToolEffects([exact, scoped, wildcard], [lookup, collision], 'allow', inventory)
+  assert.deepEqual(edited, [scoped, wildcard, { ...exact, effect: 'allow' }])
+  const full = rulesForLevel('full')
+  assert.deepEqual(setToolEffects(full, [lookup], 'deny', inventory), full)
 })
 
 test('sync skips full permissions, a modified prefix and custom rules', () => {

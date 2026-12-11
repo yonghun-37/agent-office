@@ -7,6 +7,7 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import test from 'node:test'
 import { OpenCodeError } from '@agent-office/opencode-adapter'
 import { ProjectFiles } from '@agent-office/opencode-adapter/files'
+import { rulesForLevel } from '@agent-office/opencode-adapter/permissions'
 import { agentMarkdown } from '../dist/agent-markdown.js'
 import { installDefaultTeamIfEmpty } from '../dist/projects/default-team.js'
 import { openProject } from '../dist/projects/runtime.js'
@@ -111,6 +112,7 @@ test('project open, native inventory events and MCP connection fill default-team
     for (let i = 0; i < 100 && !hasRule(tool); i++) await sleep(20)
     assert.ok(hasRule(tool), type)
   }
+
   send({
     type: 'session.tool.input.started', id: 'observed', created: Date.now(), location,
     data: { sessionID: 'session', assistantMessageID: 'message', id: 'call', name: 'catalog_lookup_observed' },
@@ -140,4 +142,21 @@ test('project open, native inventory events and MCP connection fill default-team
   ])
   for (const other of ['.opencode/agent/legacy.md', '.opencode/agents/nested/worker.md'])
     assert.equal(files.read(other).text, text)
+
+  // The inventory is already live when an operator saves a read preset.
+  const beforeSave = read()
+  const readPreset = beforeSave.updatePermissions(rulesForLevel('read'))
+  assert.ok(readPreset)
+  files.write(path, files.read(path).etag, readPreset)
+  assert.equal(hasRule('late_save'), false)
+  tools = [entry('late_save')]
+  for (let i = 0; i < 100 && !hasRule('late_save'); i++) await sleep(20)
+  assert.ok(hasRule('late_save'))
+  assert.equal(read().metadata.permissions[0].action, '*')
+  // Allow the watch event from syncToolPermissions' own write to run. Its second
+  // pass sees the rule and returns null, so the file remains stable.
+  await sleep(250)
+  const syncedText = files.read(path).text
+  await sleep(250)
+  assert.equal(files.read(path).text, syncedText)
 })

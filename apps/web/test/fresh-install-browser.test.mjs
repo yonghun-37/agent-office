@@ -96,7 +96,7 @@ test('fresh company project discovers uncalled global stdio and project remote t
   await page.getByText('사무실 0명', { exact: true }).waitFor()
   await shot('empty-office')
   const login = async () => {
-    await page.getByLabel('관리자 비밀번호').fill(admin)
+    await page.getByRole('textbox', { name: '관리자 비밀번호' }).fill(admin)
     await button('로그인').click()
   }
   await create.click()
