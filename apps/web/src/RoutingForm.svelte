@@ -153,7 +153,7 @@
             partId: part.id,
           })}>규칙 추가</button
       >
-      <div class="fallback">
+      <div class="default-part">
         <label
           >기본 파트<select bind:value={draft.routing.defaultPartId}
             >{#each draft.parts as p}<option value={p.id}>{p.name}</option>{/each}</select
@@ -191,7 +191,7 @@
   }
   .checks,
   .tools,
-  .fallback {
+  .default-part {
     display: flex;
     flex-wrap: wrap;
     gap: 0.55rem;
@@ -220,10 +220,10 @@
   fieldset > button {
     justify-self: start;
   }
-  .fallback {
+  .default-part {
     margin-top: 0.5rem;
   }
-  .fallback label:first-child {
+  .default-part label:first-child {
     flex: 1;
   }
   h3 {
