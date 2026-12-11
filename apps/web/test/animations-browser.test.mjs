@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { chromium } from 'playwright'
+import { launchBrowser, testDpr } from './browser.mjs'
 import { setTimeout as delay } from 'node:timers/promises'
 import { startDemo } from './demo.mjs'
 import { motionMapping } from '@agent-office/world/scene'
@@ -25,9 +25,9 @@ test('animation settings list uncalled MCP tools, suggest cards, inherit, overri
     await delay(250)
   }
   assert.deepEqual(tools.map(tool => tool.tool).sort(), ['catalog_search', 'catalog_table'])
-  const browser = await chromium.launch({ args: ['--enable-unsafe-swiftshader'] })
+  const browser = await launchBrowser()
   t.after(() => browser.close())
-  const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, colorScheme: 'light' })
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: testDpr, colorScheme: 'light' })
   const errors = []
   page.on('pageerror', e => errors.push(e.message))
   const shots = process.env.AGENT_OFFICE_ANIMATION_SCREENSHOTS

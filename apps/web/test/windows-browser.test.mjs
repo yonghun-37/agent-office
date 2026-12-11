@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import test from 'node:test'
-import { chromium } from 'playwright'
+import { launchBrowser, testDpr } from './browser.mjs'
 import { startDemo } from './demo.mjs'
 
 const button = (page, name) => page.getByRole('button', { name, exact: true })
@@ -12,9 +12,9 @@ const alongEdge = (wall, axis, coord) => wall.from[axis] === coord && wall.to[ax
 test('wizard exterior windows follow office growth and retain user edits through regeneration and reload', { timeout: process.env.AGENT_OFFICE_R25_SCREENSHOTS ? 300000 : 180000 }, async t => {
   const demo = await startDemo('windows-browser')
   t.after(() => demo.close())
-  const browser = await chromium.launch({ args: ['--enable-unsafe-swiftshader'] })
+  const browser = await launchBrowser()
   t.after(() => browser.close())
-  const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, reducedMotion: 'reduce' })
+  const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: testDpr, reducedMotion: 'reduce' })
   const page = await context.newPage()
   const errors = []
   page.on('pageerror', error => errors.push(error.message))

@@ -72,7 +72,7 @@ AGENT_OFFICE_ASK_DEMO=1 AGENT_OFFICE_PORT=8965 npm start
 
 ## 변경 후 확인
 
-실제 연동·브라우저 테스트에는 opencode 실행 파일과 Playwright Chromium이 필요하다. 검증할 때는 9060–9069 포트를 비워 둔다.
+실제 연동 테스트에는 OpenCode 실행 파일이 필요하다. `PATH`에서 찾거나 `AGENT_OFFICE_OPENCODE_BIN`에 경로를 지정한다. 브라우저 테스트를 실행하려면 Playwright Chromium을 설치한다. 테스트 서버는 운영체제가 할당한 루프백 포트를 사용한다.
 
 ```bash
 npx --offline playwright install chromium
@@ -80,4 +80,9 @@ npm run typecheck
 npm test
 ```
 
-`npm test`는 프로덕션 빌드, 데모 MCP, 워크스페이스·브라우저 테스트와 에셋 체크섬을 실행한다. 빌드 후 브라우저만 다시 검사하려면 `npm run test:browser`, 파일 해시만 검사하려면 `npm run test:assets`를 실행한다. [3D 에셋 관리](docs/ASSETS.md) · [제작자와 라이선스](assets/THIRD_PARTY_ASSETS.md)
+- `npm run test:fast`는 단위 테스트와 실제 OpenCode 브리지 및 데모 MCP 테스트를 실행한다. Chromium 설치 없이 실행할 수 있다.
+- `npm run test:changed`는 로컬 `main`과의 분기점 이후 변경과 작업 트리의 변경을 기준으로 관련 테스트를 실행한다. 매핑할 수 없는 변경이 있거나 변경이 없으면 전체 스위트를 실행한다. `npm run test:changed -- --list`로 실행 대상을 확인할 수 있다.
+- `npm run test:browser`는 브라우저 테스트만 실행한다. 기본은 헤드리스 Chromium의 소프트웨어 렌더링이다. GPU가 노출된 WSLg에서는 `AGENT_OFFICE_TEST_GPU=1`로 3D 부하가 큰 시나리오에 D3D12 사용을 요청할 수 있다.
+- `npm test`는 워크스페이스를 증분 컴파일하고, 브라우저용 임시 번들을 한 번 만든 뒤 전체 테스트와 에셋 체크섬을 검증한다. 파일 해시만 검사하려면 `npm run test:assets`를 실행한다.
+
+Codex에 검증을 맡길 때는 개발 중 `npm run test:fast` 또는 `npm run test:changed`를 쓰고, 전체 검증이 필요할 때 `npm run typecheck`와 `npm test`를 실행하도록 요청한다. [3D 에셋 관리](docs/ASSETS.md) · [제작자와 라이선스](assets/THIRD_PARTY_ASSETS.md)

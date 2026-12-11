@@ -70,6 +70,7 @@
           () => (failed = true),
           bubbleClick,
           true,
+          import.meta.env.AGENT_OFFICE_TEST_RENDER === 'light' && !new URLSearchParams(location.search).has('fullRender'),
         )
         current.setState(initial, initialTime)
         view = current

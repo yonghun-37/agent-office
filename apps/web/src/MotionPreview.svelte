@@ -44,7 +44,8 @@
     const failed = () => { error = '3D 미리보기를 표시할 수 없습니다.' }
     Promise.all([import('@agent-office/scene'), previewOfficeTheme(office)]).then(([{ createScene }, layout]) => {
       if (closed) return
-      view = createScene(host, layout, () => {}, status => (phase = status.phase), failed)
+      view = createScene(host, layout, () => {}, status => (phase = status.phase), failed,
+        undefined, false, import.meta.env.AGENT_OFFICE_TEST_RENDER === 'light')
       view.setDark(document.documentElement.dataset.theme === 'dark')
       preview()
     }).catch(failed)

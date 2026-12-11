@@ -1,22 +1,18 @@
 import assert from 'node:assert/strict'
-import { once } from 'node:events'
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as wait } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import test from 'node:test'
-import { chromium } from 'playwright'
+import { launchBrowser, testDpr } from './browser.mjs'
 import { OpenCodeClient } from '@agent-office/opencode-adapter'
 import { demoServer } from '../../../opencode/demo/mcp-demo.mjs'
 import { contractBinary } from '../../../scripts/contract-binary.mjs'
-import { isolatedChildEnv, spawnOpenCode, stopChild } from '../../../scripts/opencode-process.mjs'
+import { isolatedChildEnv, stopChild } from '../../../scripts/opencode-process.mjs'
+import { host, listen, serverUrl, startOpenCode } from '../../../scripts/test-network.mjs'
 import { startBridge } from '../../bridge/dist/startup.js'
 
-const host = '127.0.0.1'
-const base = Number(process.env.AGENT_OFFICE_PARTS_PORT_BASE || 9060)
-const url = 'http://' + host + ':' + base
-const site = 'http://' + host + ':' + (base + 3)
 const admin = 'fresh-install-test'
 const agentIds = ['cpkg', 'spkg'].flatMap(part => ['data', 'equipment', 'lead', 'process', 'quality'].map(role => part + '-' + role))
 const stdio = fileURLToPath(new URL('./fixtures/inventory-stdio.mjs', import.meta.url))
@@ -54,8 +50,7 @@ test('fresh company project discovers uncalled global stdio and project remote t
     if (demo.listening) await new Promise(done => demo.close(done))
     await rm(root, { recursive: true, force: true })
   })
-  demo.listen(base + 2, host)
-  await once(demo, 'listening')
+  const mcpUrl = await listen(demo)
   await writeFile(join(config, 'opencode/opencode.jsonc'), '// company-wide tools\n' + JSON.stringify({
     mcp: { servers: {
       metrology: { type: 'local', command: [process.execPath, stdio] },
@@ -63,12 +58,12 @@ test('fresh company project discovers uncalled global stdio and project remote t
     } },
   }))
   await writeFile(join(project, 'opencode.json'), JSON.stringify({
-    update: 'disable', mcp: { servers: { catalog: { type: 'remote', url: 'http://' + host + ':' + (base + 2) + '/catalog/mcp', oauth: false } } },
+    update: 'disable', mcp: { servers: { catalog: { type: 'remote', url: mcpUrl + '/catalog/mcp', oauth: false } } },
   }))
-  upstream = spawnOpenCode(contractBinary(), ['serve', '--hostname', host, '--port', String(base)], {
-    cwd: project, env: isolatedChildEnv(env), stdio: 'ignore',
-  })
-  const options = { url, directory: project, project, password: env.OPENCODE_PASSWORD, adminPassword: admin }
+  const started = await startOpenCode(contractBinary(), { cwd: project, env: isolatedChildEnv(env) })
+  upstream = started.child
+  const options = { url: started.url, directory: project, project, password: env.OPENCODE_PASSWORD,
+    adminPassword: admin, staticDir: process.env.AGENT_OFFICE_TEST_WEB_DIR }
   const client = new OpenCodeClient(options)
   await until(async () => {
     try {
@@ -76,9 +71,10 @@ test('fresh company project discovers uncalled global stdio and project remote t
         (await client.mcp()).filter(m => m.status.status === 'connected').length === 3
     } catch { return false }
   }, 'OpenCode connects both MCP transports')
-  service = await startBridge(options, host, base + 3)
-  browser = await chromium.launch({ args: ['--enable-unsafe-swiftshader'] })
-  const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, reducedMotion: 'reduce' })
+  service = await startBridge(options, host, 0)
+  const site = serverUrl(service.server)
+  browser = await launchBrowser()
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: testDpr, reducedMotion: 'reduce' })
   await page.addInitScript(() => {
     localStorage.setItem('agent-office:tour:viewer', 'done')
     localStorage.setItem('agent-office:tour:admin', 'done')

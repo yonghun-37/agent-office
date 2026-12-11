@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict'
-import { once } from 'node:events'
+import { listen } from '../../../scripts/test-network.mjs'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { join } from 'node:path'
 import test from 'node:test'
-import { chromium } from 'playwright'
+import { launchBrowser, testDpr } from './browser.mjs'
 import { startDemo } from './demo.mjs'
 
 test(
@@ -31,13 +31,11 @@ test(
       received.push(JSON.parse(body))
       res.writeHead(204).end()
     })
-    receiver.listen(9067, '127.0.0.1')
-    await once(receiver, 'listening')
+    const base = await listen(receiver)
     t.after(() => new Promise((resolve) => receiver.close(resolve)))
-    const base = 'http://127.0.0.1:' + receiver.address().port
-    const browser = await chromium.launch({ args: ['--enable-unsafe-swiftshader'] })
+    const browser = await launchBrowser()
     t.after(() => browser.close())
-    const context = await browser.newContext({ reducedMotion: 'reduce' })
+    const context = await browser.newContext({ reducedMotion: 'reduce', deviceScaleFactor: testDpr })
     await context.addInitScript(() => {
       localStorage.setItem('agent-office:tour:viewer', 'done')
       localStorage.setItem('agent-office:tour:admin', 'done')

@@ -13,9 +13,10 @@ import { isolatedChildEnv, opencodeBinary, spawnOpenCode, stopChild } from './op
 import { startBridge } from '../apps/bridge/dist/startup.js'
 import { demoTeamReply } from './demo-team-model.mjs'
 import { installDemoTeams } from '../apps/bridge/dist/demo-teams.js'
+import { demoServer } from '../opencode/demo/mcp-demo.mjs'
+import { host, listen, serverUrl, startOpenCode } from './test-network.mjs'
 
 const root = fileURLToPath(new URL('../', import.meta.url))
-const host = '127.0.0.1'
 const portBase = [
   'AGENT_OFFICE_PORT',
   'AGENT_OFFICE_OPENCODE_PORT',
@@ -161,12 +162,10 @@ async function respond(req, res, selectTool, finalText) {
 }
 export async function startDemo(
   adminPassword = process.env.AGENT_OFFICE_ADMIN_PASSWORD,
-  { settings = false, signal, selectTool, finalText, testPorts, upstreamOnly = false, partTeams = true } = {},
+  { settings = false, signal, selectTool, finalText, testPorts, upstreamOnly = false, partTeams = true,
+    ephemeral = false, staticDir, toolDelayMs } = {},
 ) {
-  const ports = testPorts ?? (await choosePorts())
-  const url = 'http://' + host + ':' + ports.upstream
-  const providerUrl = 'http://' + host + ':' + ports.model + '/v1'
-  const mcpUrl = 'http://' + host + ':' + ports.mcp
+  const ports = ephemeral ? {} : testPorts ?? (await choosePorts())
   const dir = await mkdtemp(join(process.env.AGENT_OFFICE_CONTRACT_STATE_DIR ?? tmpdir(), 'viewer-'))
   const project = join(dir, 'hbm-analysis'),
     children = []
@@ -177,17 +176,17 @@ export async function startDemo(
         res.end()
       }),
   )
-  let bridge, closing
+  let bridge, mcpServer, closing
   const close = () => (closing ??= cleanup())
   async function cleanup() {
     const draining = bridge?.close()
     bridge?.server.closeAllConnections()
     await Promise.all(children.map(stopChild))
     await draining
-    if (local.listening) {
-      local.closeAllConnections()
-      await new Promise((r) => local.close(r))
-    }
+    await Promise.all([local, mcpServer].filter(server => server?.listening).map(server => {
+      server.closeAllConnections()
+      return new Promise(resolve => server.close(resolve))
+    }))
     await rm(dir, { recursive: true, force: true })
   }
   try {
@@ -224,6 +223,16 @@ export async function startDemo(
         join(project, '.opencode/plugins/office.ts'),
       )
     }
+    let mcpUrl
+    if (ephemeral) {
+      await listen(local)
+      mcpServer = demoServer({ delayMs: toolDelayMs })
+      mcpUrl = await listen(mcpServer)
+    } else {
+      await new Promise((ok, fail) => local.once('error', fail).listen(ports.model, host, ok))
+      mcpUrl = 'http://' + host + ':' + ports.mcp
+    }
+    const providerUrl = serverUrl(local) + '/v1'
     const model = 'local/fixture'
     await writeFile(
       join(project, settings ? 'opencode.jsonc' : 'opencode.json'),
@@ -278,24 +287,25 @@ export async function startDemo(
         '---\nmode: subagent\ndescription: 현장 자료 조사\nmodel: ' + model + '\n---\n현장 자료를 조사하세요.\n',
       )
     }
-    await new Promise((ok, fail) => local.once('error', fail).listen(ports.model, host, ok))
     async function launch(bin, args, start = spawn) {
       const proc = start(bin, args, { cwd: project, env: isolatedChildEnv(env), stdio: 'ignore' })
       await once(proc, 'spawn')
       children.push(proc)
       return proc
     }
-    const mcp = await launch(process.execPath, [
-      join(root, 'opencode/demo/mcp-demo.mjs'),
-      '--port',
-      String(ports.mcp),
-    ])
-    await ready(async () => (await fetch(mcpUrl + '/health')).ok, 'MCP', mcp, signal)
-    const upstream = await launch(
-      opencodeBinary(),
-      ['serve', '--hostname', host, '--port', String(ports.upstream), '--log-level', 'error'],
-      spawnOpenCode,
-    )
+    let upstream, url
+    if (ephemeral) {
+      const started = await startOpenCode(opencodeBinary(), { cwd: project, env: isolatedChildEnv(env) })
+      upstream = started.child
+      children.push(upstream)
+      url = started.url
+    } else {
+      const mcp = await launch(process.execPath, [join(root, 'opencode/demo/mcp-demo.mjs'), '--port', String(ports.mcp)])
+      await ready(async () => (await fetch(mcpUrl + '/health')).ok, 'MCP', mcp, signal)
+      upstream = await launch(opencodeBinary(),
+        ['serve', '--hostname', host, '--port', String(ports.upstream), '--log-level', 'error'], spawnOpenCode)
+      url = 'http://' + host + ':' + ports.upstream
+    }
     const password = env.OPENCODE_PASSWORD
     const client = new OpenCodeClient({ url, password, directory: project })
     await ready(
@@ -307,14 +317,14 @@ export async function startDemo(
     )
     if (!upstreamOnly) {
       bridge = await startBridge(
-        { url, project, password, adminPassword, plugin: settings },
+        { url, project, password, adminPassword, plugin: settings, staticDir },
         host,
-        ports.bridge,
+        ports.bridge ?? 0,
       )
     }
     signal?.throwIfAborted()
     return {
-      url: 'http://' + host + ':' + ports.bridge,
+      url: bridge && serverUrl(bridge.server),
       connection: { url, password, project },
       providerUrl,
       client,
@@ -324,18 +334,19 @@ export async function startDemo(
       project,
       close,
       async readOnlyBridge(local) {
-        const readOnlyPort = ports.readOnly ?? (await choosePorts([['readOnly', undefined, demoPorts[3]]])).readOnly
+        const readOnlyPort = ephemeral ? 0 : ports.readOnly ?? (await choosePorts([['readOnly', undefined, demoPorts[3]]])).readOnly
         const readOnly = await startBridge(
           {
             url,
             password,
             plugin: settings,
+            staticDir,
             ...(local ? { project } : { directory: project, adminPassword, stateDir: join(dir, 'read-only') }),
           },
           host,
           readOnlyPort,
         )
-        return { ...readOnly, url: 'http://' + host + ':' + readOnlyPort }
+        return { ...readOnly, url: serverUrl(readOnly.server) }
       },
       reload: () =>
         fetch(url + '/api/location/reload', {

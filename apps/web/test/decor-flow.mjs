@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
+import { testDpr } from './browser.mjs'
 
 // Use the editor's visible wall handles to locate a floor point in its top view.
 // Reading the persisted document verifies the native save independently of the UI.
@@ -82,7 +83,9 @@ export async function runDecorFlow(page, viewer) {
   await dialog.getByRole('combobox').selectOption(id)
   assert.equal(await dialog.locator('option:checked').innerText(), 'R3 와이어 본더')
   await dialog.getByRole('button', { name: '취소' }).click()
-  const reloaded = await page.context().browser().newPage({ viewport: page.viewportSize() })
+  const reloaded = await page.context().browser().newPage({
+    viewport: page.viewportSize(), deviceScaleFactor: testDpr, reducedMotion: 'reduce',
+  })
   try {
     await reloaded.goto(page.url())
     await reloaded.getByRole('dialog').waitFor()

@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict'
 import { mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
-import test from 'node:test'
-import { chromium } from 'playwright'
+import test, { after, before } from 'node:test'
+import { launchBrowser, testDpr } from './browser.mjs'
 import { startDemo } from './demo.mjs'
 
 const button = (page, name) => page.getByRole('button', { name, exact: true })
@@ -17,10 +17,13 @@ async function capture(page, name) {
   await mkdir(dir, { recursive: true })
   await page.screenshot({ path: join(dir, 'r24-' + name + '.png'), scale: 'css' })
 }
-async function openPage(t, demo) {
-  const browser = await chromium.launch({ args: ['--enable-unsafe-swiftshader'] })
-  t.after(() => browser.close())
-  const page = await browser.newPage({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 0.65 })
+let browser
+before(async () => { browser = await launchBrowser() })
+after(() => browser?.close())
+
+async function openPage(t, demo, reducedMotion = 'no-preference') {
+  const page = await browser.newPage({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: testDpr, reducedMotion })
+  t.after(() => page.close())
   await page.addInitScript(() => {
     for (const kind of ['viewer', 'admin']) localStorage.setItem('agent-office:tour:' + kind, 'done')
   })
@@ -150,7 +153,7 @@ test('wizard preview, undo, and new part save require confirmation before writin
   const demo = await startDemo('team-creation-test', { partTeams: true })
   const initial = await api(demo, 'office')
   t.after(() => demo.close())
-  const page = await openPage(t, demo)
+  const page = await openPage(t, demo, 'reduce')
   await button(page, '관리자 설정').click()
   await login(page, demo)
   await page.getByRole('link', { name: '공간 꾸미기', exact: true }).click()

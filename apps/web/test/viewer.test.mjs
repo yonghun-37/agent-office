@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
-import { chromium } from 'playwright'
+import { launchBrowser, testDpr } from './browser.mjs'
 import { lineQuery, startDemo } from './demo.mjs'
 
 const shots = process.env.AGENT_OFFICE_SCREENSHOTS
@@ -25,15 +25,15 @@ async function login(page, password) {
   await d.waitFor({ state: 'hidden' })
 }
 test('real OpenCode viewer', { timeout: 360000 }, async (t) => {
-  const demo = await startDemo('viewer-test-password', { selectTool: lineQuery })
+  const demo = await startDemo('viewer-test-password', { selectTool: lineQuery, toolDelayMs: 2000 })
   t.after(() => demo.close())
   const status = await (await fetch(demo.url + '/api/snapshot')).json()
   assert.match(status.capabilities.version, /^2\./)
-  const browser = await chromium.launch({ args: ['--enable-unsafe-swiftshader'] })
+  const browser = await launchBrowser()
   t.after(() => browser.close())
   const page = await browser.newPage({
     viewport: { width: 1440, height: 900 },
-    deviceScaleFactor: shots ? 1 : 0.5,
+    deviceScaleFactor: testDpr,
   })
   const errors = [],
     badAssets = []
@@ -48,7 +48,7 @@ test('real OpenCode viewer', { timeout: 360000 }, async (t) => {
     await startScene.promise
     await route.continue()
   }, { times: 1 })
-  await page.goto(demo.url, { waitUntil: 'domcontentloaded' })
+  await page.goto(demo.url + '/?fullRender', { waitUntil: 'domcontentloaded' })
   const thread = page.getByRole('list', { name: '대화 내역' })
   await thread.waitFor()
   const floor = await (await fetch(demo.url + '/api/office')).json()
@@ -200,7 +200,7 @@ test('real OpenCode viewer', { timeout: 360000 }, async (t) => {
       if (name === 'oht') {
         await page.getByRole('button', { name: '확대', exact: true }).click({ clickCount: 3 })
       }
-      await page.waitForTimeout(150)
+      await page.locator('.callout b').waitFor()
       await shot(page, name)
     }
     // Keep the engineer's moving work bubble out of the terminal pick.
@@ -234,16 +234,20 @@ test('real OpenCode viewer', { timeout: 360000 }, async (t) => {
       body: JSON.stringify(layout),
     })
     assert.equal(edited.status, 200)
-    await assets
+    await Promise.all((await assets).map(response => response.finished()))
     await locate(page, 'agent/office-researcher')
-    await page.waitForTimeout(400)
     await shot(page, 'avatar-custom')
-    const still = await canvas.screenshot()
-    await page.waitForTimeout(300)
+    let still = await canvas.screenshot()
+    await t.waitFor(async () => {
+      const next = await canvas.screenshot()
+      const settled = still.equals(next)
+      still = next
+      return settled
+    }, { timeout: 10000 })
     assert.ok(still.equals(await canvas.screenshot()), 'reduced motion holds the rendered scene still')
     await canvas.hover()
     await page.mouse.wheel(0, -200)
-    assert.ok(!still.equals(await canvas.screenshot()), 'wheel zoom changes the scene in reduced motion')
+    await t.waitFor(async () => !still.equals(await canvas.screenshot()), { timeout: 10000 })
     await page.getByRole('button', { name: '관리자 설정' }).click()
     await page.getByRole('heading', { name: '에이전트', level: 1, exact: true }).waitFor()
     assert.equal(await page.getByRole('link', { name: '외형', exact: true }).count(), 0)
@@ -260,13 +264,17 @@ test('real OpenCode viewer', { timeout: 360000 }, async (t) => {
   })
   await page.close()
   await t.test('WebGL disabled, mobile, reduced motion, keyboard focus and delete', async () => {
-    const plain = await chromium.launch({ args: ['--disable-webgl'] })
+    const plain = await browser.newContext({
+      viewport: { width: 390, height: 844 }, reducedMotion: 'reduce', colorScheme: 'dark',
+    })
     try {
-      const p = await plain.newPage({
-        viewport: { width: 390, height: 844 },
-        reducedMotion: 'reduce',
-        colorScheme: 'dark',
+      await plain.addInitScript(() => {
+        const getContext = HTMLCanvasElement.prototype.getContext
+        HTMLCanvasElement.prototype.getContext = function (type, ...args) {
+          return type.startsWith('webgl') ? null : getContext.call(this, type, ...args)
+        }
       })
+      const p = await plain.newPage()
       await p.goto(demo.url)
       await p.getByRole('heading', { name: '몰드 조사 기록' }).waitFor()
       await p.keyboard.press('Tab')

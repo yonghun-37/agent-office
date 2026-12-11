@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { chmod, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, delimiter } from 'node:path'
-import { chromium } from 'playwright'
+import { launchBrowser, testDpr } from './browser.mjs'
 import { startDemo } from './demo.mjs'
 
 const files = new Map([
@@ -69,12 +69,12 @@ test(
       ),
     )
     assert.equal((await demo.reload()).status, 204)
-    const browser = await chromium.launch({ args: ['--enable-unsafe-swiftshader'] })
+    const browser = await launchBrowser()
     t.after(() => browser.close())
     const page = await browser.newPage({
       viewport: { width: 1440, height: 900 },
       reducedMotion: 'reduce',
-      deviceScaleFactor: 0.7,
+      deviceScaleFactor: testDpr,
     })
     page.setDefaultTimeout(15000)
     const login = async (p) => {
