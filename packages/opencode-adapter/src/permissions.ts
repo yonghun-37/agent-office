@@ -146,14 +146,11 @@ function sameRule(value: unknown, { action, resource, effect }: Rule) {
   return isRule(value) && value.action === action && value.resource === resource && value.effect === effect
 }
 
-/** Extend presets without changing any previously assigned permissions. */
-export function syncToolRules(rules: unknown, tools: readonly PermissionTool[]): Rule[] | null {
-  if (!Array.isArray(rules)) return null
+function managedRules(rules: readonly unknown[], reserved: ReadonlySet<string>) {
   // The work preset starts with the entire read preset.
   for (const level of ['work', 'read'] as const) {
     const base = baseRules(level)
     if (!base.every((rule, i) => sameRule(rules[i], rule))) continue
-    const reserved = reservedActions(tools)
     const existing: Rule[] = []
     const subagents: Rule[] = []
     for (const rule of rules.slice(base.length)) {
@@ -163,28 +160,63 @@ export function syncToolRules(rules: unknown, tools: readonly PermissionTool[]):
         existing.push(rule)
       else return null
     }
-    const actions = new Set(existing.map(rule => rule.action))
-    const added = toolRules(level, tools, reserved).filter(rule => !actions.has(rule.action))
-    const sorted = [...existing, ...added].sort((a, b) => a.action < b.action ? -1 : a.action > b.action ? 1 : 0)
-    const next = [...base, ...sorted, ...subagents]
-    return next.length === rules.length && next.every((rule, i) => sameRule(rules[i], rule)) ? null : next
+    return { level, base, existing, subagents }
   }
   return null
+}
+
+function orderedToolRules(rules: Rule[]) {
+  return rules.sort((a, b) => a.action < b.action ? -1 : a.action > b.action ? 1 : 0)
+}
+
+/** Extend presets without changing any previously assigned permissions. */
+export function syncToolRules(rules: unknown, tools: readonly PermissionTool[]): Rule[] | null {
+  if (!Array.isArray(rules)) return null
+  const reserved = reservedActions(tools)
+  const managed = managedRules(rules, reserved)
+  if (!managed) return null
+  const { level, base, existing, subagents } = managed
+  const actions = new Set(existing.map(rule => rule.action))
+  const added = toolRules(level, tools, reserved).filter(rule => !actions.has(rule.action))
+  const next = [...base, ...orderedToolRules([...existing, ...added]), ...subagents]
+  return next.length === rules.length && next.every((rule, i) => sameRule(rules[i], rule)) ? null : next
+}
+
+export function startsWithFullPermissions(rules: readonly Rule[]): boolean {
+  return sameRule(rules[0], { action: '*', resource: '*', effect: 'allow' })
+}
+
+export function editableToolActions(tools: readonly PermissionTool[]): ReadonlySet<string> {
+  const reserved = reservedActions(tools)
+  const actions = tools.filter(tool => tool.server && tool.tool).map(nativePermissionAction)
+  return new Set(actions.filter(action => !reserved.has(action)))
+}
+
+export function setToolEffects(
+  rules: Rule[],
+  selected: readonly PermissionTool[],
+  effect: Rule['effect'],
+  inventory: readonly PermissionTool[],
+): Rule[] {
+  if (startsWithFullPermissions(rules)) return rules
+  const editable = editableToolActions(inventory)
+  const actions = new Set(selected.filter(tool => tool.server && tool.tool)
+    .map(nativePermissionAction).filter(action => editable.has(action)))
+  if (!actions.size) return rules
+  const updates = [...actions].map(action => ({ action, resource: '*', effect }))
+  const unchanged = (rule: Rule) => rule.resource !== '*' || !actions.has(rule.action)
+  const managed = managedRules(rules, reservedActions(inventory))
+  if (!managed) return [...rules.filter(unchanged), ...updates]
+  const { base, existing, subagents } = managed
+  return [...base, ...orderedToolRules([...existing.filter(unchanged), ...updates]), ...subagents]
 }
 
 export function detectLevel(
   rules: readonly Rule[] | undefined,
   tools: readonly PermissionTool[] = [],
 ): PermissionLevel | 'custom' {
-  if (!Array.isArray(rules) || !rules.length) return 'custom'
-  for (const level of ['read', 'work', 'full'] as const) {
-    const expected = rulesForLevel(level, tools)
-    if (
-      rules.length === expected.length &&
-      expected.every((rule, i) => sameRule(rules[i], rule))
-    )
-      return level
-  }
-  return 'custom'
+  if (!Array.isArray(rules)) return 'custom'
+  if (rules.length === 1 && startsWithFullPermissions(rules)) return 'full'
+  return managedRules(rules, reservedActions(tools))?.level ?? 'custom'
 }
 

@@ -6,6 +6,7 @@
     type PermissionTool,
     type Rule,
   } from '@agent-office/opencode-adapter/permissions'
+  import PermissionConfirmation from './PermissionConfirmation.svelte'
   import type { RuntimeApi } from './runtime-api'
 
   let {
@@ -29,50 +30,26 @@
     {
       level: 'read',
       label: '읽기 전용',
-      detail: '파일과 웹 자료를 조회하고 읽기용 MCP 도구를 사용합니다.',
+      detail: '파일과 웹 자료를 조회하고 기본값으로 읽기용 MCP 도구를 허용합니다.',
     },
     {
       level: 'work',
       label: '작업',
-      detail: '파일 편집과 셸 실행을 허용하며, 지정된 삭제 명령과 파괴적 MCP 도구를 차단합니다.',
+      detail: '파일 편집과 셸 실행을 허용합니다. 지정된 삭제 명령을 차단하고, 기본값으로 파괴적 MCP 도구를 거부합니다.',
     },
     { level: 'full', label: '전체(삭제 포함)', detail: '파일 삭제를 포함한 모든 도구 실행을 허용합니다.' },
   ]
   let level = $derived(detectLevel(rules, tools))
-  let dialog: HTMLDialogElement
-  let password = $state(''),
-    error = $state(''),
-    busy = $state(false)
+  let confirmation: ReturnType<typeof PermissionConfirmation>
   function pick(next: PermissionLevel) {
     if (next === 'full') {
-      password = ''
-      error = ''
-      dialog.showModal()
+      confirmation.open(target, etag, (token) => {
+        confirmationToken = token
+        rules = rulesForLevel('full', tools)
+      })
     } else {
       confirmationToken = ''
       rules = rulesForLevel(next, tools)
-    }
-  }
-  async function confirmFull(event: SubmitEvent) {
-    event.preventDefault()
-    if (busy) return
-    busy = true
-    error = ''
-    try {
-      const { data } = await api.request<{ token: string }>('native/permission-confirm', 'POST', {
-        password,
-        target,
-        etag,
-      })
-      if (!dialog.open) return
-      confirmationToken = data.token
-      rules = rulesForLevel('full', tools)
-      dialog.close()
-    } catch (e) {
-      error = e instanceof Error ? e.message : '비밀번호를 확인하지 못했습니다.'
-    } finally {
-      password = ''
-      busy = false
     }
   }
 </script>
@@ -102,35 +79,7 @@
   <summary>네이티브 권한 규칙 ({rules.length})</summary>
   <pre>{JSON.stringify({ permissions: rules }, null, 2)}</pre>
 </details>
-<dialog
-  bind:this={dialog}
-  aria-label="전체 권한 확인"
-  oncancel={(e) => {
-    if (busy) e.preventDefault()
-  }}
-  onclose={() => {
-    password = ''
-    error = ''
-  }}
->
-  <form onsubmit={confirmFull}>
-    <h2>전체 권한 확인</h2>
-    <p>삭제를 허용하려면 관리자 비밀번호를 다시 입력하세요.</p>
-    <label
-      >관리자 비밀번호<input
-        required
-        type="password"
-        autocomplete="current-password"
-        bind:value={password}
-      /></label
-    >
-    {#if error}<p class="r-error" role="alert">{error}</p>{/if}
-    <div class="r-actions">
-      <button type="button" disabled={busy} onclick={() => dialog.close()}>취소</button>
-      <button class="primary" type="submit" disabled={busy || !password}>확인</button>
-    </div>
-  </form>
-</dialog>
+<PermissionConfirmation bind:this={confirmation} {api} title="전체 권한 확인" />
 
 <style>
   .levels {

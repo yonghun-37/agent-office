@@ -24,7 +24,7 @@ export class PermissionConfirmations {
     const key = typeof token === 'string' ? token : ''
     const grant = this.grants.get(key)
     if (!grant || grant.target !== target || grant.etag !== etag || grant.expires <= Date.now())
-      throw new HttpError(403, '전체 권한을 저장하려면 관리자 비밀번호를 다시 확인하세요.')
+      throw new HttpError(403, '이 권한을 저장하려면 관리자 비밀번호를 다시 확인하세요.', 'confirmationToken')
     this.grants.delete(key)
   }
 }
