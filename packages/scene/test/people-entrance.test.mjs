@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import test from 'node:test'
 import { createDefaultOffice } from '@agent-office/world'
-import { deriveNavigation, residentActorIds } from '@agent-office/world/scene'
+import { deriveNavigation, residentActorIds, zoneOf } from '@agent-office/world/scene'
 import { People } from '../dist/people.js'
 
 const resident = 'agent/resident', newcomer = 'agent/newcomer', visitor = 'agent/visitor'
@@ -123,4 +123,26 @@ test('a live visitor with work enters and replay places the visitor at the recor
   assert.equal(guest.node, spot)
   assert.deepEqual(guest.model.object.position.toArray(), replay.nav.nodes[spot])
   assert.deepEqual(guest.queue, [])
+})
+
+test('reduced motion skips the live FAB hold for a completed job but retains it when seeking replay', t => {
+  const office = layout([resident])
+  const { people, nav } = build(t, office)
+  const [place, item] = Object.entries(office.world.items).find(([id, item]) =>
+    zoneOf(office, item.room) === 'cleanroom' && item.workSpots.length &&
+    nav.nodes[id + '/' + item.workSpots[0].id])
+  const spot = place + '/' + item.workSpots[0].id
+  const actor = people.actors.get(resident)
+  const now = Date.now()
+  people.sync([{
+    actor: resident, id: 'completed', status: 'completed', place, spot,
+    tour: [], motion: 'typing', fabSession: 'fab', returnAt: now + 30000,
+  }], false)
+  people.update(0, true, false, now)
+  atHome(actor, nav)
+  people.update(0, true, false, now + 30001)
+  atHome(actor, nav)
+  people.update(0, true, true, now)
+  assert.equal(actor.node, spot)
+  assert.equal(actor.state.phase, '후속 조회 대기')
 })

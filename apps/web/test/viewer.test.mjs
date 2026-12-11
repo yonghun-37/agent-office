@@ -119,23 +119,25 @@ test('real OpenCode viewer', { timeout: 360000 }, async (t) => {
       )
     },
   )
-  await t.test('the office renderer has four distinct lighting phases', async () => {
+  await t.test('the office renderer changes lighting while keeping its near-black backdrop', async () => {
     await page.emulateMedia({ reducedMotion: 'reduce' })
     await page.getByRole('button', { name: '사무실', exact: true }).click()
     const selector = page.getByLabel('현장 시간대')
-    const backgrounds = []
+    const canvas = page.locator('.site canvas')
+    const renders = []
     for (const phase of ['day', 'sunset', 'night', 'dawn']) {
       await selector.selectOption(phase)
-      const rgb = await page.locator('.site canvas').evaluate(async (canvas) => {
+      const rgb = await canvas.evaluate(async (canvas) => {
         await new Promise(requestAnimationFrame)
         await new Promise(requestAnimationFrame)
         const gl = canvas.getContext('webgl2')
-        return Array.from(gl.getParameter(gl.COLOR_CLEAR_VALUE)).slice(0, 3).join(',')
+        return Array.from(gl.getParameter(gl.COLOR_CLEAR_VALUE)).slice(0, 3).map(c => Math.round(c * 255))
       })
-      backgrounds.push(rgb)
+      assert.deepEqual(rgb, [11, 13, 16])
+      renders.push(await canvas.screenshot())
       await shot(page, phase)
     }
-    assert.equal(new Set(backgrounds).size, 4)
+    assert.equal(new Set(renders.map(image => image.toString('base64'))).size, 4)
     await selector.selectOption('')
     await page.emulateMedia({ reducedMotion: 'no-preference' })
   })
@@ -231,6 +233,7 @@ test('real OpenCode viewer', { timeout: 360000 }, async (t) => {
     })
     assert.equal(edited.status, 200)
     await Promise.all((await assets).map(response => response.finished()))
+    await page.locator('.chat-reply').nth(2).waitFor()
     await locate(page, 'agent/office-researcher')
     await shot(page, 'avatar-custom')
     let still = await canvas.screenshot()
@@ -247,10 +250,11 @@ test('real OpenCode viewer', { timeout: 360000 }, async (t) => {
     await page.getByRole('button', { name: '관리자 설정' }).click()
     await page.getByRole('heading', { name: '에이전트', level: 1, exact: true }).waitFor()
     assert.equal(await page.getByRole('link', { name: '외형', exact: true }).count(), 0)
-    await page.goto(demo.url + '/settings/avatars')
+    await page.goto(demo.url + '/settings/avatars?actor=agent%2Foffice-researcher')
     await page.getByRole('dialog').getByRole('button', { name: '취소' }).click()
     await page.getByLabel('머리', { exact: true }).waitFor()
-    assert.ok(page.url().endsWith('/settings/agents#appearance'))
+    assert.equal(new URL(page.url()).pathname, '/p/default/settings/agents')
+    assert.equal(new URL(page.url()).hash, '#appearance')
     assert.equal(await page.getByLabel('머리', { exact: true }).inputValue(), 'mohawk')
     await page.reload()
     await page.getByRole('dialog').getByRole('button', { name: '취소' }).click()

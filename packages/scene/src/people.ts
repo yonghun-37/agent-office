@@ -442,7 +442,9 @@ export class People {
     for (const [id, actor] of this.actors) {
       const { model, queue } = actor
       const latest = this.latestByActor.get(id)
-      const held = reduced && latest?.returnAt && now < latest.returnAt ? latest : undefined
+      // Replay shows the recorded FAB hold. In live reduced motion, a completed job
+      // immediately settles at home instead of moving on a second, timed transition.
+      const held = reduced && replay && latest?.returnAt && now < latest.returnAt ? latest : undefined
       const job = this.activeByActor.get(id) ?? held
       const track = this.office.display.teamActivity === false ? undefined : this.tracks?.get(id)
       const spot = track?.legs.at(-1)?.node

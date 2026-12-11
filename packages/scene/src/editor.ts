@@ -2,6 +2,7 @@ import * as T from 'three'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import { itemBounds, type Bounds, type Office, type Point } from '@agent-office/world/scene'
 import { buildSite } from './site.js'
+import { siteGroundColor } from './site-ground.js'
 import { cameraExtent, pickedEntity } from './logic.js'
 
 /** The editor projects the same meshes, rails and doors as the live floor. */
@@ -12,6 +13,7 @@ export function createEditorView(host: HTMLElement, changed: () => void, onFailu
   canvas.setAttribute('aria-label', '현장 배치 편집')
   host.append(canvas)
   const scene = new T.Scene()
+  scene.background = new T.Color(siteGroundColor)
   const camera = new T.OrthographicCamera(-1, 1, 1, -1, 0.1, 700)
   const controls = new OrbitControls(camera, canvas)
   controls.mouseButtons = { LEFT: T.MOUSE.PAN, MIDDLE: T.MOUSE.DOLLY, RIGHT: T.MOUSE.ROTATE }
@@ -29,7 +31,6 @@ export function createEditorView(host: HTMLElement, changed: () => void, onFailu
   let bounds: Bounds = [-30, -15, 5, 20]
   let floorPlan = false,
     dirty = true
-  const sky = new T.Color()
   const towardCamera = new T.Vector3()
   const selected = new Set<string>()
   const isSelected = (id: string) => selected.has(id)
@@ -128,10 +129,6 @@ export function createEditorView(host: HTMLElement, changed: () => void, onFailu
   // motions in the viewer; a draft keeps equipment stationary for picking.
   renderer.setAnimationLoop(() => {
     if (dirty) {
-      renderer.setClearColor(
-        sky.set(getComputedStyle(host).getPropertyValue('--scene').trim() || '#e4ecf0'),
-        1,
-      )
       site?.updateHousing(towardCamera.subVectors(camera.position, controls.target).normalize(), isSelected)
       renderer.render(scene, camera)
       dirty = false
